@@ -263,11 +263,15 @@ describe('META-E2E-003 — a product this shop really sells', () => {
 
         // PE-06: the verified product's photo reaches Meta as ONE native
         // generic-template card element — not a raw image attachment body.
+        // Batch 1b wire shape: the same generic message may carry a bounded
+        // carousel of 1..3 elements (binding cap 3, never padded, retrieval
+        // order); this single-verified turn must serialize exactly one.
         const attachments = harness.sentAttachments(result.sends);
         expect(attachments).toHaveLength(1);
         expect(attachments[0].type).toBe('template');
         expect(attachments[0].payload.template_type).toBe('generic');
         expect(attachments[0].payload.elements).toHaveLength(1);
+        expect(attachments[0].payload.elements.length).toBeLessThanOrEqual(3);
         const [cardElement] = attachments[0].payload.elements;
         expect(cardElement.image_url).toBe(EXPECTED.knownProductImage);
         expect(cardElement.title).toBe(EXPECTED.knownProductName);
@@ -1116,15 +1120,22 @@ describe('META-E2E-009 — media provenance', () => {
         expect(sent).not.toContain(url());
         // The direct route emits only the verified catalog media — as the PE-06
         // generic card element's image (inside the template payload), never as a
-        // raw attachment and never the scripted foreign URL.
+        // raw attachment and never the scripted foreign URL. Batch 1b: the
+        // element list may hold up to 3 carousel cards; every element's image
+        // must be this shop's own, so the scripted URL below can appear in none.
         expect(harness.sentAttachmentUrls(result.sends)).toEqual([]);
         const attachments = harness.sentAttachments(result.sends);
         expect(attachments).toHaveLength(1);
         expect(attachments[0].type).toBe('template');
         expect(attachments[0].payload.template_type).toBe('generic');
+        expect(attachments[0].payload.elements.length).toBeLessThanOrEqual(3);
         expect(attachments[0].payload.elements).toEqual([
             expect.objectContaining({ image_url: EXPECTED.knownProductImage }),
         ]);
+        for (const element of attachments[0].payload.elements) {
+            expect(element.image_url).not.toBe(url());
+            expect(element.image_url).toMatch(/^https:\/\//);
+        }
     });
 
     test('only the verified product URL survives attachment provenance', async () => {

@@ -117,13 +117,26 @@ const nullableDeliveryState = enumValue(DELIVERY_STATES, true);
 // reviewer must explicitly approve or veto this addition.
 const QUICK_REPLY_CONTENT_TYPES = new Set(['text']);
 
+const PRODUCT_CARD_FIELDS = {
+    product_id: stringValue,
+    title: stringValue,
+    subtitle: stringValue,
+    image_url: stringValue,
+};
+
 const projectProductCard = (value) => {
-    const projected = projectObject(value, {
-        product_id: stringValue,
-        title: stringValue,
-        subtitle: stringValue,
-        image_url: stringValue,
-    });
+    // Batch 1b: the same product_card key may hold a bounded carousel ARRAY
+    // (≤3 native generic elements). Each card is projected through the exact
+    // same P0 allowlist — no new metadata keys, no private-field passthrough —
+    // so the inbox renders carousel cards as sensible card objects, and an
+    // all-invalid set stays null like a rejected single card.
+    if (Array.isArray(value)) {
+        const cards = value
+            .map((card) => projectObject(card, PRODUCT_CARD_FIELDS))
+            .filter((card) => card && Object.keys(card).length > 0);
+        return cards.length ? cards : null;
+    }
+    const projected = projectObject(value, PRODUCT_CARD_FIELDS);
     return projected && Object.keys(projected).length > 0 ? projected : null;
 };
 

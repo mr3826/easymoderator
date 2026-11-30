@@ -956,6 +956,16 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     // over-budget row back in. Context-product re-reads are identity lookups,
     // not discovery — they stay unfiltered.
     let discoveryConstraints = { minPrice: null, maxPrice: null };
+    // Batch 1b (PRODUCT_SELECTION): the router stays byte-identical to before.
+    // A resolved selection is READABLE by every downstream deterministic path
+    // through interactions.service.getResolvedSelection({shopId, conversationId})
+    // (server row = sole authority, CONSUMED + TTL bounded), and the worker
+    // already persists outcome.meta.selection into the assistant turn's
+    // `order_flow` message metadata at resolve time (message-worker:2671 →
+    // storeAIResponse). Unconditional DB I/O here was rejected deliberately:
+    // the router is called on EVERY turn including fast mocked/no-cache paths —
+    // history/metadata-based reads (like contextProductIds) are the contract
+    // for this path, not live queries.
     const activeContextProductIds = !imageUrls.length && shopId
         ? grounding.contextProductIds(history, { now: contextClockMs })
         : [];

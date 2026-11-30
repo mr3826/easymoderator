@@ -18,23 +18,51 @@
  *     mode, the Action Gate, material revalidation, consent or policy.
  */
 
+const crypto = require('crypto');
+const { Op } = require('sequelize');
 const { sequelize } = require('../../utils/database/database-setup');
 const { createLogger } = require('../../utils/structured-logger');
 const metrics = require('../pilot-features/pilot-metrics');
 const contract = require('./interaction.contract');
-const { buildPayload, parsePayload, optionsForKind, KINDS, OPERATIONS, TTL_MS } = contract;
+const { buildPayload, parsePayload, optionsForKind, isSelectOperation, KINDS, OPERATIONS, TTL_MS } = contract;
 
 const logger = createLogger('Interactions');
 
 const Interaction = () => require('./interaction.entity');
 
+/**
+ * B6-3 (verify-A3 E1): a row can only sit in EXECUTING while a live handler
+ * runs between the CAS claim and the CONSUMED write. That segment is bounded by
+ * the dispatch body itself: catalog/session re-reads, one step-machine call and
+ * at most one handoff notification — all seconds-scale, and every failure path
+ * in resolveInteraction already rolls the claim back to SENT. A row still
+ * EXECUTING far past that window is therefore a crashed-worker artifact, not
+ * work in progress. 5 minutes is >100× the worst realistic dispatch and still
+ * far inside every kind's TTL, so the reclaim can never expire a live handler's
+ * row: the in-flight claim's own updated_at refresh at CAS time keeps it well
+ * inside the grace window.
+ */
+const STRANDED_EXECUTING_GRACE_MS = 5 * 60 * 1000;
+
 const nowIso = () => new Date().toISOString();
 const asString = (v) => (v === null || v === undefined ? null : String(v));
 
 /**
- * Create (or replace) a live proposal of one kind per conversation.
+ * Create (or replace) a live proposal of one kind per conversation PER
+ * CUSTOMER CHANNEL (B6-1 / verify-A3 a3c15 Gap-2): the supersession key and the
+ * unique partial index are (conversation_id, customer_channel_id, kind), so a
+ * different PSID sharing one conversation row space can never silently void
+ * another customer's live proposal. Migration 20261130_002 carries the index.
  * `session` (optional) is the loaded OrderSession row the proposal binds to;
  * `contextVersion` pins the business state (step + confirmed summary hash).
+ *
+ * Batch 1b — `options` (catalog rows) is ONLY consulted for
+ * KINDS.PRODUCT_SELECTION: slots as DATA [{product_id?, variant_id?,
+ * quantity?, title, option_id?}], each bound id validated to belong to `shopId`
+ * (cross-tenant ids reject the whole proposal — the payload itself stays
+ * zero-authority `p1:<row-uuid>:select:N`; dispatch re-loads the row and the
+ * live catalog before anything). All other kinds ignore `options` and behave
+ * byte-identically to the pre-Batch-1b path.
  */
 async function createProposal({
     shopId,
@@ -47,27 +75,93 @@ async function createProposal({
     session = null,
     contextVersion = null,
     createdBy = 'worker',
+    options: catalogRows = null,
 }) {
     if (!shopId || !conversationId || !customerChannelId || !KINDS[kind]) {
         return null;
     }
     if (!contract.KIND_OPERATIONS[kind]) return null;
 
-    const options = optionsForKind(kind, language === 'en' ? 'en' : 'bn', {
-        boundSession: Boolean(session),
-    });
+    let options;
+    let catalogBinding = null;
+    if (kind === KINDS.PRODUCT_SELECTION) {
+        const built = await buildCatalogSelectionOptions({
+            shopId, language: language === 'en' ? 'en' : 'bn', rows: catalogRows,
+        });
+        if (!built) return null;
+        options = built.options;
+        catalogBinding = built.binding;
+    } else {
+        options = optionsForKind(kind, language === 'en' ? 'en' : 'bn', {
+            boundSession: Boolean(session),
+        });
+    }
     if (options.length === 0) return null;
 
     const Model = Interaction();
     const ttl = TTL_MS[kind] || TTL_MS.CLARIFY_NEEDS;
     const expiresAt = new Date(Date.now() + ttl);
 
+    // Binding: a session-bound row keeps the existing semantics. A sessionless
+    // PRODUCT_SELECTION row instead records a catalog-offer version so the
+    // stale-tap path has an evidence anchor (§2.2), bound to its primary
+    // product entity. Legacy kinds keep their exact pre-Batch-1b columns.
+    let boundEntityType = session ? 'order_session' : null;
+    let boundEntityId = session ? String(session.id) : null;
+    let boundContextVersion = kind === KINDS.PRODUCT_SELECTION && session
+        ? (contextVersion || contextVersionFor(session))
+        : (session ? (contextVersion || String(session.current_step)) : null);
+    if (!session && kind === KINDS.PRODUCT_SELECTION && catalogBinding) {
+        boundEntityType = catalogBinding.type;
+        boundEntityId = catalogBinding.id;
+        boundContextVersion = catalogBinding.offerVersion;
+    }
+
     return sequelize.transaction(async (t) => {
-        // Supersede any live sibling of the same kind in this conversation.
+        // B6-3 (verify-A3 E1): the live unique index includes EXECUTING, but
+        // supersession (and the resolve-time self-heal) only touch a row when
+        // someone taps it. A worker that died between the CAS claim and the
+        // CONSUMED write would therefore wedge this (conversation, channel,
+        // kind) forever and every later createProposal would collide on the
+        // unique index. Reclaim only rows stale beyond the handler-bounding
+        // grace window, with a single conditional UPDATE — a live handler
+        // holding the row (recent updated_at, or racing to CONSUMED) is matched
+        // 0 rows / locked out, so this cannot expire work in progress.
+        const [reclaimed] = await Model.update(
+            { status: 'EXPIRED', updated_at: nowIso() },
+            {
+                where: {
+                    conversation_id: conversationId,
+                    customer_channel_id: String(customerChannelId),
+                    kind,
+                    status: 'EXECUTING',
+                    updated_at: { [Op.lt]: new Date(Date.now() - STRANDED_EXECUTING_GRACE_MS) },
+                },
+                transaction: t,
+            },
+        );
+        if (reclaimed > 0) {
+            metrics.increment('interaction.stranded_reclaimed');
+            logger.warn('INTERACTION_STRANDED_RECLAIM', {
+                conversationId: String(conversationId),
+                customerChannelId: String(customerChannelId),
+                kind,
+                reclaimed,
+                graceMs: STRANDED_EXECUTING_GRACE_MS,
+            });
+        }
+
+        // Supersede any live sibling of the same kind in this conversation for
+        // THIS customer channel only (B6-1: never another PSID's proposal).
         await Model.update(
             { status: 'SUPERSEDED', updated_at: nowIso() },
             {
-                where: { conversation_id: conversationId, kind, status: ['GENERATED', 'SENT'] },
+                where: {
+                    conversation_id: conversationId,
+                    customer_channel_id: String(customerChannelId),
+                    kind,
+                    status: ['GENERATED', 'SENT'],
+                },
                 transaction: t,
             },
         );
@@ -78,9 +172,9 @@ async function createProposal({
             meta_channel_id: metaChannelId || null,
             conversation_id: conversationId,
             kind,
-            bound_entity_type: session ? 'order_session' : null,
-            bound_entity_id: session ? String(session.id) : null,
-            bound_context_version: session ? (contextVersion || String(session.current_step)) : null,
+            bound_entity_type: boundEntityType,
+            bound_entity_id: boundEntityId,
+            bound_context_version: boundContextVersion,
             allowed_operation_ids: contract.KIND_OPERATIONS[kind],
             options,
             language: language === 'en' ? 'en' : 'bn',
@@ -96,6 +190,78 @@ async function createProposal({
             options: options.map((o) => ({ ...o, payload: buildPayload(row.id, o.option_id) })),
         };
     });
+}
+
+/**
+ * Render + tenant-validate PRODUCT_SELECTION slot data (contract 03 §2.1.1).
+ * Every product_id must resolve to a live (active, not soft-deleted) product of
+ * THIS shop; every variant_id must belong to its slot's product. A single
+ * foreign/unknown id rejects the whole proposal — options never leave this
+ * service unvalidated, and the LLM/card layer can never author an operation id
+ * or smuggle a cross-tenant row.
+ */
+async function buildCatalogSelectionOptions({ shopId, language, rows }) {
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const options = optionsForKind(KINDS.PRODUCT_SELECTION, language, { rows });
+    if (options.length === 0 || !contract.validateOptions(options)) return null;
+
+    const productIds = [...new Set(options.map((o) => o.product_id).filter(Boolean))];
+    if (!productIds.length) return null; // a selection row must bind catalog data
+    const Product = require('../product/product.entity');
+    const liveProducts = await Product.findAll({
+        where: { id: { [Op.in]: productIds }, shop_id: shopId, is_active: true },
+        attributes: ['id', 'price', 'quantity', 'track_quantity', 'name', 'name_bn'],
+    }).catch(() => null);
+    if (!liveProducts) return null;
+    const byId = new Map(liveProducts.map((p) => [String(p.id), p]));
+    if (options.some((o) => (o.product_id && !byId.has(String(o.product_id))))) {
+        metrics.increment('interaction.rejected');
+        logger.warn('product_selection_foreign_option_rejected', { shopId: String(shopId) });
+        return null;
+    }
+
+    const variantIds = [...new Set(options.map((o) => o.variant_id).filter(Boolean))];
+    if (variantIds.length) {
+        const ProductVariant = require('../product/product-variant.entity');
+        const variants = await ProductVariant.findAll({
+            where: { id: { [Op.in]: variantIds }, is_active: true },
+            attributes: ['id', 'product_id'],
+        }).catch(() => null);
+        if (!variants) return null;
+        const variantById = new Map(variants.map((v) => [String(v.id), v]));
+        const bad = options.some((o) => o.variant_id && (
+            !variantById.has(String(o.variant_id))
+            || String(variantById.get(String(o.variant_id)).product_id) !== String(o.product_id)
+        ));
+        if (bad) {
+            metrics.increment('interaction.rejected');
+            logger.warn('product_selection_foreign_variant_rejected', { shopId: String(shopId) });
+            return null;
+        }
+    }
+
+    const binding = options.find((o) => o.product_id);
+    return {
+        options,
+        binding: {
+            type: binding.variant_id ? 'variant' : 'product',
+            id: String(binding.variant_id || binding.product_id),
+            // Catalog-offer revision (§2.2): sorted ids+prices+stock digest so
+            // a re-price/re-stock is evidence the offer went stale at tap time.
+            offerVersion: catalogOfferVersion(options.map((o) => o.product_id)
+                .filter(Boolean)
+                .filter((id, idx, arr) => arr.indexOf(id) === idx)
+                .sort()
+                .map((id) => {
+                    const p = byId.get(String(id));
+                    return `${id}:${p.price ?? ''}:${p.track_quantity === true ? p.quantity : 'u'}`;
+                })),
+        },
+    };
+}
+
+function catalogOfferVersion(sortedParts) {
+    return `cat:v1:${crypto.createHash('sha256').update(sortedParts.join('|')).digest('hex').slice(0, 32)}`;
 }
 
 /** Mark a proposal delivered with its carrier message (GENERATED -> SENT). */
@@ -342,9 +508,198 @@ async function dispatch({
         case 'checkout.later': {
             return { response: pick('ঠিক আছে — যখন ইচ্ছে “চালিয়ে দিন” লিখলেই অর্ডার সেখানে থেকে চলবে।', 'No problem — type “continue” whenever you like and your order will pick up right here.') };
         }
-        default:
+        case 'product.info': {
+            // Pure read: grounded text only, exactly like delivery.info.
+            const live = await loadLiveSelectionProduct(row);
+            return { response: await describeProduct(live, language), meta: { selection_read: true } };
+        }
+        case 'variant.info': {
+            const live = await loadLiveSelectionProduct(row);
+            return { response: await describeProduct(live, language, { variants: true }), meta: { selection_read: true } };
+        }
+        default: {
+            if (isSelectOperation(optionId)) {
+                return await handleSelectionTap({
+                    row, optionId, conversationId, traceId, mutationsAllowed, pick,
+                });
+            }
             throw new Error(`unmapped operation ${optionId}`);
+        }
     }
+}
+
+/**
+ * Batch 1b tap handler for select:N. The slot's catalog ids are read from the
+ * ROW (the payload carries only `select:N`), the product is RE-LOADED live and
+ * shop-scoped before any use, and NO order path is touched: a selection is
+ * recorded into an existing order session ONLY through the EXISTING step
+ * machine, and ONLY while that machine is actually asking the customer to
+ * choose a product (SELECTING_PRODUCT / ADDING_PRODUCT). No checkout.confirm,
+ * no cart edit, no createOrder on any select:* path — those remain the typed
+ * path's (gated) business.
+ */
+async function handleSelectionTap({ row, optionId, conversationId, traceId, mutationsAllowed, pick }) {
+    const slot = (row.options || []).find((o) => o && o.option_id === optionId);
+    const meta = {
+        selection: slot ? {
+            product_id: slot.product_id || null,
+            variant_id: slot.variant_id || null,
+            quantity: slot.quantity ?? null,
+            title: slot.title || null,
+        } : null,
+    };
+    if (!slot || !slot.product_id) {
+        // Authored rows always carry a product binding; defensively fail closed.
+        return { response: pick('কোন পণ্যটি বেছেছিলেন খুঁজে পাচ্ছি না — আবার লিখে বলুন।', 'I cannot find which product that choice referred to — please tell me again in a message.'), meta: { ...meta, selection_unbound: true } };
+    }
+
+    // Re-load the LIVE fact, scoped to the row's shop — never trust create-time
+    // data at tap time (§2.3 "Revalidate authoritative facts before execution").
+    const live = await loadLiveProductById(row.shop_id, slot.product_id);
+    if (!live) {
+        return { response: pick(
+            'দুঃখিত, এই পণ্যটি এখন আর অর্ডারে নেই। চাইলে অন্য কিছু দেখিয়ে দিতে পারি।',
+            'Sorry — that product is no longer available to order. I can show you something else if you like.',
+        ), meta: { ...meta, selection_unavailable: true } };
+    }
+
+    // Active-session continuation: feed the choice to the EXISTING machine,
+    // and only at the steps where it is genuinely awaiting a product pick.
+    try {
+        const OrderSessionService = require('../order/order-session-standalone.service');
+        const session = await OrderSessionService.getActiveSession(
+            row.shop_id, row.customer_channel_id, row.meta_channel_id || null,
+        );
+        if (session && session.current_step === 'SELECTING_PRODUCT') {
+            const candidates = (session.step_data && session.step_data.product_candidates) || [];
+            const idx = candidates.findIndex((c) => c && String(c.id) === String(live.id));
+            if (idx >= 0) {
+                const step = await OrderSessionService.processStep(
+                    session.id, row.shop_id, String(idx + 1), null,
+                    { mutationsAllowed, conversationId, traceId },
+                );
+                return { response: step.prompt, meta: { ...meta, order_session_step: step.current_step } };
+            }
+        } else if (session && session.current_step === 'ADDING_PRODUCT') {
+            // The machine's typed-name path; the live authoritative name is used,
+            // never the truncated display title.
+            const step = await OrderSessionService.processStep(
+                session.id, row.shop_id, live.name, null,
+                { mutationsAllowed, conversationId, traceId },
+            );
+            return { response: step.prompt, meta: { ...meta, order_session_step: step.current_step } };
+        }
+    } catch (sessionErr) {
+        // Session continuation is best-effort: losing it must not lose the tap.
+        logger.info('selection_session_apply_skipped', { reason: String(sessionErr && sessionErr.message || sessionErr).slice(0, 160) });
+    }
+
+    // No consumable session: record the choice (row.resolution persists it via
+    // the kernel) and answer with LIVE grounded facts. Zero order mutation.
+    return {
+        response: [
+            pick(`“${live.name_bn || live.name}” বেছেছেন ✅`, `You picked “${live.name}” ✅`),
+            describeFacts(live, slot.variant_id ? { variantId: slot.variant_id } : {}, pick),
+            pick('অর্ডার করতে চাইলে “অর্ডার করব” লিখুন, নাহলে আরও পণ্য দেখতে পারি।', 'Say “order it” when you want to place it, or ask to see more options.'),
+        ].filter(Boolean).join('\n\n'),
+        meta: { ...meta, selection_recorded: true },
+    };
+}
+
+async function loadLiveProductById(shopId, productId) {
+    const Product = require('../product/product.entity');
+    const live = await Product.findOne({ where: { id: productId, shop_id: shopId } }).catch(() => null);
+    if (!live || live.is_active === false) return null;
+    return live;
+}
+
+/** The row's primary catalog binding — options/row are the sole authority. */
+async function loadLiveSelectionProduct(row) {
+    if (row.bound_entity_type === 'product' && row.bound_entity_id) {
+        return await loadLiveProductById(row.shop_id, row.bound_entity_id);
+    }
+    for (const o of row.options || []) {
+        if (o && o.product_id) return await loadLiveProductById(row.shop_id, o.product_id);
+    }
+    return null;
+}
+
+function taka(amount) {
+    const n = Number(amount);
+    return Number.isFinite(n) ? `৳${Number(n.toFixed(2))}` : null;
+}
+
+function describeFacts(live, { variantId = null } = {}, pick = (bn, en) => bn) {
+    const parts = [];
+    const price = taka(live.price);
+    if (price) parts.push(pick(`দাম: ${price}`, `Price: ${price}`));
+    if (live.track_quantity === true) {
+        const qty = Number(live.quantity);
+        parts.push(Number.isFinite(qty) && qty > 0
+            ? pick(`স্টকে ${qty}টি আছে`, `${qty} in stock`)
+            : pick('এখন স্টকে নেই', 'currently out of stock'));
+    } else if (live.in_stock === false) {
+        parts.push(pick('স্টকের অবস্থা এখন অনিশ্চিত', 'availability is uncertain right now'));
+    }
+    if (variantId) parts.push(pick('আপনার বেছে নেওয়া ভ্যারিয়েন্টটি দেখা হচ্ছে', 'with the variant you selected'));
+    return parts.join(' · ');
+}
+
+async function describeProduct(live, language, { variants = false } = {}) {
+    const pick = (bn, en) => (language === 'en' ? en : bn);
+    if (!live) {
+        return pick('তথ্যটি এখন আর পাওয়া যাচ্ছে না — নতুন করে জিজ্ঞেস করুন।', 'That product detail is no longer available — please ask again fresh.');
+    }
+    const facts = describeFacts(live, {}, pick);
+    const head = pick(`“${live.name_bn || live.name}”${live.category ? ` (${live.category})` : ''}`, `“${live.name}”${live.category ? ` (${live.category})` : ''}`);
+    if (!variants) return `${head}\n\n${facts}`;
+    const ProductVariant = require('../product/product-variant.entity');
+    const rows = await ProductVariant.findAll({
+        where: { product_id: live.id, is_active: true },
+        order: [['option_name', 'ASC'], ['option_value', 'ASC']],
+        limit: 13,
+    }).catch(() => []);
+    const lines = (rows || []).map((v) => {
+        const price = v.price != null ? ` — ${taka(v.price)}` : '';
+        const stock = v.quantity > 0 ? ` (${v.quantity})` : '';
+        return `• ${v.option_value}${price}${stock}`;
+    });
+    return pick(
+        `${head}\n\n${facts}\n\nভ্যারিয়েন্ট:\n${lines.length ? lines.join('\n') : 'এই পণ্যের আলাদা কোনো ভ্যারিয়েন্ট নেই। সংখ্যা বা রঙ নিয়ে প্রশ্ন থাকলে বলুন।'}`,
+        `${head}\n\n${facts}\n\nVariants:\n${lines.length ? lines.join('\n') : 'No separate variants listed for this product — ask me anything specific.'}`,
+    );
+}
+
+/**
+ * Batch 1b read-back: the customer's most recent RESOLVED product selection in
+ * a conversation, read from the server row (never the payload, never message
+ * text). Consumed by the deterministic reply path so a follow-up ("price?",
+ * "photo?") after a selection tap still knows WHICH product. Scoped by shop +
+ * conversation at query time; null when nothing (fresh or expired) qualifies.
+ */
+async function getResolvedSelection({ shopId, conversationId, maxAgeMs = TTL_MS.PRODUCT_SELECTION }) {
+    if (!shopId || !conversationId) return null;
+    const Model = Interaction();
+    const row = await Model.findOne({
+        where: { shop_id: shopId, conversation_id: conversationId, kind: KINDS.PRODUCT_SELECTION, status: 'CONSUMED' },
+        order: [['updated_at', 'DESC']],
+    }).catch(() => null);
+    if (!row) return null;
+    const optionId = row.resolution && row.resolution.option_id;
+    if (!isSelectOperation(optionId)) return null;
+    const slot = (row.options || []).find((o) => o && o.option_id === optionId);
+    if (!slot || !slot.product_id) return null;
+    const resolvedAt = row.resolution && row.resolution.resolved_at ? new Date(row.resolution.resolved_at) : null;
+    if (resolvedAt && Number.isFinite(resolvedAt.getTime()) && Date.now() - resolvedAt.getTime() > maxAgeMs) {
+        return null;
+    }
+    return {
+        product_id: slot.product_id,
+        variant_id: slot.variant_id || null,
+        quantity: slot.quantity ?? null,
+        title: slot.title || null,
+        interactionId: row.id,
+    };
 }
 
 /**
@@ -379,11 +734,13 @@ async function findNumberedLivePayload({ shopId, conversationId, number }) {
 module.exports = {
     CONTRACT_VERSION: contract.CONTRACT_VERSION,
     KINDS,
+    OPERATIONS,
     createProposal,
     markSent,
     renderQuickReplies,
     resolveInteraction,
     findNumberedLivePayload,
+    getResolvedSelection,
     parsePayload,
     buildPayload,
     contextVersionFor,

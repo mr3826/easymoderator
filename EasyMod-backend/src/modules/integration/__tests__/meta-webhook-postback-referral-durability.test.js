@@ -116,9 +116,18 @@ jest.mock('src/modules/pilot-features/pilot-features.service', () => ({
 
 // Keep the REAL strict payload allowlist (interaction/contract v1) without
 // pulling the interaction entity/sequelize surface into this unit harness.
+// B6-4: resolveInteraction/createProposal are jest.fn()s so the tap tests can
+// PIN that the ingress never attempts resolution when the gate is closed.
+const mockResolveInteraction = jest.fn();
 jest.mock('src/modules/interactions/interactions.service', () => {
     const contract = jest.requireActual('src/modules/interactions/interaction.contract');
-    return { parsePayload: contract.parsePayload, buildPayload: contract.buildPayload };
+    return {
+        parsePayload: contract.parsePayload,
+        buildPayload: contract.buildPayload,
+        resolveInteraction: mockResolveInteraction,
+        createProposal: jest.fn(),
+        markSent: jest.fn(),
+    };
 });
 
 // ── In-memory MetaWebhookReceipt standing in for the Postgres table ───────────
@@ -700,6 +709,43 @@ describe('invalid events and the disabled guard flag remain terminal skips', () 
         expect(mockMessage.create).not.toHaveBeenCalled();
         expect(mockConversation.create).not.toHaveBeenCalled();
         expect(mockScheduleBurstFlush).not.toHaveBeenCalled();
+    });
+
+    // B6-4 (verify-A3 a3c15 note / 07 §3.3 item 6): the webhook-side
+    // interaction_choices gate had no E2E coverage. This pins BOTH directions
+    // for a CUSTOMER TAP payload that is otherwise fully valid (registered
+    // p1: shape, allowlisted) — so the only thing that can explain inertness
+    // is the gate itself: flag OFF means no resolution attempt, no durable
+    // business write, no worker input (the interaction row behind the payload
+    // stays live untouched — the real-row state machine is pinned in
+    // pilotplus-v1.integration.test.js); flag ON means the tap persists
+    // through the existing webhook→burst→resolve ingress unchanged.
+    test('a customer tap payload is inert end-to-end with the flag OFF and proceeds through the existing path when ON', async () => {
+        // (a) flag OFF — the valid tap dies at the gate, before anything else.
+        mockInteractionChoicesEnabled = false;
+        await post(buildPayload(postbackMessaging({ payload: VALID_PAYLOAD, mid: 'mid.tap-off-1' }))).expect(200);
+
+        const offReceipt = receipts()[0];
+        expect(offReceipt.status).toBe('SKIPPED');
+        expect(offReceipt.last_error_code).toBe('INTERACTION_CHOICES_DISABLED');
+        expect(mockResolveInteraction).not.toHaveBeenCalled();   // no resolution attempted…
+        expect(mockMessage.create).not.toHaveBeenCalled();       // …no worker input…
+        expect(mockScheduleBurstFlush).not.toHaveBeenCalled();   // …no turn scheduled…
+        expect(mockConversation.create).not.toHaveBeenCalled();  // …and no business state change anywhere
+
+        // (b) flag ON — identical payload: the tap becomes the ordinary durable
+        // message + opaque quick_reply carrier the interaction kernel resolves.
+        mockInteractionChoicesEnabled = true;
+        store.clear();
+        await post(buildPayload(postbackMessaging({ payload: VALID_PAYLOAD, mid: 'mid.tap-on-1' }))).expect(200);
+
+        const onReceipt = receipts()[0];
+        expect(onReceipt.status).toBe('QUEUED'); // handed to the worker — the existing resolve path
+        expect(mockMessage.create).toHaveBeenCalledTimes(1);
+        const persisted = mockMessage.create.mock.calls[0][0];
+        expect(persisted.content).toBe(POSTBACK_TITLE);            // tap title as text
+        expect(persisted.metadata?.quick_reply?.payload).toBe(VALID_PAYLOAD); // payload survives as opaque reference
+        expect(mockResolveInteraction).not.toHaveBeenCalled();     // ingress only persists — execution is the kernel's, post-guards
     });
 
     test('exhausted store retries dead-letter the postback with its replay payload retained', async () => {

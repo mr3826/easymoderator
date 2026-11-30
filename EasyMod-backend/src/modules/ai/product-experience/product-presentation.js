@@ -226,6 +226,13 @@ const formatPrice = (price) => {
 // renderer stays inside the same budget either way.
 const CARD_TEXT_MAX = 80;
 
+// Batch 1b (03 §1.3): the bounded discovery carousel. Meta allows ≤10 generic
+// elements, but the BINDING product cap is 3 — the only retrieval-accuracy
+// band ever measured is top-3 (no top-4+ band exists), so raising this needs
+// a measured accuracy argument, not a UI preference. 3 is a CEILING, never a
+// quota: fewer eligible products means fewer cards, and zero means text only.
+const MAX_PRODUCT_CARDS = 3;
+
 // Stock token derived ONLY from a KNOWN stock fact, matching the reply
 // sentence wording already used above ("This option is in stock." /
 // "এই অপশনটি স্টকে আছে।"). No token exists for UNKNOWN/UNCERTAIN — the caller
@@ -238,39 +245,92 @@ const stockCardToken = (fact, normalizedLanguage) => {
 };
 
 /**
- * Build the ONE product card, or null to fall back to today's output.
- * Fail-closed rules (03 §11 "specific product", 07 Batch-1a C2):
- * single specific product + title present + price KNOWN + stock fact KNOWN
- * (IN_STOCK/OUT_OF_STOCK only) + the same authorized media the raw-image rule
- * already required (media.state AVAILABLE, bound to this product, tenant-owned
- * https URL re-checked against the validator's own rule). Any miss returns
- * null — never a half-card.
+ * The ONE card shape for a single product, or null. Shared by the Batch 1a
+ * single-card path and the Batch 1b carousel so both enforce the identical
+ * authorization bar. Fail-closed rules (03 §11 "specific product", 07
+ * Batch-1a C2): title present + price KNOWN + stock fact KNOWN
+ * (IN_STOCK/OUT_OF_STOCK only) + a tenant-owned https image re-checked
+ * against the validator's own rule. Any miss returns null — never a half-card.
  */
-const buildMessengerProductCard = (presentation, only, authorizedMediaUrl, normalizedLanguage) => {
-    if (!only || !authorizedMediaUrl) return null;
-    if (!isTenantOwnedMediaUrl(authorizedMediaUrl, presentation.shopId)) return null;
-    const priceLabel = formatPrice(only.price);
+const productCardEntry = (presentation, product, imageUrl, normalizedLanguage) => {
+    if (!product || !imageUrl) return null;
+    if (!isTenantOwnedMediaUrl(imageUrl, presentation.shopId)) return null;
+    const priceLabel = formatPrice(product.price);
     if (!priceLabel) return null;
-    const stockSource = only.selectedVariant
-        ? (only.variants || []).find(variant => String(variant.id) === String(only.selectedVariant.id))?.availability
-        : only.attributes?.stock;
+    const stockSource = product.selectedVariant
+        ? (product.variants || []).find(variant => String(variant.id) === String(product.selectedVariant.id))?.availability
+        : product.attributes?.stock;
     const stockToken = stockCardToken(stockSource, normalizedLanguage);
     if (!stockToken) return null;
-    const title = safeLabel(normalizedLanguage === 'bn' ? only.titleBn || only.title : only.title)
+    const title = safeLabel(normalizedLanguage === 'bn' ? product.titleBn || product.title : product.title)
         .slice(0, CARD_TEXT_MAX);
     if (!title) return null;
     // Mirrors the merchant sendProductCard subtitle shape: `price · stock`,
     // capped at the Meta 80-char subtitle limit.
     const subtitle = `${priceLabel} · ${stockToken}`.slice(0, CARD_TEXT_MAX);
     return {
-        product_id: only.id,
+        product_id: product.id,
         title,
         subtitle,
-        image_url: authorizedMediaUrl,
+        image_url: imageUrl,
     };
 };
 
-const renderMessengerProductPresentation = (presentation, language = 'mixed') => {
+/**
+ * Build the ONE product card, or null to fall back to today's output
+ * (Batch 1a behavior, unchanged): the image must be the single media URL the
+ * evidence authorized for THIS turn, bound to this product.
+ */
+const buildMessengerProductCard = (presentation, only, authorizedMediaUrl, normalizedLanguage) =>
+    productCardEntry(presentation, only, authorizedMediaUrl, normalizedLanguage);
+
+/**
+ * Batch 1b — bounded discovery carousel (03 §1.3, 02 PE-06/PE-10): when
+ * retrieval verified MULTIPLE products (category/budget/discovery), emit up to
+ * MAX_PRODUCT_CARDS native generic elements instead of leaving the customer a
+ * plain text list. Rules, all fail-closed:
+ *   - products stay in the existing retrieval/relevance order — nothing is
+ *     re-ranked by a signal the app cannot justify;
+ *   - a product only earns a card when its OWN evidence passes the same bar
+ *     the 1a single card required: KNOWN price, KNOWN IN/OUT stock, a
+ *     non-empty title, and an image that is tenant-owned https derived from
+ *     this product's authorized DTO image — never an invented or cross-product
+ *     URL. No authorized image means no card (mirrors 1a's missing-media
+ *     fallback); the raw-image path for that product is untouched;
+ *   - the cap is a ceiling, not a quota — never pad to 3 with unverified or
+ *     irrelevant rows (mission §11 line 498), and zero eligible products means
+ *     text only.
+ * Sibling-lane seam: `interactionOptions` is an optional array of
+ * `{ product_id, options }`. Matching options are attached VERBATIM under the
+ * card's `options` key and interpreted nowhere in this lane — the provider
+ * never serializes `options` to the wire, and the inbox projection strips it.
+ * The PRODUCT_SELECTION/quick-reply contract belongs to the interactions lane;
+ * this seam exists so it can populate options without touching presentation.
+ */
+const buildMessengerProductCardList = (presentation, normalizedLanguage, { interactionOptions = null } = {}) => {
+    const cards = [];
+    for (const product of presentation.products || []) {
+        if (cards.length >= MAX_PRODUCT_CARDS) break;
+        const imageUrl = product.image?.state === 'AVAILABLE'
+            && isTenantOwnedMediaUrl(product.image.url, presentation.shopId)
+            ? product.image.url
+            : null;
+        const card = productCardEntry(presentation, product, imageUrl, normalizedLanguage);
+        if (!card) continue;
+        const seam = (interactionOptions || [])
+            .find(entry => entry && String(entry.product_id) === String(card.product_id));
+        if (Array.isArray(seam?.options) && seam.options.length) card.options = seam.options;
+        cards.push(card);
+    }
+    return cards;
+};
+
+const renderMessengerProductPresentation = (presentation, language = 'mixed', {
+    // Clearly-named passthrough for the interactions lane's per-card selection
+    // options (see buildMessengerProductCardList). Nothing here defines or
+    // validates interaction kinds; absent today = exactly Batch 1a behavior.
+    interactionOptions = null,
+} = {}) => {
     if (validateProductPresentation(presentation).length || presentation.status !== 'READY') {
         return { text: null, attachments: [], productCard: null };
     }
@@ -321,10 +381,21 @@ const renderMessengerProductPresentation = (presentation, language = 'mixed') =>
         && presentation.media.url === only.image.url
         ? only.image.url
         : null;
-    const productCard = buildMessengerProductCard(presentation, only, authorizedMediaUrl, normalizedLanguage);
+    // Batch 1a single-card path stays byte-identical (object, not array).
+    // Batch 1b: a MULTIPLE (discovery) presentation emits a bounded carousel
+    // of ≤3 cards instead, or nothing at all when no verified product clears
+    // the same evidence bar — never a padded set, never an invented image.
+    const carousel = presentation.selection === 'MULTIPLE'
+        ? buildMessengerProductCardList(presentation, normalizedLanguage, { interactionOptions })
+        : [];
+    const productCard = presentation.selection === 'MULTIPLE'
+        ? (carousel.length ? carousel : null)
+        : buildMessengerProductCard(presentation, only, authorizedMediaUrl, normalizedLanguage);
     // PE-06: when a native card carries the image inside the generic template,
     // the raw image attachment must NOT also go out — it would duplicate the
-    // photo in the thread. Without a card the output is exactly today's.
+    // photo in the thread. A Batch 1b carousel embeds every card's own image
+    // inside the template the same way, so no raw image accompanies it either.
+    // Without a card the output is exactly today's.
     const attachments = productCard || !authorizedMediaUrl
         ? []
         : [{ type: 'image', url: authorizedMediaUrl, productId: only.id }];
@@ -334,7 +405,10 @@ const renderMessengerProductPresentation = (presentation, language = 'mixed') =>
 module.exports = {
     SCHEMA_VERSION,
     DEFAULT_CURRENCY,
+    MAX_PRODUCT_CARDS,
     buildProductPresentation,
+    buildMessengerProductCard,
+    buildMessengerProductCardList,
     renderMessengerProductPresentation,
     validateProductPresentation,
 };

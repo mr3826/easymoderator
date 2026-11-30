@@ -480,6 +480,158 @@ describe('product image provenance', () => {
         expect(verdict.productCard).toBeNull();
         expect(verdict.attachments).toEqual([]);
     });
+
+    // Batch 1b (PE-06 carousel): the gate validates EACH element of a card
+    // array under the identical provenance bar. No turn-level media slot exists
+    // on a discovery turn (mediaStatus NOT_REQUESTED/AMBIGUOUS), so each card's
+    // image must be the URL stored on ITS OWN verified product row — a card
+    // that fails is dropped, never image-stripped into a half-card, and the
+    // surviving order is the order presented.
+    const COTTON_SAREE_WITH_PHOTO = product({
+        id: 'p-cotton-photo',
+        name: 'Premium Cotton Saree',
+        price: 990,
+        image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/cotton-saree.jpg',
+    });
+    const MAROON_SAREE_WITH_PHOTO = product({
+        id: 'p-maroon-photo',
+        name: 'Premium Maroon Saree',
+        price: 1290,
+        image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/maroon-saree.jpg',
+    });
+    const cardFor = (row, over = {}) => ({
+        product_id: row.id,
+        title: row.name,
+        subtitle: '৳1,000 · In stock',
+        image_url: row.image_url,
+        ...over,
+    });
+
+    const discoveryResult = async () => {
+        productSearch.searchByAttributes.mockResolvedValue([
+            BLACK_SAREE_WITH_PHOTO, COTTON_SAREE_WITH_PHOTO, MAROON_SAREE_WITH_PHOTO,
+        ]);
+        const result = await routeMessage('premium saree price?');
+        expect(result.grounding.productStatus).toBe(grounding.ProductEvidenceStatus.VERIFIED);
+        expect(result.grounding.verifiedProducts).toHaveLength(3);
+        // No media was asked for, so no turn-level media slot exists — the
+        // carousel must ride the per-product row provenance alone.
+        expect(result.grounding.mediaStatus).toBe(grounding.MediaStatus.NOT_REQUESTED);
+        expect(result.grounding.mediaUrl).toBeNull();
+        return result;
+    };
+
+    test('a carousel whose every card matches its own verified row is re-authorized in order', async () => {
+        const result = await discoveryResult();
+        const cards = [BLACK_SAREE_WITH_PHOTO, COTTON_SAREE_WITH_PHOTO, MAROON_SAREE_WITH_PHOTO]
+            .map(cardFor);
+
+        const verdict = gate(result, { productCard: cards });
+
+        expect(verdict.decision).toBe(grounding.GroundingDecision.SEND);
+        expect(verdict.productCard).toEqual(cards);
+        expect(verdict.violations).not.toContain('product_card_provenance_rejected');
+    });
+
+    test('one unauthorized image among three drops only that card — the rest ship, never a leak', async () => {
+        const result = await discoveryResult();
+        const cards = [
+            cardFor(BLACK_SAREE_WITH_PHOTO),
+            cardFor(COTTON_SAREE_WITH_PHOTO, {
+                image_url: 'https://api.easymod.tech/uploads/product-images/shop-b/other-shop.jpg',
+            }),
+            cardFor(MAROON_SAREE_WITH_PHOTO),
+        ];
+
+        const verdict = gate(result, { productCard: cards });
+
+        // The text reply is unaffected; the offending card forfeits alone.
+        expect(verdict.decision).toBe(grounding.GroundingDecision.SEND);
+        expect(verdict.productCard).toEqual([cards[0], cards[2]]);
+        expect(verdict.violations).toContain('product_card_provenance_rejected');
+        expect(JSON.stringify(verdict.productCard)).not.toContain('other-shop.jpg');
+    });
+
+    test('a card whose image belongs to a DIFFERENT verified product is rejected on its own', async () => {
+        // Same tenant, right price, wrong owner: provenance is per product, not
+        // per shop — a cross-product swap leaks another product's photo.
+        const result = await discoveryResult();
+        const cards = [
+            cardFor(BLACK_SAREE_WITH_PHOTO, { image_url: MAROON_SAREE_WITH_PHOTO.image_url }),
+            cardFor(MAROON_SAREE_WITH_PHOTO),
+        ];
+
+        const verdict = gate(result, { productCard: cards });
+
+        expect(verdict.productCard).toEqual([cards[1]]);
+        expect(verdict.violations).toContain('product_card_provenance_rejected');
+    });
+
+    test('a card element with no image_url forfeits like a rejected single card', async () => {
+        const result = await discoveryResult();
+        const cards = [
+            cardFor(BLACK_SAREE_WITH_PHOTO),
+            { product_id: 'p-cotton-photo', title: 'Premium Cotton Saree', subtitle: '৳990 · In stock' },
+        ];
+
+        const verdict = gate(result, { productCard: cards });
+
+        expect(verdict.productCard).toEqual([cards[0]]);
+        expect(verdict.violations).toContain('product_card_provenance_rejected');
+    });
+
+    test('a fully unauthorized carousel forfeits the whole set to null', async () => {
+        const result = await discoveryResult();
+        const cards = [BLACK_SAREE_WITH_PHOTO, COTTON_SAREE_WITH_PHOTO]
+            .map(row => cardFor(row, { image_url: 'https://evil.example.com/phishing.jpg' }));
+
+        const verdict = gate(result, { productCard: cards });
+
+        expect(verdict.productCard).toBeNull();
+        expect(verdict.violations).toContain('product_card_provenance_rejected');
+        expect(verdict.decision).toBe(grounding.GroundingDecision.SEND);
+    });
+
+    test('the ≤3 cap is re-enforced at the gate as defense-in-depth', async () => {
+        const fourth = product({
+            id: 'p-blue-photo', name: 'Premium Blue Saree', price: 1190,
+            image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/blue-saree.jpg',
+        });
+        productSearch.searchByAttributes.mockResolvedValue([
+            BLACK_SAREE_WITH_PHOTO, COTTON_SAREE_WITH_PHOTO, MAROON_SAREE_WITH_PHOTO, fourth,
+        ]);
+        const result = await routeMessage('premium saree price?');
+        expect(result.grounding.verifiedProducts).toHaveLength(4);
+
+        const verdict = gate(result, {
+            productCard: [BLACK_SAREE_WITH_PHOTO, COTTON_SAREE_WITH_PHOTO, MAROON_SAREE_WITH_PHOTO, fourth]
+                .map(cardFor),
+        });
+
+        expect(verdict.productCard).toHaveLength(3);
+        expect(verdict.violations).not.toContain('product_card_provenance_rejected');
+    });
+
+    test('a denied candidate forfeits the entire carousel alongside its attachments', async () => {
+        productSearch.searchByAttributes.mockResolvedValue([]);
+        const result = await routeMessage('chiffon saree price?');
+
+        const verdict = grounding.evaluateCandidate({
+            candidate: 'Ji chiffon saree ache — 2200 taka.',
+            evidence: result.grounding,
+            language: 'mixed',
+            modelGenerated: true,
+            attachments: [{ type: 'image', url: 'https://example.com/anywhere.jpg' }],
+            productCard: [
+                cardFor(BLACK_SAREE_WITH_PHOTO),
+                cardFor(COTTON_SAREE_WITH_PHOTO),
+            ],
+        });
+
+        expect(verdict.decision).toBe(grounding.GroundingDecision.SAFE_FALLBACK);
+        expect(verdict.productCard).toBeNull();
+        expect(verdict.attachments).toEqual([]);
+    });
 });
 
 // ── Test 6 — repeated pressure ───────────────────────────────────────────────

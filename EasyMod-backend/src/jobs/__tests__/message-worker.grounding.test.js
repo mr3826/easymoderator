@@ -379,6 +379,84 @@ describe('grounded replies reach Meta intact', () => {
         expect(storedMetadata.grounding_violations).toContain('product_card_provenance_rejected');
     });
 
+    // Batch 1b: the SAME carrier now holds an ARRAY (bounded carousel ≤3).
+    // The proposedProductCard -> evaluateCandidate -> outboundProductCard ->
+    // metadata.product_card -> provider path must pass it through element-by-
+    // element, keep order, and still forbid a raw image beside the cards.
+    test('a gate-authorized carousel array rides the product_card carrier', async () => {
+        const COTTON_URL = 'https://api.easymod.tech/uploads/product-images/shop-a/cotton.jpg';
+        const MAROON_URL = 'https://api.easymod.tech/uploads/product-images/shop-a/maroon.jpg';
+        const rows = [
+            { ...liveProductRow(PHOTO_URL), name: 'Premium Black Saree' },
+            { ...liveProductRow(COTTON_URL, 990), id: 'p-2', name: 'Premium Cotton Saree' },
+            { ...liveProductRow(MAROON_URL, 1290), id: 'p-3', name: 'Premium Maroon Saree' },
+        ];
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP,
+            message: 'premium saree price?',
+            candidates: rows,
+        });
+        expect(evidence.verifiedProducts).toHaveLength(3);
+        mockGetProductsByIds.mockResolvedValueOnce(rows);
+        const productCard = rows.map(row => ({
+            product_id: row.id,
+            title: row.name,
+            subtitle: `৳${row.price} · In stock`,
+            image_url: row.image_url,
+        }));
+        AIChatbotController.processNewIntent.mockResolvedValue({
+            response: 'Premium Black Saree / Cotton Saree / Maroon Saree — which one?',
+            confidence: 1.0,
+            source: 'grounding_ambiguous_products',
+            grounding: evidence,
+            attachments: [],
+            productCard,
+        });
+
+        const result = await processMessageJob(job({ message: 'premium saree price?' }));
+
+        expect(result.sent).toBe(true);
+        // Order preserved, array shape preserved end to end.
+        expect(sentPayload().product_card).toEqual(productCard);
+        expect(sentPayload().attachments).toEqual([]);
+        expect(mockStoreAIResponse.mock.calls[0][2].product_card).toEqual(productCard);
+    });
+
+    test('a carousel with one forged image loses exactly that card on the wire', async () => {
+        const COTTON_URL = 'https://api.easymod.tech/uploads/product-images/shop-a/cotton.jpg';
+        const rows = [
+            { ...liveProductRow(PHOTO_URL), name: 'Premium Black Saree' },
+            { ...liveProductRow(COTTON_URL, 990), id: 'p-2', name: 'Premium Cotton Saree' },
+        ];
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP,
+            message: 'premium saree price?',
+            candidates: rows,
+        });
+        mockGetProductsByIds.mockResolvedValueOnce(rows);
+        AIChatbotController.processNewIntent.mockResolvedValue({
+            response: 'Two sarees — which one?',
+            confidence: 1.0,
+            source: 'grounding_ambiguous_products',
+            grounding: evidence,
+            attachments: [],
+            productCard: [
+                { product_id: 'p-1', title: 'Premium Black Saree', subtitle: '৳1490 · In stock', image_url: PHOTO_URL },
+                { product_id: 'p-2', title: 'Premium Cotton Saree', subtitle: '৳990 · In stock', image_url: 'https://evil.example.com/phishing.jpg' },
+            ],
+        });
+
+        const result = await processMessageJob(job({ message: 'premium saree price?' }));
+
+        expect(result.sent).toBe(true);
+        // The unauthorized card is dropped; the other survives; never a leak.
+        expect(sentPayload().product_card).toEqual([
+            { product_id: 'p-1', title: 'Premium Black Saree', subtitle: '৳1490 · In stock', image_url: PHOTO_URL },
+        ]);
+        expect(mockStoreAIResponse.mock.calls[0][2].grounding_violations)
+            .toContain('product_card_provenance_rejected');
+    });
+
     test('a card and an attachment can never both serialize to the wire', async () => {
         // Even if a caller proposes both, the provider payload must carry the
         // card alone — the image lives inside the generic element.

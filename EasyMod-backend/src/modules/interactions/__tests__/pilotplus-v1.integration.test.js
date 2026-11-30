@@ -223,6 +223,347 @@ describe('P+02 interaction kernel — real database semantics', () => {
     });
 });
 
+// ─── Batch 1b: PRODUCT_SELECTION on the REAL kernel (migration + DB walls) ───
+describe('P+02 PRODUCT_SELECTION — real database semantics (Batch 1b)', () => {
+    const makeProduct = async (shopId, overrides = {}) => {
+        const Product = require('../../product/product.entity');
+        return Product.create({
+            shop_id: shopId,
+            name: 'Lawn Two Piece',
+            price: 1650,
+            quantity: 5,
+            track_quantity: true,
+            in_stock: true,
+            is_active: true,
+            ...overrides,
+        });
+    };
+
+    test('PRODUCT_SELECTION inserts under the widened CHECK; select:2 tap records the choice with ZERO order mutation', async () => {
+        const shop = await fx.makeShop();
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const lawn = await makeProduct(shop.id);
+        const jamdani = await makeProduct(shop.id, { name: 'Jamdani', price: 2400 });
+
+        const proposal = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-b1b',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [
+                { product_id: lawn.id, title: 'Lawn Two Piece' },
+                { product_id: jamdani.id, title: 'Jamdani' },
+            ],
+        });
+        expect(proposal).not.toBeNull();
+        expect(proposal.options.map((o) => o.option_id)).toEqual(['select:1', 'select:2']);
+        await interactions.markSent(proposal.interactionId);
+
+        const [dbRow] = await require('../interaction.entity').findAll({ where: { id: proposal.interactionId } });
+        expect(dbRow.kind).toBe('PRODUCT_SELECTION');            // CHECK accepts the new kind
+        expect(dbRow.bound_context_version).toMatch(/^cat:v1:/); // catalog-offer version pinned
+
+        const res = await interactions.resolveInteraction({
+            payload: proposal.options[1].payload, shopId: shop.id, customerChannelId: 'psid-b1b',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: false,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection).toMatchObject({ product_id: String(jamdani.id) });
+        expect(res.response).toContain('Jamdani');
+        expect(res.response).toContain('৳2400');
+
+        const consumed = await require('../interaction.entity').findByPk(proposal.interactionId);
+        expect(consumed.status).toBe('CONSUMED');
+        expect(consumed.resolution.option_id).toBe('select:2');
+
+        // SELECTION, NOT PURCHASE: no order was created on any select:* path.
+        const Order = require('../../order/order.entity');
+        const { sequelize } = require('../../../utils/database/database-setup');
+        const [orders] = await sequelize.query(
+            `SELECT COUNT(*)::int AS c FROM orders WHERE shop_id = :shop`, { replacements: { shop: shop.id } },
+        );
+        expect(orders[0].c).toBe(0);
+        expect(await Order.count({ where: { shop_id: shop.id } })).toBe(0);
+
+        // read-back for the deterministic reply path comes from the ROW
+        const sel = await interactions.getResolvedSelection({ shopId: shop.id, conversationId: conversation.id });
+        expect(sel).toMatchObject({ product_id: String(jamdani.id), title: 'Jamdani' });
+    });
+
+    test('foreign-shop and unknown product ids are rejected at CREATE (tenant isolation, whole-row)', async () => {
+        const shop = await fx.makeShop();
+        const foreign = await fx.makeShop();
+        const foreignProduct = await makeProduct(foreign.id, { name: 'Other Shop Saree' });
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const own = await makeProduct(shop.id);
+
+        const mixed = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-b1b',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [
+                { product_id: own.id, title: 'Lawn Two Piece' },
+                { product_id: foreignProduct.id, title: 'Stolen Row' },
+            ],
+        });
+        expect(mixed).toBeNull();
+        const Model = require('../interaction.entity');
+        expect(await Model.count({ where: { conversation_id: conversation.id, kind: 'PRODUCT_SELECTION' } })).toBe(0);
+    });
+
+    test('a PRODUCT_SELECTION supersedes only its own kind (the live-partial-index contract)', async () => {
+        const shop = await fx.makeShop();
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const p = await makeProduct(shop.id);
+        const clarify = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-b1b',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        const s1 = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-b1b',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [{ product_id: p.id, title: 'Lawn Two Piece' }],
+        });
+        const s2 = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-b1b',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [{ product_id: p.id, title: 'Lawn Two Piece' }],
+        });
+        const Model = require('../interaction.entity');
+        expect((await Model.findByPk(clarify.interactionId)).status).toBe('GENERATED'); // a different kind never supersedes it
+        expect((await Model.findByPk(s1.interactionId)).status).toBe('SUPERSEDED');
+        expect((await Model.findByPk(s2.interactionId)).status).toBe('GENERATED');
+    });
+
+    test('deactivated product at tap time gets honest copy, never a stale offer answer; expiry self-heals', async () => {
+        const shop = await fx.makeShop();
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const p = await makeProduct(shop.id);
+        const proposal = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-b1b',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [{ product_id: p.id, title: 'Lawn Two Piece' }],
+        });
+        await interactions.markSent(proposal.interactionId);
+        await p.update({ is_active: false });
+
+        const res = await interactions.resolveInteraction({
+            payload: proposal.options[0].payload, shopId: shop.id, customerChannelId: 'psid-b1b',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: true,
+        });
+        // live re-read fails closed → honest unavailable reply, NO order machine entry
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_unavailable).toBe(true);
+
+        // second offer: expire it at the DB and verify the self-heal + reject
+        const p2 = await makeProduct(shop.id, { name: 'Second Offer' });
+        const s2 = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-b1b',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [{ product_id: p2.id, title: 'Second Offer' }],
+        });
+        await interactions.markSent(s2.interactionId);
+        const Model = require('../interaction.entity');
+        await Model.update({ expires_at: new Date(Date.now() - 60_000) }, { where: { id: s2.interactionId } });
+        const stale = await interactions.resolveInteraction({
+            payload: s2.options[0].payload, shopId: shop.id, customerChannelId: 'psid-b1b',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: true,
+        });
+        expect(stale).toMatchObject({ resolved: false, code: 'INTERACTION_EXPIRED' });
+        expect((await Model.findByPk(s2.interactionId)).status).toBe('EXPIRED');
+    });
+
+    test('concurrent double tap on a selection resolves exactly once', async () => {
+        const shop = await fx.makeShop();
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const p = await makeProduct(shop.id);
+        const proposal = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-b1b',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [{ product_id: p.id, title: 'Lawn Two Piece' }],
+        });
+        await interactions.markSent(proposal.interactionId);
+        const scope = {
+            payload: proposal.options[0].payload, shopId: shop.id, customerChannelId: 'psid-b1b',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: false,
+        };
+        const [a, b] = await Promise.all([
+            interactions.resolveInteraction(scope),
+            interactions.resolveInteraction(scope),
+        ]);
+        expect([a, b].filter((r) => r.resolved)).toHaveLength(1);
+        expect([a, b].find((r) => !r.resolved).code).toBe('INTERACTION_ALREADY_HANDLED');
+        const Model = require('../interaction.entity');
+        expect((await Model.findByPk(proposal.interactionId)).status).toBe('CONSUMED');
+    });
+});
+
+// ─── Batch 1b B6: kernel corrections on the REAL database ────────────────────
+// (migration 20261130_002 re-keys the live partial index to
+//  (conversation_id, customer_channel_id, kind); verify-A3 a3c15 + E1)
+describe('P+02 B6 corrections — real database semantics (Batch 1b)', () => {
+    const Model = require('../interaction.entity');
+
+    test('B6-1: live proposals for DIFFERENT customer channels coexist; the same channel still supersedes', async () => {
+        const shop = await fx.makeShop();
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+
+        const alpha = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-alpha',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        const beta = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-beta',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        // Under the old (conversation_id, kind) index this insert threw a
+        // unique violation (or superseded alpha) — the exact a3c15 Gap-2 defect.
+        expect((await Model.findByPk(alpha.interactionId)).status).toBe('GENERATED');
+        expect((await Model.findByPk(beta.interactionId)).status).toBe('GENERATED');
+
+        // Same channel again: normal last-writer-wins supersession keeps working.
+        const alpha2 = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-alpha',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        expect((await Model.findByPk(alpha.interactionId)).status).toBe('SUPERSEDED');
+        expect((await Model.findByPk(alpha2.interactionId)).status).toBe('GENERATED');
+        expect((await Model.findByPk(beta.interactionId)).status).toBe('GENERATED'); // never the other customer's
+    });
+
+    test('B6-3: a stranded EXECUTING row (crashed handler) is reclaimed; the next proposal succeeds', async () => {
+        const shop = await fx.makeShop();
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const stranded = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-strand',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        await interactions.markSent(stranded.interactionId);
+        // Simulate the crash window: claimed, never CONSUMED, older than the 5-min grace.
+        await Model.update(
+            { status: 'EXECUTING', updated_at: new Date(Date.now() - 10 * 60 * 1000) },
+            { where: { id: stranded.interactionId } },
+        );
+
+        const fresh = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-strand',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        expect(fresh).not.toBeNull();
+        expect((await Model.findByPk(stranded.interactionId)).status).toBe('EXPIRED');
+        expect((await Model.findByPk(fresh.interactionId)).status).toBe('GENERATED');
+    });
+
+    test('B6-3: a FRESH EXECUTING row (inside the grace window) is live handler work — never reclaimed', async () => {
+        const shop = await fx.makeShop();
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const live = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-busy',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        await interactions.markSent(live.interactionId);
+        await Model.update(
+            { status: 'EXECUTING', updated_at: new Date() },
+            { where: { id: live.interactionId } },
+        );
+
+        // The collision the worker now logs durably (ofMeta / selection sites):
+        // the grace window must protect an in-flight handler, so the new
+        // proposal legitimately loses against the unique index.
+        await expect(interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-busy',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        })).rejects.toThrow(/idx_customer_interactions_live|duplicate key|UniqueConstraint/i);
+        expect((await Model.findByPk(live.interactionId)).status).toBe('EXECUTING');
+    });
+
+    test('B6-3: reclaim is idempotent under concurrency — racing proposals leave exactly ONE live row', async () => {
+        const shop = await fx.makeShop();
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const stranded = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-race',
+            conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        await interactions.markSent(stranded.interactionId);
+        await Model.update(
+            { status: 'EXECUTING', updated_at: new Date(Date.now() - 10 * 60 * 1000) },
+            { where: { id: stranded.interactionId } },
+        );
+
+        const outcomes = await Promise.allSettled([
+            interactions.createProposal({
+                shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-race',
+                conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+            }),
+            interactions.createProposal({
+                shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-race',
+                conversationId: conversation.id, kind: 'CLARIFY_NEEDS', language: 'en',
+            }),
+        ]);
+        // The single conditional UPDATE makes the reclaim inherently race-safe:
+        // both txns serialize on the stranded row's lock, exactly one matches
+        // it (the loser's predicate re-evaluates to 0 rows on committed data),
+        // neither crashes, and last-writer-wins supersession leaves ONE live
+        // proposal — the kind is never wedged.
+        expect(outcomes.every((o) => o.status === 'fulfilled')).toBe(true);
+        const liveCount = await Model.count({
+            where: {
+                conversation_id: conversation.id, customer_channel_id: 'psid-race',
+                kind: 'CLARIFY_NEEDS', status: ['GENERATED', 'SENT', 'EXECUTING'],
+            },
+        });
+        expect(liveCount).toBe(1);
+        expect((await Model.findByPk(stranded.interactionId)).status).toBe('EXPIRED');
+        const expiredStranded = await Model.findAll({
+            where: { id: stranded.interactionId, status: 'EXPIRED' },
+        });
+        expect(expiredStranded).toHaveLength(1); // reclaimed exactly once, not twice
+    });
+
+    test('B6-4: kernel resolution on a real row is fully inert with interaction_choices OFF and proceeds when ON', async () => {
+        const shop = await fx.makeShop(); // pilot flags default FALSE
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const Product = require('../../product/product.entity');
+        const product = await Product.create({
+            shop_id: shop.id, name: 'Reversible Saree', price: 1990, quantity: 4,
+            track_quantity: true, in_stock: true, is_active: true,
+        });
+        const proposal = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-flagoff',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [{ product_id: product.id, title: 'Reversible Saree' }],
+        });
+        await interactions.markSent(proposal.interactionId);
+
+        const scope = {
+            payload: proposal.options[0].payload, shopId: shop.id,
+            customerChannelId: 'psid-flagoff', metaChannelId: null,
+            conversationId: conversation.id, mutationsAllowed: true,
+        };
+        const off = await interactions.resolveInteraction(scope);
+        expect(off).toMatchObject({ resolved: false, code: 'INTERACTION_CHOICES_DISABLED' });
+        const afterOff = await Model.findByPk(proposal.interactionId);
+        expect(afterOff.status).toBe('SENT');                    // row stays live — no state change survived
+        expect(afterOff.resolution ?? null).toBeNull();          // nothing was recorded
+
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const on = await interactions.resolveInteraction(scope);
+        expect(on.resolved).toBe(true);
+        expect(on.meta.selection).toMatchObject({ product_id: String(product.id) });
+        expect((await Model.findByPk(proposal.interactionId)).status).toBe('CONSUMED');
+    });
+});
+
 describe('P+03 action queue + handoff ownership (API level)', () => {
     test('flag off -> 409; flag on -> ranked authoritative items; resolution removes them', async () => {
         const shop = await fx.makeShop({ customerIntelligence: false });

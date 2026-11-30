@@ -13,12 +13,14 @@ jest.mock('../../../utils/database/database-setup', () => ({
         define: jest.fn(() => ({})),
     },
 }));
+const mockKernelLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 jest.mock('../../../utils/structured-logger', () => ({
-    createLogger: jest.fn(() => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() })),
+    createLogger: jest.fn(() => mockKernelLogger),
 }));
 jest.mock('../interaction.entity', () => ({
     findByPk: jest.fn(),
     findAll: jest.fn(),
+    findOne: jest.fn(),
     update: jest.fn(),
     create: jest.fn(),
 }));
@@ -27,9 +29,19 @@ jest.mock('../../order/order-session-standalone.service', () => ({
     processStep: jest.fn(),
     cancelSession: jest.fn(),
     resumeSession: jest.fn(),
+    getActiveSession: jest.fn(),
     getShopDeliveryZones: jest.fn(),
     buildDeliveryZonePrompt: jest.fn(() => 'zones'),
     generateOrderSummary: jest.fn(() => 'SUMMARY ৳1650'),
+}));
+// Batch 1b PRODUCT_SELECTION: catalog entities the service validates against.
+jest.mock('../../product/product.entity', () => ({
+    findAll: jest.fn(),
+    findOne: jest.fn(),
+}));
+jest.mock('../../product/product-variant.entity', () => ({
+    findAll: jest.fn(),
+    findOne: jest.fn(),
 }));
 jest.mock('../../conversation/human-handoff.service', () => ({
     escalateToHuman: jest.fn(),
@@ -42,8 +54,11 @@ const Model = require('../interaction.entity');
 const OrderSessionService = require('../../order/order-session-standalone.service');
 const { escalateToHuman } = require('../../conversation/human-handoff.service');
 const PilotFeatures = require('../../pilot-features/pilot-features.service');
+const Product = require('../../product/product.entity');
+const ProductVariant = require('../../product/product-variant.entity');
 const interactions = require('../interactions.service');
 const contract = require('../interaction.contract');
+const { Op } = require('sequelize');
 
 const SHOP = '11111111-1111-1111-1111-111111111111';
 const PSID = 'psid-1';
@@ -352,6 +367,75 @@ describe('proposal creation', () => {
         );
     });
 
+    // ── B6-1 (verify-A3 a3c15 Gap-2): supersession is CUSTOMER-CHANNEL scoped ──
+    test('B6-1: the supersession key includes customer_channel_id — a foreign PSID can never void another customer\'s live proposal', async () => {
+        Model.create.mockResolvedValue({ id: IID });
+        await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, metaChannelId: META, conversationId: CONV,
+            kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        const supersede = Model.update.mock.calls.find(([patch]) => patch.status === 'SUPERSEDED');
+        expect(supersede).toBeDefined();
+        expect(supersede[1].where).toEqual(expect.objectContaining({
+            conversation_id: CONV,
+            customer_channel_id: PSID, // the whole point of migration 20261130_002
+            kind: 'CLARIFY_NEEDS',
+            status: ['GENERATED', 'SENT'],
+        }));
+    });
+
+    // ── B6-3 (verify-A3 E1): stranded EXECUTING reclaim ───────────────────────
+    test('B6-3: a stale EXECUTING sibling is conditionally expired in the same transaction before supersede/create', async () => {
+        Model.create.mockResolvedValue({ id: IID });
+        await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, conversationId: CONV,
+            kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        const reclaim = Model.update.mock.calls.find(([patch]) => patch.status === 'EXPIRED');
+        expect(reclaim).toBeDefined();
+        const [patch, opts] = reclaim;
+        expect(patch.updated_at).toBeTruthy();
+        expect(opts.where).toEqual(expect.objectContaining({
+            conversation_id: CONV,
+            customer_channel_id: PSID,
+            kind: 'CLARIFY_NEEDS',
+            status: 'EXECUTING',
+        }));
+        // Single conditional UPDATE, CAS-safe: only rows older than the grace
+        // window (5 min — far beyond any live dispatch) are touched.
+        const cutoff = opts.where.updated_at[Op.lt];
+        expect(cutoff).toBeInstanceOf(Date);
+        const age = Date.now() - cutoff.getTime();
+        expect(age).toBeGreaterThanOrEqual(4 * 60 * 1000);
+        expect(age).toBeLessThanOrEqual(6 * 60 * 1000);
+        // same transaction as the supersede + create (atomic with the proposal)
+        const supersede = Model.update.mock.calls.find(([p]) => p.status === 'SUPERSEDED');
+        expect(reclaim[1].transaction).toBe(supersede[1].transaction);
+        expect(Model.create.mock.calls[0][1].transaction).toBe(reclaim[1].transaction);
+        // grep-able structured log for operators
+        expect(mockKernelLogger.warn).toHaveBeenCalledWith(
+            'INTERACTION_STRANDED_RECLAIM',
+            expect.objectContaining({ kind: 'CLARIFY_NEEDS', reclaimed: 1 }),
+        );
+    });
+
+    test('B6-3: no reclaim log and no status change attempted beyond the grace window when nothing is stranded', async () => {
+        Model.update.mockImplementation(async () => [0]); // every conditional update matches zero rows
+        Model.create.mockResolvedValue({ id: IID });
+        await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, conversationId: CONV,
+            kind: 'CLARIFY_NEEDS', language: 'en',
+        });
+        expect(mockKernelLogger.warn).not.toHaveBeenCalledWith(
+            'INTERACTION_STRANDED_RECLAIM', expect.anything(),
+        );
+        // fresh EXECUTING siblings (updated_at within grace) are never matched:
+        // the reclaim predicate always carries the cutoff, the live handler is
+        // protected by the window itself (real-DB proof in pilotplus integration)
+        const reclaim = Model.update.mock.calls.find(([patch]) => patch.status === 'EXPIRED');
+        expect(reclaim[1].where.updated_at[Op.lt]).toBeInstanceOf(Date);
+    });
+
     test('renderQuickReplies enforces live status and expiry', async () => {
         Model.findByPk.mockResolvedValue(liveRow());
         const rendered = await interactions.renderQuickReplies(IID);
@@ -362,5 +446,348 @@ describe('proposal creation', () => {
         expect(await interactions.renderQuickReplies(IID)).toBeNull();
         Model.findByPk.mockResolvedValue(liveRow({ expires_at: new Date(Date.now() - 1) }));
         expect(await interactions.renderQuickReplies(IID)).toBeNull();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 1b — PRODUCT_SELECTION: catalog data as row-bound options, selection is
+// NOT a purchase: no confirm, no cart mutation, no order path on any select:* tap.
+// ─────────────────────────────────────────────────────────────────────────────
+const PROD = '66666666-6666-6666-6666-666666666666';
+const PROD2 = '77777777-7777-7777-7777-777777777777';
+const VAR = '88888888-8888-8888-8888-888888888888';
+
+const liveProduct = (over = {}) => ({
+    id: PROD, shop_id: SHOP, name: 'Lawn Two Piece', name_bn: 'লন টু পিস',
+    price: '1650.00', quantity: 5, track_quantity: true, in_stock: true,
+    is_active: true, category: 'Two Piece',
+    ...over,
+});
+
+const psRow = (over = {}) => ({
+    id: IID,
+    shop_id: SHOP,
+    customer_channel_id: PSID,
+    meta_channel_id: META,
+    conversation_id: CONV,
+    kind: 'PRODUCT_SELECTION',
+    bound_entity_type: 'product',
+    bound_entity_id: PROD,
+    bound_context_version: 'cat:v1:deadbeef',
+    options: [
+        { option_id: 'select:1', operation_id: 'select:1', title: 'Lawn Two Piece', product_id: PROD, variant_id: null, quantity: null },
+        { option_id: 'select:2', operation_id: 'select:2', title: 'Jamdani', product_id: PROD2, variant_id: VAR, quantity: null },
+        { option_id: 'product.info', operation_id: 'product.info', title: 'তথ্য দেখুন' },
+        { option_id: 'variant.info', operation_id: 'variant.info', title: 'ভ্যারিয়েন্ট' },
+    ],
+    language: 'bn',
+    status: 'SENT',
+    expires_at: new Date(Date.now() + 60 * 60 * 1000),
+    ...over,
+});
+
+const psScope = {
+    shopId: SHOP, customerChannelId: PSID, metaChannelId: META, conversationId: CONV,
+    mutationsAllowed: false,
+};
+
+describe('PRODUCT_SELECTION — proposal creation (catalog data as row DATA)', () => {
+    beforeEach(() => {
+        Product.findAll.mockResolvedValue([
+            liveProduct(),
+            { id: PROD2, shop_id: SHOP, name: 'Jamdani', name_bn: null, price: '2400.00', quantity: 0, track_quantity: true, in_stock: true, is_active: true, category: null },
+        ]);
+        ProductVariant.findAll.mockResolvedValue([{ id: VAR, product_id: PROD2 }]);
+        Model.create.mockResolvedValue({ id: IID });
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+    });
+
+    test('renders positional select:N options from validated catalog rows and binds product data to the row', async () => {
+        const proposal = await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, metaChannelId: META, conversationId: CONV,
+            kind: 'PRODUCT_SELECTION', language: 'bn',
+            options: [
+                { product_id: PROD, title: 'Lawn Two Piece' },
+                { product_id: PROD2, variant_id: VAR, title: 'Jamdani' },
+                { option_id: 'product.info' },
+            ],
+        });
+        expect(proposal.options.map((o) => o.option_id)).toEqual(['select:1', 'select:2', 'product.info']);
+        expect(proposal.options[0].payload).toBe(contract.buildPayload(IID, 'select:1'));
+        expect(proposal.expiresAt - Date.now()).toBeLessThanOrEqual(contract.TTL_MS.PRODUCT_SELECTION);
+
+        const stored = Model.create.mock.calls[0][0];
+        expect(stored.kind).toBe('PRODUCT_SELECTION');
+        expect(stored.options[0].product_id).toBe(PROD);   // DATA on the row, never authority
+        expect(stored.bound_entity_type).toBe('product');
+        expect(stored.bound_entity_id).toBe(String(PROD)); // primary = first bound slot
+        expect(String(stored.bound_context_version)).toMatch(/^cat:v1:[0-9a-f]{32}$/);
+        expect(stored.allowed_operation_ids).toEqual(contract.KIND_OPERATIONS.PRODUCT_SELECTION);
+    });
+
+    test('cross-tenant product ids reject the WHOLE proposal (tenant isolation at create)', async () => {
+        Product.findAll.mockResolvedValue([liveProduct()]); // foreign shop's PROD2 missing from the shop-scoped read
+        const proposal = await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, conversationId: CONV,
+            kind: 'PRODUCT_SELECTION', language: 'bn',
+            options: [
+                { product_id: PROD, title: 'Lawn Two Piece' },
+                { product_id: PROD2, title: 'Stolen From Another Shop' },
+            ],
+        });
+        expect(proposal).toBeNull();
+        expect(Model.create).not.toHaveBeenCalled();
+        // shop-scoped validation query — the payload never carries ids
+        expect(Product.findAll.mock.calls[0][0].where.shop_id).toBe(SHOP);
+    });
+
+    test('variant ids must belong to their slot product (product-validated variant join)', async () => {
+        ProductVariant.findAll.mockResolvedValue([{ id: VAR, product_id: PROD }]); // belongs to the WRONG product
+        const proposal = await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, conversationId: CONV,
+            kind: 'PRODUCT_SELECTION', language: 'bn',
+            options: [{ product_id: PROD2, variant_id: VAR, title: 'Jamdani (Red)' }],
+        });
+        expect(proposal).toBeNull();
+        expect(Model.create).not.toHaveBeenCalled();
+    });
+
+    test('catalog-less rows are refused; legacy kinds ignore `options` byte-identically', async () => {
+        expect(await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, conversationId: CONV, kind: 'PRODUCT_SELECTION',
+        })).toBeNull();
+
+        Model.create.mockResolvedValue({ id: IID });
+        await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, metaChannelId: META, conversationId: CONV,
+            kind: 'CLARIFY_NEEDS', language: 'bn',
+            options: [{ product_id: PROD, title: 'must be ignored' }], // ignored for legacy kinds
+        });
+        const legacy = Model.create.mock.calls[0][0];
+        expect(legacy.options).toEqual(contract.optionsForKind('CLARIFY_NEEDS', 'bn'));
+        expect(legacy.bound_entity_type).toBeNull();
+        expect(legacy.bound_context_version).toBeNull();
+    });
+
+    test('a second PRODUCT_SELECTION proposal supersedes the first (one live kind per conversation)', async () => {
+        await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, conversationId: CONV,
+            kind: 'PRODUCT_SELECTION', language: 'bn',
+            options: [{ product_id: PROD, title: 'Lawn Two Piece' }],
+        });
+        expect(Model.update).toHaveBeenCalledWith(
+            expect.objectContaining({ status: 'SUPERSEDED' }),
+            expect.objectContaining({ where: expect.objectContaining({ kind: 'PRODUCT_SELECTION', conversation_id: CONV }) }),
+        );
+    });
+});
+
+describe('PRODUCT_SELECTION — resolveInteraction (selection, never a purchase)', () => {
+    beforeEach(() => {
+        PilotFeatures.isInteractionChoicesEnabled.mockResolvedValue(true);
+        Model.update.mockResolvedValue([1]);
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+        Product.findOne.mockResolvedValue(liveProduct());
+    });
+
+    test('select:1 tap records the choice from the ROW (payload carries no id) and answers with LIVE facts, zero mutations', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:1'), ...psScope,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_recorded).toBe(true);
+        expect(res.meta.selection).toEqual({ product_id: PROD, variant_id: null, quantity: null, title: 'Lawn Two Piece' });
+        expect(res.response).toContain('লন টু পিস');   // live DB name, not just the offer title
+        expect(res.response).toContain('৳1650');       // live price rendered
+        // live re-read scoped to the ROW's shop — the sole authority
+        expect(Product.findOne).toHaveBeenCalledWith(
+            expect.objectContaining({ where: { id: PROD, shop_id: SHOP } }),
+        );
+        // NO mutation: nothing touched the order machine at all
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+        expect(OrderSessionService.cancelSession).not.toHaveBeenCalled();
+        expect(OrderSessionService.resumeSession).not.toHaveBeenCalled();
+        expect(escalateToHuman).not.toHaveBeenCalled();
+    });
+
+    test('a session at SELECTING_PRODUCT receives the choice via the EXISTING step machine (typed-number equivalent)', async () => {
+        const selectingSession = {
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'SELECTING_PRODUCT',
+            step_data: { product_candidates: [{ id: PROD }, { id: PROD2 }] },
+        };
+        Model.findByPk.mockResolvedValue(psRow({
+            bound_entity_type: 'order_session', bound_entity_id: SID,
+            bound_context_version: 'SELECTING_PRODUCT:',
+        }));
+        OrderSessionService.getSessionForInteraction.mockResolvedValue(selectingSession);
+        OrderSessionService.getActiveSession.mockResolvedValue(selectingSession);
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        OrderSessionService.processStep.mockResolvedValue({ prompt: 'কয়টা নিবেন?', current_step: 'COLLECTING_QUANTITY' });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope, mutationsAllowed: true,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.response).toBe('কয়টা নিবেন?');
+        expect(OrderSessionService.processStep).toHaveBeenCalledWith(
+            SID, SHOP, '2', null,
+            { mutationsAllowed: true, conversationId: CONV, traceId: null },
+        );
+    });
+
+    test('a session NOT awaiting a pick (capture/summary step) is never fed the tap — intent recorded only', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        OrderSessionService.getActiveSession.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'COLLECTING_ADDRESS', step_data: {},
+        });
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:1'), ...psScope,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_recorded).toBe(true);
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    test('tapped product deactivated since the offer → honest unavailable copy, consumed with no mutation', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        Product.findOne.mockResolvedValue(null); // missing/soft-deleted/inactive fails closed
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:1'), ...psScope,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_unavailable).toBe(true);
+        expect(res.response).toMatch(/নেই|no longer/i);
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    test('duplicate tap is exactly-once: the replay claims nothing and re-dispatches nothing', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        const payload = contract.buildPayload(IID, 'select:1');
+        const first = await interactions.resolveInteraction({ payload, ...psScope });
+        expect(first.resolved).toBe(true);
+
+        Model.update.mockResolvedValue([0]); // CAS: someone already claimed it
+        const second = await interactions.resolveInteraction({ payload, ...psScope });
+        expect(second).toMatchObject({ resolved: false, code: 'INTERACTION_ALREADY_HANDLED' });
+        expect(Product.findOne).toHaveBeenCalledTimes(1); // dispatch ran exactly once
+    });
+
+    test('expired selection self-heals and dispatches nothing', async () => {
+        Model.findByPk.mockResolvedValue(psRow({ expires_at: new Date(Date.now() - 1000) }));
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:1'), ...psScope,
+        });
+        expect(res.code).toBe('INTERACTION_EXPIRED');
+        expect(Product.findOne).not.toHaveBeenCalled();
+    });
+
+    test('foreign shop scope is rejected before any catalog read (row, not payload, is the authority)', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:1'), ...psScope,
+            shopId: '99999999-9999-9999-9999-999999999999',
+        });
+        expect(res.code).toBe('INTERACTION_SCOPE_SHOP');
+        expect(Product.findOne).not.toHaveBeenCalled();
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    test('option not on the row is rejected; select:14 parses in the registry but is never offered', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:4'), ...psScope,
+        });
+        expect(res.code).toBe('INTERACTION_OPTION_UNKNOWN');
+    });
+
+    test('kill switch OFF at the dispatch boundary rolls the selection back to live', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        PilotFeatures.isInteractionChoicesEnabled
+            .mockResolvedValueOnce(true)   // worker preflight
+            .mockResolvedValueOnce(false); // authoritative re-read at dispatch
+        expect(await PilotFeatures.isInteractionChoicesEnabled(SHOP)).toBe(true); // worker sees ON
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:1'), ...psScope,
+        });
+        expect(res.code).toBe('INTERACTION_CHOICES_DISABLED');
+        expect(Model.update).toHaveBeenCalledWith(
+            expect.objectContaining({ status: 'SENT' }),
+            expect.objectContaining({ where: expect.objectContaining({ id: IID, status: 'EXECUTING' }) }),
+        );
+        expect(Product.findOne).not.toHaveBeenCalled();
+    });
+
+    test('product.info returns grounded LIVE text with zero mutation', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'product.info'), ...psScope,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_read).toBe(true);
+        expect(res.response).toContain('৳1650');
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    test('variant.info lists LIVE variants and says so honestly when none exist', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        ProductVariant.findAll.mockResolvedValue([
+            { option_value: 'Red', price: '1750.00', quantity: 2 },
+            { option_value: 'Blue', price: null, quantity: 0 },
+        ]);
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'variant.info'), ...psScope,
+        });
+        expect(res.response).toContain('Red');
+        expect(res.response).toContain('৳1750');
+
+        ProductVariant.findAll.mockResolvedValue([]);
+        Model.findByPk.mockResolvedValue(psRow());
+        const none = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'variant.info'), ...psScope,
+        });
+        expect(none.response).toMatch(/ভ্যারিয়েন্ট|variant/i);
+    });
+});
+
+describe('PRODUCT_SELECTION — numbered equivalence + resolved-selection read-back', () => {
+    test('a bare number maps POSITIONALLY onto the live PRODUCT_SELECTION row (select:n)', async () => {
+        Model.findAll.mockResolvedValue([psRow({ status: 'SENT' })]);
+        const payload = await interactions.findNumberedLivePayload({
+            shopId: SHOP, conversationId: CONV, number: '2',
+        });
+        expect(payload).toBe(contract.buildPayload(IID, 'select:2'));
+    });
+
+    test('getResolvedSelection reads the latest CONSUMED selection from the ROW', async () => {
+        Model.findOne.mockResolvedValue({
+            id: IID,
+            options: [{ option_id: 'select:2', operation_id: 'select:2', title: 'Jamdani', product_id: PROD2, variant_id: VAR, quantity: null }],
+            resolution: { option_id: 'select:2', resolved_at: new Date().toISOString() },
+        });
+        const sel = await interactions.getResolvedSelection({ shopId: SHOP, conversationId: CONV });
+        expect(sel).toMatchObject({ product_id: PROD2, variant_id: VAR, title: 'Jamdani', interactionId: IID });
+        expect(Model.findOne).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ shop_id: SHOP, conversation_id: CONV, kind: 'PRODUCT_SELECTION', status: 'CONSUMED' }),
+        }));
+    });
+
+    test('getResolvedSelection is null for no row, non-select options, and stale resolutions', async () => {
+        Model.findOne.mockResolvedValue(null);
+        expect(await interactions.getResolvedSelection({ shopId: SHOP, conversationId: CONV })).toBeNull();
+
+        Model.findOne.mockResolvedValue({
+            id: IID, options: [{ option_id: 'select:1', product_id: PROD, title: 'x' }],
+            resolution: { option_id: 'support.human' },
+        });
+        expect(await interactions.getResolvedSelection({ shopId: SHOP, conversationId: CONV })).toBeNull();
+
+        Model.findOne.mockResolvedValue({
+            id: IID, options: [{ option_id: 'select:1', product_id: PROD, title: 'x' }],
+            resolution: { option_id: 'select:1', resolved_at: new Date(Date.now() - 2 * contract.TTL_MS.PRODUCT_SELECTION).toISOString() },
+        });
+        expect(await interactions.getResolvedSelection({ shopId: SHOP, conversationId: CONV })).toBeNull();
     });
 });
