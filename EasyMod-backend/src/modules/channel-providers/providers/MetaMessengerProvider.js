@@ -1162,29 +1162,44 @@ class MetaMessengerProvider extends ChannelProvider {
             });
         }
         if (normalizedMessage.product_card && typeof normalizedMessage.product_card === 'object') {
-            const rawCard = normalizedMessage.product_card;
-            const title = typeof rawCard.title === 'string' ? rawCard.title.trim().slice(0, 80) : '';
-            if (!title) {
+            // PE-06 Batch 1b: the carrier holds ONE card (Batch 1a object) or a
+            // bounded carousel (array). Both flow through the identical element
+            // builder, so a single object serializes byte-identically to the
+            // Batch 1a wire shape. Meta allows ≤10 generic elements; the
+            // binding product cap is 3 (audit 03 §1.3) and is re-enforced here
+            // as defense-in-depth. Elements stay in the order presented — the
+            // app never re-ranks at the wire.
+            const rawCards = Array.isArray(normalizedMessage.product_card)
+                ? normalizedMessage.product_card.slice(0, 3)
+                : [normalizedMessage.product_card];
+            const elements = rawCards.map((rawCard) => {
+                const title = typeof rawCard?.title === 'string' ? rawCard.title.trim().slice(0, 80) : '';
+                if (!title) {
+                    throw new Error('sendMessage: product_card title is required');
+                }
+                const cardElement = { title };
+                if (typeof rawCard.subtitle === 'string' && rawCard.subtitle.trim()) {
+                    cardElement.subtitle = rawCard.subtitle.trim().slice(0, 80);
+                }
+                if (typeof rawCard.image_url === 'string' && rawCard.image_url.trim()) {
+                    try {
+                        const parsedUrl = new URL(rawCard.image_url.trim());
+                        if (parsedUrl.protocol === 'https:') {
+                            cardElement.image_url = parsedUrl.toString();
+                        }
+                    } catch (_) { /* ignore malformed image URL */ }
+                }
+                return cardElement;
+            });
+            if (!elements.length) {
                 throw new Error('sendMessage: product_card title is required');
-            }
-            const cardElement = { title };
-            if (typeof rawCard.subtitle === 'string' && rawCard.subtitle.trim()) {
-                cardElement.subtitle = rawCard.subtitle.trim().slice(0, 80);
-            }
-            if (typeof rawCard.image_url === 'string' && rawCard.image_url.trim()) {
-                try {
-                    const parsedUrl = new URL(rawCard.image_url.trim());
-                    if (parsedUrl.protocol === 'https:') {
-                        cardElement.image_url = parsedUrl.toString();
-                    }
-                } catch (_) { /* ignore malformed image URL */ }
             }
             const cardMessage = {
                 attachment: {
                     type: 'template',
                     payload: {
                         template_type: 'generic',
-                        elements: [cardElement],
+                        elements,
                     },
                 },
             };

@@ -1,6 +1,22 @@
 'use strict';
 
 process.env.NODE_ENV = 'test';
+// Batch 1b glue tests render REAL product presentations, whose tenant-owned
+// media rule is pinned to these hosts (same fixtures as the presentation
+// contract lane). Set before any require so origins resolve identically.
+process.env.API_URL = 'https://api.easymod.tech';
+process.env.PUBLIC_ASSET_URL = 'https://api.easymod.tech';
+
+const mockBurstTurn = { result: null };
+jest.mock('src/jobs/burst-coalescer', () => ({
+    clearBurstState: jest.fn(async () => {}),
+    cancelBurstFlush: jest.fn(async () => {}),
+    scheduleBurstFlush: jest.fn(async () => ({ id: 'burst-job-1' })),
+    loadPendingCustomerTurn: jest.fn(async () => mockBurstTurn.result || {
+        messages: [], messageIds: [], combinedText: '', imageUrls: [],
+        logicalTurnId: null, lastMessageId: null,
+    }),
+}));
 
 const mockChannel = {
     id: 'channel-1',
@@ -164,6 +180,16 @@ jest.mock('src/modules/ai/grounding', () => ({
     logGroundingDecision: jest.fn(),
     isModelGenerated: jest.fn(() => false),
     withSourceText: jest.fn((evidence) => evidence),
+    revalidateEvidenceProducts: jest.fn(() => ({ valid: true, changedProductIds: [] })),
+}));
+// Batch 1b: a VERIFIED-evidence turn now reaches the pre-send product
+// re-validation; keep it a mock read (the real lane is src/modules/ai/grounding).
+jest.mock('src/modules/product/product-search.service', () => ({
+    getProductsByIds: jest.fn(async (ids = []) => ids.map((id) => ({
+        id, shop_id: 'shop-1', name: `Live ${id}`, price: 1200, quantity: 4,
+        track_quantity: false, in_stock: true, is_active: true, variants: [], images: [],
+        image_url: `https://api.easymod.tech/uploads/product-images/shop-1/${id}.jpg`, tags: [],
+    }))),
 }));
 
 const { processMessageJob } = require('src/jobs/message-worker');
@@ -917,4 +943,287 @@ test('P+02: forged/unknown payload tap gets an honest fallback, not a silent dro
     expect(mockHandleOrderFlow).not.toHaveBeenCalled();
     const stored = mockStoreAIResponse.mock.calls[0][1];
     expect(stored).toMatch(/no longer active/i);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 1b B6-2 — burst-head tap: a tap anywhere in the coalesced turn resolves
+// (LAST parseable tap wins), text-only bursts unchanged, malformed p1: stays
+// free text. The old code read ONLY burstTurnMessages.at(-1).metadata and thus
+// silently dropped tap→text bursts (verify-A3 a3c15 Gap-1).
+// ─────────────────────────────────────────────────────────────────────────────
+const TAP2 = 'p1:55555555-5555-5555-5555-555555555555:checkout.resume';
+const burstTap = (id, payload) => ({ id, sender: 'customer', content: 'Denim Jacket Model 1', metadata: { quick_reply: { payload } } });
+const burstText = (id, content) => ({ id, sender: 'customer', content, metadata: {} });
+const setBurst = (messages) => {
+    mockBurstTurn.result = {
+        messages,
+        messageIds: messages.map((m) => m.id),
+        combinedText: messages.map((m) => m.content).join('\n'),
+        imageUrls: [],
+        logicalTurnId: `burst:${messages[messages.length - 1].id}`,
+        lastMessageId: messages[messages.length - 1].id,
+    };
+};
+
+test('B6-2: a tap followed by text in the same burst resolves the tap', async () => {
+    setBurst([burstTap('m1', TAP), burstText('m2', 'লালটা আছে?')]);
+    mockResolveInteraction.mockResolvedValue({ resolved: true, response: 'Selected ✅', meta: {} });
+
+    await processMessageJob(makeJob({ burstFlush: true, message: '' }));
+
+    expect(mockResolveInteraction).toHaveBeenCalledTimes(1);
+    expect(mockResolveInteraction.mock.calls[0][0].payload).toBe(TAP);
+});
+
+test('B6-2: single-tap-at-tail behavior is byte-identical to before the fix', async () => {
+    setBurst([burstText('m1', 'দাম কত?'), burstTap('m2', TAP)]);
+    mockResolveInteraction.mockResolvedValue({ resolved: true, response: 'Selected ✅', meta: {} });
+
+    await processMessageJob(makeJob({ burstFlush: true, message: '' }));
+
+    expect(mockResolveInteraction.mock.calls[0][0].payload).toBe(TAP);
+});
+
+test('B6-2: multiple taps in one burst — the LAST (newest) parseable tap wins', async () => {
+    setBurst([burstTap('m1', TAP), burstText('m2', 'হালকা নাকি গাঢ়?'), burstTap('m3', TAP2)]);
+    mockResolveInteraction.mockResolvedValue({ resolved: true, response: 'Resumed ✅', meta: {} });
+
+    await processMessageJob(makeJob({ burstFlush: true, message: '' }));
+
+    expect(mockResolveInteraction.mock.calls[0][0].payload).toBe(TAP2);
+});
+
+test('B6-2: text-only burst is unchanged — no interaction work at all', async () => {
+    setBurst([burstText('m1', 'একটা জ্যাকেট দেখাও'), burstText('m2', 'লাল কালার')]);
+
+    await processMessageJob(makeJob({ burstFlush: true, message: '' }));
+
+    expect(mockResolveInteraction).not.toHaveBeenCalled();
+    expect(mockProcessNewIntent).toHaveBeenCalledTimes(1);
+});
+
+test('B6-2: a malformed p1: shape in the burst stays free text (strict contract parse), never a resolution attempt', async () => {
+    setBurst([burstTap('m1', 'p1:not-a-uuid:select:1'), burstText('m2', 'এটা কি হবে?')]);
+
+    await processMessageJob(makeJob({ burstFlush: true, message: '' }));
+
+    expect(mockResolveInteraction).not.toHaveBeenCalled();
+    expect(mockProcessNewIntent).toHaveBeenCalledTimes(1);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 1b SELECTION GLUE — deterministic MULTIPLE discovery + flag-gated
+// PRODUCT_SELECTION proposal + B-seam card options + existing quick-reply send
+// site. Flag OFF / createProposal null|throw / no cards ⇒ Batch 1a byte-identical.
+// ─────────────────────────────────────────────────────────────────────────────
+const mockedGroundingModule = require('src/modules/ai/grounding');
+
+function makeDiscoveryFixture(count = 2) {
+    const tenantImage = (slug) => `https://api.easymod.tech/uploads/product-images/shop-1/${slug}.jpg`;
+    const discoveryProduct = (n) => ({
+        id: `p-${n}`, shop_id: 'shop-1',
+        name: `Denim Jacket Model ${n}`, name_bn: `ডেনিম জ্যাকেট মডেল ${n}`,
+        category: 'jacket', price: 1100 + n * 100,
+        is_active: true, in_stock: true, track_quantity: false, quantity: 0,
+        variants: [], images: [], image_url: tenantImage(`p-${n}`), tags: [],
+    });
+    const products = Array.from({ length: count }, (_unused, i) => discoveryProduct(i + 1));
+    const message = 'denim jacket price?';
+    const { resolveProductEvidence } = require('src/modules/ai/grounding/product-evidence.service');
+    const { buildProductPresentation, renderMessengerProductPresentation } =
+        require('src/modules/ai/product-experience/product-presentation');
+    const evidence = resolveProductEvidence({ shopId: 'shop-1', message, candidates: products });
+    const presentation = buildProductPresentation(evidence, { message, language: 'en' });
+    const rendered = renderMessengerProductPresentation(presentation, 'en');
+    return { evidence, presentation, cards: rendered.productCard, message };
+}
+
+const passthroughGate = ({ candidate, productCard }) => ({
+    decision: 'SEND', reasonCode: 'GROUNDED', text: candidate,
+    attachments: [], productCard, violations: [],
+});
+
+const mockConsoleLogCapture = () => {
+    const logs = [];
+    const spy = jest.spyOn(console, 'log').mockImplementation((...args) => logs.push(args.join(' ')));
+    return { logs, restore: () => spy.mockRestore() };
+};
+
+test('SELECTION GLUE fixture sanity: MULTIPLE discovery renders the bounded carousel', () => {
+    const fx = makeDiscoveryFixture();
+    expect(fx.presentation.selection).toBe('MULTIPLE');
+    expect(Array.isArray(fx.cards)).toBe(true);
+    expect(fx.cards).toHaveLength(2);
+});
+
+test('SELECTION GLUE: flag ON — propose PRODUCT_SELECTION over the cards and attach select quick replies to the send', async () => {
+    const fx = makeDiscoveryFixture();
+    const SEL = 'a1b2c3d4-1111-4222-8333-444444444444';
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Which one do you mean?', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.cards, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(passthroughGate);
+    mockCreateProposal.mockImplementationOnce(async ({ options }) => ({
+        interactionId: SEL, kind: 'PRODUCT_SELECTION', expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        options: options.map((row, i) => ({
+            option_id: `select:${i + 1}`, title: row.title, product_id: row.product_id,
+            variant_id: null, quantity: null, payload: `p1:${SEL}:select:${i + 1}`,
+        })),
+    }));
+    const quickReplies = [
+        { title: 'Denim Jacket Model 1', content_type: 'text', payload: `p1:${SEL}:select:1` },
+        { title: 'Denim Jacket Model 2', content_type: 'text', payload: `p1:${SEL}:select:2` },
+    ];
+    mockRenderQuickReplies.mockResolvedValueOnce({
+        interactionId: SEL, quick_replies: quickReplies, textFallback: '1) Denim Jacket Model 1\n2) Denim Jacket Model 2', language: 'en',
+    });
+
+    const result = await processMessageJob(makeJob({ message: fx.message }));
+
+    // Proposal site conventions mirror the ofMeta block: shop/customer/channel/
+    // conversation scope from the VERIFIED job context, card order preserved.
+    expect(mockCreateProposal).toHaveBeenCalledTimes(1);
+    expect(mockCreateProposal.mock.calls[0][0]).toEqual(expect.objectContaining({
+        shopId: 'shop-1', conversationId: 'conv-1', customerChannelId: 'recipient-1',
+        kind: 'PRODUCT_SELECTION', language: 'en',
+        options: [
+            { product_id: 'p-1', title: 'Denim Jacket Model 1' },
+            { product_id: 'p-2', title: 'Denim Jacket Model 2' },
+        ],
+    }));
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBe(SEL);
+    const sent = mockSendMessage.mock.calls[0][0].normalizedMessage;
+    // Quick replies ride the SAME existing send site the CHECKOUT_DECISION
+    // proposals use (metadata.interaction_id -> renderQuickReplies).
+    expect(sent.quick_replies).toEqual(quickReplies);
+    // The B seam attached the per-product options to the stored carrier…
+    expect(sent.product_card).toEqual([
+        { ...fx.cards[0], options: [expect.objectContaining({ option_id: 'select:1', payload: `p1:${SEL}:select:1` })] },
+        { ...fx.cards[1], options: [expect.objectContaining({ option_id: 'select:2', payload: `p1:${SEL}:select:2` })] },
+    ]);
+    expect(sent.attachments).toEqual([]); // card image never duplicated as raw media
+    expect(mockMarkSent).toHaveBeenCalledWith(SEL);
+    expect(result.sent).toBe(true);
+    // The glue itself calls NO order/session writer (resolution/dispatch does,
+    // no-mutation, later — see the dispatch-side selection tests).
+    expect(mockResolveInteraction).not.toHaveBeenCalled();
+});
+
+test('SELECTION GLUE byte-identity: flag OFF ⇒ exactly Batch 1a output (no proposal, no options, no quick replies)', async () => {
+    mockIsInteractionChoicesEnabled.mockResolvedValue(false);
+    const fx = makeDiscoveryFixture();
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Which one do you mean?', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.cards, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(passthroughGate);
+
+    await processMessageJob(makeJob({ message: fx.message }));
+
+    expect(mockCreateProposal).not.toHaveBeenCalled();
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+    const sent = mockSendMessage.mock.calls[0][0].normalizedMessage;
+    expect(sent.quick_replies).toBeUndefined();
+    expect(JSON.stringify(sent.product_card)).toBe(JSON.stringify(fx.cards)); // byte-identical: NO options key
+    expect(JSON.stringify(sent.product_card)).not.toContain('options');
+    expect(mockRenderQuickReplies).not.toHaveBeenCalled();
+    expect(mockMarkSent).not.toHaveBeenCalled();
+});
+
+test('SELECTION GLUE byte-identity: flag ON but createProposal returns null ⇒ Batch 1a output', async () => {
+    mockCreateProposal.mockResolvedValueOnce(null);
+    const fx = makeDiscoveryFixture();
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Which one do you mean?', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.cards, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(passthroughGate);
+
+    await processMessageJob(makeJob({ message: fx.message }));
+
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+    const sent = mockSendMessage.mock.calls[0][0].normalizedMessage;
+    expect(sent.quick_replies).toBeUndefined();
+    expect(JSON.stringify(sent.product_card)).toBe(JSON.stringify(fx.cards));
+});
+
+test('SELECTION GLUE: createProposal failure is non-fatal and logged durably; the reply still goes out as Batch 1a', async () => {
+    mockCreateProposal.mockRejectedValueOnce(new Error('connection reset'));
+    const fx = makeDiscoveryFixture();
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Which one do you mean?', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.cards, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(passthroughGate);
+    const capture = mockConsoleLogCapture();
+    try {
+        const result = await processMessageJob(makeJob({ message: fx.message }));
+        expect(result.sent).toBe(true);
+        expect(capture.logs.some((l) => l.includes('INTERACTION_PROPOSAL_FAILED'))).toBe(true);
+        expect(capture.logs.some((l) => l.includes('INTERACTION_PROPOSAL_UNIQUE_COLLISION'))).toBe(false);
+    } finally {
+        capture.restore();
+    }
+    const sent = mockSendMessage.mock.calls[0][0].normalizedMessage;
+    expect(sent.quick_replies).toBeUndefined();
+    expect(JSON.stringify(sent.product_card)).toBe(JSON.stringify(fx.cards));
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+});
+
+test('SELECTION GLUE: a plain (no-card / zero-eligible-card) reply never attempts a selection proposal even with the flag ON', async () => {
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'We have denim jackets!', confidence: 0.95, source: 'llm',
+        grounding: { productStatus: 'NO_CANDIDATE', mediaStatus: 'NOT_REQUESTED', mediaProductId: null, verifiedProducts: [], knowledgeIds: [] },
+        attachments: [], productCard: [], productPresentation: null,
+    });
+
+    await processMessageJob(makeJob({ message: 'denim jacket?' }));
+
+    expect(mockCreateProposal).not.toHaveBeenCalled();
+});
+
+test('B6-3 durable log: an ofMeta proposal unique collision is classified INTERACTION_PROPOSAL_UNIQUE_COLLISION (kind not silently wedged)', async () => {
+    mockHandleOrderFlow.mockResolvedValueOnce({
+        handled: true, response: 'Your order summary: ৳1710', confidence: 1.0,
+        sourceReferences: null,
+        meta: { order_session: 'continue', step: 'ORDER_SUMMARY', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValueOnce({
+        id: 'sess-9', shop_id: 'shop-1', status: 'ACTIVE', current_step: 'ORDER_SUMMARY',
+        step_data: { confirmed_summary_hash: 'h1' },
+    });
+    const collision = new Error('duplicate key value violates unique constraint "idx_customer_interactions_live"');
+    collision.name = 'SequelizeUniqueConstraintError';
+    mockCreateProposal.mockRejectedValueOnce(collision);
+    const capture = mockConsoleLogCapture();
+    try {
+        const result = await processMessageJob(makeJob({ message: 'হালকা নীল আছে?' }));
+        expect(result.sent).toBe(true); // non-fatal: the plain-text conversation continued
+        expect(capture.logs.some((l) => l.includes('INTERACTION_PROPOSAL_UNIQUE_COLLISION'))).toBe(true);
+    } finally {
+        capture.restore();
+    }
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+});
+
+test('B6-3 read-back contract: a resolved selection lands in the assistant turn order_flow metadata via storeAIResponse', async () => {
+    mockMessageFindByPk.mockResolvedValueOnce({ metadata: { quick_reply: { payload: TAP } } });
+    mockResolveInteraction.mockResolvedValueOnce({
+        resolved: true, response: 'You picked “Jamdani” ✅',
+        meta: { selection_recorded: true, selection: { product_id: 'p-2', variant_id: null, quantity: null, title: 'Jamdani' } },
+    });
+
+    await processMessageJob(makeJob({ message: 'Jamdani' }));
+
+    const storedOpts = mockStoreAIResponse.mock.calls[0][2];
+    expect(storedOpts.order_flow).toEqual(expect.objectContaining({
+        order_session: 'interaction_resolved',
+        selection_recorded: true,
+        selection: expect.objectContaining({ product_id: 'p-2', title: 'Jamdani' }),
+    }));
 });

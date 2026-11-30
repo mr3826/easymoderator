@@ -2177,7 +2177,26 @@ async function processMessageJob(job) {
     let tappedPayload = null;
     try {
         if (job.data.burstFlush) {
-            tappedPayload = burstTurnMessages?.at(-1)?.metadata?.quick_reply?.payload || null;
+            // B6-2 (verify-A3 a3c15 Gap-1): a tap followed by a typed message
+            // inside the same burst window used to read only the TAIL message's
+            // quick_reply payload, so the tap was silently never resolved.
+            // Semantics chosen — LAST parseable tap wins (scan newest→oldest,
+            // first hit): byte-identical to the old behavior whenever the tail
+            // carries a parseable payload (the only shape that ever resolved),
+            // and consistent with kernel supersession (a later same-kind offer
+            // supersedes the earlier one, so the newest tap is the live row).
+            // Free-text/numbered resolution below is untouched; malformed
+            // `p1:` shapes now stay free text (strict contract parse, the same
+            // doctrine that rejects them in interactions.service) instead of
+            // forcing a rejection reply for an unforgable-by-us payload.
+            const { parsePayload } = require('../modules/interactions/interaction.contract');
+            for (let i = (burstTurnMessages?.length || 0) - 1; i >= 0; i -= 1) {
+                const candidate = burstTurnMessages[i]?.metadata?.quick_reply?.payload;
+                if (candidate && parsePayload(String(candidate))) {
+                    tappedPayload = String(candidate);
+                    break;
+                }
+            }
         } else if (messageId && typeof Message.findByPk === 'function') {
             const inboundRow = await Message.findByPk(messageId, { attributes: ['metadata'] });
             tappedPayload = inboundRow?.metadata?.quick_reply?.payload || null;
@@ -2596,6 +2615,10 @@ async function processMessageJob(job) {
     // carrier the merchant sendProductCard path established (conversation
     // controller -> provider generic template). Null until a presentation
     // render proposes one; the outbound gate re-authorizes its image either way.
+    // Batch 1b: the same carrier holds ONE card (1a object) or a bounded
+    // carousel (array, ≤3); this path is shape-agnostic — evaluateCandidate
+    // re-authorizes every element and the provider serializes the array into
+    // ONE generic-template message.
     let proposedProductCard = null;
     let humanRequired = false;
     let orderFlow = { handled: false };
@@ -2835,6 +2858,17 @@ async function processMessageJob(job) {
                     turnInteractionId = proposal?.interactionId || null;
                 }
             } catch (proposalErr) {
+                // B6-3 (verify-A3 E1): a failure here used to be swallowed into
+                // a console line, hiding the one shape that matters — a UNIQUE
+                // collision on idx_customer_interactions_live means a stranded/
+                // racing live sibling wedged this (conversation, kind) and the
+                // kind silently degraded to text-only. Grep-able durable lines
+                // distinguish it from every other failure; still non-fatal.
+                const uniqueCollision = proposalErr?.name === 'SequelizeUniqueConstraintError'
+                    || /idx_customer_interactions_live|duplicate key value/i.test(String(proposalErr?.message || ''));
+                lifecycleLogger.error(uniqueCollision ? 'INTERACTION_PROPOSAL_UNIQUE_COLLISION' : 'INTERACTION_PROPOSAL_FAILED', proposalErr, {
+                    shopId, conversationId, turnId, kind: proposalKind, site: 'of_meta',
+                });
                 console.error(`[worker] interaction proposal failed (non-fatal) conv ${conversationId}:`, proposalErr.message);
             }
         }
@@ -2914,6 +2948,83 @@ async function processMessageJob(job) {
         proposedAttachments = [];
         proposedProductCard = null;
         groundingEvidence = grounding.withSourceText(grounding.emptyEvidence(shopId), rawResponse);
+    }
+
+    // ── Batch 1b SELECTION GLUE (PE-06/07/10, 03 §2) ────────────────────────
+    // A deterministic MULTIPLE-discovery reply renders a bounded productCard
+    // carousel (≤3, card lane) — with the shop's interaction_choices flag ON,
+    // offer a PRODUCT_SELECTION proposal over exactly those cards so the reply
+    // goes out with quick replies (p1:<row-uuid>:select:N, titles = card
+    // titles, card order). Same proposal-site conventions as the ofMeta block:
+    // flag-gated, non-fatal, kill-switch/handoff/mode respected (an earlier
+    // handoff returned before this line; the send stays gated downstream and
+    // the resolver re-reads the flag at the dispatch boundary). Flag OFF,
+    // createProposal failure/null, or zero eligible cards ⇒ proposedProductCard
+    // and turnInteractionId are untouched — output byte-identical to Batch 1a.
+    // The options are passed through the B seam renderMessengerProductPresentation
+    // and then the GATE re-authorizes every element (options ride along the
+    // spread and never reach the wire: the provider rebuilds elements from
+    // title/subtitle/image_url only, the inbox projection strips them). NO
+    // order/session writer is called here — selection authority begins and
+    // ends at the interaction row + dispatch-time revalidation.
+    if (!turnInteractionId && !orderFlow.handled
+        && Array.isArray(proposedProductCard) && proposedProductCard.length
+        && productPresentation?.selection === 'MULTIPLE') {
+        try {
+            const pilotFeatures = require('../modules/pilot-features/pilot-features.service');
+            if (await pilotFeatures.isInteractionChoicesEnabled(shopId)) {
+                const selectionRows = proposedProductCard
+                    .filter((c) => c && c.product_id && typeof c.title === 'string' && c.title.trim())
+                    .map((c) => ({ product_id: c.product_id, title: String(c.title).trim().slice(0, 20) }));
+                const interactions = require('../modules/interactions/interactions.service');
+                const proposal = selectionRows.length ? await interactions.createProposal({
+                    shopId,
+                    customerId: conversation.customer_id || null,
+                    customerChannelId: recipientId,
+                    metaChannelId,
+                    conversationId,
+                    kind: 'PRODUCT_SELECTION',
+                    language: detectedLanguage === 'en' ? 'en' : 'bn',
+                    options: selectionRows, // catalog ids are DATA — service re-validates against the shop
+                }) : null;
+                if (proposal?.interactionId) {
+                    turnInteractionId = proposal.interactionId;
+                    const byProduct = new Map();
+                    for (const opt of proposal.options || []) {
+                        if (!opt?.product_id || !opt.payload) continue;
+                        const key = String(opt.product_id);
+                        if (!byProduct.has(key)) byProduct.set(key, []);
+                        byProduct.get(key).push({
+                            option_id: opt.option_id, title: opt.title, payload: opt.payload,
+                        });
+                    }
+                    if (byProduct.size) {
+                        const { renderMessengerProductPresentation } = require('../modules/ai/product-experience/product-presentation');
+                        const reRendered = renderMessengerProductPresentation(
+                            productPresentation,
+                            detectedLanguage,
+                            { interactionOptions: [...byProduct.entries()]
+                                .map(([product_id, options]) => ({ product_id, options })) },
+                        );
+                        // Adopt the seam output ONLY when it reproduces the exact
+                        // approved card set (ids, order): the gate below stays the
+                        // authority on every element; a drifted re-render is
+                        // discarded and the plain Batch 1a cards ride on.
+                        const drift = !Array.isArray(reRendered?.productCard)
+                            || reRendered.productCard.length !== proposedProductCard.length
+                            || reRendered.productCard.some((c, i) => String(c?.product_id) !== String(proposedProductCard[i]?.product_id));
+                        if (!drift) proposedProductCard = reRendered.productCard;
+                    }
+                }
+            }
+        } catch (selectionErr) {
+            const uniqueCollision = selectionErr?.name === 'SequelizeUniqueConstraintError'
+                || /idx_customer_interactions_live|duplicate key value/i.test(String(selectionErr?.message || ''));
+            lifecycleLogger.error(uniqueCollision ? 'INTERACTION_PROPOSAL_UNIQUE_COLLISION' : 'INTERACTION_PROPOSAL_FAILED', selectionErr, {
+                shopId, conversationId, turnId, kind: 'PRODUCT_SELECTION', site: 'selection_glue',
+            });
+            turnInteractionId = null; // Batch 1a behavior: no proposal, no quick replies
+        }
     }
 
     // ── Grounding gate: EasyModerator owns the SEND decision ────────────────
@@ -3074,7 +3185,9 @@ async function processMessageJob(job) {
             // subtitle/image_url — already the allowlisted projectProductCard
             // contract), so the merchant inbox renders the AI-sent card with the
             // same sensible representation instead of corrupting the row; the
-            // text line stays the grounded reply content.
+            // text line stays the grounded reply content. Batch 1b: a carousel
+            // stores under this SAME key as an ordered array of the same
+            // allowlisted card shape — no new metadata keys.
             ...(outboundProductCard ? { product_card: outboundProductCard } : {}),
             ...observeConfidence(contentWithResume, 'suggestion'),
             human_required: humanRequired,
@@ -3888,12 +4001,14 @@ async function processMessageJob(job) {
                 // failure degrades to plain text — the conversation never
                 // depends on interactive capability.
                 quick_replies: turnQuickReplies || undefined,
-                // PE-06: the gate-reauthorized single product card rides the same
+                // PE-06: the gate-reauthorized product card(s) ride the same
                 // normalizedMessage.product_card carrier the merchant
-                // sendProductCard path uses; the provider serializes it as ONE
-                // native generic-template element (title/subtitle ≤80, https image
-                // dropped if invalid). When the card goes out, its image is inside
-                // the card body — the raw image attachment must not duplicate it.
+                // sendProductCard path uses; the provider serializes ONE card
+                // as a single-element generic message (Batch 1a) and a bounded
+                // carousel array as one generic message with up to 3 elements
+                // (title/subtitle ≤80, https image dropped if invalid, order
+                // preserved). When a card goes out, its image is inside the
+                // card body — no raw image attachment may duplicate it.
                 product_card: outboundProductCard || undefined,
                 // Only media the grounding gate accepted: a verified product of
                 // THIS shop, owning this exact URL.

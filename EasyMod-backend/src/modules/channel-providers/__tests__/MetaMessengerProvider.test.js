@@ -757,6 +757,113 @@ describe('MetaMessengerProvider', () => {
             expect(axios.post.mock.calls[0][1].message.quick_replies).toHaveLength(13);
         });
 
+        // PE-06 Batch 1b: the product_card carrier holds ONE card (1a object)
+        // or a bounded carousel array (≤3). Both serialize through the SAME
+        // element builder into ONE generic-template message.
+        test('a single product_card object serializes byte-identically to Batch 1a', async () => {
+            await provider.sendMessage({
+                channel, recipientId: 'PSID_1A',
+                normalizedMessage: {
+                    text: '',
+                    product_card: {
+                        product_id: 'p-1',
+                        title: 'Classic Blue Denim Jacket',
+                        subtitle: '৳3,200 · In stock',
+                        image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/jacket.jpg',
+                    },
+                },
+                decision,
+            });
+
+            const sent = axios.post.mock.calls[0][1].message;
+            expect(JSON.stringify(sent.attachment)).toBe(JSON.stringify({
+                type: 'template',
+                payload: {
+                    template_type: 'generic',
+                    elements: [{
+                        title: 'Classic Blue Denim Jacket',
+                        subtitle: '৳3,200 · In stock',
+                        image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/jacket.jpg',
+                    }],
+                },
+            }));
+        });
+
+        test('a 3-card carousel is ONE generic message with elements in order', async () => {
+            axios.post.mockResolvedValueOnce({ data: { message_id: 'mid_carousel' } });
+            const cards = [1, 2, 3].map(i => ({
+                product_id: `p-${i}`,
+                title: `Card ${i}`,
+                subtitle: `৳1,0${i}0 · In stock`,
+                image_url: `https://api.easymod.tech/uploads/product-images/shop-a/p-${i}.jpg`,
+                // the interactions-lane seam key must never reach the wire
+                options: [{ option_id: 'select:1', title: `Pick ${i}` }],
+            }));
+
+            await provider.sendMessage({
+                channel, recipientId: 'PSID_CAR',
+                normalizedMessage: {
+                    text: 'Which one?',
+                    product_card: cards,
+                    attachments: [],
+                    quick_replies: [{ title: 'Not these', payload: 'p1:11111111-1111-1111-1111-111111111111:checkout.cancel' }],
+                },
+                decision,
+            });
+
+            expect(axios.post).toHaveBeenCalledTimes(2);
+            const cardMessage = axios.post.mock.calls[1][1].message;
+            expect(cardMessage.attachment.type).toBe('template');
+            expect(cardMessage.attachment.payload.template_type).toBe('generic');
+            expect(cardMessage.attachment.payload.elements).toHaveLength(3);
+            expect(cardMessage.attachment.payload.elements.map(el => el.title)).toEqual(['Card 1', 'Card 2', 'Card 3']);
+            // Only the proven card fields serialize; seam/unknown keys drop.
+            expect(JSON.stringify(cardMessage.attachment.payload)).not.toContain('select:1');
+            // Text body exists, so quick replies ride the text, never the card
+            // (unchanged serializer rule — the sibling lane owns chip content).
+            expect(cardMessage.quick_replies).toBeUndefined();
+            expect(axios.post.mock.calls[0][1].message.quick_replies).toHaveLength(1);
+        });
+
+        test('the carousel cap is 3 here too, titles/subtitles slice at 80, non-https images drop', async () => {
+            const long = 'ল'.repeat(100);
+            const cards = [1, 2, 3, 4, 5].map(i => ({
+                product_id: `p-${i}`,
+                title: long,
+                subtitle: long,
+                image_url: i === 2 ? 'http://insecure.example.com/p-2.jpg' : `https://api.easymod.tech/uploads/product-images/shop-a/p-${i}.jpg`,
+            }));
+
+            await provider.sendMessage({
+                channel, recipientId: 'PSID_LIMITS',
+                normalizedMessage: { text: '', product_card: cards },
+                decision,
+            });
+
+            const elements = axios.post.mock.calls[0][1].message.attachment.payload.elements;
+            expect(elements).toHaveLength(3);
+            expect(elements.every(el => el.title.length === 80 && el.subtitle.length === 80)).toBe(true);
+            // https-only rule per element: the insecure image is dropped, the
+            // card itself still ships with its text facts.
+            expect(elements[1].image_url).toBeUndefined();
+            expect(elements[0].image_url).toContain('p-1.jpg');
+        });
+
+        test('a carousel element with no title fails closed before the send', async () => {
+            await expect(provider.sendMessage({
+                channel, recipientId: 'PSID_BAD',
+                normalizedMessage: {
+                    text: 'x',
+                    product_card: [
+                        { product_id: 'p-1', title: 'Good Card', image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/p-1.jpg' },
+                        { product_id: 'p-2', title: '   ' },
+                    ],
+                },
+                decision,
+            })).rejects.toThrow('product_card title is required');
+            expect(axios.post).not.toHaveBeenCalled();
+        });
+
         test('preserves acknowledged text when a later attachment call fails', async () => {
             axios.post
                 .mockResolvedValueOnce({ data: { message_id: 'mid_text_partial' } })

@@ -217,6 +217,50 @@ test('product-card allowlisting does not open a passthrough for unknown or priva
     expect(projected).not.toHaveProperty('grounding_knowledge_ids');
 });
 
+// Batch 1b (PE-06 carousel): the SAME product_card key may hold an ordered
+// array of cards. Each is projected through the identical P0 allowlist —
+// private fields and the interactions-lane `options` seam never reach public
+// readers; an all-invalid or empty array collapses to null like a rejected
+// single card; no new metadata keys exist.
+test('projects a Batch 1b carousel array under the same product_card key', () => {
+    expect(projectPublicMessageMetadata({
+        product_card: [
+            {
+                product_id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301',
+                title: 'First Card',
+                subtitle: '৳1200 · In stock',
+                image_url: 'https://assets.example.test/one.jpg',
+                internal_note: { fixture: 'private' },
+                cost_price: 900,
+            },
+            {
+                product_id: '4f2504e0-4f89-41d3-9a0c-0305e82c3302',
+                title: 'Second Card',
+                subtitle: '৳1300 · Out of stock',
+                image_url: 'https://assets.example.test/two.jpg',
+                options: [{ option_id: 'select:2', title: 'Second Card' }],
+            },
+        ],
+    })).toEqual({
+        product_card: [
+            {
+                product_id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301',
+                title: 'First Card',
+                subtitle: '৳1200 · In stock',
+                image_url: 'https://assets.example.test/one.jpg',
+            },
+            {
+                product_id: '4f2504e0-4f89-41d3-9a0c-0305e82c3302',
+                title: 'Second Card',
+                subtitle: '৳1300 · Out of stock',
+                image_url: 'https://assets.example.test/two.jpg',
+            },
+        ],
+    });
+    expect(projectPublicMessageMetadata({ product_card: ['nope', 42] })).toEqual({ product_card: null });
+    expect(projectPublicMessageMetadata({ product_card: [] })).toEqual({ product_card: null });
+});
+
 test('strips malformed product-card values and PII-requesting quick-reply types', () => {
     expect(projectPublicMessageMetadata({
         product_card: 'not-a-record',

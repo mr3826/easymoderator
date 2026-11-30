@@ -38,7 +38,9 @@ const {
     retrievalFailedReply,
     knowledgeNotFoundReply,
 } = require('./grounding-prompt');
-const { ATTRIBUTE_VOCABULARY, ATTRIBUTE_LABELS, identifyingTerms } = require('./product-evidence.service');
+const {
+    ATTRIBUTE_VOCABULARY, ATTRIBUTE_LABELS, identifyingTerms, isTenantOwnedMediaUrl,
+} = require('./product-evidence.service');
 
 const BENGALI_DIGITS = '০১২৩৪৫৬৭৮৯';
 
@@ -1171,9 +1173,10 @@ const buildSafeFallback = (evidence, language, reasonCode) => {
  * @param {import('./grounding.contract').GroundingEvidence} [params.evidence]
  * @param {string} [params.language] - 'bn' | 'en' | 'mixed'
  * @param {object[]} [params.attachments] - proposed outbound attachments
- * @param {object|null} [params.productCard] - PE-06 generic product card
- *   ({product_id,title,subtitle,image_url}) proposed to accompany the reply;
- *   its image_url is re-authorized under exactly the attachment provenance rules.
+ * @param {object|object[]|null} [params.productCard] - PE-06 generic product
+ *   card ({product_id,title,subtitle,image_url}) or, since Batch 1b, a bounded
+ *   carousel ARRAY of them (≤3) proposed to accompany the reply; EVERY element's
+ *   image_url is re-authorized under exactly the attachment provenance rules.
  * @returns {{ decision: string, reasonCode: string, text: string|null,
  *             attachments: object[], productCard: object|null, violations: string[] }}
  */
@@ -1234,16 +1237,45 @@ const evaluateCandidate = ({
     // THIS shop's verified product, at the evidence-authorized URL, owned by
     // the media product. A rejected card forfeits — the text reply is unaffected
     // and the raw-image fallback never sneaks back after a rejection.
-    const authorizedProductCard = productCard && typeof productCard === 'object'
-        && typeof productCard.image_url === 'string'
-        && productCard.image_url
-        && evidence.mediaStatus === MediaStatus.AVAILABLE
-        && productCard.image_url === evidence.mediaUrl
-        && (!productCard.product_id
-            || String(productCard.product_id) === String(evidence.mediaProductId))
-        ? { ...productCard }
-        : null;
-    if (productCard && !authorizedProductCard) {
+    //
+    // Batch 1b generalizes the bar PER ELEMENT: `productCard` is either one
+    // card (Batch 1a shape, re-authorized by the identical predicate so its
+    // verdict is unchanged) or a bounded carousel array (≤3, Batch 1b). Each
+    // element must show its image either (a) as the turn-authorized media slot,
+    // or (b) as the URL stored on ITS OWN verified product row of this shop
+    // (`image_url === that row's imageUrl`, re-checked tenant-owned https).
+    // An element that fails is dropped exactly as a rejected single card is —
+    // never image-stripped into a half-card, never leaking an unauthorized
+    // image; a fully rejected set forfeits to null.
+    const authorizeCardElement = (card) => {
+        if (!card || typeof card !== 'object' || Array.isArray(card)) return null;
+        if (typeof card.image_url !== 'string' || !card.image_url) return null;
+        const turnMediaAuthorized = evidence.mediaStatus === MediaStatus.AVAILABLE
+            && card.image_url === evidence.mediaUrl
+            && (!card.product_id
+                || String(card.product_id) === String(evidence.mediaProductId));
+        const productRowAuthorized = Boolean(card.product_id)
+            && (evidence.verifiedProducts || []).some(product => product
+                && product.imageUrl
+                && String(product.shopId) === String(evidence.shopId)
+                && String(product.id) === String(card.product_id)
+                && card.image_url === product.imageUrl
+                && isTenantOwnedMediaUrl(card.image_url, evidence.shopId));
+        return turnMediaAuthorized || productRowAuthorized ? { ...card } : null;
+    };
+    const proposedCards = !productCard
+        ? []
+        : Array.isArray(productCard) ? productCard : [productCard];
+    const authorizedCards = proposedCards.map(authorizeCardElement).filter(Boolean);
+    // A Batch 1a single-object input keeps its object shape; an array input
+    // keeps the array shape (order preserved, cap enforced again here as
+    // defense-in-depth — the renderer's ceiling is the binding product rule).
+    const authorizedProductCard = !productCard
+        ? null
+        : Array.isArray(productCard)
+            ? (authorizedCards.length ? authorizedCards.slice(0, 3) : null)
+            : (authorizedCards[0] || null);
+    if (proposedCards.length && authorizedCards.length !== proposedCards.length) {
         violations.push('product_card_provenance_rejected');
     }
 

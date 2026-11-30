@@ -330,7 +330,11 @@ describe('Messenger generic product card (PE-06)', () => {
         expect(payload.text).toContain('Classic Blue Denim Jacket');
     });
 
-    test('fallback when multiple products match: no card and no image', () => {
+    // Batch 1b replaces this 1a fallback: MULTIPLE now emits the bounded
+    // carousel (≤3) built from each product's OWN authorized image — still never
+    // a raw image attachment next to cards. The no-arbitrary-image rule moves
+    // from "no card" to "every card image is that product's tenant-owned row URL".
+    test('multiple products render the bounded carousel and never a raw image', () => {
         const message = 'denim jacket photo?';
         const evidence = evidenceFor([
             photoProduct({ id: 'p-1', name: 'Classic Blue Denim Jacket' }),
@@ -340,7 +344,12 @@ describe('Messenger generic product card (PE-06)', () => {
         const payload = renderMessengerProductPresentation(presentation, 'en');
 
         expect(presentation.selection).toBe('MULTIPLE');
-        expect(payload.productCard).toBeNull();
+        expect(Array.isArray(payload.productCard)).toBe(true);
+        expect(payload.productCard).toHaveLength(2);
+        expect(payload.productCard.map(card => card.image_url)).toEqual([
+            CARD_IMAGE,
+            'https://api.easymod.tech/uploads/product-images/shop-a/panjabi.jpg',
+        ]);
         expect(payload.attachments).toEqual([]);
     });
 
@@ -395,5 +404,167 @@ describe('Messenger generic product card (PE-06)', () => {
 
         expect(presentation.status).toBe('BLOCKED');
         expect(payload).toEqual({ text: null, attachments: [], productCard: null });
+    });
+});
+
+// Batch 1b (PE-06 carousel, 03 §1.3): a discovery turn that verified MULTIPLE
+// products emits a BOUNDED carousel — up to 3 native generic cards, each from
+// its own authorized DTO fields. 3 is a ceiling, never a quota: fewer verified
+// → fewer cards, none eligible → text only, and the order is the retrieval
+// order the app can justify. The Batch 1a single-product path is untouched.
+describe('Messenger bounded product carousel (Batch 1b, PE-06 ≤3)', () => {
+    const tenantImage = (slug) => `https://api.easymod.tech/uploads/product-images/shop-a/${slug}.jpg`;
+    // Shared identifying terms proven by the existing MULTIPLE cases: both rows
+    // verify against "denim jacket" so the presentation selection is MULTIPLE.
+    const discoveryProduct = (index, over = {}) => product({
+        id: `p-${index}`,
+        name: `Denim Jacket Model ${index}`,
+        name_bn: `ডেনিম জ্যাকেট মডেল ${index}`,
+        price: 1100 + index * 100,
+        variants: [],
+        image_url: tenantImage(`p-${index}`),
+        ...over,
+    });
+
+    const photoForSingle = () => product({ variants: [] });
+
+    const renderDiscovery = (products, {
+        message = 'denim jacket price?', language = 'en', interactionOptions = null, ...options
+    } = {}) => {
+        const evidence = evidenceFor(products, message);
+        const presentation = buildProductPresentation(evidence, { message, language, ...options });
+        return {
+            evidence,
+            presentation,
+            payload: renderMessengerProductPresentation(presentation, language, { interactionOptions }),
+        };
+    };
+
+    test('two verified products render two cards, three render three (elements ≤3)', () => {
+        const two = renderDiscovery([discoveryProduct(1), discoveryProduct(2)]);
+        expect(two.presentation.selection).toBe('MULTIPLE');
+        expect(Array.isArray(two.payload.productCard)).toBe(true);
+        expect(two.payload.productCard).toHaveLength(2);
+        expect(two.payload.productCard[0]).toEqual({
+            product_id: 'p-1',
+            title: 'Denim Jacket Model 1',
+            subtitle: '৳1,200 · In stock',
+            image_url: tenantImage('p-1'),
+        });
+
+        const three = renderDiscovery([discoveryProduct(1), discoveryProduct(2), discoveryProduct(3)]);
+        expect(three.payload.productCard).toHaveLength(3);
+        expect(three.payload.attachments).toEqual([]);
+    });
+
+    test('the cap is a ceiling: five verified eligible products still render exactly 3', () => {
+        const { payload } = renderDiscovery(
+            [1, 2, 3, 4, 5].map(index => discoveryProduct(index)),
+        );
+        expect(payload.productCard).toHaveLength(3);
+        // Retrieval order preserved — the app never re-ranks by anything it
+        // cannot justify (03 §1.1: presentation is app-controlled, deterministic).
+        expect(payload.productCard.map(card => card.product_id)).toEqual(['p-1', 'p-2', 'p-3']);
+    });
+
+    test('never pad: a product without its own authorized image earns no card', () => {
+        const { payload } = renderDiscovery([
+            discoveryProduct(1),
+            discoveryProduct(2, { image_url: null }),
+            discoveryProduct(3, { image_url: 'https://evil.example.com/stolen.jpg' }),
+        ]);
+        expect(payload.productCard).toHaveLength(1);
+        expect(payload.productCard[0].product_id).toBe('p-1');
+        // no leaked image from the missing/foreign rows
+        expect(JSON.stringify(payload.productCard)).not.toContain('stolen.jpg');
+        expect(payload.attachments).toEqual([]);
+    });
+
+    test('never pad: an unknown price (variant-ambiguous parent) earns no card', () => {
+        const { payload } = renderDiscovery([
+            discoveryProduct(1),
+            discoveryProduct(2, {
+                variants: [
+                    { id: 'v-m', option_name: 'Size', option_value: 'M', price: 2100, quantity: 1, is_active: true },
+                    { id: 'v-xl', option_name: 'Size', option_value: 'XL', price: 2300, quantity: 1, is_active: true },
+                ],
+            }),
+        ]);
+        expect(payload.productCard).toHaveLength(1);
+        expect(payload.productCard[0].product_id).toBe('p-1');
+    });
+
+    test('zero eligible cards falls back to today\'s text-only discovery output', () => {
+        const { payload } = renderDiscovery([
+            discoveryProduct(1, { image_url: null }),
+            discoveryProduct(2, { image_url: null }),
+        ]);
+        expect(payload.productCard).toBeNull();
+        expect(payload.attachments).toEqual([]);
+        expect(payload.text).toContain('Denim Jacket Model 1');
+        expect(payload.text).toContain('Which one');
+    });
+
+    test('an unknown stock state earns no invented card token', () => {
+        const { payload } = renderDiscovery([
+            discoveryProduct(1),
+            discoveryProduct(2, { in_stock: null, quantity: 0 }),
+        ]);
+        expect(payload.productCard).toHaveLength(1);
+    });
+
+    test('carousel titles and subtitles stay inside the Meta 80-char element budget', () => {
+        const { payload } = renderDiscovery([
+            discoveryProduct(1, { name: `Denim Jacket Model 1 ${'সূতি'.repeat(60)}` }),
+            discoveryProduct(2, { name: `Denim Jacket Model 2 ${'সূতি'.repeat(60)}` }),
+        ]);
+        for (const card of payload.productCard) {
+            expect(card.title.length).toBeLessThanOrEqual(80);
+            expect(card.subtitle.length).toBeLessThanOrEqual(80);
+        }
+    });
+
+    test('Bangla discovery carousel uses Bangla titles and stock tokens', () => {
+        const { payload } = renderDiscovery(
+            [discoveryProduct(1), discoveryProduct(2)],
+            { language: 'bangla' },
+        );
+        expect(payload.productCard).toHaveLength(2);
+        expect(payload.productCard[0].title).toBe('ডেনিম জ্যাকেট মডেল 1');
+        expect(payload.productCard[0].subtitle).toBe('৳1,200 · স্টকে আছে');
+    });
+
+    // Batch 1a regression pin: a SINGLE verified product keeps returning the
+    // object (never an array), byte-identical to the shipped card shape.
+    test('the single-product card stays an object, byte-identical to Batch 1a', () => {
+        const evidence = evidenceFor([photoForSingle()], 'Classic Blue Denim Jacket photo?');
+        const presentation = buildProductPresentation(evidence);
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+
+        expect(Array.isArray(payload.productCard)).toBe(false);
+        expect(JSON.stringify(payload.productCard))
+            .toBe(JSON.stringify({
+                product_id: 'p-1',
+                title: 'Classic Blue Denim Jacket',
+                subtitle: '৳3,200 · In stock',
+                image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/jacket.jpg',
+            }));
+    });
+
+    // Sibling-lane seam: interaction options ride the card as VERBATIM data.
+    // This lane never defines interaction kinds and never sends options to the
+    // wire (the provider reads only title/subtitle/image_url); the interactions
+    // lane owns the PRODUCT_SELECTION contract and populates this list.
+    test('an interaction-options seam passes options through, uninterpreted', () => {
+        const { payload } = renderDiscovery(
+            [discoveryProduct(1), discoveryProduct(2)],
+            {
+                interactionOptions: [
+                    { product_id: 'p-2', options: [{ option_id: 'select:2', title: 'Product 2' }] },
+                ],
+            },
+        );
+        expect(payload.productCard[0].options).toBeUndefined();
+        expect(payload.productCard[1].options).toEqual([{ option_id: 'select:2', title: 'Product 2' }]);
     });
 });
