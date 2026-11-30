@@ -4217,7 +4217,7 @@
       "discardChanges": "Discard changes",
       "removeTag": "Remove tag: {{tag}}",
       "nameBn": "Bangla name",
-      "nameBnPlaceholder": "সুতি শাড়ি",
+      "nameBnPlaceholder": "e.g. Cotton sari in Bangla (সুতি শাড়ি)",
       "nameBnHelp": "Optional. The name customers see and the AI matches when they write in Bangla.",
       "aliases": "Other names customers use",
       "aliasesPlaceholder": "e.g. shari, সুতি শাড়ি (comma separated)",
