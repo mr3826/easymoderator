@@ -732,7 +732,14 @@ class OrderSessionService {
                     let quantityStockCheck = null;
                     if (prod.id) {
                         try {
-                            quantityStockCheck = await productSearch.checkStock(prod.id, session.shop_id, qty);
+                            // OT-03: a product being configured that already carries
+                            // a collected variant (selection tap bound it into
+                            // product_info) validates the QUANTITY against THAT
+                            // variant's stock (D-P2-02), not the product rollup.
+                            // Without a variant the call shape is byte-identical.
+                            quantityStockCheck = prod.variant_id
+                                ? await productSearch.checkStock(prod.id, session.shop_id, qty, { variantId: prod.variant_id })
+                                : await productSearch.checkStock(prod.id, session.shop_id, qty);
                         } catch (_) {
                             prompt = pickLang(lang,
                                 'দুঃখিত, স্টক এখন যাচাই করা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন বা একজন বিক্রেতার সাহায্য নিন।',
@@ -754,7 +761,11 @@ class OrderSessionService {
                     // Quantity lives on product_info so the (last-configured) item
                     // is always available; the cart is the source of truth for the
                     // full multi-product order.
-                    const currentStock = quantityStockCheck?.product?.quantity;
+                    // OT-03: for a variant line the live count is the VARIANT's own
+                    // quantity (checkStock exposes it on selectedVariant); the
+                    // product-level expression is unchanged when no variant is set.
+                    const currentStock = quantityStockCheck?.selectedVariant?.quantity
+                        ?? quantityStockCheck?.product?.quantity;
                     const pi = {
                         ...prod,
                         quantity: qty,
@@ -768,6 +779,10 @@ class OrderSessionService {
                     session.product_info = pi;
 
                     // Append the configured item to the cart, then offer add-another.
+                    // OT-03: a variant collected onto product_info by a
+                    // PRODUCT_SELECTION tap rides into the new cart line (the
+                    // existing summary/order-build readers already consume
+                    // variant_id); a product-level line keeps its exact legacy keys.
                     const cartItem = {
                         product_id: pi.id,
                         name: pi.name,
@@ -776,6 +791,8 @@ class OrderSessionService {
                         quantity: qty,
                         track_quantity: pi.track_quantity === true,
                         stock_snapshot: pi.track_quantity === true ? pi.stock_snapshot ?? null : null,
+                        ...(pi.variant_id ? { variant_id: pi.variant_id } : {}),
+                        ...(pi.variant_label ? { variant_label: pi.variant_label } : {}),
                     };
                     const cartGate = await authorizeSessionMutation(session, 'EDIT_PREORDER_CART', {
                         orderSessionId: session.id,
@@ -1160,7 +1177,13 @@ class OrderSessionService {
                                 cancelled: true
                             };
                         }
-                        const liveQuantity = finiteNumberOrNull(stockCheck.product?.quantity ?? stockCheck.quantity);
+                        // OT-03: a variant-carrying line's live truth is the
+                        // VARIANT's own count (checkStock exposes it as `quantity`
+                        // when it matched); product-level lines keep the exact
+                        // legacy expression.
+                        const liveQuantity = stockCheck.selectedVariant
+                            ? finiteNumberOrNull(stockCheck.quantity)
+                            : finiteNumberOrNull(stockCheck.product?.quantity ?? stockCheck.quantity);
                         const isTracked = stockCheck.product?.track_quantity === true || item.track_quantity === true;
                         if (isTracked) {
                             const quotedQuantity = finiteNumberOrNull(item.stock_snapshot);
@@ -1169,9 +1192,14 @@ class OrderSessionService {
                             }
                             if (liveQuantity !== null) item.stock_snapshot = liveQuantity;
                         }
-                        if (stockCheck.product?.price != null
-                            && Number(stockCheck.product.price) !== Number(item.price)) {
-                            item.price = stockCheck.product.price;
+                        // OT-03: prefer the selected variant's own price when the
+                        // live row has one (null inherits the parent price).
+                        const livePrice = stockCheck.selectedVariant?.price != null
+                            ? stockCheck.selectedVariant.price
+                            : stockCheck.product?.price;
+                        if (livePrice != null
+                            && Number(livePrice) !== Number(item.price)) {
+                            item.price = livePrice;
                             priceChanged = true;
                         }
                     }
@@ -2769,6 +2797,12 @@ class OrderSessionService {
                 quantity: p.quantity || 1,
                 track_quantity: p.track_quantity === true,
                 stock_snapshot: p.track_quantity === true ? p.stock_snapshot ?? null : null,
+                // OT-03: the synthesized line carries a collected variant so the
+                // pre-order summary, per-variant revalidation and order build see
+                // the precise variant even before the cart loop materialised a
+                // line. Absent variant → byte-identical legacy line.
+                ...(p.variant_id ? { variant_id: p.variant_id } : {}),
+                ...(p.variant_label ? { variant_label: p.variant_label } : {}),
             }];
         }
         return [];
@@ -3178,6 +3212,120 @@ class OrderSessionService {
         };
     }
 
+    // ─── OT-03: variant collection from PRODUCT_SELECTION taps ────────────────
+
+    /**
+     * Bind (replace) the customer's chosen variant on this session's line for
+     * `productId`: the step_data.cart line when the product is already carted,
+     * otherwise session.product_info when the product is the one being
+     * configured (the COLLECTING_QUANTITY cart builder, getCartItems fallback
+     * and the summary/order-build readers already carry variant fields).
+     *
+     * This is a PENDING-CART edit, not an order mutation: it mirrors exactly
+     * how the existing cart ops authorize themselves (EDIT_PREORDER_CART via
+     * authorizeSessionMutation + verifySessionMutationAuthorization with the
+     * caller's mutationsAllowed — the W2 clamp so DRAFT/MANUAL/emergency-stopped
+     * shops cannot edit through the AI path), introduces no new mutation class,
+     * touches no CREATE_ORDER path, and never changes the step machine's step.
+     *
+     * Ownership is checked HERE (not trusted from the caller): the session must
+     * belong to this shop + customer channel (+ Page channel when supplied),
+     * be ACTIVE (SUSPENDED/terminal rejected) and unexpired. Scope failures
+     * return { bound: false, reason } WITHOUT any write; a gate denial throws
+     * like every other gated cart op. `variant` is presentation data
+     * ({ label, price }) for the summary line — catalog truth is re-read at
+     * ORDER_SUMMARY revalidation and order build (D-P2-02), so a stale or
+     * forged label can only mis-color the offer text, never the order.
+     *
+     * @param {object|string} sessionRef loaded OrderSession instance (reloaded
+     *        when possible so a tap never writes over a concurrent typed step)
+     *        or a session id (then loaded by id+shop)
+     */
+    static async bindVariant(sessionRef, productId, variantId, context = {}) {
+        const {
+            shopId = null,
+            customerChannelId = null,
+            conversationId = null,
+            traceId = null,
+            mutationsAllowed = true,
+            variant = null,
+        } = context;
+        if (!productId || !variantId) return { bound: false, reason: 'missing_variant' };
+
+        let session = sessionRef;
+        if (typeof sessionRef === 'string' || typeof sessionRef === 'number') {
+            if (!shopId) return { bound: false, reason: 'missing_scope' };
+            session = await OrderSession.findOne({ where: { id: sessionRef, shop_id: shopId } }).catch(() => null);
+        } else if (session && typeof session.reload === 'function') {
+            await session.reload().catch(() => {});
+        }
+        if (!session || !session.id) return { bound: false, reason: 'session_not_found' };
+        if (shopId && String(session.shop_id) !== String(shopId)) return { bound: false, reason: 'scope_mismatch' };
+        if (customerChannelId && String(session.customer_channel_id || null) !== String(customerChannelId)) {
+            return { bound: false, reason: 'scope_mismatch' };
+        }
+        if (Object.prototype.hasOwnProperty.call(context, 'metaChannelId')
+            && String(session.meta_channel_id || null) !== String(context.metaChannelId || null)) {
+            return { bound: false, reason: 'scope_mismatch' };
+        }
+        if (session.status !== 'ACTIVE') return { bound: false, reason: 'session_not_active' };
+        if (session.expires_at && new Date(session.expires_at) <= new Date()) {
+            return { bound: false, reason: 'session_expired' };
+        }
+
+        // Same gated cart-edit as add/remove/setqty (mirror of applyCartEdit).
+        const gateResult = await authorizeSessionMutation(session, 'EDIT_PREORDER_CART', {
+            orderSessionId: session.id,
+            edit: 'set_variant',
+            productId: String(productId),
+            variantId: String(variantId),
+        }, { conversationId, traceId, mutationsAllowed });
+        verifySessionMutationAuthorization(session, 'EDIT_PREORDER_CART', gateResult);
+
+        const label = typeof variant?.label === 'string' && variant.label.trim()
+            ? variant.label.trim().slice(0, 60) : null;
+        const price = finiteNumberOrNull(variant?.price);
+
+        const stepData = { ...(session.step_data || {}) };
+        const cart = Array.isArray(stepData.cart) ? stepData.cart : [];
+        const idx = cart.findIndex((c) => c && String(c.product_id) === String(productId));
+        if (idx >= 0) {
+            stepData.cart = cart.map((c, i) => {
+                if (i !== idx) return c;
+                const line = { ...c, variant_id: String(variantId) };
+                if (label) line.variant_label = label; else delete line.variant_label;
+                if (price !== null) line.price = price;
+                return line;
+            });
+            await session.update({ step_data: stepData, last_activity_at: new Date() });
+            session.step_data = stepData;
+            return {
+                bound: true, target: 'cart', line_index: idx,
+                current_step: session.current_step, variant_label: label,
+            };
+        }
+
+        const pi = session.product_info || stepData.product_info || null;
+        if (pi && pi.id && String(pi.id) === String(productId)) {
+            const nextPi = { ...pi, variant_id: String(variantId) };
+            if (label) nextPi.variant_label = label; else delete nextPi.variant_label;
+            if (price !== null) nextPi.price = price;
+            const patch = { product_info: nextPi, last_activity_at: new Date() };
+            if (stepData.product_info) {
+                stepData.product_info = nextPi;
+                patch.step_data = stepData;
+            }
+            await session.update(patch);
+            session.product_info = nextPi;
+            return {
+                bound: true, target: 'product_info',
+                current_step: session.current_step, variant_label: label,
+            };
+        }
+
+        return { bound: false, reason: 'no_matching_line' };
+    }
+
     // ─── Order summary ────────────────────────────────────────────────────────
 
     static buildContractOrderSummary(session, stepData) {
@@ -3213,8 +3361,10 @@ class OrderSessionService {
         const itemsTotal = cart.reduce((s, c) => s + (c.price || 0) * (c.quantity || 1), 0);
         const grandTotal = itemsTotal + (delivery_charge || 0);
         // One line per cart item; product names render the same in both languages.
+        // OT-03: a line with a collected variant shows its label (the precise
+        // choice the customer tapped); lines without one render byte-identically.
         const itemLines = (cart.length
-            ? cart.map(c => `📦 ${c.name || 'N/A'} x${c.quantity || 1} — ৳${(c.price || 0) * (c.quantity || 1)}`)
+            ? cart.map(c => `📦 ${c.name || 'N/A'}${c.variant_label ? ` · ${c.variant_label}` : ''} x${c.quantity || 1} — ৳${(c.price || 0) * (c.quantity || 1)}`)
             : ['📦 N/A']
         ).join('\n');
 

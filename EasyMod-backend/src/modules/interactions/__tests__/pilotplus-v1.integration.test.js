@@ -403,6 +403,153 @@ describe('P+02 PRODUCT_SELECTION — real database semantics (Batch 1b)', () => 
     });
 });
 
+// ─── Batch 2 / OT-03: variant selection collected INTO the session cart ──────
+// A PRODUCT_SELECTION slot that binds a variant_id, tapped while an ACTIVE
+// session holds that product's cart line, writes variant_id into the session
+// cart JSON through the gated EDIT_PREORDER_CART path — and still creates
+// ZERO order rows ("product selection is not purchase confirmation", §2.5).
+describe('P+02 OT-03 variant selection → session cart binding (real rows)', () => {
+    const makeProduct = async (shopId, overrides = {}) => {
+        const Product = require('../../product/product.entity');
+        return Product.create({
+            shop_id: shopId,
+            name: 'Lawn Two Piece',
+            price: 1650,
+            quantity: 5,
+            track_quantity: true,
+            in_stock: true,
+            is_active: true,
+            ...overrides,
+        });
+    };
+    const makeVariant = async (productId, overrides = {}) => {
+        const ProductVariant = require('../../product/product-variant.entity');
+        return ProductVariant.create({
+            product_id: productId,
+            option_name: 'Size',
+            option_value: 'M',
+            quantity: 3,
+            price: null,
+            is_active: true,
+            ...overrides,
+        });
+    };
+    const ot3Session = async (shop, customer, conversation, lawn) => OrderSession.create({
+        ...SESSION_BASE(),
+        shop_id: shop.id,
+        customer_id: customer.id,
+        conversation_id: conversation.id,
+        customer_channel_id: 'psid-ot3',
+        current_step: 'ADD_MORE',
+        product_info: { id: String(lawn.id), name: 'Lawn Two Piece', price: 1650, quantity: 1 },
+        step_data: {
+            language: 'en',
+            cart: [{ product_id: String(lawn.id), name: 'Lawn Two Piece', price: 1650, quantity: 1, track_quantity: true, stock_snapshot: 5 }],
+            confirmed_summary_hash: 'hash-v1',
+        },
+    });
+    const ot3Proposal = async (shop, customer, conversation, lawn, sizeM) => {
+        const proposal = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-ot3',
+            conversationId: conversation.id, kind: 'PRODUCT_SELECTION', language: 'en',
+            options: [
+                { product_id: lawn.id, title: 'Lawn Two Piece' },
+                { product_id: lawn.id, variant_id: sizeM.id, title: 'Lawn — Size M' },
+            ],
+        });
+        await interactions.markSent(proposal.interactionId);
+        return proposal;
+    };
+
+    test('select:2 (variant slot) binds variant_id into the real session cart JSON; machine step unchanged; zero orders', async () => {
+        const shop = await fx.makeShop();
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const lawn = await makeProduct(shop.id);
+        const sizeM = await makeVariant(lawn.id);
+        const session = await ot3Session(shop, customer, conversation, lawn);
+        const proposal = await ot3Proposal(shop, customer, conversation, lawn, sizeM);
+
+        const res = await interactions.resolveInteraction({
+            payload: proposal.options[1].payload, shopId: shop.id, customerChannelId: 'psid-ot3',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: true,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.variant_bound).toBe(true);
+        expect(res.meta.selection).toMatchObject({ product_id: String(lawn.id), variant_id: String(sizeM.id) });
+        expect(res.response).toContain('M');
+
+        const fresh = await OrderSession.findByPk(session.id);
+        expect(fresh.current_step).toBe('ADD_MORE'); // the tap never advanced or interrupted the machine
+        expect(fresh.step_data.cart).toHaveLength(1);
+        expect(fresh.step_data.cart[0]).toMatchObject({
+            product_id: String(lawn.id),
+            variant_id: String(sizeM.id),
+            variant_label: 'M',
+        });
+
+        const consumed = await require('../interaction.entity').findByPk(proposal.interactionId);
+        expect(consumed.status).toBe('CONSUMED');
+        expect(consumed.resolution.option_id).toBe('select:2');
+
+        // SELECTION, NOT PURCHASE — nothing on the variant path may create an order.
+        const Order = require('../../order/order.entity');
+        expect(await Order.count({ where: { shop_id: shop.id } })).toBe(0);
+    });
+
+    test('variant sold out at tap time → honest reply, cart JSON untouched, zero orders', async () => {
+        const shop = await fx.makeShop();
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const lawn = await makeProduct(shop.id);
+        const sizeM = await makeVariant(lawn.id);
+        const session = await ot3Session(shop, customer, conversation, lawn);
+        const proposal = await ot3Proposal(shop, customer, conversation, lawn, sizeM);
+        await sizeM.update({ quantity: 0 }); // sold out AFTER the offer was created
+
+        const res = await interactions.resolveInteraction({
+            payload: proposal.options[1].payload, shopId: shop.id, customerChannelId: 'psid-ot3',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: true,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_variant_out_of_stock).toBe(true);
+        expect(res.response).toMatch(/out of stock/i);
+
+        const fresh = await OrderSession.findByPk(session.id);
+        expect(fresh.step_data.cart[0].variant_id).toBeUndefined();
+        const consumed = await require('../interaction.entity').findByPk(proposal.interactionId);
+        expect(consumed.status).toBe('CONSUMED'); // the tap was consumed honestly, not retried
+        const Order = require('../../order/order.entity');
+        expect(await Order.count({ where: { shop_id: shop.id } })).toBe(0);
+    });
+
+    test('a product-level slot on the same row changes nothing about the session (legacy byte-shape)', async () => {
+        const shop = await fx.makeShop();
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const lawn = await makeProduct(shop.id);
+        const sizeM = await makeVariant(lawn.id);
+        const session = await ot3Session(shop, customer, conversation, lawn);
+        const proposal = await ot3Proposal(shop, customer, conversation, lawn, sizeM);
+        const before = JSON.stringify((await OrderSession.findByPk(session.id)).step_data);
+
+        const res = await interactions.resolveInteraction({
+            payload: proposal.options[0].payload, shopId: shop.id, customerChannelId: 'psid-ot3',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: true,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection.variant_id).toBeNull();
+        expect(res.meta.selection_recorded).toBe(true);
+        expect(res.meta.variant_bound).toBeUndefined();
+        expect(JSON.stringify((await OrderSession.findByPk(session.id)).step_data)).toBe(before);
+        const Order = require('../../order/order.entity');
+        expect(await Order.count({ where: { shop_id: shop.id } })).toBe(0);
+    });
+});
+
 // ─── Batch 1b B6: kernel corrections on the REAL database ────────────────────
 // (migration 20261130_002 re-keys the live partial index to
 //  (conversation_id, customer_channel_id, kind); verify-A3 a3c15 + E1)

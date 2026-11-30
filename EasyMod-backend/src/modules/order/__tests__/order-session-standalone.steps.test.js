@@ -1223,3 +1223,220 @@ describe('F1 — the wallet step promises only what the backend enforces', () =>
         expect(res.prompt).not.toMatch(/remaining .* on delivery|বাকি .* ডেলিভারির সময়/i);
     });
 });
+
+// ─── Batch 2 / OT-03: variant selection collected into the session cart ──────
+describe('OT-03 bindVariant — variant collection into the pending session cart', () => {
+    const ot3Session = (over = {}) => makeSession({
+        customer_channel_id: 'psid-ot3',
+        status: 'ACTIVE',
+        current_step: 'ADD_MORE',
+        product_info: { id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1 },
+        step_data: {
+            language: 'en',
+            cart: [{ product_id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1 }],
+        },
+        ...over,
+    });
+
+    test('binds the variant onto the matching cart line through the EDIT_PREORDER_CART gate', async () => {
+        const session = ot3Session();
+        const res = await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3',
+            conversationId: 'conv-1', mutationsAllowed: true,
+            variant: { label: 'M', price: 1750 },
+        });
+
+        expect(res).toMatchObject({ bound: true, target: 'cart', line_index: 0, variant_label: 'M' });
+        const upd = session.update.mock.calls.find(([patch]) => patch.step_data);
+        expect(upd[0].step_data.cart).toEqual([
+            { product_id: 'prod-1', name: 'Azal Lawn', price: 1750, quantity: 1, variant_id: 'var-m', variant_label: 'M' },
+        ]);
+        // Session state, not an order: the ONLY gate touched is the same cart
+        // edit class the typed path uses — never CREATE_ORDER.
+        const editCall = authorize.mock.calls.find(([a]) => a.actionType === 'EDIT_PREORDER_CART');
+        expect(editCall).toBeDefined();
+        expect(editCall[0].payload.edit).toBe('set_variant');
+        expect(editCall[1].merchantModeAllowsMutation).toBe(true);
+        expect(authorize.mock.calls.every(([a]) => a.actionType !== 'CREATE_ORDER')).toBe(true);
+    });
+
+    test('replacing a previously bound variant keeps the line identity and overwrites the value', async () => {
+        const session = ot3Session({
+            step_data: {
+                language: 'en',
+                cart: [{ product_id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 2, variant_id: 'var-old', variant_label: 'L' }],
+            },
+        });
+        const res = await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true, variant: { label: 'M' },
+        });
+        expect(res.bound).toBe(true);
+        expect(session.step_data.cart[0]).toMatchObject({ variant_id: 'var-m', variant_label: 'M', quantity: 2 });
+    });
+
+    test('binds product_info when the product is being configured but not yet carted', async () => {
+        const session = ot3Session({
+            current_step: 'COLLECTING_QUANTITY',
+            step_data: { language: 'en' },
+            product_info: { id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1, track_quantity: true, stock_snapshot: 8 },
+        });
+        const res = await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true, variant: { label: 'M' },
+        });
+        expect(res).toMatchObject({ bound: true, target: 'product_info', current_step: 'COLLECTING_QUANTITY' });
+        const upd = session.update.mock.calls.find(([patch]) => patch.product_info);
+        expect(upd[0].product_info).toMatchObject({ id: 'prod-1', variant_id: 'var-m', variant_label: 'M' });
+        expect(upd[0].product_info.stock_snapshot).toBe(8); // untouched catalog facts survive
+    });
+
+    test('another customer cannot bind into this session — rejected BEFORE any gate call', async () => {
+        const session = ot3Session();
+        const res = await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-VICTIM', mutationsAllowed: true,
+        });
+        expect(res).toEqual({ bound: false, reason: 'scope_mismatch' });
+        expect(authorize).not.toHaveBeenCalled();
+        expect(session.update).not.toHaveBeenCalled();
+    });
+
+    test('a different shop is a scope mismatch', async () => {
+        const session = ot3Session();
+        const res = await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-999', customerChannelId: 'psid-ot3', mutationsAllowed: true,
+        });
+        expect(res).toEqual({ bound: false, reason: 'scope_mismatch' });
+        expect(authorize).not.toHaveBeenCalled();
+    });
+
+    test('a SUSPENDED (paused) session is not eligible', async () => {
+        const session = ot3Session({ status: 'SUSPENDED' });
+        const res = await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true,
+        });
+        expect(res).toEqual({ bound: false, reason: 'session_not_active' });
+        expect(authorize).not.toHaveBeenCalled();
+    });
+
+    test('an expired session is rejected', async () => {
+        const session = ot3Session({ expires_at: new Date(Date.now() - 1000) });
+        const res = await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true,
+        });
+        expect(res).toEqual({ bound: false, reason: 'session_expired' });
+        expect(authorize).not.toHaveBeenCalled();
+    });
+
+    test('a cart without a matching product line binds nothing (no phantom line)', async () => {
+        const session = ot3Session({ product_info: null });
+        const res = await OrderSessionService.bindVariant(session, 'prod-9', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true,
+        });
+        expect(res).toEqual({ bound: false, reason: 'no_matching_line' });
+        expect(session.update.mock.calls.filter(([patch]) => patch.step_data)).toHaveLength(0);
+    });
+
+    test('the kill switch is honored: mutationsAllowed=false + gate denial writes nothing', async () => {
+        authorize.mockResolvedValueOnce({ authorized: false, reasonCode: 'merchant_mode_allows_mutation' });
+        const session = ot3Session();
+        await expect(OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: false,
+        })).rejects.toThrow(/Action Gate denied EDIT_PREORDER_CART/);
+        expect(session.update).not.toHaveBeenCalled();
+    });
+
+    test('COLLECTING_QUANTITY: a variant-carrying product_info validates the QUANTITY against the variant and the new line keeps variant_id + label', async () => {
+        productSearch.checkStock.mockResolvedValue({
+            available: true,
+            quantity: 2,
+            product: { price: 1650, quantity: 5, track_quantity: true, in_stock: true },
+            selectedVariant: { id: 'var-m', quantity: 2, price: null },
+        });
+        const session = makeSession({
+            customer_channel_id: 'psid-ot3',
+            current_step: 'COLLECTING_QUANTITY',
+            step_data: { language: 'en' },
+            product_info: { id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1, variant_id: 'var-m', variant_label: 'M', track_quantity: true },
+        });
+
+        const res = await OrderSessionService.handleCurrentStep(session, '2', null, { conversationId: 'conv-1', mutationsAllowed: true });
+
+        expect(res.current_step).toBe('ADD_MORE');
+        // D-P2-02 selector is passed for a variant-carrying configuration
+        expect(productSearch.checkStock).toHaveBeenCalledWith('prod-1', 'shop-1', 2, { variantId: 'var-m' });
+        expect(res.step_data.cart[0]).toMatchObject({ product_id: 'prod-1', quantity: 2, variant_id: 'var-m', variant_label: 'M', stock_snapshot: 2 });
+    });
+
+    test('an out-of-stock variant quantity fails closed at the quantity step, product rollup cannot substitute', async () => {
+        productSearch.checkStock.mockResolvedValue({
+            available: false, reason: 'Only 1 unit(s) left in stock', quantity: 1,
+            product: { price: 1650, quantity: 5, track_quantity: true },
+            selectedVariant: { id: 'var-m', quantity: 1 },
+        });
+        const session = makeSession({
+            current_step: 'COLLECTING_QUANTITY',
+            step_data: { language: 'en' },
+            product_info: { id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1, variant_id: 'var-m' },
+        });
+        const res = await OrderSessionService.handleCurrentStep(session, '3', null);
+        expect(res.current_step).toBe('COLLECTING_QUANTITY');
+        expect(res.prompt).toMatch(/only 1 in stock/i);
+    });
+
+    test('summary revalidation uses the VARIANT price and count for a variant line', async () => {
+        productSearch.checkStock.mockResolvedValue({
+            available: true,
+            quantity: 3,
+            product: { price: 1650, quantity: 5, track_quantity: true, in_stock: true },
+            selectedVariant: { id: 'var-m', price: 1750, quantity: 3 },
+        });
+        createOrderInternal.mockResolvedValue({
+            id: 'ord-9', order_number: '100009', total: 1810, shop_id: 'shop-1', payment_method: 'cod',
+        });
+        issueInvoiceForOrder.mockResolvedValue({ invoice: { invoice_number: 'INV-100009' }, text: '🧾 INVOICE' });
+        const session = makeSession({
+            current_step: 'ORDER_SUMMARY',
+            product_info: null,
+            step_data: {
+                language: 'en', name: 'Evan', phone: '01886895874', address: 'Mirpur, Dhaka',
+                delivery_charge: 60, payment_method: 'cod',
+                cart: [{ product_id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1, variant_id: 'var-m', track_quantity: true, stock_snapshot: 3 }],
+            },
+        });
+
+        const res = await OrderSessionService.handleCurrentStep(session, 'YES', null, { conversationId: 'conv-1', mutationsAllowed: true });
+        await new Promise(resolve => setImmediate(resolve));
+
+        // variant price 1750 (not the parent 1650) repriced the line
+        expect(res.step_data.cart[0].price).toBe(1750);
+        expect(res.completed).toBe(true);
+        const [, orderData] = createOrderInternal.mock.calls[0];
+        expect(orderData.items).toEqual([{ product_id: 'prod-1', quantity: 1, variant_id: 'var-m' }]);
+    });
+
+    test('summary line renders the variant label; product-level lines render byte-identically', () => {
+        const withVariant = OrderSessionService.generateOrderSummary(makeSession(), {
+            language: 'en',
+            cart: [{ product_id: 'prod-1', name: 'Lawn', variant_id: 'var-m', variant_label: 'Size M', price: 1750, quantity: 2 }],
+        }, 'en');
+        expect(withVariant).toContain('📦 Lawn · Size M x2 — ৳3500');
+
+        const plain = OrderSessionService.generateOrderSummary(makeSession(), {
+            language: 'en',
+            cart: [{ product_id: 'prod-1', name: 'Lawn', price: 1650, quantity: 2 }],
+        }, 'en');
+        expect(plain).toContain('📦 Lawn x2 — ৳3300');
+        expect(plain).not.toContain('·');
+    });
+
+    test('getCartItems fallback synthesizes a variant-carrying line from product_info (and stays legacy without one)', () => {
+        const bound = OrderSessionService.getCartItems(
+            { product_info: { id: 'prod-1', name: 'Lawn', price: 1650, quantity: 1, variant_id: 'var-m', variant_label: 'M' } }, {},
+        );
+        expect(bound[0]).toMatchObject({ product_id: 'prod-1', variant_id: 'var-m', variant_label: 'M' });
+        const legacy = OrderSessionService.getCartItems(
+            { product_info: { id: 'prod-1', name: 'Lawn', price: 1650, quantity: 1 } }, {},
+        );
+        expect(Object.keys(legacy[0])).not.toContain('variant_id');
+        expect(Object.keys(legacy[0])).not.toContain('variant_label');
+    });
+});
