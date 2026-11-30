@@ -33,6 +33,7 @@ jest.mock('../../order/order-session-standalone.service', () => ({
     getShopDeliveryZones: jest.fn(),
     buildDeliveryZonePrompt: jest.fn(() => 'zones'),
     generateOrderSummary: jest.fn(() => 'SUMMARY ৳1650'),
+    bindVariant: jest.fn(), // OT-03 (Batch 2): variant collection into the session cart
 }));
 // Batch 1b PRODUCT_SELECTION: catalog entities the service validates against.
 jest.mock('../../product/product.entity', () => ({
@@ -619,6 +620,11 @@ describe('PRODUCT_SELECTION — resolveInteraction (selection, never a purchase)
         Model.findByPk.mockResolvedValue(psRow({
             bound_entity_type: 'order_session', bound_entity_id: SID,
             bound_context_version: 'SELECTING_PRODUCT:',
+            // OT-03 pin: product-level slot — select:1 stays byte-identical.
+            options: [
+                { option_id: 'select:1', operation_id: 'select:1', title: 'Lawn Two Piece', product_id: PROD, variant_id: null, quantity: null },
+                { option_id: 'select:2', operation_id: 'select:2', title: 'Jamdani', product_id: PROD2, variant_id: VAR, quantity: null },
+            ],
         }));
         OrderSessionService.getSessionForInteraction.mockResolvedValue(selectingSession);
         OrderSessionService.getActiveSession.mockResolvedValue(selectingSession);
@@ -628,14 +634,152 @@ describe('PRODUCT_SELECTION — resolveInteraction (selection, never a purchase)
         OrderSessionService.processStep.mockResolvedValue({ prompt: 'কয়টা নিবেন?', current_step: 'COLLECTING_QUANTITY' });
 
         const res = await interactions.resolveInteraction({
-            payload: contract.buildPayload(IID, 'select:2'), ...psScope, mutationsAllowed: true,
+            payload: contract.buildPayload(IID, 'select:1'), ...psScope, mutationsAllowed: true,
         });
         expect(res.resolved).toBe(true);
         expect(res.response).toBe('কয়টা নিবেন?');
         expect(OrderSessionService.processStep).toHaveBeenCalledWith(
+            SID, SHOP, '1', null,
+            { mutationsAllowed: true, conversationId: CONV, traceId: null },
+        );
+        // OT-03 byte-identity: a slot WITHOUT variant_id never enters the
+        // variant revalidation/binding path at all.
+        expect(OrderSessionService.bindVariant).not.toHaveBeenCalled();
+        expect(ProductVariant.findOne).not.toHaveBeenCalled();
+    });
+
+    // ── Batch 2 / OT-03: variant selection collected into the session cart ───
+    const liveVariant = (over = {}) => ({
+        id: VAR, product_id: PROD2, option_name: 'Size', option_value: 'Red',
+        quantity: 3, price: null, is_active: true, ...over,
+    });
+
+    test('OT-03 variant slot at SELECTING_PRODUCT advances the machine AND binds the variant', async () => {
+        const selectingSession = {
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'SELECTING_PRODUCT',
+            step_data: { product_candidates: [{ id: PROD }, { id: PROD2 }] },
+        };
+        Model.findByPk.mockResolvedValue(psRow({
+            bound_entity_type: 'order_session', bound_entity_id: SID,
+            bound_context_version: 'SELECTING_PRODUCT:',
+        }));
+        OrderSessionService.getSessionForInteraction.mockResolvedValue(selectingSession);
+        OrderSessionService.getActiveSession.mockResolvedValue(selectingSession);
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        ProductVariant.findOne.mockResolvedValue(liveVariant());
+        OrderSessionService.processStep.mockResolvedValue({ prompt: 'কয়টা নিবেন?', current_step: 'COLLECTING_QUANTITY' });
+        OrderSessionService.bindVariant.mockResolvedValue({
+            bound: true, target: 'product_info', current_step: 'COLLECTING_QUANTITY', variant_label: 'Red',
+        });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope, mutationsAllowed: true,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.response).toBe('কয়টা নিবেন?\n\nভ্যারিয়েন্ট: “Red” ✅');
+        expect(res.meta.variant_bound).toBe(true);
+        expect(OrderSessionService.processStep).toHaveBeenCalledWith(
             SID, SHOP, '2', null,
             { mutationsAllowed: true, conversationId: CONV, traceId: null },
         );
+        // the bind forwards the VERIFIED inbound scope + the caller's
+        // mutationsAllowed — never a new mutation class, never a bypass.
+        expect(OrderSessionService.bindVariant).toHaveBeenCalledWith(
+            expect.objectContaining({ id: SID }), PROD2, String(VAR),
+            expect.objectContaining({
+                shopId: SHOP, customerChannelId: PSID, metaChannelId: META,
+                mutationsAllowed: true, variant: expect.objectContaining({ label: 'Red' }),
+            }),
+        );
+    });
+
+    test('OT-03 foreign/inactive/deleted variant → honest copy, nothing bound, machine NOT advanced', async () => {
+        const selectingSession = {
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'SELECTING_PRODUCT',
+            step_data: { product_candidates: [{ id: PROD }, { id: PROD2 }] },
+        };
+        Model.findByPk.mockResolvedValue(psRow());
+        OrderSessionService.getActiveSession.mockResolvedValue(selectingSession);
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        ProductVariant.findOne.mockResolvedValue(null); // deleted / deactivated / reassigned away
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope, mutationsAllowed: true,
+        });
+        expect(res.resolved).toBe(true); // the tap is consumed — the choice was honest, not failed
+        expect(res.meta.selection_variant_unavailable).toBe(true);
+        expect(res.meta.selection.variant_id).toBe(VAR); // intent still recorded for the read-back
+        expect(res.response).toMatch(/নেই|no longer available/i);
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+        expect(OrderSessionService.bindVariant).not.toHaveBeenCalled();
+    });
+
+    test('OT-03 variant out of stock at tap time → honest copy, NOT bound (snapshot never trusted)', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' })); // track_quantity true
+        ProductVariant.findOne.mockResolvedValue(liveVariant({ quantity: 0 }));
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_variant_out_of_stock).toBe(true);
+        expect(res.response).toMatch(/স্টকে নেই|out of stock/i);
+        expect(OrderSessionService.bindVariant).not.toHaveBeenCalled();
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    test('OT-03 variant + active session at a later step binds the cart line without advancing the machine', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        ProductVariant.findOne.mockResolvedValue(liveVariant({ price: '1750.00' }));
+        OrderSessionService.getActiveSession.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'ADD_MORE',
+            step_data: { cart: [{ product_id: PROD2, name: 'Jamdani', price: 2400, quantity: 1 }] },
+        });
+        OrderSessionService.bindVariant.mockResolvedValue({
+            bound: true, target: 'cart', line_index: 0, current_step: 'ADD_MORE', variant_label: 'Red',
+        });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.variant_bound).toBe(true);
+        expect(res.response).toContain('Red');
+        expect(res.response).toContain('Jamdani');
+        // the machine's step never moves on this tap — only the pending cart does
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+        expect(OrderSessionService.bindVariant).toHaveBeenCalledWith(
+            expect.objectContaining({ id: SID }), PROD2, String(VAR),
+            expect.objectContaining({ mutationsAllowed: false, customerChannelId: PSID, metaChannelId: META }),
+        );
+    });
+
+    test('OT-03 no session → intent-only reply; meta.selection carries variant_id for the order_flow mirror', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        ProductVariant.findOne.mockResolvedValue(liveVariant());
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_recorded).toBe(true);
+        expect(res.meta.selection).toEqual({ product_id: PROD2, variant_id: VAR, quantity: null, title: 'Jamdani' });
+        expect(OrderSessionService.bindVariant).not.toHaveBeenCalled();
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
     });
 
     test('a session NOT awaiting a pick (capture/summary step) is never fed the tap — intent recorded only', async () => {

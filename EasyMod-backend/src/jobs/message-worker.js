@@ -437,13 +437,170 @@ function buildOrderFlowFailureResponse(message, language = 'mixed') {
     };
 }
 
-function buildPostMutationResponse(orderFlow, language = 'mixed') {
-    const order = orderFlow?.meta?.order;
-    const orderNumber = order?.order_number || 'the order';
-    const orderStatus = order?.order_status || 'confirmed';
-    return language === 'en'
-        ? `Order #${orderNumber} | Status: ${orderStatus}`
-        : `অর্ডার #${orderNumber} | স্ট্যাটাস: ${orderStatus}`;
+/**
+ * B1 / OT-14 (Batch 2) — truthful post-create order confirmation.
+ *
+ * Previously this returned a single `Order #X | Status: confirmed` line built
+ * from `orderFlow.meta.order`, which the standalone service TRIMS to just
+ * `{ id, order_number, order_status }` (order-session-standalone.service.js
+ * ~:1601-1605). The rich receipt the service already computed — success line +
+ * TrxID claim reply + chat invoice + closing — was discarded on the live worker
+ * path, and the `|| 'confirmed'` fallback printed a status that was never read
+ * from the created row (verify-A4 a4c02 + extras 2-3; D1/D11).
+ *
+ * This now composes the customer's receipt FROM THE AUTHORITATIVE CREATED ROW
+ * (mission §17): the caller loads the actual Order row by id/order_number and
+ * passes it as `orderRow`; the meta projection is only a fallback when that read
+ * is unavailable. Hard rules:
+ *   - use the actual order identifier, real line items/quantities/prices, real
+ *     delivery charge, real payment method, and an accurate payment state — a
+ *     COD order reads "due on delivery", it is NEVER rendered as paid;
+ *   - NEVER print a hardcoded status word: the `|| 'confirmed'` fallback is
+ *     gone. If the row carries no `order_status` we are on a bug path and fail
+ *     safe to a minimal line that cites only the order number (no status word);
+ *   - text-safe for Messenger: no invented URLs, no order_url the row doesn't
+ *     carry, and a length clamp so an oversized receipt can never crash the send
+ *     into the HELD path (receipt-delivery independence, §17).
+ */
+const POST_CREATE_SOFT_LIMIT = 2000; // well under Meta's ~4000-char text ceiling
+
+function buildPostMutationResponse(orderFlow, language = 'mixed', orderRow = null) {
+    const isEn = language === 'en';
+    const order = orderRow || orderFlow?.meta?.order || {};
+
+    const rawNumber = order.order_number;
+    const orderNumber = rawNumber == null
+        ? ''
+        : (typeof rawNumber === 'string' ? rawNumber.trim() : String(rawNumber));
+
+    // Deepest fail-safe: nothing truthful to cite. Never fabricate a number.
+    if (!orderNumber) {
+        return isEn
+            ? 'Your order has been received. Our team will confirm the details shortly.'
+            : 'আপনার অর্ডারটি গ্রহণ করা হয়েছে। আমাদের টিম শীঘ্রই বিস্তারিত নিশ্চিত করবে।';
+    }
+
+    const status = typeof order.order_status === 'string' ? order.order_status.trim() : '';
+
+    // §17 bug-path: no authoritative status on the row → minimal truthful line,
+    // order number only, NO status word (the old `|| 'confirmed'` is gone).
+    if (!status) {
+        return isEn
+            ? `✅ Order placed successfully! Order #${orderNumber}`
+            : `✅ অর্ডার সফলভাবে সম্পন্ন হয়েছে! অর্ডার #${orderNumber}`;
+    }
+
+    const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+
+    // Payment truth read straight off the created row. GATEWAY_PAYMENT_STATUS
+    // (order-session-standalone) stores cod→unpaid / self-mfs→pending; a freshly
+    // created order is NEVER paid for COD, whatever any field claims.
+    const rawMethod = typeof order.payment_method === 'string' ? order.payment_method.trim() : '';
+    const methodKey = rawMethod.toLowerCase();
+    const isCod = methodKey === 'cod' || methodKey.includes('cash on delivery');
+    const rawPayStatus = typeof order.payment_status === 'string' ? order.payment_status.trim().toLowerCase() : '';
+    const paid = !isCod && rawPayStatus === 'paid';
+
+    const items = Array.isArray(order.items) ? order.items : [];
+    const shopName = typeof order.shop_name === 'string' ? order.shop_name.trim() : '';
+
+    const lines = [];
+    lines.push(isEn ? '✅ Order placed successfully!' : '✅ অর্ডার সফলভাবে সম্পন্ন হয়েছে!');
+    lines.push(isEn ? `Order #: ${orderNumber}` : `অর্ডার নং: #${orderNumber}`);
+    lines.push(isEn ? `Status: ${status}` : `স্ট্যাটাস: ${status}`);
+
+    if (items.length) {
+        lines.push('');
+        lines.push(isEn ? 'Items:' : 'পণ্যসমূহ:');
+        const MAX_ITEM_LINES = 30;
+        for (const it of items.slice(0, MAX_ITEM_LINES)) {
+            const name = it?.productName || it?.product_name || it?.name || (isEn ? 'Product' : 'পণ্য');
+            const qty = num(it?.quantity) ?? 1;
+            const lineTotal = num(it?.total);
+            const unit = num(it?.price);
+            const show = lineTotal != null ? lineTotal : (unit != null ? unit * qty : null);
+            const variant = it?.variant_name ? ` (${it.variant_name})` : '';
+            lines.push(`🛍️ ${name}${variant} x${qty}${show != null ? ` — ৳${show}` : ''}`);
+        }
+        if (items.length > MAX_ITEM_LINES) {
+            const more = items.length - MAX_ITEM_LINES;
+            lines.push(isEn ? `…and ${more} more item(s)` : `…আরও ${more} টি পণ্য`);
+        }
+    }
+
+    const subtotal = num(order.subtotal);
+    const deliveryFee = num(order.delivery_fee);
+    const total = num(order.total);
+    lines.push('');
+    if (subtotal != null) lines.push(isEn ? `Subtotal: ৳${subtotal}` : `পণ্যের মূল্য: ৳${subtotal}`);
+    if (deliveryFee != null) lines.push(isEn ? `Delivery charge: ৳${deliveryFee}` : `ডেলিভারি চার্জ: ৳${deliveryFee}`);
+    if (total != null) lines.push(isEn ? `Total: ৳${total}` : `সর্বমোট: ৳${total}`);
+
+    // Actual method + accurate state, never "paid" for COD.
+    if (rawMethod) {
+        const methodLabel = isCod
+            ? (isEn ? 'Cash on Delivery (COD)' : 'ক্যাশ অন ডেলিভারি (COD)')
+            : methodKey === 'self-mfs'
+                ? (isEn ? 'bKash/Nagad (MFS)' : 'বিকাশ/নগদ (MFS)')
+                : rawMethod;
+        const stateLabel = paid
+            ? (isEn ? 'Paid ✅' : 'পরিশোধিত ✅')
+            : isCod
+                ? (isEn ? 'Due on delivery' : 'ডেলিভারিতে পরিশোধ')
+                : rawPayStatus === 'pending'
+                    ? (isEn ? 'Verification pending' : 'যাচাইয়ের অপেক্ষায়')
+                    : (isEn ? 'Awaiting payment' : 'পেমেন্টের অপেক্ষায়');
+        lines.push(isEn ? `Payment: ${methodLabel} — ${stateLabel}` : `পেমেন্ট: ${methodLabel} — ${stateLabel}`);
+    }
+
+    // TrxID reaches the customer only if the created row actually carries one.
+    const md = order.metadata && typeof order.metadata === 'object' ? order.metadata : {};
+    const trx = order.trx_id || order.payment_trx_id
+        || md.trx_id || md.payment_claim_trx_id || (md.payment_claim && md.payment_claim.trx_id) || '';
+    if (trx) {
+        lines.push(isEn
+            ? `TrxID: ${trx} — payment verification pending`
+            : `TrxID: ${trx} — পেমেন্ট যাচাইয়ের অপেক্ষায়`);
+    }
+
+    lines.push('');
+    lines.push(shopName
+        ? (isEn ? `${shopName} — thank you for your order! 🙏` : `${shopName} — আপনার অর্ডারের জন্য ধন্যবাদ! 🙏`)
+        : (isEn ? 'Thank you for your order! 🙏' : 'আপনার অর্ডারের জন্য ধন্যবাদ! 🙏'));
+
+    const text = lines.join('\n');
+    // §17 / length-safety: never emit a receipt long enough to trip the send and
+    // be HELD. A very large cart degrades to a compact confirmation that still
+    // cites the real order number and promises the merchant follow-up.
+    if (text.length > POST_CREATE_SOFT_LIMIT) {
+        return isEn
+            ? `✅ Order placed successfully! Order #${orderNumber}. Our team will share the full receipt if it does not arrive.`
+            : `✅ অর্ডার সফলভাবে সম্পন্ন হয়েছে! অর্ডার #${orderNumber}. পুরো রসিদ না পৌঁছালে আমাদের টিম তা জানাবে।`;
+    }
+    return text;
+}
+
+/**
+ * Load the AUTHORITATIVE created Order row for a committed order. Read-only,
+ * tenant-scoped, fail-safe: any miss/throw returns null so the receipt degrades
+ * to the `orderFlow.meta.order` projection rather than crashing the send.
+ */
+async function loadCommittedOrderRow(orderFlow, shopId) {
+    const meta = orderFlow?.meta?.order || {};
+    const orderId = meta.id;
+    const orderNumber = meta.order_number;
+    if (orderId == null && orderNumber == null) return null;
+    try {
+        const { Order } = require('../modules/entities');
+        if (!Order || typeof Order.findOne !== 'function') return null;
+        const where = orderId != null ? { id: orderId } : { order_number: orderNumber };
+        if (shopId) where.shop_id = String(shopId);
+        const row = await Order.findOne({ where });
+        if (!row) return null;
+        return typeof row.toJSON === 'function' ? row.toJSON() : row;
+    } catch (_) {
+        return null;
+    }
 }
 
 function isUnrecoverableJobError(error) {
@@ -2942,9 +3099,24 @@ async function processMessageJob(job) {
     const committedOrder = orderFlow.meta?.completed && orderFlow.meta?.order
         ? orderFlow.meta.order
         : null;
+    // B1/OT-14: the receipt composed from the created row. Cached so the
+    // send-failure HELD path stores the SAME invoice-grade text (it must not
+    // re-derive a thinner line, and it must never re-create the order).
+    let committedReceiptText = null;
     if (committedOrder) {
-        rawResponse = buildPostMutationResponse(orderFlow, detectedLanguage);
+        // meta.order is trimmed by the service to {id, order_number, order_status};
+        // load the authoritative row so the receipt shows real items/total/charge/
+        // payment method — every field from the row, never the model (§17).
+        const committedOrderRow = await loadCommittedOrderRow(orderFlow, shopId);
+        committedReceiptText = buildPostMutationResponse(orderFlow, detectedLanguage, committedOrderRow);
+        rawResponse = committedReceiptText;
         confidence = 1.0;
+        // Receipt-delivery is text-only here by design: a committed order must not
+        // re-attach a raw product image (it would duplicate the receipt, and the
+        // grounding of a just-placed order is the ROW, not a browse card). No
+        // reusable product-card context survives post-create — the order already
+        // exists, so nulling the card discards nothing the customer could act on.
+        // The created-order truth is carried entirely by the receipt TEXT above.
         proposedAttachments = [];
         proposedProductCard = null;
         groundingEvidence = grounding.withSourceText(grounding.emptyEvidence(shopId), rawResponse);
@@ -3206,7 +3378,11 @@ async function processMessageJob(job) {
     };
 
     const sendPostMutationTemplate = async (reason) => {
-        rawResponse = buildPostMutationResponse(orderFlow, detectedLanguage);
+        // Reuse the row-composed receipt so a HELD post-mutation copy carries the
+        // SAME invoice-grade truth as a delivered one (B1/OT-14); never re-derive
+        // a thinner line, never re-run creation (§17 receipt-delivery independence).
+        rawResponse = committedReceiptText
+            ?? buildPostMutationResponse(orderFlow, detectedLanguage, await loadCommittedOrderRow(orderFlow, shopId));
         confidence = 1.0;
         proposedAttachments = [];
         proposedProductCard = null;
@@ -4311,6 +4487,8 @@ module.exports = {
         hasAiDisclosure,
         wasAiMessageCustomerVisible,
         buildOrderFlowFailureResponse,
+        buildPostMutationResponse,
+        loadCommittedOrderRow,
         signalBillingPause,
         resolveAllowanceDecision,
         resolveChannelForJob,

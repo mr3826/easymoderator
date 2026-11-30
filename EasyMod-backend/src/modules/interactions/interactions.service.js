@@ -529,14 +529,19 @@ async function dispatch({
 }
 
 /**
- * Batch 1b tap handler for select:N. The slot's catalog ids are read from the
- * ROW (the payload carries only `select:N`), the product is RE-LOADED live and
- * shop-scoped before any use, and NO order path is touched: a selection is
- * recorded into an existing order session ONLY through the EXISTING step
- * machine, and ONLY while that machine is actually asking the customer to
- * choose a product (SELECTING_PRODUCT / ADDING_PRODUCT). No checkout.confirm,
- * no cart edit, no createOrder on any select:* path — those remain the typed
- * path's (gated) business.
+ * Batch 1b tap handler for select:N, extended by Batch 2 / OT-03 for variant
+ * slots. The slot's catalog ids are read from the ROW (the payload carries only
+ * `select:N`), the product is RE-LOADED live and shop-scoped before any use, and
+ * NO ORDER CREATION path is touched: a selection advances the existing order
+ * session ONLY through the EXISTING step machine, and ONLY while that machine is
+ * actually asking the customer to choose a product (SELECTING_PRODUCT /
+ * ADDING_PRODUCT). When a slot binds a variant_id and an ACTIVE session exists
+ * for this customer+channel, the variant is collected into the session CART
+ * (OrderSessionService.bindVariant) — a session-state cart edit carried through
+ * with the SAME EDIT_PREORDER_CART authorization and the caller's
+ * mutationsAllowed as a typed cart add (W2 clamp honored; no new mutation class,
+ * no bypass of the ORDER-creation kill switch, no createOrder on any select:*
+ * path). checkout.confirm remains the only order-bearing op.
  */
 async function handleSelectionTap({ row, optionId, conversationId, traceId, mutationsAllowed, pick }) {
     const slot = (row.options || []).find((o) => o && o.option_id === optionId);
@@ -563,6 +568,38 @@ async function handleSelectionTap({ row, optionId, conversationId, traceId, muta
         ), meta: { ...meta, selection_unavailable: true } };
     }
 
+    // OT-03: a variant slot REVALIDATES the variant live at tap time before
+    // anything is bound or the machine advances — the create-time options[]
+    // snapshot only proves the offer existed then (§12). A variant row that was
+    // deleted, deactivated or reassigned away from this product fails closed
+    // with honest copy, and a tracked out-of-stock variant is NOT bound (the
+    // customer is still in front of the same offer and can pick another slot
+    // or type). Failures here never partially bind and never advance checkout.
+    let variantLive = null;
+    const wantedQty = Number.isInteger(slot.quantity) && slot.quantity > 0 ? slot.quantity : 1;
+    if (slot.variant_id) {
+        variantLive = await loadLiveVariantById(live, slot.variant_id);
+        if (!variantLive) {
+            return {
+                response: pick(
+                    'দুঃখিত, এই অপশনটি এখন আর অফারে নেই — অন্য ভ্যারিয়েন্ট বা পণ্য দেখিয়ে দিতে পারি।',
+                    'Sorry — that option is no longer available. I can show you another variant or another product.',
+                ),
+                meta: { ...meta, selection_variant_unavailable: true },
+            };
+        }
+        const variantQty = finiteNumberValue(variantLive.quantity);
+        if (live.track_quantity === true && (variantQty === null || variantQty < wantedQty)) {
+            return {
+                response: pick(
+                    `দুঃখিত, “${variantDisplayLabel(variantLive, slot.title)}” এই মুহূর্তে স্টকে নেই — অন্য ভ্যারিয়েন্ট দেখাব?`,
+                    `Sorry — “${variantDisplayLabel(variantLive, slot.title)}” is out of stock right now. Want to see another option?`,
+                ),
+                meta: { ...meta, selection_variant_out_of_stock: true },
+            };
+        }
+    }
+
     // Active-session continuation: feed the choice to the EXISTING machine,
     // and only at the steps where it is genuinely awaiting a product pick.
     try {
@@ -570,6 +607,37 @@ async function handleSelectionTap({ row, optionId, conversationId, traceId, muta
         const session = await OrderSessionService.getActiveSession(
             row.shop_id, row.customer_channel_id, row.meta_channel_id || null,
         );
+        // OT-03: collect the chosen variant into the session cart. Ownership
+        // (this customer+channel, ACTIVE, unexpired) and the gated cart-edit
+        // authorization are the session service's checks — this layer only
+        // forwards the VERIFIED inbound scope. A denial or miss never claims a
+        // binding: callers must branch on `bound.bound`.
+        const bindChosenVariant = async (activeSession) => {
+            if (!slot.variant_id || !variantLive) return null;
+            try {
+                return await OrderSessionService.bindVariant(activeSession, live.id, String(slot.variant_id), {
+                    shopId: row.shop_id,
+                    customerChannelId: row.customer_channel_id,
+                    metaChannelId: row.meta_channel_id || null,
+                    conversationId,
+                    traceId,
+                    mutationsAllowed,
+                    variant: {
+                        label: variantDisplayLabel(variantLive, slot.title),
+                        price: finiteNumberValue(variantLive.price),
+                    },
+                });
+            } catch (bindErr) {
+                // A denied/failed cart edit must not lose the tap or pretend the
+                // variant was collected — intent stays recorded, nothing binds.
+                logger.info('selection_variant_bind_skipped', { reason: String(bindErr && bindErr.message || bindErr).slice(0, 160) });
+                return { bound: false, reason: 'bind_denied' };
+            }
+        };
+        const variantNote = (bound) => bound && bound.variant_label
+            ? pick(`ভ্যারিয়েন্ট: “${bound.variant_label}” ✅`, `Variant: “${bound.variant_label}” ✅`)
+            : pick('আপনার ভ্যারিয়েন্ট নোট হয়েছে ✅', 'Your variant choice is noted ✅');
+
         if (session && session.current_step === 'SELECTING_PRODUCT') {
             const candidates = (session.step_data && session.step_data.product_candidates) || [];
             const idx = candidates.findIndex((c) => c && String(c.id) === String(live.id));
@@ -578,6 +646,13 @@ async function handleSelectionTap({ row, optionId, conversationId, traceId, muta
                     session.id, row.shop_id, String(idx + 1), null,
                     { mutationsAllowed, conversationId, traceId },
                 );
+                const bound = await bindChosenVariant(session);
+                if (bound && bound.bound) {
+                    return {
+                        response: `${step.prompt}\n\n${variantNote(bound)}`,
+                        meta: { ...meta, order_session_step: bound.current_step || step.current_step, variant_bound: true },
+                    };
+                }
                 return { response: step.prompt, meta: { ...meta, order_session_step: step.current_step } };
             }
         } else if (session && session.current_step === 'ADDING_PRODUCT') {
@@ -587,15 +662,42 @@ async function handleSelectionTap({ row, optionId, conversationId, traceId, muta
                 session.id, row.shop_id, live.name, null,
                 { mutationsAllowed, conversationId, traceId },
             );
+            const bound = await bindChosenVariant(session);
+            if (bound && bound.bound) {
+                return {
+                    response: `${step.prompt}\n\n${variantNote(bound)}`,
+                    meta: { ...meta, order_session_step: bound.current_step || step.current_step, variant_bound: true },
+                };
+            }
             return { response: step.prompt, meta: { ...meta, order_session_step: step.current_step } };
+        } else if (session && slot.variant_id) {
+            // Active session at a step that is NOT awaiting a product pick: the
+            // tap must never advance or interrupt the machine. If this product
+            // already has a line in the cart (or is the product being
+            // configured), the variant is collected there; anything else falls
+            // through to the intent-only answer below.
+            const bound = await bindChosenVariant(session);
+            if (bound && bound.bound) {
+                return {
+                    response: pick(
+                        `“${live.name_bn || live.name}” — ভ্যারিয়েন্ট “${bound.variant_label || variantDisplayLabel(variantLive, slot.title)}” কার্টে যুক্ত হয়েছে ✅`,
+                        `“${live.name}” — variant “${bound.variant_label || variantDisplayLabel(variantLive, slot.title)}” set on your cart ✅`,
+                    ),
+                    meta: { ...meta, variant_bound: true, order_session_step: bound.current_step },
+                };
+            }
         }
     } catch (sessionErr) {
         // Session continuation is best-effort: losing it must not lose the tap.
         logger.info('selection_session_apply_skipped', { reason: String(sessionErr && sessionErr.message || sessionErr).slice(0, 160) });
     }
 
-    // No consumable session: record the choice (row.resolution persists it via
-    // the kernel) and answer with LIVE grounded facts. Zero order mutation.
+    // No consumable session (or nothing bindable): record the choice
+    // (row.resolution persists it via the kernel — meta.selection already
+    // carries variant_id, and the worker mirrors outcome.meta into the
+    // assistant turn's `order_flow` metadata, so the NEXT checkout sees the
+    // variant exactly like it sees a product selection today) and answer with
+    // LIVE grounded facts. Zero order mutation.
     return {
         response: [
             pick(`“${live.name_bn || live.name}” বেছেছেন ✅`, `You picked “${live.name}” ✅`),
@@ -611,6 +713,36 @@ async function loadLiveProductById(shopId, productId) {
     const live = await Product.findOne({ where: { id: productId, shop_id: shopId } }).catch(() => null);
     if (!live || live.is_active === false) return null;
     return live;
+}
+
+/**
+ * OT-03: live re-read of ONE variant behind a selection slot. Shop scope is
+ * TRANSITIVE — the parent `liveProduct` was loaded shop-filtered above, and a
+ * variant row can only belong to its own product (create-time validation at
+ * :223-234 enforces the same rule, and FK onDelete=CASCADE means a deleted
+ * variant simply misses). Returns null for foreign / deactivated / deleted so
+ * every caller fails closed instead of trusting the options[] snapshot.
+ */
+async function loadLiveVariantById(liveProduct, variantId) {
+    const ProductVariant = require('../product/product-variant.entity');
+    const variant = await ProductVariant.findOne({
+        where: { id: variantId, product_id: liveProduct.id, is_active: true },
+    }).catch(() => null);
+    if (!variant || variant.is_active === false) return null;
+    return variant;
+}
+
+function finiteNumberValue(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+}
+
+/** Display label for a bound variant: the option value, else the offer title. */
+function variantDisplayLabel(variant, fallbackTitle) {
+    const raw = typeof (variant && variant.option_value) === 'string' ? variant.option_value.trim() : '';
+    const label = raw || (typeof fallbackTitle === 'string' ? fallbackTitle.trim() : '');
+    return label ? label.slice(0, 60) : null;
 }
 
 /** The row's primary catalog binding — options/row are the sole authority. */

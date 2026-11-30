@@ -26,10 +26,12 @@
 const harness = require('./harness');
 const transport = require('./transport');
 const fixtures = require('./fixtures');
-const { IDS, EXPECTED } = fixtures;
+const { IDS, EXPECTED, CUSTOMER_PSID } = fixtures;
 const { Message } = require('../../src/modules/conversation/conversation.entity');
 const InboxDeliveryOutbox = require('../../src/modules/conversation/inbox-delivery-outbox.entity');
 const Customer = require('../../src/modules/customer/customer.entity');
+const interactions = require('../../src/modules/interactions/interactions.service');
+const CustomerInteraction = require('../../src/modules/interactions/interaction.entity');
 const {
     MESSAGE_DELIVERY_STATES,
     SUGGESTION_VISIBILITY,
@@ -178,6 +180,185 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
         const sentRows = (await harness.messagesFor(conversation.id))
             .filter((m) => normalizeDeliveryState(m) === MESSAGE_DELIVERY_STATES.SENT);
         expect(sentRows).toHaveLength(0);
+    });
+
+    // ── B3 (Batch 2): the gate-authorized surface rides the APPROVE leg ──────
+    // The worker persists its grounding verdict on the draft row itself
+    // (message-worker.js: grounding_attachment_urls :3182, product_card :3191,
+    // interaction_id :3170). These tests pin that the approve leg RE-SENDS that
+    // persisted surface on the real wire — card as a native generic template
+    // beside the text, raw image as an attachment only when no card exists,
+    // quick replies as opaque p1 payloads — and that approval NEVER executes the
+    // interaction (GENERATED->SENT bookkeeping only; resolveInteraction is the
+    // inbound tap path's exclusive authority).
+
+    test('B3: an approved product card reaches the wire beside the approved text (no raw-image duplicate)', async () => {
+        const { draft } = await storeDraft();
+        const card = {
+            product_id: IDS.knownProduct,
+            title: EXPECTED.knownProductName,
+            subtitle: `৳${EXPECTED.knownProductPrice} · Available`,
+            image_url: EXPECTED.knownProductImage,
+        };
+        const row = await rowOf(draft.id);
+        await row.update({
+            metadata: {
+                ...row.metadata,
+                // The exact hold-time shape the worker writes (DRAFT mode).
+                product_card: card,
+                grounding_attachment_urls: [EXPECTED.knownProductImage],
+            },
+        });
+
+        const approval = await harness.approveDraft({ shopId: IDS.shopA, messageId: draft.id });
+        expect(approval.status).toBe(200);
+
+        const sends = transport.capturedSends();
+        // Two bodies: the approved text AND the generic card (AUTO-leg parity —
+        // the merchant-approved reply is NOT blanked by the card).
+        expect(sends).toHaveLength(2);
+        expect(sends[0].message.text).toContain(EXPECTED.knownProductName);
+        expect(sends[1].message.attachment).toMatchObject({
+            type: 'template',
+            payload: {
+                template_type: 'generic',
+                elements: [expect.objectContaining({
+                    title: EXPECTED.knownProductName,
+                    image_url: EXPECTED.knownProductImage,
+                })],
+            },
+        });
+        // Cards supersede raw images (Batch 1a doctrine): the same URL must NOT
+        // also leave as a standalone image attachment.
+        expect(harness.sentAttachmentUrls(sends).filter((u) => u === EXPECTED.knownProductImage))
+            .toHaveLength(0);
+        const stored = await rowOf(draft.id);
+        expect(normalizeDeliveryState(stored)).toBe(MESSAGE_DELIVERY_STATES.SENT);
+    });
+
+    test('B3: without a card the single gate-authorized image rides as an attachment', async () => {
+        const { draft } = await storeDraft();
+        const row = await rowOf(draft.id);
+        await row.update({
+            metadata: {
+                ...row.metadata,
+                grounding_attachment_urls: [EXPECTED.knownProductImage],
+            },
+        });
+
+        const approval = await harness.approveDraft({ shopId: IDS.shopA, messageId: draft.id });
+        expect(approval.status).toBe(200);
+
+        const sends = transport.capturedSends();
+        expect(sends).toHaveLength(2);
+        expect(sends[0].message.text).toBeTruthy();
+        expect(sends[1].message.attachment).toMatchObject({
+            type: 'image',
+            payload: { url: EXPECTED.knownProductImage },
+        });
+    });
+
+    test('B3: a live interaction on the draft carries quick replies on the approve leg and is bookkept to SENT — never executed', async () => {
+        const { draft } = await storeDraft();
+        const conversation = await harness.conversationFor(IDS.shopA);
+        const proposal = await interactions.createProposal({
+            shopId: IDS.shopA,
+            customerId: conversation.customer_id,
+            customerChannelId: CUSTOMER_PSID,
+            metaChannelId: IDS.channelA,
+            conversationId: conversation.id,
+            kind: 'CLARIFY_NEEDS',
+            language: 'en',
+        });
+        expect(proposal?.interactionId).toBeTruthy();
+        const row = await rowOf(draft.id);
+        await row.update({
+            metadata: {
+                ...row.metadata,
+                interaction_id: proposal.interactionId,
+            },
+        });
+
+        const approval = await harness.approveDraft({ shopId: IDS.shopA, messageId: draft.id });
+        expect(approval.status).toBe(200);
+
+        const sends = transport.capturedSends();
+        expect(sends).toHaveLength(1);
+        const chips = sends[0].message.quick_replies;
+        expect(Array.isArray(chips)).toBe(true);
+        expect(chips.length).toBeGreaterThan(0);
+        chips.forEach((chip) => {
+            expect(chip.content_type).toBe('text');
+            expect(chip.title.length).toBeLessThanOrEqual(20);
+            expect(chip.payload).toMatch(new RegExp(`^p1:${proposal.interactionId}:`));
+            expect(chip.payload.length).toBeLessThanOrEqual(1000);
+        });
+
+        // Mutation boundary: the approve leg ONLY flips GENERATED -> SENT.
+        const interactionRow = await CustomerInteraction.findByPk(proposal.interactionId);
+        expect(interactionRow.status).toBe('SENT');
+    });
+
+    test('B3: an expired interaction never rides stale chips onto the approved send', async () => {
+        const { draft } = await storeDraft();
+        const conversation = await harness.conversationFor(IDS.shopA);
+        const proposal = await interactions.createProposal({
+            shopId: IDS.shopA,
+            customerId: conversation.customer_id,
+            customerChannelId: CUSTOMER_PSID,
+            metaChannelId: IDS.channelA,
+            conversationId: conversation.id,
+            kind: 'CLARIFY_NEEDS',
+            language: 'en',
+        });
+        await CustomerInteraction.update(
+            { expires_at: new Date(Date.now() - 60 * 1000) },
+            { where: { id: proposal.interactionId } },
+        );
+        const row = await rowOf(draft.id);
+        await row.update({
+            metadata: {
+                ...row.metadata,
+                interaction_id: proposal.interactionId,
+            },
+        });
+
+        const approval = await harness.approveDraft({ shopId: IDS.shopA, messageId: draft.id });
+        expect(approval.status).toBe(200);
+
+        const sends = transport.capturedSends();
+        expect(sends).toHaveLength(1);
+        expect(sends[0].message.quick_replies).toBeUndefined();
+
+        // An expired row keeps its pre-approval state (no SENT bookkeeping).
+        const interactionRow = await CustomerInteraction.findByPk(proposal.interactionId);
+        expect(interactionRow.status).toBe('GENERATED');
+    });
+
+    test('B3: a card whose image is not this tenant-owned media degrades to the plain approved text', async () => {
+        const { draft } = await storeDraft();
+        const row = await rowOf(draft.id);
+        await row.update({
+            metadata: {
+                ...row.metadata,
+                product_card: {
+                    product_id: IDS.shopBProduct,
+                    title: 'Foreign media',
+                    image_url: EXPECTED.shopBProductImage, // another shop's bucket path
+                },
+                // Same rejected bytes in the raw list: they must sneak back neither
+                // as a card nor as an attachment (gate rejection doctrine).
+                grounding_attachment_urls: [EXPECTED.shopBProductImage],
+            },
+        });
+
+        const approval = await harness.approveDraft({ shopId: IDS.shopA, messageId: draft.id });
+        expect(approval.status).toBe(200);
+
+        const sends = transport.capturedSends();
+        expect(sends).toHaveLength(1);
+        expect(sends[0].message.text).toBeTruthy();
+        expect(sends[0].message.attachment).toBeUndefined();
     });
 
     test('an approval outside the 24-hour window is denied BEFORE any provider call', async () => {

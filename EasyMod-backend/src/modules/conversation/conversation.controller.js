@@ -386,6 +386,167 @@ function projectedMessageMetadata(message, shopId) {
     return projected?.metadata || projectPublicMessageMetadata(messageMetadata(message));
 }
 
+/**
+ * B3 (Product Engine Batch 2) — DRAFT approval surface rehydration.
+ *
+ * The worker persists the gate-authorized surface on the draft row itself at
+ * HOLD time (message-worker.js storeAiResponse): metadata.grounding_attachment_urls
+ * (:3182), metadata.product_card (:3191, the same P0-allowlisted shape the
+ * merchant sendProductCard path writes), and metadata.interaction_id (:3170).
+ * Before this fix the merchant approve leg delivered ONLY the text
+ * (buildOutboundAttachments reads inbox_upload/storage-key provenance and never
+ * sees these keys, and quick replies were never rendered there), so a DRAFT-mode
+ * merchant approving a product answer sent strictly LESS than AUTO would have
+ * sent [audit 07 §B3][verify-A1 E1][A4 OT-22/L4].
+ *
+ * This helper RE-HYDRATES that persisted surface onto the approved send. It does
+ * NOT re-run the grounding gate and does NOT mint any new authorization — the
+ * only media/card/proposal this ever attaches is what the gate already accepted
+ * for this exact reply at hold time.
+ *
+ * Re-validation, not blind trust (mission §12 — every interactive action binds
+ * to the correct shop/conversation and rejects stale context; expired rows
+ * reject):
+ *  - Card: every element's image_url must STILL pass isTenantOwnedMediaUrl
+ *    against THIS shop. A failed element is dropped exactly as the gate drops it
+ *    — never image-stripped into a half-authorized card — and a fully rejected
+ *    set forfeits the card surface to a plain-text send.
+ *  - Raw grounding image: attached ONLY when the draft has NO card at all
+ *    (cards supersede raw images per Batch 1a — the image rides inside the
+ *    card body), and only after the same tenant-owned https re-validation.
+ *    When a card WAS stored, its (failed) media does NOT sneak out as a raw
+ *    attachment — the gate's own rejection doctrine applies.
+ *  - Quick replies: the interaction row must still exist, still be owned by
+ *    THIS shop AND THIS conversation, and still be live+unexpired; rendering
+ *    goes through the existing interactions.service.renderQuickReplies
+ *    mechanism (opaque p1:<uuid>:<option> payloads from the ROW's options —
+ *    this leg fabricates nothing). Expired/superseded rows send plain text,
+ *    never stale chips. Meta wire caps (<=13 chips, title <=20, payload
+ *    <=1000) are enforced at creation by interaction.contract and again at
+ *    serialization by MetaMessengerProvider; this leg adds no new surface.
+ *  - Any failure anywhere degrades GRACEFULLY to today's plain approved text.
+ *
+ * Edited text: approveAiDraft may carry merchant-edited content; the card and
+ * quick replies ride on edits ON PURPOSE. Product facts come from the DB row +
+ * the hold-time gate verdict, NOT from the model text, so editing the wording
+ * does not invalidate the evidence that the reply is about (documented choice).
+ *
+ * AI-mutation boundary is unchanged: approval is a human action. This leg only
+ * SERIALIZES the carrier the AUTO path uses (renderQuickReplies is a pure
+ * serializer; resolveInteraction stays the sole execution authority on the
+ * inbound tap path). It never resolves/executes an interaction, never
+ * auto-sends, never confirms a checkout, never creates an order — and after the
+ * send it only performs the same GENERATED->SENT bookkeeping the worker does
+ * (markSent), which makes the delivered proposal tappable; execution still
+ * requires the customer's tap through the full Action Gate revalidation.
+ */
+async function rehydrateApprovedDraftSurface(message, conversationId, shopId) {
+    const metadata = messageMetadata(message);
+    const options = {};
+    let interactionId = typeof metadata.interaction_id === 'string' && metadata.interaction_id
+        ? metadata.interaction_id
+        : null;
+
+    let tenantOwnedMedia;
+    try {
+        ({ isTenantOwnedMediaUrl: tenantOwnedMedia } = require('../ai/grounding/product-evidence.service'));
+    } catch (_) {
+        return { options, interactionId: null }; // grounding module unavailable: plain send
+    }
+    if (typeof tenantOwnedMedia !== 'function') {
+        return { options, interactionId: null };
+    }
+
+    // 1. Gate-authorized product card (Batch 1a single object | Batch 1b bounded
+    //    carousel array — the same P0-allowlisted {product_id,title,subtitle,
+    //    image_url} shape stored at hold time).
+    const rawCards = metadata.product_card
+        ? (Array.isArray(metadata.product_card) ? metadata.product_card : [metadata.product_card])
+        : [];
+    if (rawCards.length > 0) {
+        const cards = [];
+        for (const rawCard of rawCards.slice(0, 3)) {
+            if (!rawCard || typeof rawCard !== 'object' || Array.isArray(rawCard)) continue;
+            const title = typeof rawCard.title === 'string' ? rawCard.title.trim().slice(0, 80) : '';
+            const image = typeof rawCard.image_url === 'string' ? rawCard.image_url.trim() : '';
+            // The gate never authorized an image-less element; an image that no
+            // longer verifies as this tenant's https product media is failed
+            // evidence — drop the element, never send a half-authorized card.
+            if (!title || !image || !tenantOwnedMedia(image, shopId)) continue;
+            const normalized = { title, image_url: image };
+            if (typeof rawCard.subtitle === 'string' && rawCard.subtitle.trim()) {
+                normalized.subtitle = rawCard.subtitle.trim().slice(0, 80);
+            }
+            if (typeof rawCard.product_id === 'string' && rawCard.product_id) {
+                normalized.product_id = rawCard.product_id;
+            }
+            cards.push(normalized);
+        }
+        if (cards.length > 0) {
+            // keepTextWithCard: the merchant-approved reply IS the message —
+            // the AUTO leg sends text and card side by side (worker's provider
+            // call), so the approve leg must not blank the approved content the
+            // way the merchant sendProductCard path blanks its content summary.
+            options.productCard = Array.isArray(metadata.product_card) ? cards : cards[0];
+            options.keepTextWithCard = true;
+        }
+    }
+
+    // 2. Gate-authorized raw image — ONLY when the draft carries no card at all
+    //    (a stored-but-failed card does NOT fall back to raw media: same bytes,
+    //    and the rejection doctrine forbids sneaking it back).
+    if (rawCards.length === 0
+        && Array.isArray(metadata.grounding_attachment_urls)
+        && metadata.grounding_attachment_urls.length > 0) {
+        const authorized = metadata.grounding_attachment_urls.find((url) => typeof url === 'string'
+            && isHttpsUrl(url)
+            && tenantOwnedMedia(url.trim(), shopId));
+        if (authorized) {
+            // Same shape buildOutboundAttachments produces for stored media.
+            options.attachments = [{
+                type: 'image',
+                url: authorized.trim(),
+                name: null,
+                mime_type: null,
+                size: null,
+            }];
+        }
+    }
+
+    // 3. Quick replies from the persisted proposal binding (serialization only).
+    if (interactionId) {
+        try {
+            const InteractionModel = require('../interactions/interaction.entity');
+            const row = InteractionModel && typeof InteractionModel.findByPk === 'function'
+                ? await InteractionModel.findByPk(interactionId)
+                : null;
+            const owned = Boolean(row)
+                && String(row.shop_id ?? '') === String(shopId)
+                && String(row.conversation_id ?? '') === String(conversationId);
+            if (!owned) {
+                // Foreign/unknown proposal: it was never this reply's surface.
+                interactionId = null;
+            } else {
+                const interactions = require('../interactions/interactions.service');
+                const rendered = await interactions.renderQuickReplies(interactionId);
+                if (rendered?.quick_replies?.length) {
+                    // Defense-in-depth re-cap at Meta's wire limit (13) — the
+                    // contract already bounds row options at creation and the
+                    // provider filters again at serialization.
+                    options.quickReplies = rendered.quick_replies.slice(0, 13);
+                } else {
+                    // Expired or superseded (non-live) row: plain send, no chips.
+                    interactionId = null;
+                }
+            }
+        } catch (_) {
+            interactionId = null; // a render failure never breaks the approved text
+        }
+    }
+
+    return { options, interactionId };
+}
+
 function providerClaimTokenPredicate(token) {
     if (!token) return null;
     if (!/^[a-f0-9]{32}$/i.test(String(token))) return literal('1 = 0');
@@ -615,6 +776,15 @@ async function deliverViaMetaIfApplicable(
     let attachments = [];
     try {
         attachments = typeof outboundMessage === 'string' ? [] : buildOutboundAttachments(outboundMessage, shopId);
+        // B3: the draft-approve leg rehydrates the gate-authorized raw image
+        // here — an AI draft row never carries inbox_upload/storage-key
+        // attachment provenance, so buildOutboundAttachments can never see it.
+        // A rehydrated card SUPPRESSES raw media (Batch 1a doctrine), so the
+        // rehydration helper only ever supplies one of productCard/attachments.
+        if (attachments.length === 0 && !options.productCard
+            && Array.isArray(options.attachments) && options.attachments.length > 0) {
+            attachments = options.attachments;
+        }
         const conversation = await ConvModel.findOne({
             where: { id: conversationId, shop_id: shopId },
             include: [{ model: CustomerModel, as: 'customer' }]
@@ -689,7 +859,11 @@ async function deliverViaMetaIfApplicable(
 
         const autoFileContent = attachments.length > 0 && outboundMessage?.metadata?.file_name && content === outboundMessage.metadata.file_name;
         const normalizedMessage = {
-            text: (options.productCard || autoFileContent) ? '' : content,
+            // Merchant sendProductCard blanks the content summary when a card
+            // goes out; the draft-approve rehydration (B3) keeps the
+            // merchant-approved text side by side with the card — the exact
+            // AUTO-leg shape (worker sends finalText + product_card together).
+            text: ((options.productCard && !options.keepTextWithCard) || autoFileContent) ? '' : content,
             attachments,
             ...(options.productCard ? { product_card: options.productCard } : {}),
             ...(Array.isArray(options.quickReplies) && options.quickReplies.length > 0
@@ -1107,6 +1281,11 @@ class ConversationController {
             });
 
             if (!claim.alreadySent) {
+                // B3: re-attach the gate-authorized surface the worker persisted
+                // on this draft row (card / single authorized image / quick
+                // replies) — re-validation only, never a fresh authorization.
+                // Any failure degrades to today's plain approved text.
+                const surface = await rehydrateApprovedDraftSurface(claim.message, conversationId, shopId);
                 const delivery = await deliverViaMetaIfApplicable(
                     conversationId,
                     shopId,
@@ -1115,8 +1294,20 @@ class ConversationController {
                     {
                         failureState: MESSAGE_DELIVERY_STATES.HELD,
                         failureSuggestionVisibility: SUGGESTION_VISIBILITY.VISIBLE_HITL_REVIEW,
+                        ...surface.options,
                     },
                 );
+                if (delivery?.sent === true && surface.interactionId) {
+                    // Delivery ack makes the re-attached proposal genuinely
+                    // tappable (GENERATED -> SENT) — the same bookkeeping the
+                    // worker performs on the AUTO leg. This is NOT an
+                    // execution: resolveInteraction remains the sole authority
+                    // on the inbound tap path, behind the full Action Gate.
+                    try {
+                        const interactions = require('../interactions/interactions.service');
+                        await interactions.markSent(surface.interactionId);
+                    } catch (_) { /* the approved text is already delivered */ }
+                }
                 if (typeof conversationService.settleInboxDeliveryOutbox === 'function') {
                     await conversationService.settleInboxDeliveryOutbox(messageId, {
                         sent: delivery?.sent === true,
@@ -1736,6 +1927,7 @@ conversationController._deliverViaMetaIfApplicable = deliverViaMetaIfApplicable;
 conversationController._private = {
     buildOutboundAttachments,
     prepareOutboundAttachmentMetadata,
+    rehydrateApprovedDraftSurface,
 };
 
 module.exports = conversationController;
