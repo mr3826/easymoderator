@@ -384,6 +384,102 @@ describe('product image provenance', () => {
         expect(verdict.attachments).toHaveLength(0);
         expect(verdict.violations).toContain('attachment_provenance_rejected');
     });
+
+    // PE-06: the generic product card embeds the image in the wire payload, so
+    // it must clear the SAME provenance re-authorization as a raw attachment.
+    test('a product card bound to the verified product URL is re-authorized', async () => {
+        productSearch.searchByAttributes.mockResolvedValue([BLACK_SAREE_WITH_PHOTO]);
+        const result = await routeMessage('black saree picture den');
+        const card = {
+            product_id: result.grounding.mediaProductId,
+            title: 'Premium Black Saree',
+            subtitle: '৳1,490 · In stock',
+            image_url: result.grounding.mediaUrl,
+        };
+
+        const verdict = gate(result, { productCard: card });
+
+        expect(verdict.decision).toBe(grounding.GroundingDecision.SEND);
+        expect(verdict.productCard).toEqual(card);
+        expect(verdict.violations).not.toContain('product_card_provenance_rejected');
+    });
+
+    test('a product card image that is not the verified product URL is rejected', async () => {
+        productSearch.searchByAttributes.mockResolvedValue([BLACK_SAREE_WITH_PHOTO]);
+        const result = await routeMessage('black saree picture den');
+
+        const verdict = gate(result, {
+            productCard: {
+                product_id: 'p-photo',
+                title: 'Premium Black Saree',
+                subtitle: '৳1,490 · In stock',
+                image_url: 'https://api.easymod.tech/uploads/product-images/shop-b/other-shop.jpg',
+            },
+        });
+
+        expect(verdict.productCard).toBeNull();
+        expect(verdict.violations).toContain('product_card_provenance_rejected');
+        // The grounded text itself is unaffected by the forfeited card.
+        expect(verdict.decision).toBe(grounding.GroundingDecision.SEND);
+    });
+
+    test('a card whose product id does not own the authorized media is rejected', async () => {
+        productSearch.searchByAttributes.mockResolvedValue([BLACK_SAREE_WITH_PHOTO]);
+        const result = await routeMessage('black saree picture den');
+
+        const verdict = gate(result, {
+            productCard: {
+                product_id: 'p-other',
+                title: 'Some Other Product',
+                subtitle: '৳990 · In stock',
+                image_url: result.grounding.mediaUrl,
+            },
+        });
+
+        expect(verdict.productCard).toBeNull();
+        expect(verdict.violations).toContain('product_card_provenance_rejected');
+    });
+
+    test('a card cannot ship when no media was authorized', async () => {
+        productSearch.searchByAttributes.mockResolvedValue([BLACK_SAREE]);
+        const result = await routeMessage('black saree picture den');
+
+        const verdict = gate(result, {
+            productCard: {
+                product_id: 'p-1',
+                title: 'Premium Black Saree',
+                subtitle: '৳1,490 · In stock',
+                image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/black-saree.jpg',
+            },
+        });
+
+        expect(result.grounding.mediaStatus).toBe(grounding.MediaStatus.UNAVAILABLE);
+        expect(verdict.productCard).toBeNull();
+        expect(verdict.violations).toContain('product_card_provenance_rejected');
+    });
+
+    test('a denied candidate forfeits its card alongside its attachments', async () => {
+        productSearch.searchByAttributes.mockResolvedValue([]);
+        const result = await routeMessage('chiffon saree picture ashe?');
+
+        const verdict = grounding.evaluateCandidate({
+            candidate: 'Try korlam — ji chiffon saree ta ache, 2200 taka.',
+            evidence: result.grounding,
+            language: 'mixed',
+            modelGenerated: true,
+            attachments: [{ type: 'image', url: 'https://example.com/anywhere.jpg' }],
+            productCard: {
+                product_id: 'p-1',
+                title: 'Chiffon Saree',
+                subtitle: '৳2,200 · In stock',
+                image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/chiffon.jpg',
+            },
+        });
+
+        expect(verdict.decision).toBe(grounding.GroundingDecision.SAFE_FALLBACK);
+        expect(verdict.productCard).toBeNull();
+        expect(verdict.attachments).toEqual([]);
+    });
 });
 
 // ── Test 6 — repeated pressure ───────────────────────────────────────────────

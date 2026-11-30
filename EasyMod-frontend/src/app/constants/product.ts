@@ -25,6 +25,11 @@ export const TIMEOUTS = {
 // Validation Limits
 export const VALIDATION = {
   MAX_NAME_LENGTH: 255,
+  // PE-12a: must match the backend product.validator.js caps, which are pinned
+  // to the live columns (products.name_bn VARCHAR(500), aliases JSONB array).
+  MAX_NAME_BN_LENGTH: 500,
+  MAX_ALIASES: 10,
+  MAX_ALIAS_LENGTH: 120,
   MAX_SKU_LENGTH: 100,
   MAX_DESCRIPTION_LENGTH: 2000,
   MAX_TAG_LENGTH: 50,

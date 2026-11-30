@@ -79,16 +79,21 @@ describe('channel-neutral product presentation', () => {
         expect(payload.attachments).toEqual([]);
     });
 
-    test('Messenger rendering attaches only the image already authorized for one product', () => {
+    test('Messenger rendering carries the one authorized image inside the PE-06 card', () => {
         const evidence = evidenceFor([product()], 'Classic Blue Denim Jacket photo please');
         const presentation = buildProductPresentation(evidence);
         const payload = renderMessengerProductPresentation(presentation, 'mixed');
 
-        expect(payload.attachments).toEqual([{
-            type: 'image',
-            url: 'https://api.easymod.tech/uploads/product-images/shop-a/jacket.jpg',
-            productId: 'p-1',
-        }]);
+        // Single specific product with KNOWN price/stock: the image already
+        // authorized for this product now ships as the card's generic element,
+        // and never as a duplicate raw attachment next to it.
+        expect(payload.productCard).toEqual({
+            product_id: 'p-1',
+            title: 'Classic Blue Denim Jacket',
+            subtitle: '৳3,200 · In stock',
+            image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/jacket.jpg',
+        });
+        expect(payload.attachments).toEqual([]);
     });
 
     test('explicit XL price uses the verified XL price and never the parent price', () => {
@@ -238,5 +243,157 @@ describe('channel-neutral product presentation', () => {
 
         expect(presentation.products[0].price).toEqual({ state: 'UNKNOWN', amount: null, currency: 'BDT' });
         expect(presentation.products[0].attributes.material).toEqual({ state: 'UNCERTAIN', value: 'cotton' });
+    });
+});
+
+// PE-06: ONE native generic product card on the Messenger reply path. The card
+// only exists when the turn resolves to a SINGLE specific product with a known
+// price, a KNOWN stock state and the one tenant-owned https image already
+// authorized for attachment delivery. Every other case must return exactly
+// today's output — never a half-card.
+describe('Messenger generic product card (PE-06)', () => {
+    const CARD_IMAGE = 'https://api.easymod.tech/uploads/product-images/shop-a/jacket.jpg';
+    const photoProduct = (overrides = {}) => product({ variants: [], ...overrides });
+
+    const renderPhoto = (overrides, { message = 'Classic Blue Denim Jacket photo?', ...options } = {}) => {
+        const evidence = evidenceFor([photoProduct(overrides)], message);
+        const presentation = buildProductPresentation(evidence, { message, ...options });
+        return { evidence, presentation, payload: renderMessengerProductPresentation(presentation, options.language || 'en') };
+    };
+
+    test('a single specific product with price, stock and authorized image renders one card', () => {
+        const { presentation, payload } = renderPhoto();
+
+        expect(presentation.media.state).toBe('AVAILABLE');
+        expect(payload.productCard).toEqual({
+            product_id: 'p-1',
+            title: 'Classic Blue Denim Jacket',
+            subtitle: '৳3,200 · In stock',
+            image_url: CARD_IMAGE,
+        });
+        // PE-06 rule: the card carries the image inside the generic element —
+        // the raw image attachment must not duplicate it.
+        expect(payload.attachments).toEqual([]);
+        // The grounded text line is unchanged (merchant inbox representation).
+        expect(payload.text).toContain('Classic Blue Denim Jacket — ৳3,200');
+    });
+
+    test('a selected variant card uses the variant price and its own availability', () => {
+        const message = 'Classic Blue Denim Jacket XL size photo?';
+        const { presentation, payload } = renderPhoto({
+            variants: [{ id: 'v-xl', option_name: 'Size', option_value: 'XL', price: 3300, quantity: 1, is_active: true }],
+        }, { message });
+
+        expect(presentation.products[0].selectedVariant).toEqual({ id: 'v-xl', option: 'Size', value: 'XL' });
+        expect(payload.productCard).toEqual({
+            product_id: 'p-1',
+            title: 'Classic Blue Denim Jacket',
+            subtitle: '৳3,300 · In stock',
+            image_url: CARD_IMAGE,
+        });
+        expect(payload.attachments).toEqual([]);
+    });
+
+    test('an out-of-stock card states the truthful stock token', () => {
+        const { payload } = renderPhoto({ in_stock: false });
+
+        expect(payload.productCard).toEqual(expect.objectContaining({
+            subtitle: '৳3,200 · Out of stock',
+        }));
+    });
+
+    test('a sold-out selected variant never claims In stock', () => {
+        const message = 'Classic Blue Denim Jacket XL size photo?';
+        const { payload } = renderPhoto({
+            in_stock: false,
+            variants: [{ id: 'v-xl', option_name: 'Size', option_value: 'XL', price: 3300, quantity: 1, is_active: true }],
+        }, { message });
+
+        expect(payload.productCard).toEqual(expect.objectContaining({
+            subtitle: '৳3,300 · Out of stock',
+        }));
+    });
+
+    test('Bangla rendering uses the Bangla title and stock token', () => {
+        const { payload } = renderPhoto({}, { language: 'bangla' });
+
+        expect(payload.productCard.title).toBe('ক্লাসিক নীল ডেনিম জ্যাকেট');
+        expect(payload.productCard.subtitle).toBe('৳3,200 · স্টকে আছে');
+    });
+
+    test('fallback when the image is not available: today\'s output, no card', () => {
+        const { evidence, payload } = renderPhoto({ image_url: null });
+
+        expect(evidence.mediaStatus).toBe('UNAVAILABLE');
+        expect(payload.productCard).toBeNull();
+        expect(payload.attachments).toEqual([]);
+        expect(payload.text).toContain('Classic Blue Denim Jacket');
+    });
+
+    test('fallback when multiple products match: no card and no image', () => {
+        const message = 'denim jacket photo?';
+        const evidence = evidenceFor([
+            photoProduct({ id: 'p-1', name: 'Classic Blue Denim Jacket' }),
+            photoProduct({ id: 'p-2', name: 'Premium Black Denim Jacket', image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/panjabi.jpg' }),
+        ], message);
+        const presentation = buildProductPresentation(evidence, { message });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+
+        expect(presentation.selection).toBe('MULTIPLE');
+        expect(payload.productCard).toBeNull();
+        expect(payload.attachments).toEqual([]);
+    });
+
+    test('fallback when the price is not known: the raw image rule stays exactly as today', () => {
+        const { payload } = renderPhoto({ price: null });
+
+        expect(payload.productCard).toBeNull();
+        expect(payload.attachments).toEqual([{ type: 'image', url: CARD_IMAGE, productId: 'p-1' }]);
+    });
+
+    test('fallback when variant pricing makes the parent price ambiguous', () => {
+        const message = 'Classic Blue Denim Jacket photo?';
+        const evidence = evidenceFor([product({
+            variants: [
+                { id: 'v-m', option_name: 'Size', option_value: 'M', price: 3200, quantity: 2, is_active: true },
+                { id: 'v-xl', option_name: 'Size', option_value: 'XL', price: 3300, quantity: 1, is_active: true },
+            ],
+        })], message);
+        const presentation = buildProductPresentation(evidence, { message });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+
+        expect(presentation.products[0].price.state).toBe('UNKNOWN');
+        expect(payload.productCard).toBeNull();
+        // Today's authorized-image behavior, unchanged.
+        expect(payload.attachments).toEqual([{ type: 'image', url: CARD_IMAGE, productId: 'p-1' }]);
+    });
+
+    test('fallback when the stock state is unknown: no invented stock token', () => {
+        const { evidence, payload } = renderPhoto({ in_stock: null, quantity: 0 });
+
+        expect(evidence.verifiedProducts[0].facts.stock.state).toBe('UNKNOWN');
+        expect(payload.productCard).toBeNull();
+        expect(payload.attachments).toEqual([{ type: 'image', url: CARD_IMAGE, productId: 'p-1' }]);
+    });
+
+    test('card title and subtitle stay inside the Meta 80-char generic-element budget', () => {
+        const longName = `Classic Blue Denim Jacket ${'সূতি'.repeat(60)}`;
+        const message = 'Classic Blue Denim Jacket photo?';
+        const evidence = evidenceFor([photoProduct({ name: longName })], message);
+        const presentation = buildProductPresentation(evidence, { message });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+
+        expect(payload.productCard).not.toBeNull();
+        expect(payload.productCard.title).toHaveLength(80);
+        expect(payload.productCard.subtitle.length).toBeLessThanOrEqual(80);
+    });
+
+    test('a blocked presentation yields neither text payload nor card', () => {
+        const evidence = evidenceFor([], 'unmatched product photo?');
+        const presentation = buildProductPresentation(evidence);
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+
+        expect(presentation.status).toBe('BLOCKED');
+        expect(payload).toEqual({ text: null, attachments: [], productCard: null });
     });
 });

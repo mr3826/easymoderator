@@ -19,6 +19,8 @@ export interface ProductVariantStock {
 export interface Product {
   id: string;
   name: string;
+  /** Bengali product name — a retrieval label the AI matches customer wording against. */
+  name_bn?: string | null;
   sku?: string | null;
   price: number;
   description?: string | null;
@@ -59,6 +61,10 @@ export interface Product {
 export interface ProductWritePayload {
   name: string;
   price: number;
+  /** PE-12a: merchant-authored Bangla name (VARCHAR(500) on the server). */
+  name_bn?: string | null;
+  /** PE-12a: alternate names/spellings customers use in chat (≤10 × ≤120 chars server-side). */
+  aliases?: string[];
   description?: string | null;
   sku?: string | null;
   brand?: string | null;

@@ -15,6 +15,9 @@ describe('product write clear semantics', () => {
         images: [],
         tags: [],
         variants: [],
+        // PE-12a: null clears / empty-array clears for the retrieval fields.
+        name_bn: null,
+        aliases: [],
     };
 
     it('accepts explicit null clears and empty arrays on create', () => {

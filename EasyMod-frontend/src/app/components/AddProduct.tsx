@@ -19,6 +19,7 @@ import {
 import {
   createIdempotencyKey,
   normalizeProduct,
+  normalizedAliases,
   toCreatePayload,
   toPatch,
   validateProductDraft,
@@ -50,12 +51,13 @@ type CategoryOption = { id: string; label: string };
 type VariantGroup = { name: string; options: string[]; priceAdjustment?: unknown; sku?: string };
 
 const FORM_FIELDS: ProductFormField[] = [
-  "name", "price", "description", "category_id", "sku", "brand", "tags", "variants",
+  "name", "name_bn", "aliases", "price", "description", "category_id", "sku", "brand", "tags", "variants",
   "track_quantity", "quantity", "low_stock_threshold", "weight", "weight_unit", "is_active", "images",
 ];
 
 const VALIDATION_FOCUS_IDS: Partial<Record<ProductFormField, string>> = {
   name: "product-name",
+  name_bn: "product-name-bn",
   price: "product-price",
   quantity: "product-quantity",
   low_stock_threshold: "product-low-stock-threshold",
@@ -142,6 +144,7 @@ export default function AddProduct() {
   const initializedProductIdRef = useRef<string | null>(null);
   const [showAdditionalSettings, setShowAdditionalSettings] = useState(false);
   const [newTag, setNewTag] = useState("");
+  const [newAlias, setNewAlias] = useState("");
 
   const [imageEntries, setImageEntries] = useState<ImageEntry[]>([]);
   const imageEntriesRef = useRef<ImageEntry[]>([]);
@@ -394,6 +397,25 @@ export default function AddProduct() {
     setNewTag("");
   };
 
+  // PE-12a aliases: a comma-separated box feeding the same chip list the
+  // server validates (trim/dedupe rules mirrored client-side via
+  // normalizedAliases; caps pinned in app/constants/product.ts).
+  const addAlias = () => {
+    const entries = newAlias.split(",").map((entry) => entry.trim()).filter(Boolean);
+    if (entries.length === 0) return;
+    if (entries.some((entry) => entry.length > VALIDATION.MAX_ALIAS_LENGTH)) {
+      toast.error(t("products.form.errors.aliasTooLong"));
+      return;
+    }
+    const merged = normalizedAliases([...draft.aliases, ...entries]);
+    if (merged.length > VALIDATION.MAX_ALIASES) {
+      toast.error(t("products.form.errors.tooManyAliases"));
+      return;
+    }
+    updateField("aliases", merged);
+    setNewAlias("");
+  };
+
   const submitForm = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saveInFlightRef.current) return;
@@ -549,6 +571,31 @@ export default function AddProduct() {
                       placeholder={t("products.form.productNamePlaceholder")}
                       onChange={(event) => updateField("name", event.target.value)}
                       onBlur={() => touchField("name")}
+                      aria-invalid={Boolean(error)}
+                      aria-describedby={describedBy}
+                      disabled={!editorReady || isSaving}
+                    />
+                  )}
+                </ProductFormFieldView>
+
+                <ProductFormFieldView
+                  id="product-name-bn"
+                  field="name_bn"
+                  label={t("products.form.nameBn")}
+                  draft={draft}
+                  touched={Boolean(touched.name_bn)}
+                  errors={fieldErrors}
+                  help={t("products.form.nameBnHelp")}
+                >
+                  {({ error, describedBy }) => (
+                    <ProductTextInput
+                      id="product-name-bn"
+                      autoComplete="off"
+                      value={draft.name_bn}
+                      placeholder={t("products.form.nameBnPlaceholder")}
+                      maxLength={VALIDATION.MAX_NAME_BN_LENGTH}
+                      onChange={(event) => updateField("name_bn", event.target.value)}
+                      onBlur={() => touchField("name_bn")}
                       aria-invalid={Boolean(error)}
                       aria-describedby={describedBy}
                       disabled={!editorReady || isSaving}
@@ -1156,6 +1203,64 @@ export default function AddProduct() {
                             className="min-h-11 shrink-0 rounded-lg border border-em-border-strong px-4 text-sm font-medium text-em-text-primary hover:bg-em-bg-muted disabled:opacity-50"
                           >
                             {t("products.form.addTag")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </ProductFormFieldView>
+
+                  <ProductFormFieldView
+                    id="product-aliases"
+                    field="aliases"
+                    label={t("products.form.aliases")}
+                    draft={draft}
+                    touched={Boolean(touched.aliases)}
+                    errors={fieldErrors}
+                    help={t("products.form.aliasesHelp")}
+                  >
+                    {({ describedBy }) => (
+                      <div>
+                        {draft.aliases.length > 0 && (
+                          <ul className="mb-3 flex flex-wrap gap-2">
+                            {draft.aliases.map((alias, index) => (
+                              <li key={`${alias}-${index}`} className="inline-flex items-center gap-1 rounded-full bg-em-info-100 px-3 py-1 text-sm text-em-info-700">
+                                {alias}
+                                <button
+                                  type="button"
+                                  onClick={() => updateField("aliases", draft.aliases.filter((_, aliasIndex) => aliasIndex !== index))}
+                                  disabled={isSaving}
+                                  aria-label={t("products.form.removeAlias", { alias })}
+                                  className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-full hover:bg-white/60"
+                                >
+                                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="flex gap-2">
+                          <ProductTextInput
+                            id="product-aliases"
+                            value={newAlias}
+                            placeholder={t("products.form.aliasesPlaceholder")}
+                            maxLength={VALIDATION.MAX_ALIAS_LENGTH}
+                            onChange={(event) => setNewAlias(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                addAlias();
+                              }
+                            }}
+                            aria-describedby={describedBy}
+                            disabled={!editorReady || isSaving}
+                          />
+                          <button
+                            type="button"
+                            onClick={addAlias}
+                            disabled={!newAlias.trim() || isSaving}
+                            className="min-h-11 shrink-0 rounded-lg border border-em-border-strong px-4 text-sm font-medium text-em-text-primary hover:bg-em-bg-muted disabled:opacity-50"
+                          >
+                            {t("products.form.addAlias")}
                           </button>
                         </div>
                       </div>

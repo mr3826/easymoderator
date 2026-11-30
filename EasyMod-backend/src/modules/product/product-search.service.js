@@ -49,12 +49,43 @@ const buildSearchQuery = ({ query, category, color, material, tags = [] }) => {
 const hasNoSearchAttributes = (tsQuery, category, color) => !tsQuery && !category && !color;
 
 /**
+ * A price bound is only usable as a finite non-negative number. Anything else
+ * (null/undefined/''/NaN/Infinity/negatives/garbage strings) becomes null,
+ * which the SQL gates read as "not constrained" — the fail-open path.
+ */
+const toPriceBound = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const n = typeof value === 'number' ? value : Number(String(value).replace(/,/g, ''));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/**
+ * Merchant-defined attributes (ai_attributes JSON) containment filter.
+ * Values are sanitised to lowercase safe tokens and serialised to JSON — they
+ * reach Postgres ONLY as a quoted replacement string cast to jsonb in the SQL,
+ * never interpolated. '{}' is the inert sentinel: it is always valid JSON so
+ * the CAST can never error, and the gated clauses stay inactive on it.
+ */
+const buildAttributesJsonFilter = (attributes) => {
+    if (!attributes || typeof attributes !== 'object' || Array.isArray(attributes)) return '{}';
+    const clean = {};
+    for (const [rawKey, rawValue] of Object.entries(attributes)) {
+        const key = String(rawKey).trim().toLowerCase();
+        const value = typeof rawValue === 'string' ? rawValue.trim().toLowerCase() : '';
+        if (!key || !value) continue;
+        if (!/^[a-z0-9_ -]{1,40}$/.test(key) || !/^[a-z0-9 _-]{1,60}$/.test(value)) continue;
+        clean[key] = value;
+    }
+    return Object.keys(clean).length ? JSON.stringify(clean) : '{}';
+};
+
+/**
  * Builds SQL query replacements object
  * @param {Object} params - Search parameters
  * @param {string} tsQuery - Built search query
  * @returns {Object} Query replacements
  */
-const buildQueryReplacements = ({ shopId, category, color, material, limit }, tsQuery) => ({
+const buildQueryReplacements = ({ shopId, category, color, material, limit, minPrice, maxPrice, attributes }, tsQuery) => ({
     shopId,
     category: category || '',
     color: color || '',
@@ -62,6 +93,12 @@ const buildQueryReplacements = ({ shopId, category, color, material, limit }, ts
     categoryWild: `%${category || ''}%`,
     colorWild: `%${color || ''}%`,
     materialWild: `%${material || ''}%`,
+    // PE-02 budget bounds. null means "not constrained"; the SQL gates on
+    // IS NULL so an absent bound is exactly the pre-PE-02 behaviour.
+    minPrice: toPriceBound(minPrice),
+    maxPrice: toPriceBound(maxPrice),
+    // PE-02 merchant-attribute containment (ai_attributes JSON).
+    attributesJson: buildAttributesJsonFilter(attributes),
     tsQuery,
     tsQuerySafe: sanitizeTsQuery(tsQuery),
     limit
@@ -103,6 +140,8 @@ const getSearchSql = () => `
             CASE WHEN p.ai_category ILIKE :category THEN 4 ELSE 0 END +
             CASE WHEN p.ai_color_primary ILIKE :color THEN 3 ELSE 0 END +
             CASE WHEN p.ai_material ILIKE :material THEN 2 ELSE 0 END +
+            CASE WHEN :attributesJson != '{}' AND CAST(lower(p.ai_attributes::text) AS jsonb)
+                      @> CAST(:attributesJson AS jsonb) THEN 1 ELSE 0 END +
             CASE WHEN :tsQuery != '' THEN
                 ts_rank(
                     to_tsvector('english',
@@ -136,6 +175,8 @@ const getSearchSql = () => `
             OR (:color != '' AND p.ai_color_primary ILIKE :colorWild)
             OR (:material != '' AND p.ai_material ILIKE :materialWild)
             OR (:category != '' AND p.category ILIKE :categoryWild)
+            OR (:attributesJson != '{}' AND CAST(lower(p.ai_attributes::text) AS jsonb)
+                      @> CAST(:attributesJson AS jsonb))
             OR (
                 :tsQuery != '' AND
                 to_tsvector('english',
@@ -149,6 +190,17 @@ const getSearchSql = () => `
                 ) @@ to_tsquery('english', :tsQuerySafe)
             )
         )
+        -- PE-02 budget bounds (AND, unlike the identity clauses above). These
+        -- are NULL-gated, never wildcard-gated: an absent bound is literally
+        -- NULL IS NULL -> TRUE and the row set is unchanged. A present bound
+        -- excludes rows outside the range BEFORE the evidence layer sees them,
+        -- so an over-budget product can never land in the VERIFIED set; with
+        -- the constraint applied, a catalog that only sells above the budget
+        -- legitimately resolves to NOT_FOUND instead of a top-5 dump.
+        -- (Rows with no recorded price are excluded when a bound is present —
+        -- an unknown price cannot be certified within budget.)
+        AND (:minPrice IS NULL OR p.price >= :minPrice)
+        AND (:maxPrice IS NULL OR p.price <= :maxPrice)
     ORDER BY relevance DESC, p.quantity DESC, p.created_at DESC
     LIMIT :limit
 `;
@@ -165,15 +217,22 @@ const getSearchSql = () => `
  * @param {string} [params.query]         - free-text search query
  * @param {string[]} [params.tags]        - extracted tags
  * @param {number} [params.limit]         - max results (default 5)
+ * @param {number|string|null} [params.minPrice] - PE-02 lower price bound (taka)
+ * @param {number|string|null} [params.maxPrice] - PE-02 upper price bound (taka)
+ * @param {Object} [params.attributes]    - PE-02 merchant-attribute containment,
+ *                                          e.g. { style: "handloom" }
  * @returns {Promise<ProductResult[]>}
  */
 const searchByAttributes = async (params) => {
-    const { shopId, category, color, limit = 5, throwOnError = false } = params;
+    const { shopId, category, color, limit = 5, throwOnError = false, minPrice, maxPrice } = params;
 
     const tsQuery = buildSearchQuery(params);
 
     if (hasNoSearchAttributes(tsQuery, category, color)) {
-        return fallbackSearch(shopId, limit, { throwOnError });
+        // Even the top-N dump honours a stated budget: dumping an expensive
+        // product into the prompt for a customer who asked to stay under a
+        // limit is the misleading answer PE-02 exists to stop.
+        return fallbackSearch(shopId, limit, { throwOnError, minPrice, maxPrice });
     }
 
     const results = await sequelize.query(
@@ -308,7 +367,7 @@ const checkStock = async (productId, shopId, requestedQty = 1, variantSelector =
 // Helpers
 // ---------------------------------------------------------------------------
 
-const fallbackSearch = async (shopId, limit, { throwOnError = false } = {}) => {
+const fallbackSearch = async (shopId, limit, { throwOnError = false, minPrice = null, maxPrice = null } = {}) => {
     const results = await sequelize.query(`
         SELECT p.id, p.shop_id, p.name, p.name_bn, p.price, p.compare_at_price,
                p.quantity, p.track_quantity, p.in_stock, p.is_active, p.variants, p.images, p.image_url,
@@ -318,9 +377,14 @@ const fallbackSearch = async (shopId, limit, { throwOnError = false } = {}) => {
         FROM products p
         ${PRODUCT_VARIANT_LATERAL_JOIN}
         WHERE p.shop_id = :shopId AND p.deleted_at IS NULL AND p.is_active = true
+        AND (:minPrice IS NULL OR p.price >= :minPrice)
+        AND (:maxPrice IS NULL OR p.price <= :maxPrice)
         ORDER BY p.quantity DESC, p.created_at DESC
         LIMIT :limit
-    `, { replacements: { shopId, limit }, type: QueryTypes.SELECT }).catch(err => {
+    `, {
+        replacements: { shopId, limit, minPrice: toPriceBound(minPrice), maxPrice: toPriceBound(maxPrice) },
+        type: QueryTypes.SELECT,
+    }).catch(err => {
         console.error('[ProductSearch] Fallback query error:', err.message);
         if (throwOnError) throw err;
         return [];
@@ -435,19 +499,28 @@ const getProductsByIds = async (productIds, shopId, { throwOnError = false } = {
  * @param {string} params.shopId
  * @param {string} params.query    - raw customer message
  * @param {number} [params.limit]  - max results (default 5)
+ * @param {number|string|null} [params.minPrice] - PE-02 lower price bound (taka)
+ * @param {number|string|null} [params.maxPrice] - PE-02 upper price bound (taka).
+ *        When present, rows outside the range are excluded from the result set
+ *        (and hence from any VERIFIED evidence built over it) — a product the
+ *        customer asked to stay under a budget with must never be offered.
+ *        Absent/invalid bounds change nothing.
+ * @param {Object} [params.attributes] - PE-02 merchant-attribute containment
  * @returns {Promise<{ products: ProductResult[], wasFallback: boolean }>}
  */
-const searchForOrder = async ({ shopId, query, limit = 5 }) => {
+const searchForOrder = async ({ shopId, query, limit = 5, minPrice, maxPrice, attributes }) => {
     const tsQuery = buildSearchQuery({ query });
     if (hasNoSearchAttributes(tsQuery, null, null)) {
-        // No real product terms in the message → don't guess a product.
+        // No real product terms in the message → don't guess a product. A
+        // stated budget does not make the message identifiable — this stays
+        // the no-fallback path by design.
         return { products: [], wasFallback: true };
     }
 
     const results = await sequelize.query(
         getSearchSql(),
         {
-            replacements: buildQueryReplacements({ shopId, limit }, tsQuery),
+            replacements: buildQueryReplacements({ shopId, limit, minPrice, maxPrice, attributes }, tsQuery),
             type: QueryTypes.SELECT
         }
     ).catch(err => {

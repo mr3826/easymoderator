@@ -431,8 +431,14 @@ class AIChatbotController {
                 productPresentation,
                 // The Messenger adapter emits at most the one image already
                 // authorized by the evidence resolver; the outbound gate checks
-                // the same product and URL again before delivery.
+                // the same product and URL again before delivery. When that one
+                // image qualifies as a native product card (PE-06) the adapter
+                // returns it in productCard and leaves attachments empty; the
+                // card rides the same normalizedMessage.product_card carrier the
+                // merchant sendProductCard path uses, and the gate re-authorizes
+                // its image_url before anything reaches the wire.
                 attachments: messengerPayload.attachments,
+                productCard: messengerPayload.productCard || null,
             };
         } catch (llmError) {
             // LLM/router unavailable — fall through to keyword matching
