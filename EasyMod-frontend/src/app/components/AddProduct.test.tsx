@@ -141,6 +141,64 @@ describe("AddProduct route editor", () => {
     }
   });
 
+  it("saves name_bn and comma-separated aliases normalized to the server contract (PE-12a)", async () => {
+    renderAt("/products/add");
+    await screen.findByRole("heading", { name: "products.form.essentials" });
+    fillRequiredFields("Cotton Saree", "1200");
+    fireEvent.change(screen.getByLabelText("products.form.nameBn"), { target: { value: "  সুতি শাড়ি  " } });
+
+    fireEvent.click(screen.getByRole("button", { name: /products.form.additionalDetails/ }));
+    const aliasInput = screen.getByLabelText("products.form.aliases");
+    fireEvent.change(aliasInput, { target: { value: "শাড়ি, saree,SAREE " } });
+    fireEvent.click(screen.getByRole("button", { name: "products.form.addAlias" }));
+
+    expect(screen.getByText("শাড়ি")).toBeInTheDocument();
+    expect(screen.getByText("saree")).toBeInTheDocument();
+    expect(screen.queryByText("SAREE")).not.toBeInTheDocument();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(mockCreateProduct).toHaveBeenCalledTimes(1));
+    expect(mockCreateProduct.mock.calls[0][0]).toEqual(expect.objectContaining({
+      name_bn: "সুতি শাড়ি",
+      aliases: ["শাড়ি", "saree"],
+    }));
+  });
+
+  it("blocks alias additions beyond the 10-entry cap", async () => {
+    const { toast } = await import("sonner");
+    renderAt("/products/add");
+    await screen.findByRole("heading", { name: "products.form.essentials" });
+    fireEvent.click(screen.getByRole("button", { name: /products.form.additionalDetails/ }));
+
+    fireEvent.change(screen.getByLabelText("products.form.aliases"), {
+      target: { value: Array.from({ length: 11 }, (_, index) => `alias-${index}`).join(", ") },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "products.form.addAlias" }));
+
+    expect(toast.error).toHaveBeenCalledWith("products.form.errors.tooManyAliases");
+    expect(screen.queryByText("alias-0")).not.toBeInTheDocument();
+  });
+
+  it("loads saved name_bn and aliases into the editor", async () => {
+    mockGetProduct.mockResolvedValue({
+      ...baseProduct,
+      name_bn: "সুতি শাড়ি",
+      aliases: ["শাড়ি", "saree"],
+    });
+    renderAt("/products/prod-1/edit");
+    await screen.findByDisplayValue("Test T-Shirt");
+
+    expect(screen.getByDisplayValue("সুতি শাড়ি")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /products.form.additionalDetails/ }));
+    expect(screen.getByText("শাড়ি")).toBeInTheDocument();
+    expect(screen.getByText("saree")).toBeInTheDocument();
+
+    // Unchanged fields must not leak into the patch — only an explicit clear does.
+    fireEvent.change(screen.getByLabelText("products.form.nameBn"), { target: { value: "" } });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(mockUpdateProduct).toHaveBeenCalledWith("prod-1", { name_bn: null }));
+  });
+
   it("loads the authoritative edit product and submits only dirty fields including explicit clears", async () => {
     mockGetProduct.mockResolvedValue({
       ...baseProduct,

@@ -4176,7 +4176,9 @@
         "quantityInvalid": "Enter a whole-number quantity of zero or more.",
         "thresholdInvalid": "Enter a whole-number threshold of zero or more.",
         "weightInvalid": "Enter a weight greater than zero.",
-        "variantNameRequired": "Enter a name for each variant group."
+        "variantNameRequired": "Enter a name for each variant group.",
+        "aliasTooLong": "Each alias must be 120 characters or fewer.",
+        "tooManyAliases": "Up to 10 aliases are allowed."
       },
       "essentials": "Essentials",
       "priceHelp": "Price in Bangladeshi taka (BDT).",
@@ -4202,7 +4204,7 @@
       "removeVariantGroup": "Remove variant group {{index}}",
       "variantOptionLabel": "Option {{index}} for group {{group}}",
       "removeVariantOption": "Remove option {{index}} from group {{group}}",
-      "additionalSettingsHelp": "Optional SKU, brand, tags, weight, and active status.",
+      "additionalSettingsHelp": "Optional SKU, brand, tags, aliases, weight, and active status.",
       "weightUnit": "Weight unit",
       "activeProduct": "Product is active",
       "activeProductHelp": "Turn this off to keep the product inactive in your catalog.",
@@ -4213,7 +4215,15 @@
       "unsavedChangesDescription": "You have unsaved product changes. Leave and discard them?",
       "stayOnEditor": "Stay on editor",
       "discardChanges": "Discard changes",
-      "removeTag": "Remove tag: {{tag}}"
+      "removeTag": "Remove tag: {{tag}}",
+      "nameBn": "Bangla name",
+      "nameBnPlaceholder": "e.g. Cotton sari in Bangla (সুতি শাড়ি)",
+      "nameBnHelp": "Optional. The name customers see and the AI matches when they write in Bangla.",
+      "aliases": "Other names customers use",
+      "aliasesPlaceholder": "e.g. shari, সুতি শাড়ি (comma separated)",
+      "aliasesHelp": "Add up to 10 short names or spellings your customers type in chat. The AI matches these when replying about this product.",
+      "addAlias": "Add",
+      "removeAlias": "Remove alias: {{alias}}"
     },
     "loadError": "Could not load products. Please try again.",
     "loading": "Loading products...",

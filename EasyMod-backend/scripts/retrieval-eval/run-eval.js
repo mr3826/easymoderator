@@ -13,6 +13,8 @@
  *     --engines=a,b,c   Subset of: sql_fts, local_vector, production,
  *                       gemini_semantic, hybrid   (default: all available)
  *     --no-gemini       Skip every engine that needs the Gemini embedding API.
+ *     --no-budget       Skip the PE-02 budget probe (runs on real Postgres by
+ *                       default; it never fails the harness, only reports).
  *     --refresh-cache   Ignore the on-disk embedding cache and re-embed.
  *     --out=<dir>       Where to write results (default: docs/ai-cost/evidence)
  *
@@ -89,6 +91,20 @@ const CREATE_TABLE = `
         ai_search_text text,
         deleted_at timestamptz,
         created_at timestamptz DEFAULT now()
+    );
+    -- PE-02: the shipped getSearchSql()/fallbackSearch() carry a LEFT JOIN
+    -- LATERAL over product_variants. Without this table every real query would
+    -- error into the empty-list catch and the eval would silently measure
+    -- nothing, so the scratch schema must include it (empty = no variants).
+    CREATE TABLE product_variants (
+        id uuid PRIMARY KEY,
+        product_id uuid NOT NULL,
+        option_name text,
+        option_value text,
+        price numeric,
+        quantity integer,
+        is_active boolean DEFAULT true,
+        attributes jsonb
     );
 `;
 
@@ -200,6 +216,61 @@ const loadProductIntent = () => {
         return Boolean(t) && !isPlainGreeting(t) && !chatter.test(t);
     };
     return { keywords, hasProductIntent, shouldSearchProducts };
+};
+
+// ---------------------------------------------------------------------------
+// PE-02 budget probe — the same shipped parser intent-router uses, the same
+// shipped SQL, the same real Postgres. Proves the parsed bounds actually
+// exclude out-of-range rows from the candidate set (jests mocked-DB suite
+// cannot). Synthetic queries derived from the eval catalogue; guarded so it
+// can never fail the harness, only report.
+// ---------------------------------------------------------------------------
+
+const { parseBudgetConstraint, parseRequestedAttributes } = require('../../src/modules/ai/intent/customer-constraints');
+
+const runBudgetProbe = async (search, products) => {
+    const probes = [];
+    let overBudgetTotal = 0;
+    for (const p of products) {
+        const price = Number(p.price);
+        if (!Number.isFinite(price) || price <= 0) continue;
+        const token = String(p.name || '').toLowerCase().split(/[^a-z]+/).find((w) => w.length >= 4);
+        if (!token) continue;
+        const budget = Math.ceil((price + 400) / 100) * 100;
+        const query = `${token} under ৳${budget}`;
+        const constraints = parseBudgetConstraint(query);
+        if (constraints.minPrice !== null || constraints.maxPrice !== budget) {
+            probes.push({ query, parserMiss: constraints });
+            continue;
+        }
+        const rows = await search.searchByAttributes({
+            shopId: dataset.SHOP_ID,
+            query,
+            limit: TOP_N,
+            ...constraints,
+            attributes: parseRequestedAttributes(query),
+        });
+        const overBudget = rows.filter((r) => Number(r.price) > constraints.maxPrice);
+        overBudgetTotal += overBudget.length;
+        const expected = products.filter((x) => {
+            const xp = Number(x.price);
+            return Number.isFinite(xp) && xp > 0 && xp <= constraints.maxPrice
+                && String(x.name || '').toLowerCase().includes(token);
+        }).map((x) => x.id);
+        probes.push({
+            query,
+            budget,
+            overBudget: overBudget.length,
+            hit3: expected.length ? rows.slice(0, 3).some((r) => expected.includes(r.id)) : null,
+        });
+    }
+    const scored = probes.filter((r) => r.hit3 !== null && r.hit3 !== undefined);
+    return {
+        queries: probes.length,
+        parserMisses: probes.filter((r) => r.parserMiss).length,
+        overBudgetResults: overBudgetTotal,
+        hit3Rate: scored.length ? scored.filter((r) => r.hit3).length / scored.length : null,
+    };
 };
 
 // ---------------------------------------------------------------------------
@@ -616,10 +687,19 @@ const run = async () => {
                 };
             }
 
+            // PE-02 budget probe — guarded: a probe failure degrades the
+            // report, it never aborts the harness.
+            let budgetProbe = null;
+            if (!flag('no-budget')) {
+                budgetProbe = await runBudgetProbe(productSearch, products)
+                    .catch((err) => ({ skipped: true, reason: err.message }));
+            }
+
             results.states[stateName] = {
                 indexBytes,
                 faq: { faqQueries, faqCorrect, faqCorrectRate: faqQueries ? faqCorrect / faqQueries : null },
                 engines: perEngine,
+                budgetProbe,
                 thresholdSweep: thresholdSweep(perQuery),
                 bySlice: sliceBreakdown(perQuery, engines),
                 perQuery,
@@ -691,6 +771,15 @@ const printSummary = (results) => {
             }
         }
         process.stdout.write(`FAQ keyword match: ${fmtPct(s.faq.faqCorrectRate)} of ${s.faq.faqQueries}\n`);
+        if (s.budgetProbe && !s.budgetProbe.skipped) {
+            process.stdout.write(
+                `PE-02 budget probe: ${s.budgetProbe.overBudgetResults} over-budget result(s) in `
+                + `${s.budgetProbe.queries} synthetic budget queries`
+                + ` (parser misses: ${s.budgetProbe.parserMisses}, hit@3 ${fmtPct(s.budgetProbe.hit3Rate)})\n`,
+            );
+        } else if (s.budgetProbe) {
+            process.stdout.write(`PE-02 budget probe skipped: ${s.budgetProbe.reason}\n`);
+        }
     }
 };
 

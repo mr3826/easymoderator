@@ -2,6 +2,8 @@ import type { Product, CreateProductPayload, UpdateProductPayload } from '@/api/
 
 export interface ProductDraft {
   name: string;
+  name_bn: string;
+  aliases: string[];
   price: string;
   description: string;
   category_id: string;
@@ -36,6 +38,10 @@ export function createIdempotencyKey(): string {
 
 const PRODUCT_FIELDS: ProductFormField[] = [
   'name',
+  'name_bn',
+  // 'aliases' is deliberately absent: the caps are enforced at add-time in the
+  // chip editor (and authoritatively by the server validator), so a legacy row
+  // that predates the write path can never block unrelated edits.
   'price',
   'description',
   'category_id',
@@ -95,6 +101,10 @@ export function normalizeProduct(product?: Product | null): ProductDraft {
 
   return {
     name: product?.name ?? '',
+    name_bn: typeof product?.name_bn === 'string' ? product.name_bn : '',
+    aliases: Array.isArray(product?.aliases)
+      ? product.aliases.filter((alias): alias is string => typeof alias === 'string')
+      : [],
     price: inputValue(product?.price),
     description: product?.description ?? '',
     category_id: product?.category_id ?? '',
@@ -169,6 +179,26 @@ function normalizedTags(tags: string[]): string[] {
   return tags.map((tag) => tag.trim()).filter(Boolean);
 }
 
+/**
+ * Mirrors the server alias normalization (PE-12a): trim, drop blanks, and
+ * dedupe case-insensitively keeping the first spelling. The count/length caps
+ * are enforced by validateProductField so the merchant sees an inline error
+ * instead of a surprise 400 from the API.
+ */
+export function normalizedAliases(aliases: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const alias of aliases) {
+    const trimmed = alias.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 function normalizedImages(images: string[]): string[] {
   return images.filter((image) => typeof image === 'string' && image.length > 0);
 }
@@ -177,6 +207,8 @@ export function toCreatePayload(draft: ProductDraft): CreateProductPayload {
   const images = normalizedImages(draft.images);
   const payload: CreateProductPayload = {
     name: draft.name.trim(),
+    name_bn: draft.name_bn.trim() || null,
+    aliases: normalizedAliases(draft.aliases),
     price: nullableNumber(draft.price) ?? 0,
     description: draft.description.trim() || null,
     category_id: draft.category_id || null,
@@ -206,6 +238,8 @@ export function toPatch(
   const payload: UpdateProductPayload = {};
 
   if (dirty.has('name')) payload.name = draft.name.trim();
+  if (dirty.has('name_bn')) payload.name_bn = draft.name_bn.trim() || null;
+  if (dirty.has('aliases')) payload.aliases = normalizedAliases(draft.aliases);
   if (dirty.has('price')) payload.price = nullableNumber(draft.price) ?? 0;
   if (dirty.has('description')) payload.description = draft.description.trim() || null;
   if (dirty.has('category_id')) payload.category_id = draft.category_id || null;

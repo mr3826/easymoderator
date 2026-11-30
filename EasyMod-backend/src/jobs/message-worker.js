@@ -2592,6 +2592,11 @@ async function processMessageJob(job) {
     let knowledgeObservation;
     let fallbackUsed;
     let proposedAttachments = [];
+    // PE-06: an AI product card reuses the normalizedMessage.product_card
+    // carrier the merchant sendProductCard path established (conversation
+    // controller -> provider generic template). Null until a presentation
+    // render proposes one; the outbound gate re-authorizes its image either way.
+    let proposedProductCard = null;
     let humanRequired = false;
     let orderFlow = { handled: false };
     let knowledgeGapCaptured = false;
@@ -2860,6 +2865,7 @@ async function processMessageJob(job) {
             knowledgeObservation = intentResult.knowledgeObservation;
             fallbackUsed = intentResult.fallbackUsed;
             proposedAttachments = intentResult.attachments || [];
+            proposedProductCard = intentResult.productCard || null;
             if (humanRequired) {
                 await requireHumanRecovery({
                     turnId,
@@ -2906,6 +2912,7 @@ async function processMessageJob(job) {
         rawResponse = buildPostMutationResponse(orderFlow, detectedLanguage);
         confidence = 1.0;
         proposedAttachments = [];
+        proposedProductCard = null;
         groundingEvidence = grounding.withSourceText(grounding.emptyEvidence(shopId), rawResponse);
     }
 
@@ -2920,6 +2927,7 @@ async function processMessageJob(job) {
             evidence: groundingEvidence,
             language: detectedLanguage,
             attachments: proposedAttachments,
+            productCard: proposedProductCard,
             modelGenerated: !orderFlow.handled && grounding.isModelGenerated(replySource),
         });
     } catch (groundingErr) {
@@ -2929,6 +2937,7 @@ async function processMessageJob(job) {
             reasonCode: grounding.ReasonCode.RETRIEVAL_FAILED,
             text: null,
             attachments: [],
+            productCard: null,
             violations: ['grounding_dependency_error'],
         };
     }
@@ -2944,6 +2953,10 @@ async function processMessageJob(job) {
     });
 
     let outboundAttachments = groundingVerdict.attachments || [];
+    // PE-06: only a card the gate re-authorized survives; a rejected card
+    // forfeits silently and the turn degrades to today's text (+/- the raw
+    // image the attachment rule already governed).
+    let outboundProductCard = groundingVerdict.productCard || null;
 
     const observeConfidence = (text, scope) => {
         const start = process.hrtime.bigint();
@@ -3056,6 +3069,13 @@ async function processMessageJob(job) {
             grounding_violations: groundingVerdict?.violations || [],
             grounding_provider: replyProvider,
             grounding_attachment_urls: outboundAttachments.map(a => a.url),
+            // PE-06: store the authorized card in the SAME metadata.product_card
+            // shape the merchant sendProductCard path writes (product_id/title/
+            // subtitle/image_url — already the allowlisted projectProductCard
+            // contract), so the merchant inbox renders the AI-sent card with the
+            // same sensible representation instead of corrupting the row; the
+            // text line stays the grounded reply content.
+            ...(outboundProductCard ? { product_card: outboundProductCard } : {}),
             ...observeConfidence(contentWithResume, 'suggestion'),
             human_required: humanRequired,
             logical_turn_id: logicalTurnId,
@@ -3076,15 +3096,18 @@ async function processMessageJob(job) {
         rawResponse = buildPostMutationResponse(orderFlow, detectedLanguage);
         confidence = 1.0;
         proposedAttachments = [];
+        proposedProductCard = null;
         groundingEvidence = grounding.withSourceText(grounding.emptyEvidence(shopId), rawResponse);
         groundingVerdict = {
             decision: grounding.GroundingDecision.SEND,
             reasonCode: grounding.ReasonCode.GROUNDED,
             text: rawResponse,
             attachments: [],
+            productCard: null,
             violations: [],
         };
         outboundAttachments = [];
+        outboundProductCard = null;
 
         let persistenceError = null;
         try {
@@ -3865,9 +3888,16 @@ async function processMessageJob(job) {
                 // failure degrades to plain text — the conversation never
                 // depends on interactive capability.
                 quick_replies: turnQuickReplies || undefined,
+                // PE-06: the gate-reauthorized single product card rides the same
+                // normalizedMessage.product_card carrier the merchant
+                // sendProductCard path uses; the provider serializes it as ONE
+                // native generic-template element (title/subtitle ≤80, https image
+                // dropped if invalid). When the card goes out, its image is inside
+                // the card body — the raw image attachment must not duplicate it.
+                product_card: outboundProductCard || undefined,
                 // Only media the grounding gate accepted: a verified product of
                 // THIS shop, owning this exact URL.
-                attachments: outboundAttachments,
+                attachments: outboundProductCard ? [] : outboundAttachments,
                 platform: policyChannelTypeForSend,
                 direction: 'outbound',
                 senderRole: 'ai',

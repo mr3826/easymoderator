@@ -1,6 +1,65 @@
 const Joi = require('joi');
 const { VALIDATION, PAGINATION } = require('../../constants/http-status');
 
+// PE-12a merchant write path for the two retrieval fields the read side already
+// consumes (intent-router matches name/name_bn/aliases). Before this, neither
+// key existed on the create/update schemas, and validate.middleware.js runs
+// stripUnknown on bodies — so merchant POSTs silently dropped them. Caps are
+// pinned to the live columns: products.name_bn VARCHAR(500) and products.aliases
+// JSONB (migration 20260522_002_fix_products_schema). Storage shape mirrors the
+// entity: aliases is a JSON array of strings, same as tags/images.
+const MAX_NAME_BN_LENGTH = 500;
+const MAX_ALIASES = 10;
+const MAX_ALIAS_LENGTH = 120;
+
+const nameBnSchema = Joi.string()
+    .trim()
+    .allow(null)
+    .optional()
+    .max(MAX_NAME_BN_LENGTH)
+    .messages({
+        'string.base': 'Bangla name must be text',
+        'string.empty': 'Bangla name cannot be blank — send null to clear it',
+        'string.max': `Bangla name must not exceed ${MAX_NAME_BN_LENGTH} characters`
+    });
+
+// Duplicates are collapsed case-insensitively (first spelling wins); blank and
+// non-string entries are REJECTED with 400, never silently stripped — an alias
+// list is a merchant-authored retrieval asset, so a malformed item means the
+// payload was built wrong and must surface.
+const aliasesSchema = Joi.array()
+    .items(Joi.any())
+    .max(MAX_ALIASES)
+    .allow(null)
+    .messages({
+        'array.base': 'Product aliases must be an array',
+        'array.max': `Product aliases are limited to ${MAX_ALIASES} entries`,
+        'aliases.nonString': 'Product aliases must all be text',
+        'aliases.blank': 'Product aliases cannot be blank',
+        'aliases.tooLong': `Each alias must be ${MAX_ALIAS_LENGTH} characters or fewer`
+    })
+    .custom((value, helpers) => {
+        const seen = new Set();
+        const normalized = [];
+        for (const entry of value) {
+            if (typeof entry !== 'string') {
+                return helpers.error('aliases.nonString');
+            }
+            const alias = entry.trim();
+            if (!alias) {
+                return helpers.error('aliases.blank');
+            }
+            if (alias.length > MAX_ALIAS_LENGTH) {
+                return helpers.error('aliases.tooLong');
+            }
+            const key = alias.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            normalized.push(alias);
+        }
+        return normalized;
+    });
+
 class ProductValidator {
     createProduct = {
         body: Joi.object({
@@ -8,6 +67,8 @@ class ProductValidator {
                 'string.empty': 'Product name is required',
                 'string.max': `Product name must not exceed ${VALIDATION.MAX_NAME_LENGTH} characters`
             }),
+            name_bn: nameBnSchema,
+            aliases: aliasesSchema,
             description: Joi.string().trim().allow(null).optional(),
             sku: Joi.string().trim().allow(null).optional().max(VALIDATION.MAX_SKU_LENGTH).messages({
                 'string.max': `SKU must not exceed ${VALIDATION.MAX_SKU_LENGTH} characters`
@@ -78,6 +139,8 @@ class ProductValidator {
             name: Joi.string().trim().optional().max(VALIDATION.MAX_NAME_LENGTH).messages({
                 'string.max': `Product name must not exceed ${VALIDATION.MAX_NAME_LENGTH} characters`
             }),
+            name_bn: nameBnSchema,
+            aliases: aliasesSchema,
             description: Joi.string().trim().allow(null).optional(),
             sku: Joi.string().trim().allow(null).optional().max(VALIDATION.MAX_SKU_LENGTH).messages({
                 'string.max': `SKU must not exceed ${VALIDATION.MAX_SKU_LENGTH} characters`

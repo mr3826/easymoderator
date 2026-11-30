@@ -43,6 +43,10 @@ const {
     hasProductIntent,
     isPlainGreeting,
 } = require('./intent/stage2-rules');
+// PE-02: deterministic budget / merchant-attribute constraint parsing from the
+// customer's own words (pure, dependency-free; also imported by the retrieval
+// eval harness so the SHIPPED parser is what gets measured, not a copy).
+const { parseBudgetConstraint, parseRequestedAttributes } = require('./intent/customer-constraints');
 const CACHE_TTL = parseInt(process.env.INTENT_CACHE_TTL_SECONDS || '1800', 10);
 const SEMANTIC_THRESHOLD = parseFloat(process.env.SEMANTIC_SCORE_THRESHOLD || '0.82');
 const CONTEXT_WINDOW = 10; // last N messages passed to LLM verbatim
@@ -946,6 +950,12 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     let groundingQuery = message;
     let attributeFollowUp = false;
     let productReadAttempted = false;
+    // PE-02: budget constraints parsed from this turn's customer text. Inert
+    // (null bounds) unless clearly phrased; also applied as a source-agnostic
+    // candidate filter below, so vector-tier re-merges cannot smuggle an
+    // over-budget row back in. Context-product re-reads are identity lookups,
+    // not discovery — they stay unfiltered.
+    let discoveryConstraints = { minPrice: null, maxPrice: null };
     const activeContextProductIds = !imageUrls.length && shopId
         ? grounding.contextProductIds(history, { now: contextClockMs })
         : [];
@@ -980,6 +990,10 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
         groundingQuery = [attrs?.category, attrs?.color, attrs?.material, captionText]
             .filter(Boolean).join(' ') || captionText;
 
+        // PE-02: a budget stated alongside a photo is still customer words.
+        const captionConstraints = parseBudgetConstraint(captionText);
+        discoveryConstraints = captionConstraints;
+
         if (shopId && (attrs || (captionText && shouldSearchProducts(captionText)))) {
             productReadAttempted = true;
             searchOutcome = await _findProductCandidates({
@@ -990,6 +1004,11 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
                 query: [...visualSearchTerms, captionText].filter(Boolean).join(' ') || captionText,
                 tags: visualSearchTerms,
                 limit: 5,
+                // PE-02: a budget stated in the photo caption ("800 er niche")
+                // is still the customer's own words. Unparseable/absent bounds
+                // are nulls → retrieval identical to before this clause.
+                ...captionConstraints,
+                attributes: parseRequestedAttributes(captionText),
             });
         }
 
@@ -1053,13 +1072,35 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
         const useContextProducts = attributeFollowUp || contextProductFollowUp;
         productReadAttempted = Boolean(shopId && (useContextProducts || shouldSearchProducts(message)));
 
+        // PE-02: parse the constraints once; they are reused for the SQL params
+        // and for the source-agnostic candidate filter at evidence assembly.
+        // Context-product re-reads are identity lookups, not discovery — they
+        // intentionally carry no budget filter.
+        const textConstraints = parseBudgetConstraint(message);
+        const textAttributes = parseRequestedAttributes(message);
+        if (!useContextProducts) discoveryConstraints = textConstraints;
+
         // Product search and knowledge retrieval are independent reads — running
         // them together keeps the added grounding work off the critical path.
         [searchOutcome, knowledge] = await Promise.all([
             useContextProducts
                 ? _loadContextProducts(shopId, history, activeContextProductIds)
                 : (shopId && shouldSearchProducts(message)
-                    ? _findProductCandidates({ shopId, query: message, limit: 5 })
+                    // PE-02: budget ("under ৳1000", "১০০০ টাকার মধ্যে",
+                    // "1 hajar er niche", "1000-2000") and an explicitly named
+                    // style attribute are parsed deterministically from the
+                    // customer message — no model call. The parser normalises
+                    // Bengali digits internally and NEVER rewrites the message
+                    // itself, so stored/echoed customer text is untouched.
+                    // Nothing clearly parsed → null bounds / null attributes →
+                    // retrieval behaves exactly as before (fail-open).
+                    ? _findProductCandidates({
+                        shopId,
+                        query: message,
+                        limit: 5,
+                        ...textConstraints,
+                        attributes: textAttributes,
+                    })
                     : Promise.resolve({ products: [], failed: false })),
             shopId ? _retrieveKnowledge(shopId, message) : Promise.resolve(knowledge),
         ]);
@@ -1073,7 +1114,23 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     const candidateResult = knowledge.productIds.length
         ? await _mergeVectorProductCandidates(searchOutcome.products, knowledge.productIds, shopId)
         : { products: searchOutcome.products, failed: false };
-    const candidates = candidateResult.products;
+    // PE-02: a stated budget must exclude out-of-range candidates from the
+    // VERIFIED set no matter which tier produced them — the SQL gate handles
+    // search results, this filter covers the vector-tier re-merge and the
+    // explicit-name promotion that consume the same list. Rows with no live
+    // price cannot be certified inside a budget, so they drop while a bound
+    // is present; dropping to NOT_FOUND/NONE is legitimate here and never
+    // fabricates one (NONE/VERIFIED/NOT_FOUND/RETRIEVAL_FAILED unchanged).
+    const candidates = discoveryConstraints.minPrice === null && discoveryConstraints.maxPrice === null
+        ? candidateResult.products
+        : candidateResult.products.filter((product) => {
+            const rawPrice = product ? product.price : null;
+            if (rawPrice === null || rawPrice === undefined || rawPrice === '') return false;
+            const price = Number(rawPrice);
+            if (!Number.isFinite(price)) return false;
+            return (discoveryConstraints.minPrice === null || price >= discoveryConstraints.minPrice)
+                && (discoveryConstraints.maxPrice === null || price <= discoveryConstraints.maxPrice);
+        });
     const retrievalFailed = Boolean(searchOutcome.failed || candidateResult.failed);
     productReadAttempted = productReadAttempted || knowledge.productIds.length > 0;
 

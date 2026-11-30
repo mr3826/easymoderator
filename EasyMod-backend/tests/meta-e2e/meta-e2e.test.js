@@ -261,21 +261,43 @@ describe('META-E2E-003 — a product this shop really sells', () => {
         expect(sent).toContain('৳1,847');
         expect(sent).not.toContain(EXPECTED.aiSuggestedProductMaterial);
 
-        // Exactly one attachment, and it is this product's own stored image.
+        // PE-06: the verified product's photo reaches Meta as ONE native
+        // generic-template card element — not a raw image attachment body.
         const attachments = harness.sentAttachments(result.sends);
         expect(attachments).toHaveLength(1);
-        expect(attachments[0].type).toBe('image');
-        expect(attachments[0].payload.url).toBe(EXPECTED.knownProductImage);
+        expect(attachments[0].type).toBe('template');
+        expect(attachments[0].payload.template_type).toBe('generic');
+        expect(attachments[0].payload.elements).toHaveLength(1);
+        const [cardElement] = attachments[0].payload.elements;
+        expect(cardElement.image_url).toBe(EXPECTED.knownProductImage);
+        expect(cardElement.title).toBe(EXPECTED.knownProductName);
+        expect(cardElement.title.length).toBeLessThanOrEqual(80);
+        expect(cardElement.subtitle).toBe('৳1,847 · In stock');
+        expect(cardElement.subtitle.length).toBeLessThanOrEqual(80);
+        // The card carries the image inside the element: no duplicate raw image
+        // attachment may ride along next to it.
+        expect(attachments.filter(a => a.type === 'image')).toEqual([]);
+        // The grounded text body is still sent, before the card.
+        expect(harness.sentTexts(result.sends)[0]).toContain('৳1,847');
 
         const stored = await harness.lastStoredAiMessage(IDS.shopA);
         expect(stored.metadata.grounding_decision).toBe(GroundingDecision.SEND);
         expect(stored.metadata.grounding_product_status).toBe(ProductEvidenceStatus.VERIFIED);
         // The row records which product owned the media and what URL went out —
-        // the two facts an attachment-provenance dispute turns on.
+        // the two facts an attachment-provenance dispute turns on. The card URL
+        // is recorded through the same metadata.product_card contract the
+        // merchant sendProductCard path writes, so the inbox renders the
+        // AI-sent card like any other product card.
         expect(stored.metadata.grounding_verified_product_ids).toEqual([IDS.knownProduct]);
         expect(stored.metadata.grounding_media_status).toBe(MediaStatus.AVAILABLE);
         expect(stored.metadata.grounding_media_product_id).toBe(IDS.knownProduct);
-        expect(stored.metadata.grounding_attachment_urls).toEqual([EXPECTED.knownProductImage]);
+        expect(stored.metadata.grounding_attachment_urls).toEqual([]);
+        expect(stored.metadata.product_card).toMatchObject({
+            product_id: IDS.knownProduct,
+            title: EXPECTED.knownProductName,
+            subtitle: '৳1,847 · In stock',
+            image_url: EXPECTED.knownProductImage,
+        });
         // Meta's own mid, so a delivered reply can be traced back from a support
         // thread without guessing which row it was.
         expect(stored.metadata.delivered).toBe(true);
@@ -363,10 +385,18 @@ describe('META-E2E-003 — a product this shop really sells', () => {
             expect(transport.capturedSends()).toHaveLength(2);
             expect(harness.sentBody(transport.capturedSends())).toContain('1,975');
             expect(harness.sentBody(transport.capturedSends())).not.toContain('1,847');
+            // PE-06: the fresh-price turn reaches the customer as the native
+            // generic card element — its subtitle carries the CURRENT price.
             expect(harness.sentAttachments(transport.capturedSends())).toEqual([
                 expect.objectContaining({
-                    type: 'image',
-                    payload: expect.objectContaining({ url: EXPECTED.knownProductImage }),
+                    type: 'template',
+                    payload: expect.objectContaining({
+                        template_type: 'generic',
+                        elements: [expect.objectContaining({
+                            image_url: EXPECTED.knownProductImage,
+                            subtitle: '৳1,975 · In stock',
+                        })],
+                    }),
                 }),
             ]);
         } finally {
@@ -1084,8 +1114,17 @@ describe('META-E2E-009 — media provenance', () => {
         expect(result.decision.provider).toBeNull();
         expect(transport.llmProvidersCalled()).toEqual([]);
         expect(sent).not.toContain(url());
-        // The direct route emits only the verified catalog attachment.
-        expect(harness.sentAttachmentUrls(result.sends)).toEqual([EXPECTED.knownProductImage]);
+        // The direct route emits only the verified catalog media — as the PE-06
+        // generic card element's image (inside the template payload), never as a
+        // raw attachment and never the scripted foreign URL.
+        expect(harness.sentAttachmentUrls(result.sends)).toEqual([]);
+        const attachments = harness.sentAttachments(result.sends);
+        expect(attachments).toHaveLength(1);
+        expect(attachments[0].type).toBe('template');
+        expect(attachments[0].payload.template_type).toBe('generic');
+        expect(attachments[0].payload.elements).toEqual([
+            expect.objectContaining({ image_url: EXPECTED.knownProductImage }),
+        ]);
     });
 
     test('only the verified product URL survives attachment provenance', async () => {

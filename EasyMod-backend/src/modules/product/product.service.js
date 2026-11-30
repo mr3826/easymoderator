@@ -217,6 +217,12 @@ const createProduct = async (userId, shopId, productData, requestId = null) => {
         productData.images = Array.isArray(productData.images) ? productData.images : [];
         productData.image_url = productData.images[0] ?? null;
     }
+    // PE-12a: products.aliases is NOT NULL JSONB (migration 20260522_002), so an
+    // explicit null clear maps to [] here — same defensive shape as images.
+    // Items are already trimmed/deduped by the validator.
+    if (productData.aliases !== undefined) {
+        productData.aliases = Array.isArray(productData.aliases) ? productData.aliases : [];
+    }
 
     // Verify shop access
     await verifyShopAccess(userId, shopId);
@@ -336,6 +342,10 @@ const updateProduct = async (productId, userId, shopId, updateData) => {
     if (updateData.images !== undefined) {
         updateData.images = Array.isArray(updateData.images) ? updateData.images : [];
         updateData.image_url = updateData.images[0] ?? null;
+    }
+    // PE-12a: aliases null clear → [] (NOT NULL JSONB column); see createProduct.
+    if (updateData.aliases !== undefined) {
+        updateData.aliases = Array.isArray(updateData.aliases) ? updateData.aliases : [];
     }
 
     // Verify shop access

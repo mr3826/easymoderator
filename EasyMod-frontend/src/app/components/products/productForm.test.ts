@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Product } from '@/api/types/product';
-import { normalizeProduct, toCreatePayload, toPatch, validateProductDraft } from './productForm';
+import { normalizeProduct, normalizedAliases, toCreatePayload, toPatch, validateProductDraft } from './productForm';
 
 const product = (overrides: Partial<Product> = {}): Product => ({
   id: 'product-1',
@@ -35,6 +35,8 @@ describe('product form contract', () => {
 
     expect(toCreatePayload(draft)).toEqual({
       name: 'New item',
+      name_bn: null,
+      aliases: [],
       price: 100,
       description: null,
       category_id: null,
@@ -50,6 +52,24 @@ describe('product form contract', () => {
       images: [],
       image_url: null,
     });
+  });
+
+  it('normalizes name_bn and aliases through the same trim/dedup rules the server applies (PE-12a)', () => {
+    const draft = normalizeProduct(product({ name_bn: '  সুতি শাড়ি  ', aliases: [' শাড়ি ', 'শাড়ি', 'Shari', 'SHARI', 'saree'] }));
+    expect(draft.name_bn).toBe('  সুতি শাড়ি  ');
+    expect(draft.aliases).toEqual([' শাড়ি ', 'শাড়ি', 'Shari', 'SHARI', 'saree']);
+
+    expect(normalizedAliases(draft.aliases)).toEqual(['শাড়ি', 'Shari', 'saree']);
+
+    const payload = toCreatePayload(draft);
+    expect(payload.name_bn).toBe('সুতি শাড়ি');
+    expect(payload.aliases).toEqual(['শাড়ি', 'Shari', 'saree']);
+  });
+
+  it('ignores non-string alias rows from legacy JSON payloads', () => {
+    const draft = normalizeProduct(product({ aliases: ['ok', 42, null, ''] as unknown as string[] }));
+    expect(draft.aliases).toEqual(['ok', '']);
+    expect(normalizedAliases(draft.aliases)).toEqual(['ok']);
   });
 
   it('patches only dirty fields and sends explicit clears without hidden controls', () => {
@@ -68,6 +88,21 @@ describe('product form contract', () => {
       images: [],
       image_url: null,
     });
+  });
+
+  it('patches name_bn and aliases only when dirty, normalizing aliases', () => {
+    const draft = normalizeProduct(product({ name_bn: 'শাড়ি', aliases: ['Shari'] }));
+    expect(toPatch(draft, [])).toEqual({});
+
+    draft.name_bn = 'পাঞ্জাবি';
+    draft.aliases = [' PANJABI ', 'panjabi', 'পাঞ্জাবি'];
+    expect(toPatch(draft, ['name_bn', 'aliases'])).toEqual({
+      name_bn: 'পাঞ্জাবি',
+      aliases: ['PANJABI', 'পাঞ্জাবি'],
+    });
+
+    draft.name_bn = '   ';
+    expect(toPatch(draft, ['name_bn'])).toEqual({ name_bn: null });
   });
 
   it('validates only required price and name plus entered numeric values', () => {

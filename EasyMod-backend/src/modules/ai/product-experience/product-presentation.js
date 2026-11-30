@@ -221,9 +221,58 @@ const formatPrice = (price) => {
     return `৳${formatted}`;
 };
 
+// PE-06: native single-product generic card (Meta Messenger). Meta caps
+// title/subtitle at 80 chars; the provider re-slices at the wire so the
+// renderer stays inside the same budget either way.
+const CARD_TEXT_MAX = 80;
+
+// Stock token derived ONLY from a KNOWN stock fact, matching the reply
+// sentence wording already used above ("This option is in stock." /
+// "এই অপশনটি স্টকে আছে।"). No token exists for UNKNOWN/UNCERTAIN — the caller
+// falls back to today's text+image output instead of inventing one.
+const stockCardToken = (fact, normalizedLanguage) => {
+    if (fact?.state !== 'KNOWN') return null;
+    if (fact.value === 'IN_STOCK') return normalizedLanguage === 'bn' ? 'স্টকে আছে' : 'In stock';
+    if (fact.value === 'OUT_OF_STOCK') return normalizedLanguage === 'bn' ? 'স্টকে নেই' : 'Out of stock';
+    return null;
+};
+
+/**
+ * Build the ONE product card, or null to fall back to today's output.
+ * Fail-closed rules (03 §11 "specific product", 07 Batch-1a C2):
+ * single specific product + title present + price KNOWN + stock fact KNOWN
+ * (IN_STOCK/OUT_OF_STOCK only) + the same authorized media the raw-image rule
+ * already required (media.state AVAILABLE, bound to this product, tenant-owned
+ * https URL re-checked against the validator's own rule). Any miss returns
+ * null — never a half-card.
+ */
+const buildMessengerProductCard = (presentation, only, authorizedMediaUrl, normalizedLanguage) => {
+    if (!only || !authorizedMediaUrl) return null;
+    if (!isTenantOwnedMediaUrl(authorizedMediaUrl, presentation.shopId)) return null;
+    const priceLabel = formatPrice(only.price);
+    if (!priceLabel) return null;
+    const stockSource = only.selectedVariant
+        ? (only.variants || []).find(variant => String(variant.id) === String(only.selectedVariant.id))?.availability
+        : only.attributes?.stock;
+    const stockToken = stockCardToken(stockSource, normalizedLanguage);
+    if (!stockToken) return null;
+    const title = safeLabel(normalizedLanguage === 'bn' ? only.titleBn || only.title : only.title)
+        .slice(0, CARD_TEXT_MAX);
+    if (!title) return null;
+    // Mirrors the merchant sendProductCard subtitle shape: `price · stock`,
+    // capped at the Meta 80-char subtitle limit.
+    const subtitle = `${priceLabel} · ${stockToken}`.slice(0, CARD_TEXT_MAX);
+    return {
+        product_id: only.id,
+        title,
+        subtitle,
+        image_url: authorizedMediaUrl,
+    };
+};
+
 const renderMessengerProductPresentation = (presentation, language = 'mixed') => {
     if (validateProductPresentation(presentation).length || presentation.status !== 'READY') {
-        return { text: null, attachments: [] };
+        return { text: null, attachments: [], productCard: null };
     }
     const normalizedLanguage = normalizeLanguage(language);
     const lines = presentation.products.map(product => {
@@ -264,13 +313,22 @@ const renderMessengerProductPresentation = (presentation, language = 'mixed') =>
         ? `${lines.join('\n\n')}\n\n${prompt}`
         : lines[0];
     const only = presentation.products.length === 1 ? presentation.products[0] : null;
-    const attachments = only
+    // The single authorized image for this turn (unchanged binding): media is
+    // AVAILABLE, owned by exactly this product, and is the product's own URL.
+    const authorizedMediaUrl = only
         && presentation.media.state === 'AVAILABLE'
         && presentation.media.productId === only.id
         && presentation.media.url === only.image.url
-        ? [{ type: 'image', url: only.image.url, productId: only.id }]
-        : [];
-    return { text, attachments };
+        ? only.image.url
+        : null;
+    const productCard = buildMessengerProductCard(presentation, only, authorizedMediaUrl, normalizedLanguage);
+    // PE-06: when a native card carries the image inside the generic template,
+    // the raw image attachment must NOT also go out — it would duplicate the
+    // photo in the thread. Without a card the output is exactly today's.
+    const attachments = productCard || !authorizedMediaUrl
+        ? []
+        : [{ type: 'image', url: authorizedMediaUrl, productId: only.id }];
+    return { text, attachments, productCard };
 };
 
 module.exports = {

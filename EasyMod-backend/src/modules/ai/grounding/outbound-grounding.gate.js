@@ -1171,14 +1171,18 @@ const buildSafeFallback = (evidence, language, reasonCode) => {
  * @param {import('./grounding.contract').GroundingEvidence} [params.evidence]
  * @param {string} [params.language] - 'bn' | 'en' | 'mixed'
  * @param {object[]} [params.attachments] - proposed outbound attachments
+ * @param {object|null} [params.productCard] - PE-06 generic product card
+ *   ({product_id,title,subtitle,image_url}) proposed to accompany the reply;
+ *   its image_url is re-authorized under exactly the attachment provenance rules.
  * @returns {{ decision: string, reasonCode: string, text: string|null,
- *             attachments: object[], violations: string[] }}
+ *             attachments: object[], productCard: object|null, violations: string[] }}
  */
 const evaluateCandidate = ({
     candidate,
     evidence = emptyEvidence(),
     language = 'mixed',
     attachments = [],
+    productCard = null,
     modelGenerated = true,
 }) => {
     const violations = [];
@@ -1188,8 +1192,10 @@ const evaluateCandidate = ({
         reasonCode,
         text: buildSafeFallback(fallbackEvidence, language, reasonCode),
         // A rejected candidate forfeits its media too: the attachment was chosen
-        // to accompany a claim we have just refused to make.
+        // to accompany a claim we have just refused to make. The product card
+        // carries the same media and forfeits with it.
         attachments: [],
+        productCard: null,
         violations,
     });
 
@@ -1204,6 +1210,7 @@ const evaluateCandidate = ({
                 reasonCode: ReasonCode.MODEL_OUTPUT_INVALID,
                 text: null,
                 attachments: [],
+                productCard: null,
                 violations,
             };
         }
@@ -1221,6 +1228,25 @@ const evaluateCandidate = ({
         violations.push('attachment_provenance_rejected');
     }
 
+    // PE-06: a native generic product card embeds an image inside the wire
+    // payload instead of a raw attachment body, so it must clear exactly the
+    // same provenance re-authorization as the attachment above: the image of
+    // THIS shop's verified product, at the evidence-authorized URL, owned by
+    // the media product. A rejected card forfeits — the text reply is unaffected
+    // and the raw-image fallback never sneaks back after a rejection.
+    const authorizedProductCard = productCard && typeof productCard === 'object'
+        && typeof productCard.image_url === 'string'
+        && productCard.image_url
+        && evidence.mediaStatus === MediaStatus.AVAILABLE
+        && productCard.image_url === evidence.mediaUrl
+        && (!productCard.product_id
+            || String(productCard.product_id) === String(evidence.mediaProductId))
+        ? { ...productCard }
+        : null;
+    if (productCard && !authorizedProductCard) {
+        violations.push('product_card_provenance_rejected');
+    }
+
     // EasyModerator-authored text states facts we computed ourselves. Validating
     // it against the retrieval evidence would reject correct order totals and the
     // deterministic not-found copy this very module wrote.
@@ -1230,6 +1256,7 @@ const evaluateCandidate = ({
             reasonCode: ReasonCode.GROUNDED,
             text: candidate,
             attachments: allowedAttachments,
+            productCard: authorizedProductCard,
             violations,
         };
     }
@@ -1331,6 +1358,7 @@ const evaluateCandidate = ({
         reasonCode: ReasonCode.GROUNDED,
         text: candidate,
         attachments: allowedAttachments,
+        productCard: authorizedProductCard,
         violations,
     };
 };

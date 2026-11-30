@@ -316,6 +316,94 @@ describe('grounded replies reach Meta intact', () => {
         expect(result.sent).toBe(true);
         expect(sentPayload().attachments).toEqual([{ type: 'image', url: PHOTO_URL, productId: 'p-1' }]);
         expect(sentPayload().text).toContain('৳1490');
+        expect(sentPayload().product_card).toBeUndefined();
+    });
+
+    // PE-06: the worker hands the gate-reauthorized card to the provider on the
+    // SAME normalizedMessage.product_card carrier the merchant sendProductCard
+    // path uses (the provider serializes it as one generic template element).
+    test('a gate-authorized product card rides the product_card carrier and suppresses the raw image', async () => {
+        const evidence = verifiedEvidence({ photo: PHOTO_URL });
+        mockGetProductsByIds.mockResolvedValueOnce([liveProductRow(PHOTO_URL)]);
+        const productCard = {
+            product_id: 'p-1',
+            title: 'Premium Black Saree',
+            subtitle: '৳1,490 · In stock',
+            image_url: PHOTO_URL,
+        };
+        AIChatbotController.processNewIntent.mockResolvedValue({
+            response: 'Premium Black Saree — ৳1490',
+            confidence: 1.0,
+            source: 'grounding_product_presentation',
+            grounding: evidence,
+            attachments: [],
+            productCard,
+        });
+
+        const result = await processMessageJob(job());
+
+        expect(result.sent).toBe(true);
+        expect(sentPayload().product_card).toEqual(productCard);
+        // Rule: text + card, never a duplicate raw image body next to the card.
+        expect(sentPayload().attachments).toEqual([]);
+        // Merchant inbox representation mirrors the P0 product-card metadata
+        // contract (projectProductCard already allowlists this shape).
+        expect(mockStoreAIResponse.mock.calls[0][2].product_card).toEqual(productCard);
+    });
+
+    test('a card whose image is not the verified tenant URL never reaches the provider', async () => {
+        const evidence = verifiedEvidence({ photo: PHOTO_URL });
+        mockGetProductsByIds.mockResolvedValueOnce([liveProductRow(PHOTO_URL)]);
+        AIChatbotController.processNewIntent.mockResolvedValue({
+            response: 'Premium Black Saree — ৳1490',
+            confidence: 1.0,
+            source: 'grounding_product_presentation',
+            grounding: evidence,
+            attachments: [],
+            productCard: {
+                product_id: 'p-1',
+                title: 'Premium Black Saree',
+                subtitle: '৳1,490 · In stock',
+                image_url: 'https://evil.example.com/phishing.jpg',
+            },
+        });
+
+        const result = await processMessageJob(job());
+
+        // The grounded text still sends; the card is forfeited.
+        expect(result.sent).toBe(true);
+        expect(sentPayload().product_card).toBeUndefined();
+        expect(sentPayload().attachments).toEqual([]);
+        const storedMetadata = mockStoreAIResponse.mock.calls[0][2];
+        expect(storedMetadata).not.toHaveProperty('product_card');
+        expect(storedMetadata.grounding_violations).toContain('product_card_provenance_rejected');
+    });
+
+    test('a card and an attachment can never both serialize to the wire', async () => {
+        // Even if a caller proposes both, the provider payload must carry the
+        // card alone — the image lives inside the generic element.
+        const evidence = verifiedEvidence({ photo: PHOTO_URL });
+        mockGetProductsByIds.mockResolvedValueOnce([liveProductRow(PHOTO_URL)]);
+        const productCard = {
+            product_id: 'p-1',
+            title: 'Premium Black Saree',
+            subtitle: '৳1,490 · In stock',
+            image_url: PHOTO_URL,
+        };
+        AIChatbotController.processNewIntent.mockResolvedValue({
+            response: 'Premium Black Saree — ৳1490',
+            confidence: 1.0,
+            source: 'grounding_product_presentation',
+            grounding: evidence,
+            attachments: [{ type: 'image', url: PHOTO_URL, productId: 'p-1' }],
+            productCard,
+        });
+
+        const result = await processMessageJob(job());
+
+        expect(result.sent).toBe(true);
+        expect(sentPayload().product_card).toEqual(productCard);
+        expect(sentPayload().attachments).toEqual([]);
     });
 
     test('a product price changed during generation holds the reply before provider delivery', async () => {
