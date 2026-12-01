@@ -95,18 +95,6 @@ on:
         required: false
         default: ''
         type: string
-      # Batch C: default-off verification reuse. 'true' only skips the four
-      # source-verification jobs inside ci-cd.yml, and only when a FRESH
-      # candidate qualification record for this exact SHA passes every live
-      # Actions-API / build-input / Security-Scan freshness check. Any miss
-      # falls back to running the verifications exactly as before. Deployment
-      # freshness (dry run, DB probe, health, runtime verification, digests,
-      # rollback validators) and all authorization gates are never reused.
-      reuse_qualification:
-        description: 'Reuse a trusted candidate qualification record (true/false; default false = today)'
-        required: false
-        default: 'false'
-        type: string
 
 concurrency:
   group: release-main
@@ -138,5 +126,4 @@ jobs:
       expect_schema_drift: ${{ inputs.expect_schema_drift }}
       trace_from: ${{ inputs.trace_from }}
       trace_to: ${{ inputs.trace_to }}
-      reuse_qualification: ${{ inputs.reuse_qualification }}
     secrets: inherit
