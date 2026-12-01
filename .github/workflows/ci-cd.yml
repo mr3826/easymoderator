@@ -302,12 +302,17 @@ jobs:
 
       # Backend unit tests (Jest). The curated suite in jest.config.js is green;
       # a failing unit test fails this job and blocks the deploy.
+      # R01 (efficiency 2026-12-01): the standalone `npm run test:security`
+      # invocation was removed from CI — every suite it names is discovered and
+      # executed BLOCKING by `npm test` itself (proven by
+      # src/security/__tests__/ci-test-scope.contract.test.js, which fails if a
+      # curated path ever goes stale or falls outside the default discovery
+      # set). The local script remains available for targeted security work.
       - name: Backend — install & test
         if: needs.changes.outputs.backend == 'true'
         working-directory: ./EasyMod-backend
         run: |
           npm ci
-          npm run test:security
           npm test
 
       # Proof/calibration helpers live at the monorepo root because they are
@@ -429,9 +434,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [changes]
-    # Same condition as `test` so the deploy graph stays simple; the heavy steps
-    # below are skipped when only the frontend changed.
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    # R05: this suite exercises the backend Meta transport trust boundary only
+    # (the frontend Playwright lane covers the browser). Gating it on `backend`
+    # stops it allocating a runner + PG/Redis containers for a frontend-only
+    # diff. Downstream jobs that list it under `needs` now treat a `skipped`
+    # result as NOT_REQUIRED (it can only skip when backend was not touched),
+    # so a frontend-only main push still publishes. The steps inside were
+    # already backend-gated; this just avoids the empty allocation.
+    if: needs.changes.outputs.backend == 'true'
     permissions:
       contents: read
       packages: none
@@ -498,7 +508,12 @@ jobs:
         (
           needs.changes.result == 'success' &&
           needs.test.result == 'success' &&
-          needs.meta-e2e.result == 'success' &&
+          # R05: meta-e2e is now backend-only, so it legitimately reports
+          # 'skipped' on a frontend-only change. It can only be 'skipped' when
+          # backend was not touched, so success-or-skipped is exactly
+          # "passed, or not required for this diff" — a real failure still
+          # blocks deployment-config (and therefore the release).
+          (needs.meta-e2e.result == 'success' || needs.meta-e2e.result == 'skipped') &&
           (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
         )
       ) &&
@@ -779,8 +794,18 @@ jobs:
     # build proof. Main pushes and release workflow_call runs publish through the
     # `build` job, which already compiles the same Dockerfiles exactly once, so
     # validation here would be a duplicate candidate build.
+    # R05: needs [.. meta-e2e ..]. meta-e2e now reports 'skipped' on a
+    # frontend-only PR, which would auto-skip this job under default needs
+    # semantics — so always() + explicit guards: changes/test/deployment-config
+    # must have SUCCEEDED, and meta-e2e must be success-or-skipped (never a
+    # real failure). A genuine meta-e2e failure still blocks Docker validation.
     if: |
+      always() &&
       github.event_name == 'pull_request' &&
+      needs.changes.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.deployment-config.result == 'success' &&
+      (needs.meta-e2e.result == 'success' || needs.meta-e2e.result == 'skipped') &&
       (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
     permissions:
       contents: read
@@ -838,7 +863,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [changes]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.backend == 'true'
     permissions:
       contents: read
       packages: none
@@ -945,10 +970,22 @@ jobs:
       contents: read
       packages: write
     needs: [changes, test, integration, meta-e2e, deployment-config]
+    # R05: needs [.. integration, meta-e2e ..] which are now backend-only and
+    # report 'skipped' on a frontend-only main push. Without always() + explicit
+    # guards that skip would silently cancel the frontend image build/publish.
+    # Guards: changes/test/deployment-config must SUCCEED; integration and
+    # meta-e2e must be success-or-skipped. A real backend-verification failure
+    # therefore still blocks the build; a not-required skip does not.
     if: |
+      always() &&
       github.event_name != 'pull_request' &&
       github.ref == 'refs/heads/main' &&
       inputs.target != 'restore-floor' &&
+      needs.changes.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.deployment-config.result == 'success' &&
+      (needs.integration.result == 'success' || needs.integration.result == 'skipped') &&
+      (needs.meta-e2e.result == 'success' || needs.meta-e2e.result == 'skipped') &&
       (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
     outputs:
       backend_tag: ${{ steps.meta.outputs.backend_tag }}
@@ -2625,8 +2662,8 @@ jobs:
           verdict "Detect changed services"                "$R_CHANGES"        true
           verdict "Quality fast"                         "$R_TEST"           "$code_changed"
           verdict "EasyModerator frontend Playwright"      "$R_FRONTEND_E2E"   "$FRONTEND"
-          verdict "Meta-shaped E2E (AI trust boundary)"    "$R_META_E2E"       "$code_changed"
-          verdict "Backend integration (PostgreSQL+Redis)" "$R_INTEGRATION"    "$code_changed"
+          verdict "Meta-shaped E2E (AI trust boundary)"    "$R_META_E2E"       "$BACKEND"
+          verdict "Backend integration (PostgreSQL+Redis)" "$R_INTEGRATION"    "$BACKEND"
           verdict "Deployment configuration dry run"       "$R_DEPLOY_CONFIG"  "$code_changed"
           verdict "Docker build validation (no push)"      "$R_DOCKER"         "$code_changed"
           verdict "Growth OS verification"                 "$R_GROWTH"         "$GROWTH"

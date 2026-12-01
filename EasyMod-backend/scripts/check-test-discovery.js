@@ -82,6 +82,26 @@ const SUITES = [
 
 const QUARANTINE = require('../tests/quarantine.json');
 
+/**
+ * The curated security lane (`npm run test:security`) names explicit test
+ * paths. R01 (CI efficiency 2026-12-01) removed its separate invocation from
+ * the CI quality lane because every named file is already discovered — and
+ * blocking — in the unit suite (`npm test`). That removal is only safe if it
+ * STAYS true, so this guard pins it: every curated path must (a) still exist
+ * and (b) be discovered by a CI-required coverage suite. A renamed/deleted
+ * target that used to fail the security invocation loudly, or a file quietly
+ * moved out of the unit `testMatch`, now trips this invariant instead of
+ * silently dropping mandatory coverage — the exact bug class the whole script
+ * exists to defend.
+ *
+ * @returns {string[]} backend-dir-relative posix paths, in script order.
+ */
+const readSecurityCurated = () => {
+    const pkg = require('../package.json');
+    const argv = String(pkg.scripts['test:security'] || '').split(/\s+/);
+    return argv.filter((a) => a.endsWith('.test.js')).map(normalize);
+};
+
 /** Matches a disabled test at its call site, not the word "skip" in prose. */
 const SKIP_CALL = /(?:^|[^.\w])(?:x(?:it|test|describe)|(?:it|test|describe)\.(?:skip|todo))\s*\(/;
 
@@ -180,18 +200,38 @@ const analyse = () => {
     // A test disabled inside a suite that DOES run is the other half of the
     // same lie: discovered, reported as a suite, asserting nothing.
     const skipped = [];
+    // Data-gated suites written `cond ? describe : describe.skip` never match
+    // SKIP_CALL (no call-site `(` follows the .skip selection). Legitimate today
+    // (unit runs without DB fixtures) but they are SKIPPED-AT-RUNTIME and must
+    // not masquerade as always-running coverage. Report-only — surfaced, not a
+    // gate failure (§13: preserve visibility of test debt, never inflate it).
+    const CONDITIONAL_SKIP = /\?\s*(?:it|test|describe)\s*:\s*(?:it|test|describe)\.(?:skip|todo)/;
+    const conditional = [];
     for (const file of tracked) {
         if (homesOf(file).length === 0) continue;
         const lines = fs.readFileSync(path.join(BACKEND_DIR, file), 'utf8').split('\n');
         lines.forEach((line, i) => {
             if (SKIP_CALL.test(line)) skipped.push(`${file}:${i + 1}: ${line.trim()}`);
+            else if (CONDITIONAL_SKIP.test(line)) conditional.push(`${file}:${i + 1}: ${line.trim()}`);
         });
     }
+
+    // R01 invariant: the curated security lane's targets must each exist and
+    // be discovered by a CI-required coverage suite (see readSecurityCurated).
+    const requiredFiles = new Set();
+    for (const s of suites) {
+        if (s.ciRequired && s.isCoverage !== false) for (const f of s.files) requiredFiles.add(f);
+    }
+    const securityCurated = readSecurityCurated();
+    const securityStale = securityCurated.filter((f) => !trackedSet.has(f));
+    const securityUncovered = securityCurated
+        .filter((f) => trackedSet.has(f) && !requiredFiles.has(f));
 
     return {
         tracked, onDisk, suites, orphans, duplicates, untracked, emptySuites, skipped,
         counted, quarantined, quarantineOverCeiling, quarantineUndocumented,
         quarantineMissing, quarantineCeiling: QUARANTINE.ceiling,
+        securityCurated, securityStale, securityUncovered, conditional,
     };
 };
 
@@ -226,6 +266,14 @@ const violations = (result) => {
     for (const f of result.quarantineMissing) {
         out.push(`QUARANTINE_STALE  ${f} — listed in quarantine.json but not tracked in git.`);
     }
+    for (const f of result.securityStale || []) {
+        out.push(`SECURITY_STALE     ${f} — named in test:security but not tracked/existing. `
+            + 'The curated lane would silently stop running it; fix the path.');
+    }
+    for (const f of result.securityUncovered || []) {
+        out.push(`SECURITY_UNCOVERED ${f} — curated security target tracked but discovered by NO `
+            + 'CI-required suite; dropping the standalone security run would lose it from `npm test`.');
+    }
     return out;
 };
 
@@ -246,11 +294,19 @@ const report = (result) => {
         `  quarantined (debt):  ${result.quarantined.length} `
         + `of ${result.quarantineCeiling} allowed`,
     );
+    lines.push(
+        `  curated security:    ${result.securityCurated.length} files, `
+        + `${result.securityCurated.length - result.securityStale.length - result.securityUncovered.length} `
+        + `required-covered`,
+    );
+    lines.push(
+        `  data-gated (skip):   ${(result.conditional || []).length} ternary describe/test .skip sites (reported, not gating)`,
+    );
     lines.push('');
     return lines.join('\n');
 };
 
-module.exports = { SUITES, SKIP_CALL, analyse, violations, report };
+module.exports = { SUITES, SKIP_CALL, readSecurityCurated, analyse, violations, report };
 
 if (require.main === module) {
     const result = analyse();
