@@ -45,6 +45,11 @@ on:
         required: false
         default: ''
         type: string
+      # Batch B (build-once): a trusted main push now publishes the complete
+      # backend+frontend :<sha> pair, and the build job reuses a verified
+      # :<sha> digest when one already exists — these existing_* inputs remain
+      # the explicit operator pin (and are still REQUIRED, with the rollback
+      # pair, for a Stage 2 paired promotion; reuse never substitutes for that).
       existing_backend_digest:
         description: 'Previously published backend sha256 digest for exact-artifact deployment'
         required: false

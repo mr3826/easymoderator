@@ -207,9 +207,19 @@ jobs:
       packages: none
       pull-requests: read
     outputs:
+      # VERIFICATION scope (impact-based). backend/frontend/growth keep their
+      # exact pre-Batch-B semantics for pull_request, push and dispatch — every
+      # test lane and the PR merge gate consume these and nothing else.
       backend: ${{ steps.filter.outputs.backend == 'true' }}
       frontend: ${{ steps.filter.outputs.frontend == 'true' }}
       growth: ${{ steps.filter.outputs.growth == 'true' }}
+      # BATCH B ARTIFACT scope (R03/R04 separation): what the build job may
+      # PUBLISH. On a trusted main push (release.yml workflow_call with no
+      # target) this is always the complete pair, so a later paired promotion
+      # consumes already-published, revision-verified :<sha> digests instead of
+      # forcing a target=all rebuild. It never widens or narrows verification.
+      build_backend: ${{ steps.filter.outputs.build_backend == 'true' }}
+      build_frontend: ${{ steps.filter.outputs.build_frontend == 'true' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -225,6 +235,7 @@ jobs:
           BEFORE_SHA: ${{ inputs.before_sha || github.event.before || '' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
 
@@ -234,6 +245,10 @@ jobs:
           # decides whether the PR gate calls that workflow for verification;
           # growth-os.yml still owns push/deploy on its own trigger.
           growth=false
+          # Batch B: artifact scope, kept separate from the verification scope
+          # above. See the job outputs block for the contract.
+          build_backend=false
+          build_frontend=false
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" || ( "$EVENT_NAME" == "workflow_call" && -n "$TARGET" ) ]]; then
             # target=restore-floor deliberately maps to neither service: it
@@ -241,6 +256,12 @@ jobs:
             # rehearsal + rollback-contract validator that gates the restore.
             [[ "$TARGET" == "all" || "$TARGET" == "backend" ]] && backend=true
             [[ "$TARGET" == "all" || "$TARGET" == "frontend" ]] && frontend=true
+            # Operator-driven releases keep artifact scope == deployment target
+            # (today's exact mapping: backend→build_backend, frontend→
+            # build_frontend, all→both, restore-floor/probe→neither), so the
+            # frontend-only / backend-only deploy contracts stay byte-identical.
+            build_backend="$backend"
+            build_frontend="$frontend"
           else
             if [[ "$EVENT_NAME" == "pull_request" ]]; then
               changed_paths="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
@@ -274,9 +295,28 @@ jobs:
             done <<< "$changed_paths"
           fi
 
+          # pull_request (and any unknown event): artifact scope mirrors today's
+          # build-relevant values. PRs never publish images — docker-build-
+          # validation keeps consuming the verification outputs below.
+          build_backend="$backend"
+          build_frontend="$frontend"
+          if [[ "$EVENT_NAME" == "workflow_call" && -z "$TARGET" && "$REF" == "refs/heads/main" ]]; then
+            # Trusted main push entered through release.yml (no operator
+            # target). Verification stays impact-based, but the candidate must
+            # be a COMPLETE PAIR: publish both :<sha> images every push so later
+            # paired promotions resolve instead of rebuilding (R03). Publishing
+            # alone deploys nothing — the deploy job still requires the fresh
+            # DEPLOY-<sha> confirmation, PRODUCTION_DEPLOY_ENABLED and the
+            # production environment gate.
+            build_backend=true
+            build_frontend=true
+          fi
+
           echo "backend=$backend" >> "$GITHUB_OUTPUT"
           echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
           echo "growth=$growth" >> "$GITHUB_OUTPUT"
+          echo "build_backend=$build_backend" >> "$GITHUB_OUTPUT"
+          echo "build_frontend=$build_frontend" >> "$GITHUB_OUTPUT"
 
   # ── 2. Test gate — must pass before any image is built or deployed ──────────
   # This is the gate that makes the silent-failure bug class (job-not-enqueued /
@@ -1008,8 +1048,11 @@ jobs:
     outputs:
       backend_tag: ${{ steps.meta.outputs.backend_tag }}
       frontend_tag: ${{ steps.meta.outputs.frontend_tag }}
-      backend_digest: ${{ steps.backend_image.outputs.digest || inputs.existing_backend_digest }}
-      frontend_digest: ${{ steps.frontend_image.outputs.digest || inputs.existing_frontend_digest }}
+      # Batch B precedence: a fresh build wins, else the revision-verified
+      # already-published :<sha> pair found by resolve_published, else the
+      # operator-pinned existing digest input.
+      backend_digest: ${{ steps.backend_image.outputs.digest || steps.resolve_published.outputs.backend || inputs.existing_backend_digest }}
+      frontend_digest: ${{ steps.frontend_image.outputs.digest || steps.resolve_published.outputs.frontend || inputs.existing_frontend_digest }}
       build_time: ${{ steps.meta.outputs.build_time }}
     env:
       EXISTING_BACKEND_DIGEST: ${{ inputs.existing_backend_digest }}
@@ -1039,12 +1082,115 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve already-published candidate digests
+        # Batch B (R03 build-once reuse): a trusted main push now publishes the
+        # complete :<sha> pair. When this run WOULD rebuild a component whose
+        # :<sha> image is already published for the identical revision, reuse
+        # that manifest-list digest instead — same source, same artifact, no
+        # duplicate arm64 attempt and no digest churn from build-time metadata
+        # (observed: a79d8bc1 vs 40c23c3f for one SHA). Resolution/validation
+        # reuses the exact arm64_image_revision idiom from the existing
+        # exact-artifact validators in this file: resolve the single
+        # linux/arm64 runtime platform via imagetools + jq, pull it, then
+        # docker image inspect its org.opencontainers.image.revision label.
+        # The mutable tag is NEVER trusted on its own (mission §R03): any miss
+        # — no tag, ambiguous index, missing amd64 on backend, unpullable
+        # platform, revision mismatch, registry or auth error — leaves the
+        # output empty and the normal build proceeds. This step must never
+        # fail the job: every fallible command sits behind an if/|| guard and
+        # both call sites are tail-guarded with `|| echo`.
+        id: resolve_published
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ github.sha }}
+          BUILD_BACKEND: ${{ needs.changes.outputs.build_backend }}
+          BUILD_FRONTEND: ${{ needs.changes.outputs.build_frontend }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # GHCR_BACKEND/GHCR_FRONTEND (workflow env) and EXISTING_*_DIGEST
+          # (job env) are visible here. Re-login is idempotent: the step above
+          # already authenticated, and packages:write implies read for the
+          # private packages of this repository. The token is piped from env —
+          # never argv, never echoed.
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin >/dev/null 2>&1 || true
+
+          resolve_component() {
+            local out_name="$1" repo="$2" want_build="$3" existing="$4" need_amd64="$5"
+            local ref manifest platform_digest platform_ref revision list_digest
+            if [[ "$want_build" != "true" ]]; then
+              echo "resolve[$out_name]: not in artifact scope for this run - no reuse lookup"
+              return 0
+            fi
+            if [[ -n "$existing" ]]; then
+              echo "resolve[$out_name]: operator-pinned existing digest supplied - no auto-resolve"
+              return 0
+            fi
+            ref="$repo:$CANDIDATE_SHA"
+            if ! manifest=$(docker buildx imagetools inspect --raw "$ref" 2>/dev/null); then
+              echo "resolve[$out_name]: no published candidate at $ref - build proceeds normally"
+              return 0
+            fi
+            if ! jq -e 'has("manifests")' <<< "$manifest" >/dev/null; then
+              echo "resolve[$out_name]: $ref is not a multi-platform index - build proceeds normally"
+              return 0
+            fi
+            if [[ "$need_amd64" == "true" ]] && ! jq -e '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length >= 1' <<< "$manifest" >/dev/null; then
+              echo "resolve[$out_name]: published candidate lacks linux/amd64 (multi-arch integrity) - build proceeds normally"
+              return 0
+            fi
+            if ! platform_digest=$(jq -er --arg os linux --arg arch arm64 '
+              [.manifests[] | select(.platform.os == $os and .platform.architecture == $arch)]
+              | if length == 1 then .[0].digest else error("Expected a single linux/arm64 runtime platform") end
+            ' <<< "$manifest"); then
+              echo "resolve[$out_name]: no single linux/arm64 runtime platform - build proceeds normally"
+              return 0
+            fi
+            if ! [[ "$platform_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "resolve[$out_name]: unparseable arm64 platform digest - build proceeds normally"
+              return 0
+            fi
+            platform_ref="$repo@$platform_digest"
+            if ! docker pull --quiet --platform linux/arm64 "$platform_ref" >/dev/null 2>&1; then
+              echo "resolve[$out_name]: arm64 platform image not pullable at $platform_ref - build proceeds normally"
+              return 0
+            fi
+            revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$platform_ref" 2>/dev/null) || revision=''
+            if [[ "$revision" != "$CANDIDATE_SHA" ]]; then
+              echo "resolve[$out_name]: linux/arm64 revision label is '$revision', not '$CANDIDATE_SHA' - tag not trusted, build proceeds normally"
+              return 0
+            fi
+            if ! list_digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>/dev/null | jq -er '.digest'); then
+              echo "resolve[$out_name]: manifest-list digest unreadable - build proceeds normally"
+              return 0
+            fi
+            if ! [[ "$list_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "resolve[$out_name]: unparseable manifest-list digest - build proceeds normally"
+              return 0
+            fi
+            echo "resolve[$out_name]: REUSING published $ref as digest $list_digest (linux/arm64 revision $CANDIDATE_SHA verified)"
+            echo "$out_name=$list_digest" >> "$GITHUB_OUTPUT"
+          }
+
+          # A missing step output is '' inside the Actions expressions below, so
+          # "no reuse" needs no further plumbing: the build steps keep running
+          # and the digest outputs keep preferring a fresh build.
+          resolve_component backend "$GHCR_BACKEND" "$BUILD_BACKEND" "$EXISTING_BACKEND_DIGEST" true \
+            || echo "resolve[backend]: fell through unexpectedly - build proceeds normally"
+          resolve_component frontend "$GHCR_FRONTEND" "$BUILD_FRONTEND" "$EXISTING_FRONTEND_DIGEST" false \
+            || echo "resolve[frontend]: fell through unexpectedly - build proceeds normally"
+
       - name: Set image tags
         id: meta
         env:
           RELEASE_TARGET: ${{ inputs.target }}
           WIPE_REQUEST: ${{ inputs.wipe_db_first }}
           SEED_REQUEST: ${{ inputs.seed_admin }}
+          # Batch B: tag emission follows ARTIFACT scope (build_*), so a
+          # pair-publishing main push tags the unchanged component too and the
+          # matching build step below never receives an empty tag.
+          BUILD_BACKEND: ${{ needs.changes.outputs.build_backend }}
+          BUILD_FRONTEND: ${{ needs.changes.outputs.build_frontend }}
         run: |
           SHA="${{ github.sha }}"
           stage2_source_present=false
@@ -1176,7 +1322,7 @@ jobs:
           # single Sentry `dist` marker. Stamp the build itself.
           # A guard test pins this line — see workflow-deploy-guard.test.js.
           echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_OUTPUT
-          if [ "${{ needs.changes.outputs.backend }}" = "true" ]; then
+          if [ "$BUILD_BACKEND" = "true" ]; then
             if [ -n "$EXISTING_BACKEND_DIGEST" ]; then
               test "$EXISTING_CANDIDATE_SHA" = "$SHA"
               printf '%s\n' "$EXISTING_BACKEND_DIGEST" | grep -Eq '^sha256:[0-9a-fA-F]{64}$'
@@ -1187,7 +1333,7 @@ jobs:
           else
             echo "backend_tag=" >> $GITHUB_OUTPUT
           fi
-          if [ "${{ needs.changes.outputs.frontend }}" = "true" ]; then
+          if [ "$BUILD_FRONTEND" = "true" ]; then
             if [ -n "$EXISTING_FRONTEND_DIGEST" ]; then
               echo "frontend_tag=${{ env.GHCR_FRONTEND }}@${EXISTING_FRONTEND_DIGEST}" >> $GITHUB_OUTPUT
             else
@@ -1199,7 +1345,10 @@ jobs:
 
       - name: Build & push backend image
         id: backend_image
-        if: needs.changes.outputs.backend == 'true' && env.EXISTING_BACKEND_DIGEST == ''
+        # Batch B step gate: artifact scope (build_*), NOT verification scope;
+        # skip when the operator pinned an existing digest or when
+        # resolve_published verified an already-published :<sha> candidate.
+        if: needs.changes.outputs.build_backend == 'true' && env.EXISTING_BACKEND_DIGEST == '' && steps.resolve_published.outputs.backend == ''
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
         with:
           context: ./EasyMod-backend
@@ -1216,7 +1365,10 @@ jobs:
 
       - name: Build & push frontend image
         id: frontend_image
-        if: needs.changes.outputs.frontend == 'true' && env.EXISTING_FRONTEND_DIGEST == ''
+        # Batch B step gate: artifact scope (build_*), NOT verification scope;
+        # skip when the operator pinned an existing digest or when
+        # resolve_published verified an already-published :<sha> candidate.
+        if: needs.changes.outputs.build_frontend == 'true' && env.EXISTING_FRONTEND_DIGEST == '' && steps.resolve_published.outputs.frontend == ''
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
         with:
           context: ./EasyMod-frontend
