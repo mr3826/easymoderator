@@ -3873,34 +3873,3 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Discover trusted candidate run
-        id: discover
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          ME: ${{ github.run_id }}
-          TTL_SECONDS: '86400'
-        run: |
-          set -euo pipefail
-          # Same-workflow filter is essential: ci-cd.yml runs only ever come
-          # from the trusted release entrypoint (push->call) or a main dispatch.
-          # Newest-first listing default + head -n1 = the most recent green run
-          # for this SHA within the TTL window, excluding this very run.
-          # Deliberately NOT --paginate: the newest page of 100 completed runs
-          # cannot plausibly be reached before the TTL window expires, and an
-          # unbounded walk would re-scan the whole run history every promotion.
-          window="$(date -u -d "@$(( $(date -u +%s) - TTL_SECONDS ))" +%Y-%m-%dT%H:%M:%SZ)"
-          line="$(gh api "repos/$REPO/actions/workflows/ci-cd.yml/runs?branch=main&status=completed&per_page=100" \
-            --jq ".workflow_runs[] | select(.head_sha == \"$SHA\") | select(.id != $ME) | select(.conclusion == \"success\") | select(.created_at >= \"$window\") | [.id, .run_attempt, .created_at] | @tsv" 2>/dev/null | head -n1 || true)"
-          if [ -z "$line" ]; then
-            echo "QUALIFY_INVALID candidate_run_not_found"
-            echo "run_id=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          IFS=$'\t' read -r rid rattempt rcreated <<< "$line"
-          echo "candidate run: id=$rid attempt=$rattempt created=$rcreated"
-          echo "run_id=$rid" >> "$GITHUB_OUTPUT"
-          echo "run_attempt=$rattempt" >> "$GITHUB_OUTPUT"
-          echo "created_at=$rcreated" >> "$GITHUB_OUTPUT"
-
