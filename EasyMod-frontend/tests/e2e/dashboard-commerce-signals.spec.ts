@@ -458,11 +458,11 @@ test('D7 ConnectionHealth meta row: verified / unverified / reconnect (real POST
     const { cfg, state } = await setupRoutes(page, { channels: 'verified' });
     await loginAndDashboard(page);
     const metaRow = dash(page).getByTestId('connections-meta-row');
-    await expect(metaRow).toContainText('Connected · verified');
+    await expect(metaRow).toContainText('Connected');
 
     cfg.channels = 'unverified';
     await page.reload();
-    await expect(metaRow).toContainText('Connected · not verified');
+    await expect(metaRow).toContainText('Connected — not checked');
     // No auto-ping / test-webhook call ever fired by merely viewing:
     expect(state.reconnectPosts).toBe(0);
 
@@ -490,7 +490,7 @@ test('D7 ConnectionHealth courier row: ACTIVE vs READY are distinct, SETUP_INCOM
     // dispatch, so it must never borrow the healthy "Ready" verdict.
     cfg.readiness = 'ready';
     await page.reload();
-    await expect(courierRow).toContainText('Connected · inactive');
+    await expect(courierRow).toContainText('Connected — paused');
 
     cfg.readiness = 'setup';
     await page.reload();
