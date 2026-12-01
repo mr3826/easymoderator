@@ -120,13 +120,22 @@ permissions:
 jobs:
   release:
     name: Release engine
-    # Batch C: the called ci-cd.yml requests actions:read on its qualify /
-    # record-qualification jobs to cross-check a candidate run via the Actions
-    # API. A reusable-workflow caller must grant a scope before any called job can
-    # request it, so it is granted here; every OTHER called job keeps its own
-    # narrower permissions block, so the blast radius is exactly those two jobs.
+    # Batch C: a job-level permissions block on a reusable-call job REPLACES the
+    # workflow-level block as the plan-time permission ceiling for the called
+    # workflow — every scope ci-cd.yml declares at its top level or in any job
+    # must appear here at least as wide, or GitHub fails the run at startup
+    # before any job executes (mirrors the growth-os-pr ceiling documented
+    # inside ci-cd.yml). This mirrors release.yml's workflow-level block and
+    # adds actions:read for the two Batch C qualification jobs, which read
+    # workflow-run/artifact metadata of a prior candidate run. READ ONLY — no
+    # scope here permits any write beyond what the workflow-level block already
+    # carried for build/publish; individual jobs still narrow themselves
+    # (qualify/record-qualification request packages: none; tests, deploy and
+    # everything else keep their existing narrower blocks).
     permissions:
       contents: read
+      packages: write
+      pull-requests: read
       actions: read
     # Reusable-call jobs do not accept timeout-minutes; the called ci-cd.yml
     # jobs carry their own caps (build 35, deploy 45, etc.).
