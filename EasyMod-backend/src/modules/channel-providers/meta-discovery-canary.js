@@ -254,12 +254,17 @@ function graphErrorSummary(error, secrets = []) {
     const graphError = error?.response?.data?.error || {};
     const status = Number(error?.response?.status);
     const fbtrace = error?.response?.headers?.['fbtrace_id'];
+    // fbtrace is response-supplied; accept only the expected charset so a
+    // hostile/echoed header can never smuggle content into structured logs.
+    const safeFbtrace = typeof fbtrace === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(fbtrace.trim())
+        ? fbtrace.trim()
+        : null;
     return {
         httpStatus: Number.isInteger(status) ? status : null,
         metaCode: Number.isInteger(graphError.code) ? graphError.code : null,
         metaSubcode: Number.isInteger(graphError.error_subcode) ? graphError.error_subcode : null,
         metaMsg: sanitizeGraphMessage(graphError.message, secrets),
-        fbtraceId: typeof fbtrace === 'string' && fbtrace.trim() ? fbtrace.trim().slice(0, 64) : null,
+        fbtraceId: safeFbtrace,
     };
 }
 

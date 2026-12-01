@@ -3618,11 +3618,12 @@
     }
   },
   "oauthCallback": {
+    "cancelled": "Facebook অনুমোদন বাতিল হয়েছে। কোনো Page সংযোগ হয়নি।",
     "connecting": "সংযুক্ত হচ্ছে...",
     "connectingToAccount": "আপনার অ্যাকাউন্টে সংযুক্ত হচ্ছে",
     "errorTitle": "Facebook সংযোগ চালিয়ে যাওয়া যায়নি",
     "missingParams": "Meta প্রয়োজনীয় login তথ্য পাঠায়নি। Chat Settings থেকে আবার চেষ্টা করুন।",
-    "providerError": "Meta error দিয়েছে: {{error}}",
+    "providerError": "Facebook অনুমোদনটি সম্পন্ন করতে পারেনি। একবার আবার চেষ্টা করুন; না হলে সাপোর্টে জানাবেন।",
     "retry": "Chat Settings এ ফিরে যান"
   },
   "orderConfidence": {

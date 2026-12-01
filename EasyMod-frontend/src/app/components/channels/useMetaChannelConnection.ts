@@ -379,7 +379,13 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
         } else if (data?.type === "OAUTH_ERROR") {
           sessionStorage.removeItem(OAUTH_NONCE_KEY);
           sessionStorage.removeItem("easymod_oauth_channel_id");
-          toast.error(data.error || t("channels.errors.connectionFailed", "সংযোগ ব্যর্থ"));
+          // Never surface a raw OAuth error token (e.g. "access_denied") to
+          // merchants; map the known case and keep everything else generic.
+          toast.error(
+            data.error === "access_denied"
+              ? t("oauthCallback.cancelled", "Facebook authorization was cancelled. No Page was connected.")
+              : t("oauthCallback.providerError", "Facebook couldn't complete the authorization. Try once more; if it continues, contact support."),
+          );
           setActiveOAuth(null);
         }
         cleanup();
@@ -630,7 +636,11 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
         } else if (data?.type === "OAUTH_ERROR") {
           sessionStorage.removeItem(OAUTH_NONCE_KEY);
           sessionStorage.removeItem("easymod_oauth_channel_id");
-          toast.error(data.error || t("channels.errors.connectionFailed", "সংযোগ ব্যর্থ"));
+          toast.error(
+            data.error === "access_denied"
+              ? t("oauthCallback.cancelled", "Facebook authorization was cancelled. No Page was connected.")
+              : t("oauthCallback.providerError", "Facebook couldn't complete the authorization. Try once more; if it continues, contact support."),
+          );
           setActiveOAuth(null);
         }
         cleanup();
@@ -645,6 +655,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       oauthListenerRef.current = handler;
       window.addEventListener("message", handler);
     } catch {
+      popup?.close();
       sessionStorage.removeItem(OAUTH_NONCE_KEY);
       sessionStorage.removeItem("easymod_oauth_channel_id");
       oauthInProgressRef.current = false;

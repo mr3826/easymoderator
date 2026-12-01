@@ -3618,11 +3618,12 @@
     }
   },
   "oauthCallback": {
+    "cancelled": "Facebook authorization was cancelled. No Page was connected.",
     "connecting": "Connecting...",
     "connectingToAccount": "Connecting to your account",
     "errorTitle": "Facebook connection could not continue",
     "missingParams": "Meta did not return the required login details. Please retry from Chat Settings.",
-    "providerError": "Meta returned an error: {{error}}",
+    "providerError": "Facebook couldn't complete the authorization. Try once more; if it continues, contact support.",
     "retry": "Back to Chat Settings"
   },
   "orderConfidence": {
