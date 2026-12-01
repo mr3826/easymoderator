@@ -104,6 +104,10 @@ on:
         required: false
         type: string
         default: EASYMOD_AFTER_DONE
+      reuse_qualification:
+        required: false
+        type: string
+        default: 'false'
   workflow_dispatch:
     inputs:
       target:
@@ -176,6 +180,10 @@ on:
       # the same stable default to keep workflow_dispatch under GitHub's limit.
 
 concurrency:
+      reuse_qualification:
+        required: false
+        type: string
+        default: 'false'
   group: ci-cd-${{ github.ref }}
   # A cancelled main run can contain cumulative changes that a later one-commit
   # path diff cannot see. Serialize production-capable runs, but cancel stale PR
