@@ -5,13 +5,28 @@
 // allowed by fall-through — adding a new mutating action to the contract
 // without wiring its flag fails closed. Read types carry no side effect and
 // are gated only by the parent runtime flag.
+//
+// b1 (founder decision 2026-12-01, audit packet 08B option b1): preorder-cart
+// preparation is split from order creation. EDIT_PREORDER_CART gains its own
+// AI_PREORDER_CART_EDITS_ENABLED switch; the fallback table below preserves
+// the migration-of-meaning rule — an UNSET dedicated flag resolves to the
+// EFFECTIVE value of AI_ORDER_MUTATIONS_ENABLED, so every existing deployment
+// keeps exactly today's behavior with the new variable absent. Cancellation
+// intentionally stays with order mutations (it destroys an order session).
 const MUTATING_ACTION_FLAGS = Object.freeze({
     CREATE_ORDER: 'AI_ORDER_MUTATIONS_ENABLED',
-    EDIT_PREORDER_CART: 'AI_ORDER_MUTATIONS_ENABLED',
+    EDIT_PREORDER_CART: 'AI_PREORDER_CART_EDITS_ENABLED',
     CANCEL_ORDER_SESSION: 'AI_ORDER_MUTATIONS_ENABLED',
     BOOK_COURIER: 'AI_COURIER_BOOKING_ENABLED',
     ACCEPT_PAYMENT: 'AI_PAYMENT_ACCEPTANCE_ENABLED',
     CREATE_SUPPORT_CASE: 'AI_SUPPORT_CASE_ENABLED',
+});
+
+// Dedicated flag -> fallback flag consulted only when the dedicated variable
+// is neither 'true' nor 'false'. The fallback itself resolves through
+// isRuntimeFlagEnabled, keeping the production/non-production default.
+const FLAG_FALLBACKS = Object.freeze({
+    AI_PREORDER_CART_EDITS_ENABLED: 'AI_ORDER_MUTATIONS_ENABLED',
 });
 
 const READ_ACTION_TYPES = Object.freeze([
@@ -35,7 +50,12 @@ const isDomainAgentActionEnabled = (actionType) => {
     if (READ_ACTION_TYPES.includes(actionType)) return true;
     const flag = MUTATING_ACTION_FLAGS[actionType];
     if (!flag) return false;
+    const raw = process.env[flag];
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    const fallback = FLAG_FALLBACKS[flag];
+    if (fallback) return isRuntimeFlagEnabled(fallback);
     return isRuntimeFlagEnabled(flag);
 };
 
-module.exports = { isRuntimeFlagEnabled, isDomainAgentActionEnabled, MUTATING_ACTION_FLAGS, READ_ACTION_TYPES };
+module.exports = { isRuntimeFlagEnabled, isDomainAgentActionEnabled, MUTATING_ACTION_FLAGS, FLAG_FALLBACKS, READ_ACTION_TYPES };

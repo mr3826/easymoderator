@@ -85,6 +85,7 @@ const { sequelize } = require('../../../utils/database/database-setup');
 const AI_FLAG_NAMES = [
     'DOMAIN_AGENT_RUNTIME_ENABLED',
     'AI_ORDER_MUTATIONS_ENABLED',
+    'AI_PREORDER_CART_EDITS_ENABLED',
     'AI_COURIER_BOOKING_ENABLED',
     'AI_PAYMENT_ACCEPTANCE_ENABLED',
     'AI_SUPPORT_CASE_ENABLED',
@@ -275,6 +276,30 @@ describe('production-defaults feature-flag matrix', () => {
             const book = await authorize(bookAction, gateContext(evidence, bookAction));
             expect(book.authorized).toBe(false);
             expect(book.reasonCode).toBe('runtime_kill_switch_enabled');
+        });
+    });
+
+    test('b1 split: cart edits ON with order mutations OFF binds carts but cannot create orders', async () => {
+        await withFlags({
+            DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
+            AI_ORDER_MUTATIONS_ENABLED: 'false',
+            AI_PREORDER_CART_EDITS_ENABLED: 'true',
+        }, async () => {
+            const evidence = withEvidenceSnapshot({ shopId: 'shop-1', conversationId: 'conv-1', sourceText: 'matrix' });
+            const cartAction = buildAction('EDIT_PREORDER_CART', evidence);
+            const cart = await authorize(cartAction, gateContext(evidence, cartAction));
+            expect(cart.authorized).toBe(true);
+            const cartVerify = verifyAuthorization(cart.authorization, {
+                shopId: 'shop-1',
+                actionType: 'EDIT_PREORDER_CART',
+                idempotencyKey: cartAction.idempotencyKey,
+                evidenceSnapshotHash: evidence.snapshotHash,
+            });
+            expect(cartVerify).toBe(true);
+            const createAction = buildAction('CREATE_ORDER', evidence);
+            const create = await authorize(createAction, gateContext(evidence, createAction));
+            expect(create.authorized).toBe(false);
+            expect(create.reasonCode).toBe('runtime_kill_switch_enabled');
         });
     });
 
