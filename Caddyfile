@@ -98,7 +98,14 @@ api.easymod.tech {
 
 	log {
 		output stdout
-		format json
+		format filter {
+			request>uri query {
+				delete code
+				delete state
+				delete error
+				delete error_description
+			}
+		}
 	}
 }
 
@@ -133,7 +140,17 @@ app.easymod.tech {
 
 	log {
 		output stdout
-		format json
+		format filter {
+			request>uri query {
+				# OAuth redirect returns carry the single-use authorization
+				# `code` and the CSRF `state` in the query string; access logs
+				# must never persist provider credentials (2026-12-01 finding).
+				delete code
+				delete state
+				delete error
+				delete error_description
+			}
+		}
 	}
 }
 

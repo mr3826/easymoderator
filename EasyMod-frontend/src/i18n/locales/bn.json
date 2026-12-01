@@ -472,13 +472,31 @@
     "noChannels": "কোনো চ্যানেল সংযুক্ত নেই",
     "noChannelsHint": "কাস্টমারের বার্তা পেতে প্রথম চ্যানেল সংযুক্ত করুন।",
     "noPages": {
-      "desc": "এটি সাধারণত Meta Business access issue, EasyModerator-এর সমস্যা নয়। Meta শুধু আপনার ব্যবহৃত Facebook login-এ assigned Page দেখায়।",
+      "generic": {
+        "title": "এই মুহূর্তে আপনার Page সংযোগ করা যায়নি",
+        "desc": "Facebook অনুমোদন সফল বলে জানিয়েছে, কিন্তু EasyModerator Page সংযোগটি তৈরি করতে পারেনি। একবার আবার চেষ্টা করুন। তবু না হলে নিচের রেফারেন্সটি নিয়ে সাপোর্টে যোগাযোগ করুন — আমরা ঠিক কী ঘটেছে দেখে নেব।"
+      },
+      "permission": {
+        "title": "প্রয়োজনীয় কিছু অনুমতি দেওয়া হয়নি",
+        "desc": "Facebook-এ সাইন-ইন সম্পন্ন হয়েছে, কিন্তু Page-এর যে অনুমতিগুলো EasyModerator-এর দরকার তার একটি বন্ধ রাখা হয়েছে। আবার চেষ্টা করে Page messaging ও management অনুমতিগুলো চালু রাখুন।"
+      },
+      "readRefused": {
+        "title": "Facebook আপনার Page-টি EasyModerator-এর কাছে ছাড়েনি",
+        "desc": "আপনার অনুমোদনে Page-টি অন্তর্ভুক্ত ছিল, কিন্তু Facebook Page-এর সংযোগের তথ্য দেয়নি। এটি Facebook-পক্ষের ব্যাপার। একবার আবার চেষ্টা করুন; সমস্যা থাকলে নিচের রেফারেন্সসহ সাপোর্টে যোগাযোগ করুন।"
+      },
+      "tokenInvalid": {
+        "title": "আপনার Facebook অনুমোদন আর বৈধ নয়",
+        "desc": "Facebook যে সংযোগটি দিয়েছিল তা মেয়াদ শেষ হওয়ায় বা Facebook-পক্ষ থেকে বাতিল হওয়ায় আর কাজ করছে না। অনুগ্রহ করে আবার Connect Facebook Page চালিয়ে নতুন করে অনুমোদন দিন।"
+      },
+      "noPages": {
+        "title": "এই লগইনে কোনো Facebook Page ফেরত আসেনি",
+        "desc": "Facebook অনুমোদন নিশ্চিত করেছে, কিন্তু এই লগইন দিয়ে সংযোগযোগ্য কোনো Page ফেরত দেয়নি। সাধারণত মানে — আপনি যে Facebook account দিয়ে লগইন করেছেন সেটি Page-টি manage করে না, অথবা ওই account-এর Page-এ সরাসরি role নেই।",
+        "step1": "দেখুন আপনার Pageটি কোন Facebook account manage করে — একাধিক account থাকলে সেই account দিয়ে connect-এ লগইন করুন।",
+        "step2": "Pageটি কোনো Business Portfolio-র ভেতরে হলে, সেখানে full control থাকা একজনকে বলুন আপনার Facebook account-কে Page-এ সরাসরি role দিতে।",
+        "step3": "এরপর এই স্ক্রিন থেকে আবার সংযোগের চেষ্টা করুন।"
+      },
+      "support": "সাপোর্ট রেফারেন্স: {{ref}}",
       "openSettings": "Meta Business Settings খুলুন",
-      "step1": "Meta Business Settings খুলুন এবং সঠিক Business Portfolio নির্বাচন করুন।",
-      "step2": "Users > People-এ গিয়ে নিশ্চিত করুন এই Facebook লগইনের ফুল কন্ট্রোল বা অ্যাসাইনড অ্যাক্সেস আছে।",
-      "step3": "Accounts > Pages-এ নিশ্চিত করুন Page-টি সেই portfolio-র ভেতরে আছে।",
-      "step4": "Business Integrations থেকে EasyModerator সরিয়ে দিন, তারপর আবার connection চেষ্টা করুন।",
-      "title": "কোনো Facebook Page পাওয়া যায়নি",
       "tryAgain": "আবার চেষ্টা করুন"
     },
     "permissions": {
@@ -3604,11 +3622,12 @@
     }
   },
   "oauthCallback": {
+    "cancelled": "Facebook অনুমোদন বাতিল হয়েছে। কোনো Page সংযোগ হয়নি।",
     "connecting": "সংযুক্ত হচ্ছে...",
     "connectingToAccount": "আপনার অ্যাকাউন্টে সংযুক্ত হচ্ছে",
     "errorTitle": "Facebook সংযোগ চালিয়ে যাওয়া যায়নি",
     "missingParams": "Meta প্রয়োজনীয় login তথ্য পাঠায়নি। Chat Settings থেকে আবার চেষ্টা করুন।",
-    "providerError": "Meta error দিয়েছে: {{error}}",
+    "providerError": "Facebook অনুমোদনটি সম্পন্ন করতে পারেনি। একবার আবার চেষ্টা করুন; না হলে সাপোর্টে জানাবেন।",
     "retry": "Chat Settings এ ফিরে যান"
   },
   "orderConfidence": {

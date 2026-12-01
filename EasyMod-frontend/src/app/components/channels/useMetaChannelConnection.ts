@@ -29,13 +29,26 @@ import {
 } from "@/api/domains/meta-channels";
 import { getMetaErrorMessage, extractMetaApiError } from "@/lib/meta/error-messages";
 import { getErrorMessage } from "@shared/lib/http/errors";
+import {
+  OAUTH_NONCE_KEY,
+  OAUTH_PENDING_KEY,
+  OAUTH_SAMETAB_MARKER_KEY,
+  OAUTH_POPUP_FEATURES,
+} from "./oauthKeys";
 
-export const OAUTH_NONCE_KEY = "easymod_oauth_nonce";
+// Single source of truth lives in ./oauthKeys (leaf module so route
+// containers can import it without this hook's module graph). Re-exported for
+// existing consumers/tests that import the keys from the hook module.
+export { OAUTH_NONCE_KEY, OAUTH_PENDING_KEY, OAUTH_SAMETAB_MARKER_KEY };
 
 export interface ActiveOAuth {
   step: "connecting" | "page-select";
   reconnectChannelId?: string;
-  reconnectAssetId?: string;
+  reconnectAssetId?: string | null;
+  /** Sanitized backend stage classification; only meaningful when pages is empty. */
+  discoveryReason?: string | null;
+  /** Correlation id safe to surface to the merchant for support. */
+  supportRef?: string | null;
 }
 
 /** postMessage / BroadcastChannel payload from the OAuth callback page. */
@@ -117,11 +130,12 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     [channelsQuery.data],
   );
   const isLoading = channelsQuery.isLoading;
+  const uiLang = i18n.language?.startsWith("en") ? "en" : "bn";
   const loadError = channelsQuery.isError
     ? getMetaErrorMessage(
         extractMetaApiError(channelsQuery.error).code,
         extractMetaApiError(channelsQuery.error).message,
-        "en",
+        uiLang,
       )
     : null;
 
@@ -193,6 +207,76 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     };
   }, []);
 
+  // Resume a same-tab OAuth return (popup blocked / mobile custom tab):
+  // OAuthCallbackPage stashed the single-use {code,state}; the nonce check
+  // below re-applies the same CSRF binding the popup path uses.
+  useEffect(() => {
+    let raw: string | null = null;
+    try {
+      raw = sessionStorage.getItem(OAUTH_PENDING_KEY);
+      if (raw) sessionStorage.removeItem(OAUTH_PENDING_KEY);
+    } catch {
+      return;
+    }
+    if (!raw) return;
+
+    let pending: { code?: string; state?: string; channelId?: string } = {};
+    try {
+      pending = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const { code, state, channelId } = pending;
+
+    let expectedNonce: string | null = null;
+    try {
+      expectedNonce = sessionStorage.getItem(OAUTH_NONCE_KEY);
+      sessionStorage.removeItem(OAUTH_NONCE_KEY);
+    } catch {
+      /* storage unavailable — nonce check fails below */
+    }
+    if (
+      typeof code !== "string" ||
+      typeof state !== "string" ||
+      !expectedNonce ||
+      state !== expectedNonce
+    ) {
+      toast.error(
+        t("channels.errors.oauthStateMismatch", "OAuth validation failed — please try again"),
+      );
+      return;
+    }
+
+    oauthInProgressRef.current = true;
+    setActiveOAuth({ step: "connecting", reconnectChannelId: channelId });
+    handleMetaOAuthCallback(code, state)
+      .then((result) => {
+        setAvailablePages(result.pages);
+        const reconnectAssetId = result.reconnectAssetId || null;
+        const reconnectPage = reconnectAssetId
+          ? result.pages.find((page) => page.id === reconnectAssetId)
+          : undefined;
+        setSelectedPageIds(reconnectPage ? new Set([reconnectPage.id]) : new Set());
+        setTempToken(result.tempToken);
+        setActiveOAuth({
+          step: "page-select",
+          reconnectChannelId: channelId,
+          reconnectAssetId,
+          discoveryReason: result.discoveryReason ?? null,
+          supportRef: result.supportRef ?? null,
+        });
+      })
+      .catch((err) => {
+        reportConnectError("OAuth callback", err);
+        setActiveOAuth(null);
+      })
+      .finally(() => {
+        oauthInProgressRef.current = false;
+      });
+    // Mount-only resume; everything referenced below is stable per mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (activeOAuth?.step !== "connecting") return;
     const interval = setInterval(() => {
@@ -217,8 +301,14 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       return;
     }
     oauthInProgressRef.current = true;
+    // Open the popup SYNCHRONOUSLY within the click's user activation. The
+    // old order (await initiate → window.open) loses user activation, which
+    // mobile browsers block outright — and the Errand Label recording showed
+    // merchants stuck in exactly that retry loop.
+    const popup = window.open("about:blank", "meta_oauth", OAUTH_POPUP_FEATURES);
     try {
       sessionStorage.removeItem("easymod_oauth_channel_id");
+      sessionStorage.removeItem(OAUTH_PENDING_KEY);
       const { redirectUrl } = await initiateMetaOAuth("facebook");
 
       try {
@@ -229,18 +319,23 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       }
       sessionStorage.setItem("easymod_oauth_channel_type", "facebook");
 
-      oauthPopupRef.current = window.open(
-        redirectUrl,
-        "meta_oauth",
-        "width=600,height=700,left=200,top=100",
-      );
-      if (!oauthPopupRef.current) {
-        sessionStorage.removeItem(OAUTH_NONCE_KEY);
-        sessionStorage.removeItem("easymod_oauth_channel_id");
-        oauthInProgressRef.current = false;
-        toast.error(t("channels.errors.oauthInitFailed", "সংযোগ শুরু করা যায়নি"));
-        return;
+      if (!popup) {
+        // Popup blocked (mobile custom-tab flows included): fall back to a
+        // same-tab redirect. The marker tells OAuthCallbackPage this is a
+        // genuine same-tab return (not a COOP-severed popup), and it writes
+        // the pending code for the auto-mounted resume on /manage-shop/channels.
+        sessionStorage.setItem(OAUTH_SAMETAB_MARKER_KEY, "1");
+        window.location.assign(redirectUrl);
+        return; // navigation owns the rest of the flow now
       }
+      // A popup really opened → this is not a same-tab flow; clear any stale
+      // marker so a later COOP-severed popup cannot be misread as one.
+      try {
+        sessionStorage.removeItem(OAUTH_SAMETAB_MARKER_KEY);
+      } catch { /* storage unavailable */ }
+      oauthPopupRef.current = popup;
+      // jsdom mocks may lack location; real about:blank popups always have it.
+      if (popup.location) popup.location.href = redirectUrl;
       setActiveOAuth({ step: "connecting" });
 
       const bc = new BroadcastChannel("easymod_oauth");
@@ -280,7 +375,11 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
               setAvailablePages(result.pages);
               setSelectedPageIds(new Set());
               setTempToken(result.tempToken);
-              setActiveOAuth({ step: "page-select" });
+              setActiveOAuth({
+                step: "page-select",
+                discoveryReason: result.discoveryReason ?? null,
+                supportRef: result.supportRef ?? null,
+              });
             })
             .catch((err) => {
               reportConnectError("OAuth callback", err);
@@ -289,7 +388,13 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
         } else if (data?.type === "OAUTH_ERROR") {
           sessionStorage.removeItem(OAUTH_NONCE_KEY);
           sessionStorage.removeItem("easymod_oauth_channel_id");
-          toast.error(data.error || t("channels.errors.connectionFailed", "সংযোগ ব্যর্থ"));
+          // Never surface a raw OAuth error token (e.g. "access_denied") to
+          // merchants; map the known case and keep everything else generic.
+          toast.error(
+            data.error === "access_denied"
+              ? t("oauthCallback.cancelled", "Facebook authorization was cancelled. No Page was connected.")
+              : t("oauthCallback.providerError", "Facebook couldn't complete the authorization. Try once more; if it continues, contact support."),
+          );
           setActiveOAuth(null);
         }
         cleanup();
@@ -304,6 +409,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       oauthListenerRef.current = handler;
       window.addEventListener("message", handler);
     } catch {
+      popup?.close();
       sessionStorage.removeItem(OAUTH_NONCE_KEY);
       sessionStorage.removeItem("easymod_oauth_channel_id");
       oauthInProgressRef.current = false;
@@ -463,7 +569,10 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     }
     oauthInProgressRef.current = true;
     const reconnectChannelId = channel.id;
+    // Synchronous popup within user activation (see handleConnect).
+    const popup = window.open("about:blank", "meta_oauth", OAUTH_POPUP_FEATURES);
     try {
+      sessionStorage.removeItem(OAUTH_PENDING_KEY);
       const { redirectUrl, state } = await reconnectMetaChannel(channel.id);
 
       try {
@@ -474,18 +583,18 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       sessionStorage.setItem("easymod_oauth_channel_type", "facebook");
       sessionStorage.setItem("easymod_oauth_channel_id", reconnectChannelId);
 
-      oauthPopupRef.current = window.open(
-        redirectUrl,
-        "meta_oauth",
-        "width=600,height=700,left=200,top=100",
-      );
-      if (!oauthPopupRef.current) {
-        sessionStorage.removeItem(OAUTH_NONCE_KEY);
-        sessionStorage.removeItem("easymod_oauth_channel_id");
-        oauthInProgressRef.current = false;
-        toast.error(t("channels.errors.oauthInitFailed", "সংযোগ শুরু করা যায়নি"));
+      if (!popup) {
+        // Same-tab reconnect return: marker + stored easymod_oauth_channel_id
+        // carry the channel identity into the resume (see OAUTH_PENDING_KEY).
+        sessionStorage.setItem(OAUTH_SAMETAB_MARKER_KEY, "1");
+        window.location.assign(redirectUrl);
         return;
       }
+      try {
+        sessionStorage.removeItem(OAUTH_SAMETAB_MARKER_KEY);
+      } catch { /* storage unavailable */ }
+      oauthPopupRef.current = popup;
+      if (popup.location) popup.location.href = redirectUrl;
       setActiveOAuth({ step: "connecting", reconnectChannelId });
 
       const bc = new BroadcastChannel("easymod_oauth");
@@ -527,7 +636,13 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
               const reconnectPage = result.pages.find((page) => page.id === reconnectAssetId);
               setSelectedPageIds(reconnectPage ? new Set([reconnectPage.id]) : new Set());
               setTempToken(result.tempToken);
-              setActiveOAuth({ step: "page-select", reconnectChannelId, reconnectAssetId });
+              setActiveOAuth({
+                step: "page-select",
+                reconnectChannelId,
+                reconnectAssetId,
+                discoveryReason: result.discoveryReason ?? null,
+                supportRef: result.supportRef ?? null,
+              });
             })
             .catch((err) => {
               reportConnectError("OAuth callback", err);
@@ -536,7 +651,11 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
         } else if (data?.type === "OAUTH_ERROR") {
           sessionStorage.removeItem(OAUTH_NONCE_KEY);
           sessionStorage.removeItem("easymod_oauth_channel_id");
-          toast.error(data.error || t("channels.errors.connectionFailed", "সংযোগ ব্যর্থ"));
+          toast.error(
+            data.error === "access_denied"
+              ? t("oauthCallback.cancelled", "Facebook authorization was cancelled. No Page was connected.")
+              : t("oauthCallback.providerError", "Facebook couldn't complete the authorization. Try once more; if it continues, contact support."),
+          );
           setActiveOAuth(null);
         }
         cleanup();
@@ -551,6 +670,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       oauthListenerRef.current = handler;
       window.addEventListener("message", handler);
     } catch {
+      popup?.close();
       sessionStorage.removeItem(OAUTH_NONCE_KEY);
       sessionStorage.removeItem("easymod_oauth_channel_id");
       oauthInProgressRef.current = false;

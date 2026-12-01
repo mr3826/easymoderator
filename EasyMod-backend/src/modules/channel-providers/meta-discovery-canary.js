@@ -218,10 +218,61 @@ function createDiagnostics(attempt) {
     };
 }
 
+// FU-MD-01: the Graph error message and fbtrace_id are what separate a genuine
+// permission problem from a transient Meta-side failure. They are captured
+// UNGATED at the provider log lines from here on so the 2026-11-28 evidence
+// loss ("code 100, message unrecorded") cannot repeat.
+//
+// SAFETY CONTRACT (pinned by MetaMessengerProvider.canary.test.js): a Graph
+// error message CAN echo the request URL — including access tokens and OAuth
+// codes. Callers must therefore pass every secret string they put on that
+// request (`secrets`), in addition to the parameter-pattern scrub. The
+// canary diagnostics snapshot itself stays numeric-only (recordGraphError):
+// diagnostics objects are persisted and read back by more surfaces than the
+// logger, so they must never carry message text at all.
+const GRAPH_MESSAGE_MAX_CHARS = 400;
+
+function sanitizeGraphMessage(message, secrets = []) {
+    if (typeof message !== 'string' || !message.trim()) return null;
+    let redacted = message.replace(
+        /([?&](?:access_token|appsecret_proof|input_token|fb_exchange_token|client_secret|code)=)[^\s&"']+/gi,
+        '$1[REDACTED]',
+    );
+    for (const secret of secrets.flatMap((value) => [
+        typeof value === 'string' ? value : '',
+        typeof value === 'string' ? encodeURIComponent(value) : '',
+    ]).filter((value) => value.length >= 8)) {
+        redacted = redacted.split(secret).join('[REDACTED]');
+    }
+    redacted = redacted.replace(/\s+/g, ' ').trim();
+    return redacted.length > GRAPH_MESSAGE_MAX_CHARS
+        ? `${redacted.slice(0, GRAPH_MESSAGE_MAX_CHARS - 1)}…`
+        : redacted || null;
+}
+
+function graphErrorSummary(error, secrets = []) {
+    const graphError = error?.response?.data?.error || {};
+    const status = Number(error?.response?.status);
+    const fbtrace = error?.response?.headers?.['fbtrace_id'];
+    // fbtrace is response-supplied; accept only the expected charset so a
+    // hostile/echoed header can never smuggle content into structured logs.
+    const safeFbtrace = typeof fbtrace === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(fbtrace.trim())
+        ? fbtrace.trim()
+        : null;
+    return {
+        httpStatus: Number.isInteger(status) ? status : null,
+        metaCode: Number.isInteger(graphError.code) ? graphError.code : null,
+        metaSubcode: Number.isInteger(graphError.error_subcode) ? graphError.error_subcode : null,
+        metaMsg: sanitizeGraphMessage(graphError.message, secrets),
+        fbtraceId: safeFbtrace,
+    };
+}
+
 function recordGraphError(diagnostics, stage, error) {
     if (!diagnostics) return;
     const graphError = error?.response?.data?.error || {};
     const status = Number(error?.response?.status);
+    // Numeric fields only — see SAFETY CONTRACT above.
     diagnostics.lastGraphError = {
         stage,
         httpStatus: Number.isInteger(status) ? status : null,
@@ -242,6 +293,9 @@ function snapshotDiagnostics(diagnostics) {
 
 module.exports = {
     MAX_WINDOW_MS,
+    graphErrorSummary,
+    sanitizeGraphMessage,
+    safeRequestId,
     validateCanaryEnvironment,
     assertValidCanaryEnvironment,
     readCanaryConfig,

@@ -11,13 +11,26 @@
  *
  * The user token is accepted from META_PAGE_DISCOVERY_USER_TOKEN or the shorter
  * META_DISCOVERY_USER_TOKEN alias. The probe never prints either token, the app
- * secret, appsecret_proof, Graph error messages, or raw Graph responses.
+ * secret, or appsecret_proof. Graph error code/subcode and a SANITIZED error
+ * message (credential query parameters stripped, length-capped) plus the
+ * fbtrace_id ARE printed, so a provider-side rejection can be reported to Meta
+ * without exposing any secret.
  */
 
 require('dotenv').config();
 
 const axios = require('axios');
 const crypto = require('crypto');
+// FU-MD-03: the probe must model the SAME grant semantics as production
+// (omitted target_ids = ALL, empty target_ids = UNKNOWN, three-scope
+// intersection). A standalone re-implementation here is what let an ALL-grant
+// merchant read as a false PASS.
+const {
+    PAGE_GRANT_MODE,
+    interpretPageGrants,
+    intersectPageGrants,
+    grantAllowsPage,
+} = require('../src/modules/channel-providers/meta-page-grants');
 
 const GRAPH_VERSION = process.env.META_GRAPH_API_VERSION || 'v22.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
@@ -29,11 +42,30 @@ const USER_TOKEN_ENV_NAMES = ['META_PAGE_DISCOVERY_USER_TOKEN', 'META_DISCOVERY_
 
 const line = (value) => process.stdout.write(`${value}\n`);
 
+const { sanitizeGraphMessage } = require('../src/modules/channel-providers/meta-discovery-canary');
+
+// Every secret this probe puts on a Graph request. Graph error messages can
+// echo the request URL, so sanitizeGraphMessage strips these by exact value
+// (and encoded form) on top of the parameter-pattern scrub.
+let probeSecrets = [];
+
 function graphErrorDetails(error) {
+    const graphError = error?.response?.data?.error || {};
     return {
-        code: error?.response?.data?.error?.code || 'UNKNOWN',
-        subcode: error?.response?.data?.error?.error_subcode || 'NONE',
+        code: graphError.code || 'UNKNOWN',
+        subcode: graphError.error_subcode || 'NONE',
+        msg: sanitizeGraphMessage(graphError.message, probeSecrets),
+        fbtrace: typeof error?.response?.headers?.['fbtrace_id'] === 'string'
+            ? error.response.headers['fbtrace_id'].slice(0, 64)
+            : null,
     };
+}
+
+function graphErrorSuffix({ msg, fbtrace }) {
+    let suffix = '';
+    if (msg) suffix += ` graph_msg="${msg.replace(/"/g, "'")}"`;
+    if (fbtrace) suffix += ` fbtrace=${fbtrace}`;
+    return suffix;
 }
 
 function appsecretProof(token, appSecret) {
@@ -116,15 +148,14 @@ async function hydratePage(pageIdValue, userToken, proof) {
         });
         const page = response.data;
         if (pageId(page?.id) !== pageIdValue) {
-            return { status: 'FAIL', page: null, code: 'ID_MISMATCH', subcode: 'NONE' };
+            return { status: 'FAIL', page: null, code: 'ID_MISMATCH', subcode: 'NONE', msg: null, fbtrace: null };
         }
         if (!hasNonEmptyAccessToken(page)) {
-            return { status: 'FAIL', page: null, code: 'ACCESS_TOKEN_MISSING', subcode: 'NONE' };
+            return { status: 'FAIL', page: null, code: 'ACCESS_TOKEN_MISSING', subcode: 'NONE', msg: null, fbtrace: null };
         }
-        return { status: 'PASS', page, code: null, subcode: null };
+        return { status: 'PASS', page, code: null, subcode: null, msg: null, fbtrace: null };
     } catch (error) {
-        const { code, subcode } = graphErrorDetails(error);
-        return { status: 'FAIL', page: null, code, subcode };
+        return { status: 'FAIL', page: null, ...graphErrorDetails(error) };
     }
 }
 
@@ -141,11 +172,30 @@ function printScopeEvidence(scopeTargetIds) {
     return allTargetIds;
 }
 
-function rootCause({ grantedCount, missingCount, hydrationFailureCount, hydrationSuccessCount }) {
-    if (grantedCount === 0) return 'NO_PAGES_MESSAGING_TARGET_IDS';
+function rootCause({
+    grantMode,
+    listedCount,
+    listedWithTokenCount,
+    grantedCount,
+    missingCount,
+    hydrationFailureCount,
+    hydrationSuccessCount,
+}) {
+    if (grantMode === PAGE_GRANT_MODE.NONE) return 'REQUIRED_PERMISSION_NOT_GRANTED';
+    if (grantMode === PAGE_GRANT_MODE.UNKNOWN) return 'GRANT_SHAPE_AMBIGUOUS';
+    if (grantMode === PAGE_GRANT_MODE.ALL) {
+        if (listedCount === 0) return 'ALL_GRANT_NO_LISTED_PAGES';
+        if (listedWithTokenCount > 0) return 'ALL_GRANT_LISTED_PAGES_WITH_TOKENS';
+        return hydrationFailureCount > 0
+            ? 'ALL_GRANT_LISTED_PAGES_TOKENLESS_HYDRATION_FAILED'
+            : 'ALL_GRANT_LISTED_PAGES_TOKENLESS_HYDRATION_PASS';
+    }
+    if (grantedCount === 0) return 'EXPLICIT_GRANT_WITHOUT_TARGET_IDS';
     if (missingCount === 0) return 'ME_ACCOUNTS_CONTAINS_GRANTED_TARGETS';
-    if (hydrationFailureCount > 0) return 'DIRECT_TARGET_ID_HYDRATION_FAILED';
-    if (hydrationSuccessCount === missingCount) return 'ME_ACCOUNTS_OMITS_GRANTED_TARGETS_HYDRATION_PASS';
+    if (hydrationFailureCount > 0 && hydrationSuccessCount === 0) {
+        return 'DIRECT_TARGET_ID_HYDRATION_FAILED';
+    }
+    if (hydrationSuccessCount > 0) return 'ME_ACCOUNTS_OMITS_GRANTED_TARGETS_HYDRATION_PASS';
     return 'DIRECT_TARGET_ID_HYDRATION_INCOMPLETE';
 }
 
@@ -169,6 +219,16 @@ async function main() {
 
     const proof = appsecretProof(userToken, appSecret);
     const appAccessToken = `${appId}|${appSecret}`;
+    // The debug_token call is authenticated with the app token and ITS proof;
+    // both must be in the scrub set or a prose echo of `Invalid appsecret_proof:
+    // <hex>` would leak into the artifact that gets pasted to Meta support.
+    probeSecrets = [
+        userToken,
+        appAccessToken,
+        proof,
+        appsecretProof(appAccessToken, appSecret),
+        appSecret,
+    ];
     let debugData;
     try {
         const response = await axios.get(`${GRAPH_BASE}/debug_token`, {
@@ -180,18 +240,34 @@ async function main() {
         });
         debugData = response.data?.data || {};
     } catch (error) {
-        const { code, subcode } = graphErrorDetails(error);
-        line(`DEBUG_TOKEN=FAIL graph_code=${code} graph_subcode=${subcode}`);
+        const details = graphErrorDetails(error);
+        line(`DEBUG_TOKEN=FAIL graph_code=${details.code} graph_subcode=${details.subcode}${graphErrorSuffix(details)}`);
         line('PROBE_STATUS=FAIL');
         process.exitCode = 1;
         return;
     }
 
-    const granularScopes = Array.isArray(debugData.granular_scopes) ? debugData.granular_scopes : [];
-    const scopeTargetIds = Object.fromEntries(
-        GRANULAR_SCOPES.map((scope) => [scope, targetIdsForScope(granularScopes, scope)]),
+    const pageGrants = interpretPageGrants(debugData, appId);
+    const operationalGrant = intersectPageGrants(
+        pageGrants.pages_messaging,
+        pageGrants.pages_manage_metadata,
     );
-    const grantedPageIds = [...scopeTargetIds.pages_messaging].sort();
+    const strictGrant = intersectPageGrants(operationalGrant, pageGrants.pages_show_list);
+    const scopeTargetIds = Object.fromEntries(
+        GRANULAR_SCOPES.map((scope) => [scope, pageGrants[scope].pageIds]),
+    );
+    line(`GRANT_MODE_MESSAGING=${pageGrants.pages_messaging.mode}`);
+    line(`GRANT_MODE_METADATA=${pageGrants.pages_manage_metadata.mode}`);
+    line(`GRANT_MODE_SHOW_LIST=${pageGrants.pages_show_list.mode}`);
+    line(`GRANT_MODE_OPERATIONAL=${operationalGrant.mode}`);
+    line(`GRANT_MODE_STRICT=${strictGrant.mode}`);
+
+    // Production never guesses IDs on an ALL grant; the exact Page IDs Meta
+    // explicitly targeted come only from EXPLICIT. An UNKNOWN strict grant has
+    // no trustworthy target set, so it yields no hydration targets.
+    const grantedPageIds = strictGrant.mode === PAGE_GRANT_MODE.EXPLICIT
+        ? [...strictGrant.pageIds].sort()
+        : [];
 
     let meAccounts;
     try {
@@ -221,11 +297,28 @@ async function main() {
         }
     }
 
-    for (const id of grantedPageIds.length ? grantedPageIds : ['NONE']) {
+    const listedIds = [...meAccountsById.keys()];
+    const probePageIds = [...new Set([...grantedPageIds, ...listedIds])].sort();
+    for (const id of probePageIds.length ? probePageIds : ['NONE']) {
         line(`PAGE_IN_ME_ACCOUNTS=${id !== 'NONE' && meAccountsById.has(id) ? 'YES' : 'NO'} page_id=${id}`);
+        if (id !== 'NONE') {
+            line(`PAGE_IN_GRANT=${grantAllowsPage(strictGrant, id) ? 'YES' : 'NO'} page_id=${id}`);
+        }
     }
 
-    const targetsNeedingHydration = grantedPageIds.filter((id) => !hasNonEmptyAccessToken(meAccountsById.get(id)));
+    const listedWithTokenCount = listedIds
+        .filter((id) => hasNonEmptyAccessToken(meAccountsById.get(id)))
+        .filter((id) => grantAllowsPage(strictGrant, id)).length;
+
+    const targetsNeedingHydration = strictGrant.mode === PAGE_GRANT_MODE.EXPLICIT
+        ? [...new Set([
+            ...grantedPageIds.filter((id) => !hasNonEmptyAccessToken(meAccountsById.get(id))),
+            ...listedIds.filter((id) => grantAllowsPage(strictGrant, id)
+                && !hasNonEmptyAccessToken(meAccountsById.get(id))),
+        ])]
+        : strictGrant.mode === PAGE_GRANT_MODE.ALL
+            ? listedIds.filter((id) => !hasNonEmptyAccessToken(meAccountsById.get(id)))
+            : [];
     const hydrationResults = await mapWithConcurrency(
         targetsNeedingHydration,
         HYDRATION_CONCURRENCY,
@@ -239,7 +332,7 @@ async function main() {
         if (result.status === 'PASS') hydrationSuccesses += 1;
         else hydrationFailures += 1;
         const detail = result.status === 'FAIL'
-            ? ` graph_code=${result.code} graph_subcode=${result.subcode}`
+            ? ` graph_code=${result.code} graph_subcode=${result.subcode}${graphErrorSuffix(result)}`
             : '';
         line(`DIRECT_TARGET_ID_HYDRATION=${result.status} page_id=${id}${detail}`);
         line(`HYDRATED_PAGE_HAS_ACCESS_TOKEN=${result.status === 'PASS' ? 'YES' : 'NO'} page_id=${id}`);
@@ -250,17 +343,27 @@ async function main() {
         line('DIRECT_TARGET_ID_HYDRATION=PASS page_id=NONE count=0');
     }
 
+    line(`LISTED_COUNT=${listedIds.length}`);
+    line(`LISTED_WITH_TOKEN_IN_GRANT_COUNT=${listedWithTokenCount}`);
     line(`MISSING_TARGET_ID_COUNT=${targetsNeedingHydration.length}`);
     line(`HYDRATION_PASS_COUNT=${hydrationSuccesses}`);
     line(`HYDRATION_FAIL_COUNT=${hydrationFailures}`);
     line(`ROOT_CAUSE=${rootCause({
+        grantMode: strictGrant.mode,
+        listedCount: listedIds.length,
+        listedWithTokenCount,
         grantedCount: grantedPageIds.length,
         missingCount: targetsNeedingHydration.length,
         hydrationFailureCount: hydrationFailures,
         hydrationSuccessCount: hydrationSuccesses,
     })}`);
-    line(`PROBE_STATUS=${hydrationFailures === 0 ? 'PASS' : 'FAIL'}`);
-    if (hydrationFailures > 0) process.exitCode = 1;
+    // FU-MD-03: PASS means the same thing production would show — at least one
+    // usable Page. Zero usable Pages is FAIL even with zero hydration errors
+    // (the old "empty target_ids ⇒ PASS" false green is what this removes).
+    const usablePageCount = listedWithTokenCount + hydrationSuccesses;
+    line(`USABLE_PAGE_COUNT=${usablePageCount}`);
+    line(`PROBE_STATUS=${usablePageCount > 0 ? 'PASS' : 'FAIL'}`);
+    if (usablePageCount === 0) process.exitCode = 1;
 }
 
 if (require.main === module) {

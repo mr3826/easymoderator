@@ -32,6 +32,7 @@ const {
     resumeCanaryAttempt,
     createDiagnostics,
     snapshotDiagnostics,
+    safeRequestId,
 } = require('./meta-discovery-canary');
 
 const logger = createLogger('MetaOAuthService');
@@ -43,6 +44,23 @@ function callbackKey(shopId, platform, token) {
 function findAuthorizedPage(pages, assetId) {
     return (Array.isArray(pages) ? pages : [])
         .find((page) => String(page.id) === String(assetId));
+}
+
+const DISCOVERY_REASON_PATTERN = /^[A-Z][A-Z0-9_]{3,63}$/;
+
+/**
+ * Contract-safe discovery reason: the provider enum names are stable and
+ * non-secret; anything unexpected (or absent, e.g. an older provider mock)
+ * collapses to AUTHORIZATION_INCONCLUSIVE so the frontend can never receive a
+ * raw Graph string.
+ */
+function sanitizeDiscoveryReason(discoveryMeta) {
+    const reason = typeof discoveryMeta?.failureReason === 'string'
+        ? discoveryMeta.failureReason
+        : null;
+    return reason && DISCOVERY_REASON_PATTERN.test(reason)
+        ? reason
+        : 'AUTHORIZATION_INCONCLUSIVE';
 }
 
 function findAuthorizedPageCredential(pageCredentials, assetId) {
@@ -131,7 +149,8 @@ async function initiateOAuth(userId, shopId, platform, reconnectTarget = null, r
  * @param {string} state  — must match a previously stored initiateOAuth state
  * @param {string} userId
  * @param {string} shopId
- * @returns {{ pages: Asset[], tempToken: string, reconnectChannelId: string|null, reconnectAssetId: string|null }}
+ * @returns {{ pages: Asset[], tempToken: string, reconnectChannelId: string|null,
+ *   reconnectAssetId: string|null, discoveryReason: string|null, supportRef: string|null }}
  */
 async function handleCallback(code, state, userId, shopId, requestId = null) {
     // Recover state (validates CSRF nonce)
@@ -163,14 +182,19 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
             redirectUri: stored.redirectUri,
         };
         if (diagnostics) exchangeOptions.diagnostics = diagnostics;
-        const { userToken } = await provider.exchangeCode(exchangeOptions);
+        const { userToken, expiresAt: userTokenExpiresAt } = await provider.exchangeCode(exchangeOptions);
 
         // List pages/IG accounts this user manages. The provider writes raw Page
         // credentials into this server-only sink while returning sanitized metadata.
         // The sink is stored with the existing callback TTL and is never returned.
         const pageCredentials = Object.create(null);
+        // discoveryMeta: server-only classification sink. The provider records
+        // WHICH discovery stage produced the empty (or non-empty) result so the
+        // merchant-facing UI can state an evidence-backed cause instead of a
+        // guessed attribution (Workstream E). Never a secret, never raw Graph.
+        const discoveryMeta = Object.create(null);
         const [discoveredPages, metaIdentity] = await Promise.all([
-            provider.listManagedAssets({ userToken, pageCredentials, diagnostics }),
+            provider.listManagedAssets({ userToken, pageCredentials, diagnostics, discoveryMeta }),
             provider.getOAuthIdentity({ userToken }),
         ]);
         const pages = sanitizeManagedAssets(discoveredPages);
@@ -192,11 +216,27 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
             metaIdentity,
             userId,
             shopId,
+            // Informational-only for now: the long-lived USER token's expiry.
+            // Deliberately NOT written as the Page credential's
+            // token_expires_at (long-lived Page tokens have no scheduled
+            // expiry — see connectPage above); kept server-side for the
+            // separately scoped token-lifecycle follow-up.
+            userTokenExpiresAtMs: userTokenExpiresAt instanceof Date
+                ? userTokenExpiresAt.getTime()
+                : null,
             reconnectChannelId: stored.reconnectChannelId || null,
             reconnectAssetId: stored.reconnectAssetId || null,
         });
 
-        logger.info('OAuth callback processed', { shopId, platform, pageCount: pages.length });
+        const discoveryEmpty = pages.length === 0;
+        logger.info('OAuth callback processed', {
+            shopId,
+            platform,
+            pageCount: pages.length,
+            ...(discoveryEmpty
+                ? { discoveryReason: sanitizeDiscoveryReason(discoveryMeta) }
+                : {}),
+        });
         if (diagnostics) {
             logger.info('metaDiscoveryCanaryCompleted', snapshotDiagnostics(diagnostics));
         }
@@ -205,6 +245,14 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
             tempToken,
             reconnectChannelId: stored.reconnectChannelId || null,
             reconnectAssetId: stored.reconnectAssetId || null,
+            // Sanitized stage classification (enum names only — never Graph
+            // payloads) so the UI distinguishes "nothing listed" from "read
+            // refused" from "permission missing" instead of guessing.
+            discoveryReason: discoveryEmpty ? sanitizeDiscoveryReason(discoveryMeta) : null,
+            // Server-authoritative correlation only: req.requestId can be a
+            // client-supplied X-Request-Id header, so a non-UUID value is
+            // dropped rather than echoed to the merchant as a "reference".
+            supportRef: discoveryEmpty ? (safeRequestId(requestId) || null) : null,
         };
     } catch (err) {
         if (diagnostics) {
@@ -294,9 +342,21 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
 
     const provider = getProvider('facebook');
 
-    // Upsert into meta_channels. NOTE: the key is `userId` — upsertFromOAuth
-    // destructures `userId` (not `connectedByUserId`); the old name left
-    // connected_by_user_id NULL on every connect.
+    // Meta Page tokens obtained from a long-lived User token are long-lived by
+    // construction, and current official docs state they have NO scheduled
+    // expiry ("Long-lived Page access token do not have an expiration date and
+    // only expire or are invalidated under certain conditions"). Writing a
+    // fabricated expiry — e.g. the minting user token's ~60-day ceiling — was
+    // reverted from this PR: `meta-token-refresh.job.js` selects rows with a
+    // non-NULL token_expires_at and marks TOKEN_EXPIRED + clears the webhook
+    // verification stamp on ANY caught exchange failure, including network
+    // errors or an unsupported `fb_exchange_token` call on a Page token. That
+    // would convert a missing expiry field into a delayed merchant
+    // disconnection. Invalidation is detected at send time instead; the
+    // proactive lifecycle model is a separately scoped follow-up (the user
+    // token expiry is kept in the callback payload as informational-only
+    // metadata for that work). Do NOT reintroduce a substituted expiry without
+    // provider evidence.
     let channel = await metaChannelService.upsertFromOAuth({
         shopId,
         platform,

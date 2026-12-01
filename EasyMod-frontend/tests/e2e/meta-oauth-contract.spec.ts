@@ -210,7 +210,11 @@ test('Connect Facebook Page opens a Login for Business dialog with config_id and
     page.waitForEvent('popup'),
     connect.click(),
   ]);
-  await popup.waitForLoadState('domcontentloaded');
+  // The connect flow opens the popup SYNCHRONOUSLY on the click (about:blank,
+  // preserving user activation for mobile popup blockers) and assigns the
+  // backend's dialog URL once /oauth/initiate resolves. Wait for the actual
+  // navigation instead of a load state on the blank intermediate.
+  await popup.waitForURL(/https:\/\/www\.facebook\.com\/.*\/dialog\/oauth/, { timeout: 10000 });
 
   // The merchant action actually asked the backend to start OAuth.
   expect(fixture.initiateCalls).toHaveLength(1);

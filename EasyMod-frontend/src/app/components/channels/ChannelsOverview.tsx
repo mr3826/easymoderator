@@ -26,9 +26,27 @@ import ChannelConnectionManager, {
 import EmergencyStopCard from "./EmergencyStopCard";
 import BusinessDefaultsSummaryCard from "./BusinessDefaultsSummaryCard";
 import { useChannelSettingsSSE } from "./useChannelSettingsSSE";
+import { OAUTH_PENDING_KEY } from "./oauthKeys";
 import { BADGE_LABEL_KEYS, MODE_LABEL_KEYS, deriveChannelBadge } from "./channelAutomation";
 
 const ANIMATE = import.meta.env.MODE !== "test";
+
+/**
+ * A same-tab OAuth return (popup was blocked) stashes a pending {code,state}
+ * and lands here. ChannelConnectionManager — and therefore the resume hook —
+ * only mounts once `showConnector` is true, so the connector MUST start open
+ * when a pending return exists; otherwise the merchant returns from a
+ * successful Facebook consent to a disconnected overview and has to click
+ * Connect again (Codex finding r4755415332). Consuming the pending is the
+ * hook's job; here we only detect its presence.
+ */
+function hasPendingOAuthReturn(): boolean {
+  try {
+    return sessionStorage.getItem(OAUTH_PENDING_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
 
 const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
@@ -56,7 +74,9 @@ function warningsFromList(channel: ListedChannel): ChannelAutomationWarning[] {
 
 export default function ChannelsOverview() {
   const { t } = useTranslation();
-  const [showConnector, setShowConnector] = useState(false);
+  // Auto-open when returning from a same-tab Facebook authorization so the
+  // resume runs without an extra Connect click (see hasPendingOAuthReturn).
+  const [showConnector, setShowConnector] = useState(hasPendingOAuthReturn);
   const isOwner = authService.getCurrentShop()?.role?.toLowerCase() === "owner";
   useChannelSettingsSSE();
 
