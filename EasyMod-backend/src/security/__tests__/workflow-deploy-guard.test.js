@@ -91,14 +91,22 @@ describe('production workflow branch safety', () => {
 
     test('paired promotion validates both immutable images and the rollback floor', () => {
         expect(releaseWorkflow).toContain('existing_frontend_digest: ${{ inputs.existing_frontend_digest }}');
-        expect(workflow).toContain('frontend_digest: ${{ steps.frontend_image.outputs.digest || inputs.existing_frontend_digest }}');
+        // Batch B adds a middle fallback (revision-verified already-published
+        // :<sha> digest). Operator-input fallback + fresh-build-wins order are
+        // still exactly what this pin guards.
+        expect(workflow).toContain('frontend_digest: ${{ steps.frontend_image.outputs.digest || steps.resolve_published.outputs.frontend || inputs.existing_frontend_digest }}');
         expect(workflow).toContain('test "$RELEASE_TARGET" = all');
         expect(workflow).toContain('test "$EXISTING_CANDIDATE_SHA" = "$SHA"');
         expect(workflow).toContain('for digest in "$EXISTING_BACKEND_DIGEST" "$EXISTING_FRONTEND_DIGEST" "$EXPECTED_ROLLBACK_BACKEND_DIGEST" "$EXPECTED_ROLLBACK_FRONTEND_DIGEST"');
         expect(workflow).toContain('test -z "$WIPE_REQUEST$SEED_REQUEST"');
         expect(workflow).toContain('docker pull --quiet --platform linux/arm64 "$platform_ref" >/dev/null');
         expect(workflow).toContain('test "$revision" = "$SHA"');
-        expect(workflow).toContain("needs.changes.outputs.frontend == 'true' && env.EXISTING_FRONTEND_DIGEST == ''");
+        // Batch B: publishing is gated by ARTIFACT scope (build_frontend), the
+        // EXISTING operator-pin guard is retained verbatim, and a verified
+        // already-published candidate suppresses a rebuild. Rebuild-if-noReuse
+        // keeps this test's original protection: a pinned digest is never
+        // overwritten by a fresh build.
+        expect(workflow).toContain("needs.changes.outputs.build_frontend == 'true' && env.EXISTING_FRONTEND_DIGEST == '' && steps.resolve_published.outputs.frontend == ''");
         expect(workflow.match(/labels: org\.opencontainers\.image\.revision=/g)).toHaveLength(2);
         const floor = workflow.indexOf('[ "$previous_backend_image" != "$GHCR_BACKEND@$EXPECTED_ROLLBACK_BACKEND_DIGEST" ]');
         const activation = workflow.indexOf('activation_started=true');
