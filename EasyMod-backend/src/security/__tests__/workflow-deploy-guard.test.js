@@ -1165,9 +1165,20 @@ describe('production workflow branch safety', () => {
     test('restore-floor is a gated production-only recovery path with build and deploy excluded', () => {
         expect(workflow).toContain('options: [all, backend, frontend, probe, restore-floor]');
         expect(releaseWorkflow).toContain('options: [all, backend, frontend, probe, restore-floor]');
-        expect(workflow.match(/inputs\.target != 'restore-floor'/g)).toHaveLength(2);
+        // Batch C grew the exclusion list from 2 to 4 OCCURRENCES, but never to
+        // new PRODUCTION-CAPABLE jobs: build + deploy remain the pair the guard
+        // was written for, and qualify/record-qualification (Batch C reuse
+        // plumbing, no SSH, no deploy) must ALSO exclude restore-floor so a
+        // recovery dispatch can never record or qualify against a floor restore.
+        const exclusions = workflow.match(/inputs\.target != 'restore-floor'/g);
+        expect(exclusions).toHaveLength(4);
         const buildBlock = workflow.match(/\n  build:\n([\s\S]*?)\n  # ── 4\./)?.[1];
         expect(buildBlock).toContain("inputs.target != 'restore-floor' &&");
+        const qualifyBlock = workflow.match(/\n  qualify:\n([\s\S]*?)\n  # ── 2\./)?.[1];
+        expect(qualifyBlock).toContain("inputs.target != 'restore-floor' &&");
+        expect(qualifyBlock).toContain("inputs.target != 'probe'");
+        const recordBlock = workflow.match(/\n  record-qualification:\n([\s\S]*?)\n  # ── 4\./)?.[1];
+        expect(recordBlock).toContain("inputs.target != 'restore-floor' &&");
         const deployStart = workflow.indexOf('\n  deploy:\n');
         const deployGate = workflow.slice(deployStart, workflow.indexOf('environment: production', deployStart));
         expect(deployGate).toContain("inputs.target != 'restore-floor' &&");
@@ -1189,11 +1200,13 @@ describe('production workflow branch safety', () => {
         expect(restoreBlock).toContain("inputs.target == 'restore-floor' &&");
         expect(restoreBlock).toContain("vars.PRODUCTION_DEPLOY_ENABLED == 'true' &&");
         expect(restoreBlock).toContain("inputs.deploy_confirmation == format('DEPLOY-{0}', github.sha)");
-        // No new dispatch inputs: the restore reuses the existing 13 and the
-        // workflow_dispatch budget (capped by GitHub at 10 rendered fields)
-        // must not grow.
+        // Restore-floor itself still consumes NO new dispatch inputs — it
+        // reuses the existing set. Batch C later added exactly one input
+        // (reuse_qualification, default 'false') for the opt-in verification
+        // reuse; GitHub caps on.workflow_dispatch.inputs at 25 properties, so
+        // any further growth must be a deliberate, reviewed decision.
         const dispatchBlock = workflow.slice(workflow.indexOf('  workflow_dispatch:'), workflow.indexOf('concurrency:'));
-        expect((dispatchBlock.match(/^      [a-z_]+:$/gm) || [])).toHaveLength(13);
+        expect((dispatchBlock.match(/^      [a-z_]+:$/gm) || [])).toHaveLength(14);
         // The gate is operator-owned: nothing in this workflow may mutate it.
         expect(restoreBlock).toContain('The workflow never mutates PRODUCTION_DEPLOY_ENABLED;');
         expect(restoreBlock).toContain('operator must set the gate back to false after');

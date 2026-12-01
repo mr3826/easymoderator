@@ -62,8 +62,12 @@ describe('R05 — backend-only verification jobs + downstream skip propagation',
     const metaE2e = jobBlock('meta-e2e');
 
     test('integration and meta-e2e are gated on backend ONLY', () => {
-        expect(ifCond(integration)).toBe("needs.changes.outputs.backend == 'true'");
-        expect(ifCond(metaE2e)).toBe("needs.changes.outputs.backend == 'true'");
+        // Batch C wrapped both conditions in the always()+!cancelled() guard
+        // plus the opt-in negation term; the ONLY impact term allowed remains
+        // needs.changes.outputs.backend == 'true' (see ci-batch-c.contract for
+        // the full guarded-shape pins and the reuse=false equivalence proof).
+        expect(ifCond(integration)).toMatch(/needs\.changes\.outputs\.backend == 'true'/);
+        expect(ifCond(metaE2e)).toMatch(/needs\.changes\.outputs\.backend == 'true'/);
         // neither may keep the old backend-or-frontend trigger
         expect(ifCond(integration)).not.toMatch(/frontend/);
         expect(ifCond(metaE2e)).not.toMatch(/frontend/);
