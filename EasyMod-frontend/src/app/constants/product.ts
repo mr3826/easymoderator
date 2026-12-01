@@ -38,6 +38,17 @@ export const VALIDATION = {
   MAX_VARIANTS: 10,
   MAX_VARIANT_OPTIONS: 20,
   MIN_PRICE: 0.01,
+  // B2 authoritative variant editor caps. These MIRROR the B1 write-path
+  // server validator (EasyMod-backend/src/modules/product/product.validator.js)
+  // which is pinned to the live product_variants columns (evidence 05 §5).
+  // Client-side checks only prevent surprise 400/409s; the server stays the
+  // authority — never treat these as the contract if they ever disagree.
+  MAX_VARIANT_OPTION_NAME: 100,
+  MAX_VARIANT_OPTION_VALUE: 255,
+  MAX_VARIANT_SKU: 100,
+  MAX_VARIANT_QUANTITY: 1000000,
+  MAX_VARIANT_PRICE: 99999999.99,
+  MAX_VARIANTS_ACTIVE: 50,
 } as const;
 
 // Stock Management

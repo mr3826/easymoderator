@@ -5,11 +5,13 @@
  *
  * VARIANT INVENTORY INTEGRITY against real PostgreSQL:
  *
- *   - Relational ProductVariant rows are the stock authority and are
- *     READ-ONLY through the product API path: createProduct/updateProduct
- *     must throw 400 AppError PRODUCT_VARIANTS_READ_ONLY for any payload
- *     that carries the `product_variants` key (product.service.js:209-211
- *     and 328-330), and variant rows must be left untouched.
+ *   - Relational ProductVariant rows are the stock authority. The PRODUCT
+ *     create/update endpoints remain guarded: any payload carrying the
+ *     `product_variants` KEY still throws 400 AppError
+ *     PRODUCT_VARIANTS_READ_ONLY (product.service.js guard), and variant rows
+ *     must be left untouched by the product endpoints. Batch 3 B1 moved the
+ *     authoritative merchant write path to the dedicated /:id/variants
+ *     subroutes — its real-DB write half is the last describe below.
  *   - The legacy JSON `variants` blob stays writable but is NOT stock
  *     authority: writing it must not create or mutate product_variants rows,
  *     and stock classification must keep following the relational rows.
@@ -49,7 +51,7 @@ jest.mock('../product-embedding.service', () => ({
 }));
 
 const {
-    Product, ProductVariant, Shop, User, UserShop, Tenant, Subscription, UsageEvent,
+    Product, ProductVariant, Shop, User, UserShop, Tenant, Subscription, UsageEvent, Customer,
 } = require('../../entities');
 const { sequelize } = require('../../../utils/database/database-setup');
 const { AppError } = require('../../../utils/AppError');
@@ -460,6 +462,283 @@ describe('Variant inventory integrity — real PostgreSQL (area 4)', () => {
             expect(stockB.scanned).toBe(3);
             expect(stockB.outOfStock).toBe(1);
             expect(stockB.lowStock).toBe(1);
+        });
+    });
+
+    // ═════════════════════════════════════════════════════════════════════
+    // B1 (Batch 3 §6A) — WRITE HALF: the authoritative merchant variant path
+    // against real PostgreSQL: product → add variants → GET/retrieval
+    // surfaces → interactions proposal validation accepts. Everything runs
+    // on a dedicated shop D so this file's designed decision-table counts on
+    // shops A/B stay exact.
+    // ═════════════════════════════════════════════════════════════════════
+    describe('B1 merchant variant write path — real PostgreSQL', () => {
+        const productSearch = require('../product-search.service');
+        const interactions = require('../../interactions/interactions.service');
+        const CustomerInteraction = require('../../interactions/interaction.entity');
+        const { Conversation } = require('../../conversation/conversation.entity');
+
+        let D;
+        let product;
+        const interactionIds = [];
+
+        async function trackableProduct(over = {}) {
+            const row = await Product.create({
+                shop_id: D.shop.id,
+                price: 100,
+                is_active: true,
+                track_quantity: true,
+                quantity: 500, // deliberately inflated parent — the engine must re-sync it
+                in_stock: true,
+                low_stock_threshold: 5,
+                ...over,
+            });
+            created.productIds.push(row.id);
+            return row;
+        }
+
+        async function makeSelectionConversation() {
+            const customer = await Customer.create({
+                shop_id: D.shop.id,
+                channel_type: 'messenger',
+                channel_user_id: `b1-psid-${uuidv4()}`,
+                metadata: {},
+            });
+            const conversation = await Conversation.create({
+                shop_id: D.shop.id,
+                customer_id: customer.id,
+                channel: 'messenger',
+                status: 'active',
+                role: 'user',
+                message: 'hello',
+                metadata: {},
+            });
+            return { customer, conversation };
+        }
+
+        beforeAll(async () => {
+            D = await createShopFixture('vi-d');
+            product = await trackableProduct({ name: 'B1 red kurta', sku: 'pc-vi-b1-kurta' });
+        });
+
+        afterAll(async () => {
+            if (interactionIds.length) {
+                await CustomerInteraction.destroy({ where: { id: { [Op.in]: interactionIds } } });
+            }
+        });
+
+        test('sync creates tenant-stamped relational rows, retrieval surfaces them, and proposal validation accepts', async () => {
+            const result = await productService.syncVariants(product.id, D.user.id, D.shop.id, [
+                { option_name: 'Colour', option_value: 'Red', quantity: 2, price: 120 },
+                { option_name: 'Colour', option_value: 'Blue', quantity: 3, sku: 'B1-BLUE' },
+            ]);
+            expect(result.created).toHaveLength(2);
+
+            // DB truth: shop_id stamped from the owning product (entity drift
+            // fixed by B1 without a migration — the column already exists).
+            const rows = await ProductVariant.findAll({ where: { product_id: product.id }, order: [['created_at', 'ASC'], ['id', 'ASC']] });
+            expect(rows).toHaveLength(2);
+            expect(rows.every((v) => String(v.shop_id) === String(D.shop.id))).toBe(true);
+            expect(Number(rows.find((v) => v.option_value === 'Red').price)).toBe(120);
+
+            // Stock coherence at write time: parent aggregate = sum(active).
+            await product.reload();
+            expect(Number(product.quantity)).toBe(5);
+
+            // Merchant GET surfaces the rows (product.service include).
+            const single = await productService.getProductById(product.id, D.user.id, D.shop.id);
+            expect(single.product_variants.map((v) => v.option_value)).toEqual(['Red', 'Blue']);
+
+            // Retrieval LATERAL surfaces them with live quantities.
+            const live = await productSearch.getProductLive(product.id, D.shop.id);
+            expect(live.variants.map((v) => v.option_value)).toEqual(expect.arrayContaining(['Red', 'Blue']));
+
+            // D-P2-02 selector: the concrete variant's OWN quantity is the gate.
+            const redId = rows.find((v) => v.option_value === 'Red').id;
+            const okStock = await productSearch.checkStock(product.id, D.shop.id, 2, { variantId: redId });
+            expect(okStock.available).toBe(true);
+            expect(String(okStock.selectedVariant.id)).toBe(String(redId));
+            const shortStock = await productSearch.checkStock(product.id, D.shop.id, 3, { variantId: redId });
+            expect(shortStock.available).toBe(false); // 2 units, never the parent 5
+
+            // Interactions createProposal ACCEPTS the merchant-created variant
+            // (tenant + active + parent-product validation).
+            const { conversation } = await makeSelectionConversation();
+            // createProposal carries the catalog slots in its `options`
+            // argument (interactions.service.js:78 — `options: catalogRows`).
+            const proposal = await interactions.createProposal({
+                shopId: D.shop.id,
+                customerChannelId: `b1-psid-${uuidv4()}`,
+                conversationId: conversation.id,
+                kind: interactions.KINDS.PRODUCT_SELECTION,
+                language: 'en',
+                options: [{ product_id: product.id, variant_id: redId, title: 'Red', quantity: 1 }],
+            });
+            expect(proposal).toBeTruthy();
+            expect(String(proposal.options[0].variant_id)).toBe(String(redId));
+            interactionIds.push(proposal.interactionId);
+        });
+
+        test('stable IDs: patch keeps ids, omitted ACTIVE rows deactivate (never delete), retrieval + proposal reject them', async () => {
+            const before = await ProductVariant.findAll({ where: { product_id: product.id }, order: [['created_at', 'ASC'], ['id', 'ASC']] });
+            const idsBefore = before.map((v) => String(v.id));
+            const red = before.find((v) => v.option_value === 'Red');
+
+            const result = await productService.syncVariants(product.id, D.user.id, D.shop.id, [
+                { id: red.id, option_name: 'Colour', option_value: 'Crimson', quantity: 1 },
+            ]);
+
+            const after = await ProductVariant.findAll({ where: { product_id: product.id }, order: [['created_at', 'ASC'], ['id', 'ASC']] });
+            const idsAfter = after.map((v) => String(v.id));
+            expect(idsAfter.sort()).toEqual([...idsBefore].sort()); // nothing deleted, ids stable
+            expect(result.updated).toEqual([String(red.id)]);
+            expect(result.deactivated).toHaveLength(1); // Blue dropped from the set → inactive
+
+            const blue = after.find((v) => v.option_value === 'Blue');
+            expect(blue.is_active).toBe(false); // historical reference stays resolvable by id
+
+            await product.reload();
+            expect(Number(product.quantity)).toBe(1); // sum of the single active Crimson row
+
+            // Retrieval (is_active=true LATERAL) no longer surfaces Blue, and
+            // proposal validation rejects it (createProposal → null).
+            const live = await productSearch.getProductLive(product.id, D.shop.id);
+            expect(live.variants.map((v) => v.option_value)).not.toContain('Blue');
+            const missing = await productSearch.checkStock(product.id, D.shop.id, 1, { variantId: blue.id });
+            expect(missing).toMatchObject({ available: false, variant_missing: true });
+
+            const { conversation } = await makeSelectionConversation();
+            const proposal = await interactions.createProposal({
+                shopId: D.shop.id,
+                customerChannelId: `b1-psid-${uuidv4()}`,
+                conversationId: conversation.id,
+                kind: interactions.KINDS.PRODUCT_SELECTION,
+                language: 'en',
+                options: [{ product_id: product.id, variant_id: blue.id, title: 'Blue', quantity: 1 }],
+            });
+            expect(proposal).toBeNull();
+            if (proposal) interactionIds.push(proposal.interactionId);
+        });
+
+        test('deactivate-all on a tracked product fails the parent aggregate CLOSED (quantity 0, in_stock false)', async () => {
+            const result = await productService.syncVariants(product.id, D.user.id, D.shop.id, []);
+            expect(result.deactivated).toHaveLength(1); // Crimson
+
+            await product.reload();
+            expect(Number(product.quantity)).toBe(0);
+            expect(product.in_stock).toBe(false);
+
+            const stock = await productService.getProductById(product.id, D.user.id, D.shop.id);
+            expect(stock.product_variants).toEqual([]); // include filters is_active
+
+            const stockScan = await stockExceptionsService.getStockExceptions({ shopId: D.shop.id });
+            expect(stockScan.outOfStock).toBe(1); // D's row is the only in-scope product
+        });
+
+        test('invariants against the real DB: case-insensitive option collision 409; sku conflict across ALL rows 409; DB partial unique index holds for an inactive row', async () => {
+            await productService.syncVariants(product.id, D.user.id, D.shop.id, [
+                { option_name: 'Size', option_value: 'Free', sku: 'B1-FREE', quantity: 2 },
+            ]);
+            await expect(productService.syncVariants(product.id, D.user.id, D.shop.id, [
+                { option_name: 'Size', option_value: 'Free', quantity: 2 },
+                { option_name: 'size', option_value: 'FREE', quantity: 1 },
+            ])).rejects.toMatchObject({ status: 409, code: 'PRODUCT_VARIANT_DUPLICATE_OPTION' });
+
+            await expect(productService.syncVariants(product.id, D.user.id, D.shop.id, [
+                { option_name: 'Size', option_value: 'Free', sku: 'B1-FREE', quantity: 2 },
+                { option_name: 'Size', option_value: 'Small', sku: 'B1-FREE', quantity: 1 },
+            ])).rejects.toMatchObject({ status: 409, code: 'PRODUCT_VARIANT_SKU_CONFLICT' });
+
+            // The DATABASE constraint itself (schema behaviour, service bypass):
+            // raw inserts — second row with the same non-null SKU must fail,
+            // NULL skus must not collide.
+            const rawInsert = (sku) => sequelize.query(
+                `INSERT INTO product_variants (product_id, shop_id, option_name, option_value, sku, quantity)
+                 VALUES (:pid, :sid, 'Raw', :sku, :sku, 0)`,
+                { replacements: { pid: product.id, sid: D.shop.id, sku } },
+            );
+            const uniqueSku = `RAW-OK-${uuidv4().slice(0, 8)}`;
+            await expect(rawInsert(uniqueSku)).resolves.toBeDefined();
+            // Sequelize maps the 23505 to a UNIQUE-violation error whose
+            // message is "Validation error" — assert the identity, not prose.
+            const dupErr = await rawInsert('B1-FREE').then(() => null, (e) => e);
+            expect(dupErr).toBeTruthy();
+            expect(String(dupErr.name)).toBe('SequelizeUniqueConstraintError');
+            await expect(sequelize.query(
+                `INSERT INTO product_variants (product_id, shop_id, option_name, option_value, sku, quantity)
+                 VALUES (:pid, :sid, 'Raw', 'null-a', NULL, 0), (:pid, :sid, 'Raw', 'null-b', NULL, 0)`,
+                { replacements: { pid: product.id, sid: D.shop.id } },
+            )).resolves.toBeDefined();
+
+            // order_items.variant_id RESTRICT is WHY the DELETE route only
+            // deactivates — read the live constraint, don't trust the entity.
+            const fk = await sequelize.query(
+                `SELECT rc.confdeltype FROM pg_constraint rc
+                 JOIN pg_class t ON t.oid = rc.conrelid
+                 WHERE t.relname = 'order_items' AND rc.confrelid = 'product_variants'::regclass`,
+                { type: QueryTypes.SELECT },
+            );
+            expect(fk.length).toBeGreaterThan(0);
+            expect(fk.every((row) => row.confdeltype === 'r')).toBe(true); // 'r' = RESTRICT
+
+            await ProductVariant.destroy({ where: { option_name: 'Raw' } }); // raw fixtures
+        });
+
+        test('active-set cap 50 enforced on the real table (oversized set cannot grow on either path)', async () => {
+            await ProductVariant.destroy({ where: { product_id: product.id } });
+            const rows = Array.from({ length: 50 }, (_, i) => ({ option_name: 'Cap', option_value: `c${i}`, quantity: 1 }));
+            const first = await productService.syncVariants(product.id, D.user.id, D.shop.id, rows);
+            expect(first.created).toHaveLength(50);
+
+            // Full-set sync keeping all 50 + one more → 51 active → 409.
+            const all = (await ProductVariant.findAll({ where: { product_id: product.id } }))
+                .map((v) => ({ id: v.id, option_name: v.option_name, option_value: v.option_value }));
+            await expect(productService.syncVariants(product.id, D.user.id, D.shop.id, all.concat([{ option_name: 'Cap', option_value: 'overflow', quantity: 1 }])))
+                .rejects.toMatchObject({ status: 409, code: 'PRODUCT_VARIANT_LIMIT' });
+
+            // Single create (omitted rows stay active) → 51 → 409.
+            await expect(productService.createVariant(product.id, D.user.id, D.shop.id, { option_name: 'Cap', option_value: 'overflow' }))
+                .rejects.toMatchObject({ status: 409, code: 'PRODUCT_VARIANT_LIMIT' });
+
+            expect(await ProductVariant.count({ where: { product_id: product.id, is_active: true } })).toBe(50);
+        });
+
+        test('tenant isolation on the write path: non-member 403, member probing a foreign product 404, foreign variant id 404 — zero writes', async () => {
+            const variantsBefore = await ProductVariant.count({ where: { product_id: product.id } });
+
+            // Membership fails first: B's user has no link to shop D.
+            await expect(productService.syncVariants(product.id, F.b.user.id, D.shop.id, [{ option_name: 'X', option_value: 'Y' }]))
+                .rejects.toMatchObject({ status: 403 });
+
+            // Own-shop probe of D's product id → row-scoped miss.
+            await expect(productService.syncVariants(product.id, F.b.user.id, F.b.shop.id, [{ option_name: 'X', option_value: 'Y' }]))
+                .rejects.toMatchObject({ status: 404 });
+            await expect(productService.listVariants(product.id, F.b.user.id, F.b.shop.id))
+                .rejects.toMatchObject({ status: 404 });
+
+            // Variant id from D's product smuggled into an A-product write.
+            const dVariant = await ProductVariant.findOne({ where: { product_id: product.id, is_active: true } });
+            const aTarget = F.aRows.variantLow;
+            await expect(productService.updateVariant(aTarget.id, dVariant.id, F.a.user.id, F.a.shop.id, { quantity: 999 }))
+                .rejects.toMatchObject({ status: 404 });
+            expect(Number((await ProductVariant.findByPk(dVariant.id)).quantity)).not.toBe(999);
+
+            expect(await ProductVariant.count({ where: { product_id: product.id } })).toBe(variantsBefore);
+        });
+
+        test('legacy blob and the product-endpoint guard keep their Batch-2 semantics (no regression from B1)', async () => {
+            const idsBefore = (await ProductVariant.findAll({ where: { product_id: product.id }, order: [['id', 'ASC']] })).map((v) => String(v.id));
+            const updated = await productService.updateProduct(product.id, D.user.id, D.shop.id, {
+                variants: ['Just', 'Descriptive'],
+            });
+            expect(updated.variants).toEqual(['Just', 'Descriptive']);
+            const idsAfter = (await ProductVariant.findAll({ where: { product_id: product.id }, order: [['id', 'ASC']] })).map((v) => String(v.id));
+            expect(idsAfter).toEqual(idsBefore); // blob writes never touch relational rows
+
+            await expect(productService.updateProduct(product.id, D.user.id, D.shop.id, {
+                product_variants: [{ option_value: 'Sneak', quantity: 9 }],
+            })).rejects.toMatchObject({ status: 400, code: 'PRODUCT_VARIANTS_READ_ONLY' });
+            expect(await ProductVariant.count({ where: { product_id: product.id, option_value: 'Sneak' } })).toBe(0);
         });
     });
 });

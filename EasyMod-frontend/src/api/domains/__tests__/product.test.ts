@@ -10,6 +10,7 @@ vi.mock('@/shared/lib/http/client', () => ({
   httpClient: {
     get: vi.fn(),
     post: vi.fn(),
+    put: vi.fn(),
     patch: vi.fn(),
     delete: vi.fn(),
   },
@@ -276,6 +277,37 @@ describe('Product Domain API', () => {
       await product.deleteCategory('1');
 
       expect(httpClient.delete).toHaveBeenCalledWith('/api/category/1');
+    });
+  });
+
+  describe('getProductVariants (B2 authoritative read)', () => {
+    it('hits the variant subroute and returns the full {product_id, variants} payload', async () => {
+      const payload = {
+        product_id: 'p1',
+        variants: [{ id: 'v1', product_id: 'p1', option_name: 'Size', option_value: 'M', sku: null, price: '750.00', compare_at_price: null, quantity: 4, is_active: true, attributes: {} }],
+      };
+      (httpClient.get as any).mockResolvedValue({ data: { data: payload } });
+
+      await expect(product.getProductVariants('p1')).resolves.toEqual(payload);
+      expect(httpClient.get).toHaveBeenCalledWith('/api/product/p1/variants');
+    });
+  });
+
+  describe('syncProductVariants (B2 authoritative full-set write)', () => {
+    it('PUTs the wrapped variants array and disables retry, returning the sync result', async () => {
+      const result = { product_id: 'p1', variants: [], created: ['v1'], updated: [], deactivated: [], product_quantity: 2, product_in_stock: true, previous_quantity: 0, stock_synced: 2, track_quantity: true };
+      (httpClient.put as any).mockResolvedValue({ data: { data: result } });
+      const items = [{ option_name: 'Size', option_value: 'M', quantity: 2 }];
+
+      await expect(product.syncProductVariants('p1', items)).resolves.toEqual(result);
+      expect(httpClient.put).toHaveBeenCalledWith('/api/product/p1/variants', { variants: items }, { __noRetry: true });
+    });
+
+    it('surfaces a normalized 409 SKU conflict thrown by the interceptor', async () => {
+      (httpClient.put as any).mockRejectedValue({ code: 'PRODUCT_VARIANT_SKU_CONFLICT', statusCode: 409, type: 'CONFLICT', message: 'Another variant already uses this SKU' });
+
+      await expect(product.syncProductVariants('p1', [{ option_name: 'Size', option_value: 'M' }]))
+        .rejects.toMatchObject({ code: 'PRODUCT_VARIANT_SKU_CONFLICT' });
     });
   });
 });

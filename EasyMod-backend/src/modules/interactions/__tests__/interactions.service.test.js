@@ -553,6 +553,47 @@ describe('PRODUCT_SELECTION — proposal creation (catalog data as row DATA)', (
         expect(Model.create).not.toHaveBeenCalled();
     });
 
+    // ── Batch 3 / Lane B3: the variant set is part of the offer (§9/A2) ──────
+    test('B3: the cat:v1 offer digest FOLLOWS the variant set — different variant ids on one product change the version; product-only slots keep the exact deployed part string (byte-stable, A3)', async () => {
+        Model.create.mockResolvedValue({ id: IID });
+        const VAR2 = '99998888-8888-8888-8888-888888888888';
+        ProductVariant.findAll.mockResolvedValue([
+            { id: VAR, product_id: PROD2 }, { id: VAR2, product_id: PROD2 },
+        ]);
+        const create = (options) => interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, metaChannelId: META, conversationId: CONV,
+            kind: 'PRODUCT_SELECTION', language: 'bn', options,
+        });
+
+        await create([{ product_id: PROD2, variant_id: VAR, title: 'Size M' }]);
+        const d1 = Model.create.mock.calls[0][0].bound_context_version;
+        await create([{ product_id: PROD2, variant_id: VAR2, title: 'Size L' }]);
+        const d2 = Model.create.mock.calls[1][0].bound_context_version;
+        await create([{ product_id: PROD2, title: 'Jamdani' }]);
+        const d3 = Model.create.mock.calls[2][0].bound_context_version;
+
+        expect(d1).toMatch(/^cat:v1:[0-9a-f]{32}$/);
+        expect(d2).toMatch(/^cat:v1:[0-9a-f]{32}$/);
+        expect(d1).not.toBe(d2); // variant-set change is offer-staleness evidence
+        // The product-only digest equals the PRE-Batch-3 formula exactly
+        // (sha256 over `${id}:${price}:${quantity}` — deployed rows' context
+        // versions remain reproducible; no legacy row re-derives).
+        const digest = (parts) => `cat:v1:${require('crypto').createHash('sha256').update(parts).digest('hex').slice(0, 32)}`;
+        expect(d3).toBe(digest(`${PROD2}:2400.00:0`));
+    });
+
+    test('B3: variant slot titles are capped to the Meta 20-char limit in the stored row (contract slice, not caller trust)', async () => {
+        Model.create.mockResolvedValue({ id: IID });
+        await interactions.createProposal({
+            shopId: SHOP, customerChannelId: PSID, metaChannelId: META, conversationId: CONV,
+            kind: 'PRODUCT_SELECTION', language: 'bn',
+            options: [{ product_id: PROD2, variant_id: VAR, title: 'Chikan Work Pure Silk Saree Extra Long' }],
+        });
+        const stored = Model.create.mock.calls[0][0];
+        expect(stored.options[0].title.length).toBeLessThanOrEqual(20);
+        expect(stored.options[0].variant_id).toBe(VAR);
+    });
+
     test('catalog-less rows are refused; legacy kinds ignore `options` byte-identically', async () => {
         expect(await interactions.createProposal({
             shopId: SHOP, customerChannelId: PSID, conversationId: CONV, kind: 'PRODUCT_SELECTION',
@@ -761,6 +802,136 @@ describe('PRODUCT_SELECTION — resolveInteraction (selection, never a purchase)
         expect(OrderSessionService.bindVariant).toHaveBeenCalledWith(
             expect.objectContaining({ id: SID }), PROD2, String(VAR),
             expect.objectContaining({ mutationsAllowed: false, customerChannelId: PSID, metaChannelId: META }),
+        );
+    });
+
+    // Batch 3 (Lane B3) no-half-bind: the REAL bindVariant fails closed when the
+    // mutation gate denies it (order-session-standalone.js authorizeSessionMutation
+    // throws EDIT_PREORDER_CART → catch → { bound:false }). A variant-slot tap
+    // under mutations OFF must therefore record intent ONLY and never claim a
+    // bind — the customer is still on the same offer, nothing is half-written.
+    test('OT-03 variant tap while the cart gate DENIES the bind → intent recorded, variant NOT bound, machine NOT advanced', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        ProductVariant.findOne.mockResolvedValue(liveVariant());
+        OrderSessionService.getActiveSession.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'ADD_MORE',
+            step_data: { cart: [{ product_id: PROD2, name: 'Jamdani', price: 2400, quantity: 1 }] },
+        });
+        // bindVariant fails closed (denied / no match) — the exact contract of the
+        // gated cart edit under mutationsAllowed=false.
+        OrderSessionService.bindVariant.mockResolvedValue({ bound: false, reason: 'bind_denied' });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope, mutationsAllowed: false,
+        });
+
+        expect(res.resolved).toBe(true);
+        expect(res.meta.variant_bound).toBeUndefined(); // never claims a bind that failed
+        expect(res.meta.selection_recorded).toBe(true); // the intent is still captured
+        expect(res.meta.selection).toMatchObject({ product_id: PROD2, variant_id: VAR });
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+        // the offer is untouched — the customer can pick another slot or type.
+        expect(res.response).toMatch(/পণ্য|picked|order/i);
+    });
+
+    // B3/A2 (this lane): the REAL denial shape. authorizeSessionMutation THROWS
+    // 'Action Gate denied EDIT_PREORDER_CART: <reason>' (order-session-standalone
+    // .service.js:452) — bindVariant propagates it, handleSelectionTap catches at
+    // interactions.service.js:630-635 → {bound:false, reason:'bind_denied'}. Pin
+    // the FULL customer-visible honesty of that posture: exact bn copy, zero
+    // cart/order language, intent carried for the order_flow mirror.
+    test('B3/A2 denial via THROW (kill-switch OFF): variant tap with an active cart → honest intent-only bn copy, no bind claim', async () => {
+        Model.findByPk.mockResolvedValue(psRow());
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        ProductVariant.findOne.mockResolvedValue(liveVariant());
+        OrderSessionService.getActiveSession.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'ADD_MORE',
+            step_data: { cart: [{ product_id: PROD2, name: 'Jamdani', price: 2400, quantity: 1 }] },
+        });
+        OrderSessionService.bindVariant.mockRejectedValue(
+            new Error('Action Gate denied EDIT_PREORDER_CART: runtime_kill_switch_enabled'),
+        );
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.selection_recorded).toBe(true);
+        expect(res.meta.variant_bound).toBeUndefined();
+        expect(res.meta.selection).toEqual({ product_id: PROD2, variant_id: VAR, quantity: null, title: 'Jamdani' });
+        // Exact truthful acknowledgment (bn): pick noted, LIVE facts, typed-order
+        // invite — and NOTHING asserting the variant entered a cart or an order.
+        expect(res.response).toContain('“Jamdani” বেছেছেন ✅');
+        expect(res.response).toContain('দাম: ৳2400');
+        expect(res.response).toContain('আপনার বেছে নেওয়া ভ্যারিয়েন্টটি দেখা হচ্ছে');
+        expect(res.response).toContain('অর্ডার করতে চাইলে “অর্ডার করব” লিখুন');
+        expect(res.response).not.toMatch(/কার্টে যুক্ত|অর্ডারে যুক্ত|added to your (?:order|cart)|set on your cart/);
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    // B3/A2: the same posture for an English conversation — exact en copy pinned.
+    test('B3/A2 no session + kill-switch OFF: en intent-only copy says "picked" + "with the variant you selected" — never a cart claim', async () => {
+        Model.findByPk.mockResolvedValue(psRow({ language: 'en' }));
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        ProductVariant.findOne.mockResolvedValue(liveVariant());
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope,
+        });
+        expect(res.meta.selection_recorded).toBe(true);
+        expect(res.response).toContain('You picked “Jamdani” ✅');
+        expect(res.response).toContain('with the variant you selected');
+        expect(res.response).toContain('Say “order it” when you want to place it');
+        expect(res.response).not.toMatch(/added to your (?:order|cart)|set on your cart|cart/);
+        expect(OrderSessionService.bindVariant).not.toHaveBeenCalled();
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    // B3/A2: picker-step denial — the machine advances (session row only), the
+    // denied bind adds NO variant note to the reply, mutationsAllowed forwarded.
+    test('B3/A2 denial at SELECTING_PRODUCT: step prompt byte-identical to a product-only tap, variant note suppressed, mutationsAllowed:false forwarded', async () => {
+        const selectingSession = {
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'SELECTING_PRODUCT',
+            step_data: { product_candidates: [{ id: PROD }, { id: PROD2 }] },
+        };
+        Model.findByPk.mockResolvedValue(psRow({
+            bound_entity_type: 'order_session', bound_entity_id: SID,
+            bound_context_version: 'SELECTING_PRODUCT:',
+        }));
+        OrderSessionService.getSessionForInteraction.mockResolvedValue(selectingSession);
+        OrderSessionService.getActiveSession.mockResolvedValue(selectingSession);
+        Product.findOne.mockImplementation(({ where }) => Promise.resolve(where.id === PROD
+            ? liveProduct()
+            : { ...liveProduct(), id: PROD2, name: 'Jamdani', name_bn: null, price: '2400.00' }));
+        ProductVariant.findOne.mockResolvedValue(liveVariant());
+        OrderSessionService.processStep.mockResolvedValue({ prompt: 'কয়টা নিবেন?', current_step: 'COLLECTING_QUANTITY' });
+        OrderSessionService.bindVariant.mockRejectedValue(
+            new Error('Action Gate denied EDIT_PREORDER_CART: runtime_kill_switch_enabled'),
+        );
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'select:2'), ...psScope,
+        });
+        // Exactly the machine's prompt — the bound-only “ভ্যারিয়েন্ট: … ✅” note is
+        // suppressed because bound.bound is false (interactions.service.js:650-656).
+        expect(res.response).toBe('কয়টা নিবেন?');
+        expect(res.meta.variant_bound).toBeUndefined();
+        expect(res.meta.selection.variant_id).toBe(VAR);
+        expect(OrderSessionService.processStep).toHaveBeenCalledWith(
+            SID, SHOP, '2', null,
+            { mutationsAllowed: false, conversationId: CONV, traceId: null },
+        );
+        expect(OrderSessionService.bindVariant).toHaveBeenCalledWith(
+            expect.objectContaining({ id: SID }), PROD2, String(VAR),
+            expect.objectContaining({ mutationsAllowed: false }),
         );
     });
 

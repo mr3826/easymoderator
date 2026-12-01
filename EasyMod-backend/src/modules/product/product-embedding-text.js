@@ -49,6 +49,17 @@ const buildEmbeddingText = (product = {}) => {
         textValue(product.name_bn),
     ];
 
+    // B4(f): merchant alt-names (products.aliases, PE-12a) are the Bangla/
+    // Banglish terms customers actually type. Rows without aliases produce a
+    // byte-identical document to before (pinned), so unaffected embeddings do
+    // not churn. NOTE for integration: reindex scripts that build this text
+    // from raw SQL must SELECT the aliases column too — auto-index.job routes
+    // products through embedProduct (full entity row), so it is covered; the
+    // proof-runner snippet query in knowledge/index-source.contract.js does
+    // not select aliases and would under-report the doc for aliased rows.
+    const aliases = textValues(product.aliases);
+    if (aliases.length) parts.push(aliases.join(' '));
+
     const variants = describeVariants(product.variants);
     if (variants.legacyStrings.length) parts.push(`sizes: ${variants.legacyStrings.join(', ')}`);
     if (variants.groups.length) parts.push(`variants: ${variants.groups.join('; ')}`);

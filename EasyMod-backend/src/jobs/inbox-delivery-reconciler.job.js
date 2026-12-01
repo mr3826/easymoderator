@@ -260,6 +260,25 @@ class InboxDeliveryReconcilerJob {
                 }
 
                 const controller = require('../modules/conversation/conversation.controller');
+                // §6E delivery-recovery parity (Batch 3): the resend must carry
+                // the SAME gate-authorized surface the Batch 2 approve leg
+                // re-attaches (card / single authorized image / live quick
+                // replies) — rehydrateApprovedDraftSurface is re-validation
+                // only, never a fresh authorization. Rehydration failure can
+                // never block the approved TEXT, so any throw degrades to
+                // today's plain resend.
+                let surface = { options: {}, interactionId: null };
+                try {
+                    if (typeof controller?._private?.rehydrateApprovedDraftSurface === 'function') {
+                        surface = await controller._private.rehydrateApprovedDraftSurface(
+                            message,
+                            row.conversation_id,
+                            row.shop_id,
+                        ) || surface;
+                    }
+                } catch (_) {
+                    surface = { options: {}, interactionId: null };
+                }
                 const delivery = await controller._deliverViaMetaIfApplicable(
                     row.conversation_id,
                     row.shop_id,
@@ -268,6 +287,7 @@ class InboxDeliveryReconcilerJob {
                     {
                         failureState: 'HELD',
                         failureSuggestionVisibility: 'VISIBLE_HITL_REVIEW',
+                        ...surface.options,
                     },
                 );
                 const refreshed = typeof Message.findOne === 'function'
@@ -276,6 +296,20 @@ class InboxDeliveryReconcilerJob {
                     })
                     : message;
                 if (delivery?.sent === true || isProviderConfirmed(refreshed)) {
+                    if (delivery?.sent === true && surface.interactionId) {
+                        // Same GENERATED->SENT delivery bookkeeping the approve
+                        // leg performs (conversation.controller.js:1300-1310):
+                        // the ack observed on THIS resend is what makes the
+                        // re-attached proposal tappable. Marking BEFORE the
+                        // shadow-gate check so a gate-unavailable retry later
+                        // cannot strand an already-delivered chip in
+                        // GENERATED. Never an execution: resolveInteraction
+                        // stays the sole authority on the inbound tap path.
+                        try {
+                            const interactions = require('../modules/interactions/interactions.service');
+                            await interactions.markSent(surface.interactionId);
+                        } catch (_) { /* the approved text is already delivered */ }
+                    }
                     const meterCanProceed = await recordAcceptedAiReplyShadow(row.shop_id, refreshed || message);
                     if (!meterCanProceed) {
                         await updateOutbox(row, token, {

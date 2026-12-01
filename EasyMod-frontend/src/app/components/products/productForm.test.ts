@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { Product } from '@/api/types/product';
-import { normalizeProduct, normalizedAliases, toCreatePayload, toPatch, validateProductDraft } from './productForm';
+import {
+  descriptiveVariantLabels,
+  emptyVariantRow,
+  hasVariantErrors,
+  normalizeProduct,
+  normalizedAliases,
+  toCreatePayload,
+  toPatch,
+  toVariantSyncItems,
+  validateProductDraft,
+  validateVariantRows,
+  variantRowFromProduct,
+  variantRowsSignature,
+} from './productForm';
 
 const product = (overrides: Partial<Product> = {}): Product => ({
   id: 'product-1',
@@ -128,5 +141,88 @@ describe('product form contract', () => {
     expect(validateProductDraft(draft).variants).toBe('products.form.errors.variantNameRequired');
     draft.variants = [{ name: 'Size', options: ['S'], priceAdjustment: 0, sku: '' }];
     expect(validateProductDraft(draft).variants).toBeUndefined();
+  });
+});
+
+const variantRow = (over: Partial<ReturnType<typeof emptyVariantRow>> = {}) => ({
+  ...emptyVariantRow(),
+  option_name: 'Size',
+  option_value: 'M',
+  quantity: '4',
+  ...over,
+});
+
+describe('authoritative variant editor (B2 §6B)', () => {
+  it('maps a server DECIMAL row into editor text, treating NULL price as blank', () => {
+    const draft = variantRowFromProduct({
+      id: 'v1', product_id: 'p1', option_name: 'Size', option_value: 'M',
+      sku: null, price: '750.00', compare_at_price: null, quantity: 3, is_active: false,
+    });
+    expect(draft).toMatchObject({ key: 'v1', id: 'v1', price: '750', compare_at_price: '', sku: '', quantity: '3', is_active: false });
+  });
+
+  it('treats an untouched re-save as clean and whitespace/format churn as equal', () => {
+    const loaded = variantRowFromProduct({ id: 'v1', product_id: 'p1', option_name: 'Size', option_value: 'M', sku: null, price: null, compare_at_price: null, quantity: 0, is_active: true });
+    expect(variantRowsSignature([loaded])).toBe(variantRowsSignature([{ ...loaded, option_value: 'M ', quantity: '', sku: '  ' }]));
+    expect(variantRowsSignature([loaded])).not.toBe(variantRowsSignature([{ ...loaded, quantity: '5' }]));
+  });
+
+  it('requires option name/value and enforces the length caps', () => {
+    const missing = validateVariantRows([variantRow({ option_name: '  ', option_value: '' })]);
+    expect(missing.rows[0].option_name).toBe('products.form.variants.errors.optionNameRequired');
+    expect(missing.rows[0].option_value).toBe('products.form.variants.errors.optionValueRequired');
+    expect(hasVariantErrors(missing)).toBe(true);
+
+    const long = validateVariantRows([variantRow({ option_value: 'x'.repeat(256) })]);
+    expect(long.rows[0].option_value).toBe('products.form.variants.errors.optionValueTooLong');
+  });
+
+  it('rejects non-positive, over-cap or over-2-decimal prices but allows blank (inherit)', () => {
+    expect(validateVariantRows([variantRow({ price: '10.005' })]).rows[0].price).toBe('products.form.variants.errors.priceInvalid');
+    expect(validateVariantRows([variantRow({ price: '0' })]).rows[0].price).toBe('products.form.variants.errors.priceInvalid');
+    expect(validateVariantRows([variantRow({ price: '' })]).rows[0].price).toBeUndefined();
+    expect(validateVariantRows([variantRow({ price: '99.99' })]).rows[0].price).toBeUndefined();
+  });
+
+  it('rejects non-integer and negative quantities', () => {
+    expect(validateVariantRows([variantRow({ quantity: '1.5' })]).rows[0].quantity).toBe('products.form.variants.errors.quantityInvalid');
+    expect(validateVariantRows([variantRow({ quantity: '-2' })]).rows[0].quantity).toBe('products.form.variants.errors.quantityInvalid');
+    expect(validateVariantRows([variantRow({ quantity: '' })]).rows[0].quantity).toBeUndefined();
+  });
+
+  it('flags a case-insensitive duplicate combination only among ACTIVE rows', () => {
+    const dup = validateVariantRows([variantRow({ option_value: 'M' }), variantRow({ option_value: 'm' })]);
+    expect(dup.duplicateOptionIndexes).toEqual(expect.arrayContaining([0, 1]));
+    expect(hasVariantErrors(dup)).toBe(true);
+
+    const ok = validateVariantRows([variantRow({ option_value: 'M', is_active: false }), variantRow({ option_value: 'M' })]);
+    expect(ok.duplicateOptionIndexes).toHaveLength(0);
+    expect(hasVariantErrors(ok)).toBe(false);
+  });
+
+  it('flags duplicate SKUs across active and inactive rows and enforces the active cap', () => {
+    const sku = validateVariantRows([variantRow({ option_value: 'M', sku: 'A1' }), variantRow({ option_value: 'L', sku: 'a1', is_active: false })]);
+    expect(sku.duplicateSkuIndexes).toEqual(expect.arrayContaining([0, 1]));
+
+    const many = Array.from({ length: 51 }, (_, i) => variantRow({ option_value: `v${i}` }));
+    expect(validateVariantRows(many).tooManyActive).toBe('products.form.variants.errors.tooManyActive');
+  });
+
+  it('builds PUT sync items without attributes and normalizes blanks to NULL', () => {
+    const items = toVariantSyncItems([
+      variantRow({ id: 'v1', sku: '  ', price: '', quantity: '' }),
+      variantRow({ option_value: 'L', price: '80.5', compare_at_price: '100' }),
+    ]);
+    expect(items[0]).toEqual({ id: 'v1', option_name: 'Size', option_value: 'M', sku: null, price: null, compare_at_price: null, quantity: 0, is_active: true });
+    expect(items[1]).not.toHaveProperty('attributes');
+    expect(items[1]).not.toHaveProperty('id');
+    expect(items[1].price).toBe(80.5);
+    expect(items[1].compare_at_price).toBe(100);
+  });
+
+  it('renders legacy descriptive blob entries as read-only labels without creating rows', () => {
+    expect(descriptiveVariantLabels(['Small', 'Large'])).toEqual(['Small', 'Large']);
+    expect(descriptiveVariantLabels([{ name: 'Color', options: ['Blue', 'Red'] }])).toEqual(['Color: Blue, Red']);
+    expect(descriptiveVariantLabels([{ name: 'Size' }])).toEqual(['Size']);
   });
 });

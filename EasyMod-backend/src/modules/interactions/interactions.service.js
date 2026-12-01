@@ -241,6 +241,18 @@ async function buildCatalogSelectionOptions({ shopId, language, rows }) {
     }
 
     const binding = options.find((o) => o.product_id);
+    // Batch 3 (B3/founder §9): the VARIANT SET is part of the offer. Slots that
+    // carry variant_id fold the sorted ids into their product's digest part, so
+    // adding/removing a sellable combination changes bound_context_version.
+    // Slots without variant ids keep the EXACT pre-Batch-3 part string — the
+    // deployed product-only digests are byte-stable (A3).
+    const variantIdsByProduct = new Map();
+    for (const o of options) {
+        if (!o?.product_id || !o?.variant_id) continue;
+        const key = String(o.product_id);
+        if (!variantIdsByProduct.has(key)) variantIdsByProduct.set(key, new Set());
+        variantIdsByProduct.get(key).add(String(o.variant_id));
+    }
     return {
         options,
         binding: {
@@ -254,7 +266,9 @@ async function buildCatalogSelectionOptions({ shopId, language, rows }) {
                 .sort()
                 .map((id) => {
                     const p = byId.get(String(id));
-                    return `${id}:${p.price ?? ''}:${p.track_quantity === true ? p.quantity : 'u'}`;
+                    const base = `${id}:${p.price ?? ''}:${p.track_quantity === true ? p.quantity : 'u'}`;
+                    const vids = variantIdsByProduct.get(String(id));
+                    return vids && vids.size ? `${base}#${[...vids].sort().join('+')}` : base;
                 })),
         },
     };

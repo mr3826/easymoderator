@@ -520,6 +520,75 @@ const uploadProductImage = async (req, res, next) => {
     }
 };
 
+// ══════════════════════════════════════════════════════════════════════════
+// B1 — Authoritative merchant variant write path (evidence 05 §6).
+// Same guard chain as every product route: router-level authenticate,
+// validated params/body, tenant scoping inside productService
+// (verifyShopAccess + product row scoped by shop_id). Errors flow to the
+// shared handler via next() — AppError carries 400/403/404/409 codes.
+// ══════════════════════════════════════════════════════════════════════════
+
+const listProductVariants = async (req, res, next) => {
+    try {
+        const { userId, shopId } = req.user;
+        if (!shopId) return res.status(HTTP_STATUS.BAD_REQUEST).json(getNoShopError());
+        const data = await productService.listVariants(req.params.id, userId, shopId);
+        res.status(HTTP_STATUS.OK).json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+};
+
+const createProductVariant = async (req, res, next) => {
+    try {
+        const { userId, shopId } = req.user;
+        if (!shopId) return res.status(HTTP_STATUS.BAD_REQUEST).json(getNoShopError());
+        const variant = await productService.createVariant(req.params.id, userId, shopId, req.body);
+        res.status(HTTP_STATUS.CREATED).json({ success: true, data: variant });
+    } catch (error) {
+        next(error);
+    }
+};
+
+const updateProductVariant = async (req, res, next) => {
+    try {
+        const { userId, shopId } = req.user;
+        if (!shopId) return res.status(HTTP_STATUS.BAD_REQUEST).json(getNoShopError());
+        const { id, variantId } = req.params;
+        const variant = await productService.updateVariant(id, variantId, userId, shopId, req.body);
+        res.status(HTTP_STATUS.OK).json({ success: true, data: variant });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// DEACTIVATES the row — never hard-deletes (order_items RESTRICT FK +
+// historical order references, 05 §5.2).
+const deleteProductVariant = async (req, res, next) => {
+    try {
+        const { userId, shopId } = req.user;
+        if (!shopId) return res.status(HTTP_STATUS.BAD_REQUEST).json(getNoShopError());
+        const { id, variantId } = req.params;
+        const result = await productService.deactivateVariant(id, variantId, userId, shopId);
+        res.status(HTTP_STATUS.OK).json({ success: true, data: result });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Full-set sync for the Products editor (B2): patch-by-id / create /
+// deactivate-omitted inside ONE tenant-scoped transaction.
+const syncProductVariants = async (req, res, next) => {
+    try {
+        const { userId, shopId } = req.user;
+        if (!shopId) return res.status(HTTP_STATUS.BAD_REQUEST).json(getNoShopError());
+        const data = await productService.syncVariants(req.params.id, userId, shopId, req.body.variants);
+        res.status(HTTP_STATUS.OK).json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
     // RESTful methods
     getProducts,
@@ -535,6 +604,12 @@ module.exports = {
     getUpsellsForCart,
     getStockExceptions,
     getOverview,
+    // B1 variant write path
+    listProductVariants,
+    createProductVariant,
+    updateProductVariant,
+    deleteProductVariant,
+    syncProductVariants,
     // Legacy methods (for backward compatibility)
     createProduct,
     updateProduct,

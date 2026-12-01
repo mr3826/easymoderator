@@ -42,6 +42,7 @@ const {
     PRODUCT_INTENT_KEYWORDS,
     hasProductIntent,
     isPlainGreeting,
+    normalizeForIntent,
 } = require('./intent/stage2-rules');
 // PE-02: deterministic budget / merchant-attribute constraint parsing from the
 // customer's own words (pure, dependency-free; also imported by the retrieval
@@ -322,6 +323,106 @@ const buildOrderStatusHandoff = (shopId, language = 'mixed') => {
     };
 };
 
+// ---------------------------------------------------------------------------
+// B5 (amendment §7) — honest order-status rendering + digit-branch discriminator
+// ---------------------------------------------------------------------------
+
+/**
+ * Order-authorized context words. Only a 5–8-digit token accompanied by one of
+ * these (or the standalone-number rule below) is treated as an order number.
+ * Vocabulary is the STATUS_HINTS-adjacent order domain (stage2-rules) plus the
+ * delivery nouns; ambiguous location/condition words (কোথায়, অবস্থা, bare koi)
+ * are deliberately EXCLUDED here because unlike stage2-rules this branch has no
+ * established order context — they would hijack product queries.
+ */
+const ORDER_STATUS_CONTEXT_RE = new RegExp([
+    '\\border\\b', 'অর্ডার',
+    '\\btrack(?:ing|ed|s)?\\b', 'ট্র্যাক',
+    '\\bst(?:a|u)tus\\b', 'স্ট্যাটাস',
+    '\\bdeliver(?:y|ed|ing)?\\b', 'ডেলিভারি',
+    '\\bparcel\\b', 'পার্সেল',
+    '\\bcourier\\b', 'কুরিয়ার',
+    '\\bshipping\\b', '\\bdispatch\\w*\\b',
+    '\\bpayment\\b', '\\bpaid\\b', 'পেমেন্ট',
+    'where\\s+is',
+    'পেয়েছি', 'পাইছি',
+].join('|'), 'i');
+
+/** A ৳/taka/tk money unit anywhere in the message = price talk, not an order number. */
+const PRICE_TOKEN_RE = /(?:৳|টাকা|টাকার|\btaka\b|\btakar\b|\btk\b|\btks\b|\bbdt\b)/i;
+/** Budget comparison cues that make a bare number a spend limit, not an identifier. */
+const BUDGET_CUE_RE = /\b(?:under|below|within|upto|up\s+to|less\s+than|more\s+than|at\s*least|between)\b|নিচে|উপরে|মধ্যে/i;
+/** A message that is ONLY a bare 5–8-digit number (customer replying to "what's your order number?"). */
+const STANDALONE_ORDER_NUMBER_RE = /^#?\d{5,8}[.!?\s]*$/;
+
+/**
+ * Decide whether the first 5–8-digit token in a message is an ORDER NUMBER.
+ *
+ * Precedence table (amendment §7), applied top-down — the three named
+ * contexts resolved so money never loses to a stray order noun:
+ *   1. standalone bare number — the whole trimmed message is the 5–8-digit
+ *      token ⇒ it is the customer's reply to a "send your order number" turn.
+ *   2. price-token context — a ৳/taka/tk unit or a budget cue in the message ⇒
+ *      it is money (product/budget query), NOT an order. Route to retrieval.
+ *   3. order-authorized context — an order-domain word beside the token ⇒ the
+ *      exact customer-bound order lookup runs (unchanged).
+ *   4. anything else (phone fragments, model codes, "12:00", times) ⇒ NOT an
+ *      order number; let the normal router stages handle it.
+ *
+ * The exact customer-bound lookup below is never weakened: when this returns a
+ * match the query is still scoped to conversation customer_id + shop_id.
+ *
+ * @returns {RegExpMatchArray|null} the digit match to look up, or null to skip.
+ */
+const resolveOrderNumberToken = (message) => {
+    if (typeof message !== 'string') return null;
+    const match = message.match(/\b(\d{5,8})\b/);
+    if (!match) return null;
+
+    const normalised = normalizeForIntent(message.toLowerCase().trim());
+
+    // Rule 1 (checked first): a lone 5–8-digit reply is the customer
+    // answering "send your order number". Nothing else in the
+    // message can dilute it; a ৳- or word-prefixed message is not "standalone".
+    if (STANDALONE_ORDER_NUMBER_RE.test(normalised)) return match;
+
+    // Rule 2 before rule 3 so money talk never loses to a stray order noun:
+    // "order er price 12000 taka" is a budget, not a status request. Currency
+    // unit or budget cue ⇒ the token is a price, NOT an order number.
+    if (PRICE_TOKEN_RE.test(normalised) || BUDGET_CUE_RE.test(normalised)) return null;
+
+    // Rule 3: an order-domain context word ⇒ authorized customer-bound lookup.
+    if (ORDER_STATUS_CONTEXT_RE.test(normalised)) return match;
+
+    // Rule 4: unrelated numeric reference ⇒ do not hijack; fall through.
+    return null;
+};
+
+/**
+ * Render the authoritative order-status line WITHOUT manufacturing a status.
+ * Order existence (a row came back) and order status (the DB column is set) are
+ * distinct: a missing/blank order_status yields an honest "not yet available"
+ * line, never a fabricated processing/confirmed/shipped/delivered. Payment and
+ * fulfillment remain separate fields.
+ */
+const renderOrderStatusLine = (order, orderNumber, language = 'mixed') => {
+    const isEn = language === 'en';
+    // Audit-only text (a null order always becomes the localized handoff reply
+    // downstream), kept English-stable for machine-read audit lines.
+    if (!order) return `Order #${orderNumber} was not found`;
+    const rawStatus = String(order.order_status || '').trim();
+    const statusSegment = rawStatus
+        ? `Status: ${order.order_status}`
+        : (isEn ? 'Status: not yet available' : 'স্ট্যাটাস: এখনো জানানো হয়নি');
+    return [
+        `Order #${order.order_number}`,
+        statusSegment,
+        order.payment_status ? `Payment: ${order.payment_status}` : null,
+        order.delivery_status ? `Delivery: ${order.delivery_status}` : null,
+        order.delivery_tracking_code ? `Tracking: ${order.delivery_tracking_code}` : null,
+    ].filter(Boolean).join(' | ');
+};
+
 /**
  * A reply may only be cached when it carries no product facts. Prices and stock
  * change; a hallucination that slips through must not be served for 30 minutes;
@@ -409,8 +510,13 @@ const route = async ({
     // Handles "where is my order 12345?" style queries — the most common
     // BD f-commerce message type. This branch runs before the router-disabled
     // escape hatch so an order number can never reach the LLM unbound.
+    // B5 (amendment §7): only a message that the digit-branch discriminator
+    // attributes to the order domain reaches the lookup — budget amounts,
+    // product codes and unrelated numerics route normally instead of being
+    // intercepted, and the reply distinguishes order EXISTS from order-status
+    // KNOWN (a missing order_status is stated honestly, never invented).
     // ------------------------------------------------------------------
-    const orderMatch = !imageUrls.length ? message.match(/\b(\d{5,8})\b/) : null;
+    const orderMatch = !imageUrls.length ? resolveOrderNumberToken(message) : null;
     if (orderMatch) {
         const readTraceId = traceId || `order-status:${conversationId || 'unbound'}:${orderMatch[1]}`;
         let lookupCustomerId = null;
@@ -456,13 +562,7 @@ const route = async ({
                 },
                 attributes: ['order_number', 'order_status', 'payment_status', 'delivery_status', 'delivery_tracking_code'],
             });
-            const statusLine = [
-                order ? `Order #${order.order_number}` : `Order #${orderMatch[1]} was not found`,
-                order ? `Status: ${order.order_status || 'processing'}` : null,
-                order?.payment_status ? `Payment: ${order.payment_status}` : null,
-                order?.delivery_status ? `Delivery: ${order.delivery_status}` : null,
-                order?.delivery_tracking_code ? `Tracking: ${order.delivery_tracking_code}` : null,
-            ].filter(Boolean).join(' | ');
+            const statusLine = renderOrderStatusLine(order, orderMatch[1], language);
             const readResult = await auditOrderStatusAttempt(lookupCustomerId, statusLine);
             if (!readResult.recorded || !order) return buildOrderStatusHandoff(shopId, language);
             return {

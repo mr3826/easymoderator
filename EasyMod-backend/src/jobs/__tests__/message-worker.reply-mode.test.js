@@ -1187,6 +1187,299 @@ test('SELECTION GLUE: a plain (no-card / zero-eligible-card) reply never attempt
     expect(mockCreateProposal).not.toHaveBeenCalled();
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 3 (Lane B3) VARIANT GLUE — authoring variant-slot PRODUCT_SELECTION
+// proposals from the LIVE variants of a SINGLE focused product when
+// interaction_choices is ON. The glue is presentation-only (createProposal is
+// mocked here; the service re-validates variant ids + stamps cat:v1 in
+// interactions.service.test.js). Every posture is asserted: flag ON authors
+// slots, flag OFF / already-chosen variant / no in-stock variant / handled
+// checkout / null / throw all stay byte-identical to Batch 1a/1b.
+// ─────────────────────────────────────────────────────────────────────────────
+// Builds a presentation in the EXACT shape buildProductPresentation emits (the
+// controller hands this to the worker); the sanity test proves it clears the
+// real validateProductPresentation contract, so the glue is exercised on a shape
+// the app actually produces rather than a fabricated internal state.
+function makeVariantFixture({ selected = null, stock = ['IN_STOCK', 'IN_STOCK', 'OUT_OF_STOCK'] } = {}) {
+    const { validateProductPresentation } = require('src/modules/ai/product-experience/product-presentation');
+    const values = ['M', 'L', 'XL'];
+    const variants = values.map((v, i) => ({
+        id: `v-${v}`, option: 'Size', value: v,
+        price: { state: 'KNOWN', amount: 1500, currency: 'BDT' },
+        availability: stock[i] === 'IN_STOCK'
+            ? { state: 'KNOWN', value: 'IN_STOCK' }
+            : { state: 'KNOWN', value: 'OUT_OF_STOCK' },
+        image: { state: 'UNKNOWN', url: null },
+    }));
+    const presentation = {
+        schemaVersion: '1', language: 'en', status: 'READY', shopId: 'shop-1', selection: 'SINGLE',
+        products: [{
+            id: 'p-1', shopId: 'shop-1', title: 'Denim Jacket', titleBn: 'ডেনিম জ্যাকেট',
+            price: { state: 'KNOWN', amount: 1500, currency: 'BDT' },
+            selectedVariant: selected,
+            attributes: {
+                material: { state: 'UNKNOWN', value: null }, color: { state: 'UNKNOWN', value: null },
+                size: { state: 'UNKNOWN', value: null }, stock: { state: 'KNOWN', value: 'IN_STOCK' },
+            },
+            variants,
+            image: { state: 'AVAILABLE', url: 'https://api.easymod.tech/uploads/product-images/shop-1/p-1.jpg' },
+            detailLink: { state: 'UNKNOWN', url: null },
+        }],
+        media: { state: 'NOT_REQUESTED', productId: null, url: null },
+        detailLink: { state: 'UNKNOWN', url: null },
+    };
+    const evidence = {
+        productStatus: 'VERIFIED', mediaStatus: 'NOT_REQUESTED', mediaProductId: null,
+        verifiedProducts: [{ id: 'p-1', shopId: 'shop-1', name: 'Denim Jacket' }], knowledgeIds: [],
+    };
+    const card = {
+        product_id: 'p-1', title: 'Denim Jacket', subtitle: '৳1500 · In stock',
+        image_url: 'https://api.easymod.tech/uploads/product-images/shop-1/p-1.jpg',
+    };
+    return { evidence, presentation, card, message: 'denim jacket price?', issues: validateProductPresentation(presentation) };
+}
+
+test('VARIANT GLUE fixture sanity: the hand-built shape is one the real presentation contract accepts', () => {
+    const fx = makeVariantFixture();
+    expect(fx.issues).toEqual([]); // would fail-closed the card path if invalid
+    expect(fx.presentation.selection).toBe('SINGLE');
+    expect(fx.presentation.products[0].variants.map((v) => v.availability)).toEqual([
+        { state: 'KNOWN', value: 'IN_STOCK' },
+        { state: 'KNOWN', value: 'IN_STOCK' },
+        { state: 'KNOWN', value: 'OUT_OF_STOCK' },
+    ]);
+});
+
+test('VARIANT GLUE: flag ON + SINGLE product with live variants — authors variant-slot PRODUCT_SELECTION over IN_STOCK variants only', async () => {
+    const fx = makeVariantFixture();
+    const SEL = 'b1b2c3d4-2222-4222-8333-555555555555';
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Denim Jacket — ৳1500. Available options: Size M (৳1500), Size L (৳1500)',
+        confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.card, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(({ candidate, productCard }) => ({
+        decision: 'SEND', reasonCode: 'GROUNDED', text: candidate, attachments: [], productCard, violations: [],
+    }));
+    mockCreateProposal.mockImplementationOnce(async ({ options }) => ({
+        interactionId: SEL, kind: 'PRODUCT_SELECTION', expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        options: options.map((row, i) => ({
+            option_id: `select:${i + 1}`, title: row.title, product_id: row.product_id,
+            variant_id: row.variant_id, quantity: null, payload: `p1:${SEL}:select:${i + 1}`,
+        })),
+    }));
+    mockRenderQuickReplies.mockResolvedValueOnce({
+        interactionId: SEL, language: 'en',
+        quick_replies: [
+            { title: 'Size M', content_type: 'text', payload: `p1:${SEL}:select:1` },
+            { title: 'Size L', content_type: 'text', payload: `p1:${SEL}:select:2` },
+        ],
+        textFallback: '1) Size M\n2) Size L',
+    });
+
+    const result = await processMessageJob(makeJob({ message: fx.message }));
+
+    // ONE variant-slot proposal, ids are DATA (the service re-validates + stamps
+    // cat:v1); OUT_OF_STOCK XL is never offered so a tap can never bind an
+    // unavailable variant.
+    expect(mockCreateProposal).toHaveBeenCalledTimes(1);
+    expect(mockCreateProposal.mock.calls[0][0]).toEqual(expect.objectContaining({
+        shopId: 'shop-1', conversationId: 'conv-1', customerChannelId: 'recipient-1',
+        kind: 'PRODUCT_SELECTION', language: 'en',
+    }));
+    const slots = mockCreateProposal.mock.calls[0][0].options;
+    expect(slots.map((s) => s.variant_id)).toEqual(['v-M', 'v-L']);
+    expect(slots.every((s) => s.product_id === 'p-1')).toBe(true);
+    expect(slots.some((s) => s.variant_id === 'v-XL')).toBe(false);
+    expect(slots.every((s) => typeof s.title === 'string' && s.title.length > 0)).toBe(true);
+    // Quick replies ride the SAME existing send site as the product glue.
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBe(SEL);
+    const sent = mockSendMessage.mock.calls[0][0].normalizedMessage;
+    expect(sent.quick_replies).toEqual([
+        { title: 'Size M', content_type: 'text', payload: `p1:${SEL}:select:1` },
+        { title: 'Size L', content_type: 'text', payload: `p1:${SEL}:select:2` },
+    ]);
+    expect(mockMarkSent).toHaveBeenCalledWith(SEL);
+    expect(result.sent).toBe(true);
+    // Authoring only — no order/session writer, no resolve on the discovery turn.
+    expect(mockResolveInteraction).not.toHaveBeenCalled();
+});
+
+test('VARIANT GLUE byte-identity: flag OFF ⇒ no variant proposal, no quick replies (Batch 1a/1b output)', async () => {
+    mockIsInteractionChoicesEnabled.mockResolvedValue(false);
+    const fx = makeVariantFixture();
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Denim Jacket — ৳1500.', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.card, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(({ candidate, productCard }) => ({
+        decision: 'SEND', reasonCode: 'GROUNDED', text: candidate, attachments: [], productCard, violations: [],
+    }));
+
+    await processMessageJob(makeJob({ message: fx.message }));
+
+    expect(mockCreateProposal).not.toHaveBeenCalled();
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+    expect(mockRenderQuickReplies).not.toHaveBeenCalled();
+    expect(mockSendMessage.mock.calls[0][0].normalizedMessage.quick_replies).toBeUndefined();
+});
+
+test('VARIANT GLUE: a variant already chosen in context → no duplicate variant offer', async () => {
+    const fx = makeVariantFixture({ selected: { id: 'v-M', option: 'Size', value: 'M' } });
+    expect(fx.presentation.products[0].selectedVariant).toMatchObject({ id: 'v-M', value: 'M' });
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Denim Jacket, Size M.', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.card, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(({ candidate, productCard }) => ({
+        decision: 'SEND', reasonCode: 'GROUNDED', text: candidate, attachments: [], productCard, violations: [],
+    }));
+
+    await processMessageJob(makeJob({ message: fx.message }));
+
+    expect(mockCreateProposal).not.toHaveBeenCalled();
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+});
+
+test('VARIANT GLUE: no live in-stock variant (all out/unknown) ⇒ nothing offered', async () => {
+    const fx = makeVariantFixture({ stock: ['OUT_OF_STOCK', 'OUT_OF_STOCK', 'OUT_OF_STOCK'] });
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Denim Jacket.', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.card, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(({ candidate, productCard }) => ({
+        decision: 'SEND', reasonCode: 'GROUNDED', text: candidate, attachments: [], productCard, violations: [],
+    }));
+
+    await processMessageJob(makeJob({ message: fx.message }));
+
+    expect(mockCreateProposal).not.toHaveBeenCalled();
+});
+
+test('VARIANT GLUE byte-identity: flag ON but createProposal returns null ⇒ no quick replies, card unchanged', async () => {
+    const fx = makeVariantFixture();
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Denim Jacket.', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.card, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(({ candidate, productCard }) => ({
+        decision: 'SEND', reasonCode: 'GROUNDED', text: candidate, attachments: [], productCard, violations: [],
+    }));
+    mockCreateProposal.mockResolvedValueOnce(null);
+
+    await processMessageJob(makeJob({ message: fx.message }));
+
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+    expect(mockRenderQuickReplies).not.toHaveBeenCalled();
+    expect(mockSendMessage.mock.calls[0][0].normalizedMessage.quick_replies).toBeUndefined();
+});
+
+test('VARIANT GLUE: createProposal failure is non-fatal and durably logged; reply still goes as Batch 1a', async () => {
+    const fx = makeVariantFixture();
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Denim Jacket.', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.card, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(({ candidate, productCard }) => ({
+        decision: 'SEND', reasonCode: 'GROUNDED', text: candidate, attachments: [], productCard, violations: [],
+    }));
+    mockCreateProposal.mockRejectedValueOnce(new Error('connection reset'));
+    const capture = mockConsoleLogCapture();
+    try {
+        const result = await processMessageJob(makeJob({ message: fx.message }));
+        expect(result.sent).toBe(true);
+        expect(capture.logs.some((l) => l.includes('INTERACTION_PROPOSAL_FAILED'))).toBe(true);
+    } finally {
+        capture.restore();
+    }
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+    expect(mockSendMessage.mock.calls[0][0].normalizedMessage.quick_replies).toBeUndefined();
+});
+
+test('VARIANT GLUE: a handled checkout turn is owned by the ofMeta glue — variant glue never fires', async () => {
+    const fx = makeVariantFixture();
+    mockHandleOrderFlow.mockResolvedValueOnce({
+        handled: true, response: 'How many would you like?', confidence: 1.0, sourceReferences: null,
+        meta: { order_session: 'step', step: 'COLLECTING_QUANTITY', session_id: 'sess-q' },
+    });
+    // No ofMeta proposalKind for COLLECTING_QUANTITY → only the (skipped) variant glue could fire.
+    const result = await processMessageJob(makeJob({ message: fx.message }));
+    expect(result.sent).toBe(true);
+    expect(mockCreateProposal).not.toHaveBeenCalled();
+    expect(mockStoreAIResponse.mock.calls[0][2].interaction_id).toBeNull();
+});
+
+// B3 (this lane): Meta quick-reply cap is a HARD authoring bound — the glue
+// slices to 13 so createProposal can never be asked for an unroutable row.
+test('VARIANT GLUE: at most 13 variant slots are authored (Meta quick-reply cap), IN_STOCK order preserved', async () => {
+    const fx = makeVariantFixture();
+    const letters = Array.from({ length: 15 }, (_u, i) => `V${i + 1}`);
+    fx.presentation.products[0].variants = letters.map((v) => ({
+        id: `vx-${v}`, option: 'Size', value: v,
+        price: { state: 'KNOWN', amount: 1500, currency: 'BDT' },
+        availability: { state: 'KNOWN', value: 'IN_STOCK' },
+        image: { state: 'UNKNOWN', url: null },
+    }));
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Denim Jacket — ৳1500.', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.card, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(({ candidate, productCard }) => ({
+        decision: 'SEND', reasonCode: 'GROUNDED', text: candidate, attachments: [], productCard, violations: [],
+    }));
+    mockCreateProposal.mockImplementationOnce(async ({ options }) => ({
+        interactionId: 'c1b2c3d4-3333-4222-8333-666666666666', kind: 'PRODUCT_SELECTION',
+        options: options.map((row, i) => ({ ...row, option_id: `select:${i + 1}`, payload: `p1:x:select:${i + 1}` })),
+    }));
+
+    await processMessageJob(makeJob({ message: fx.message }));
+
+    expect(mockCreateProposal).toHaveBeenCalledTimes(1);
+    const slots = mockCreateProposal.mock.calls[0][0].options;
+    expect(slots).toHaveLength(13); // the cap, not the fixture's 15
+    expect(slots.map((s) => s.variant_id)).toEqual(letters.slice(0, 13).map((v) => `vx-${v}`));
+    expect(slots.every((s) => s.product_id === 'p-1')).toBe(true);
+    expect(slots.every((s) => s.title === `Size ${s.variant_id.replace('vx-V', 'V')}`)).toBe(true);
+});
+
+// B3 (this lane): the option LABEL rides into the title ("Size M") but the
+// 20-char cap is enforced downstream by the contract slice (pinned in
+// interactions.service.test.js) — the glue never invents binding ids.
+test('VARIANT GLUE: slots carry only grounded catalog ids (product+variant); blank-valued variants are never offered', async () => {
+    const fx = makeVariantFixture();
+    fx.presentation.products[0].variants = [
+        { id: 'v-M', option: 'Size', value: 'M', price: { state: 'KNOWN', amount: 1500, currency: 'BDT' }, availability: { state: 'KNOWN', value: 'IN_STOCK' }, image: { state: 'UNKNOWN', url: null } },
+        { id: 'v-X', option: 'Size', value: '   ', price: { state: 'KNOWN', amount: 1500, currency: 'BDT' }, availability: { state: 'KNOWN', value: 'IN_STOCK' }, image: { state: 'UNKNOWN', url: null } },
+        { id: null, option: 'Size', value: 'L', price: { state: 'KNOWN', amount: 1500, currency: 'BDT' }, availability: { state: 'KNOWN', value: 'IN_STOCK' }, image: { state: 'UNKNOWN', url: null } },
+        { id: 'v-XL', option: 'Size', value: 'XL', price: { state: 'KNOWN', amount: 1500, currency: 'BDT' }, availability: { state: 'UNKNOWN', value: null }, image: { state: 'UNKNOWN', url: null } },
+    ];
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Denim Jacket.', confidence: 0.95, source: 'llm',
+        grounding: fx.evidence, attachments: [],
+        productCard: fx.card, productPresentation: fx.presentation,
+    });
+    mockedGroundingModule.evaluateCandidate.mockImplementationOnce(({ candidate, productCard }) => ({
+        decision: 'SEND', reasonCode: 'GROUNDED', text: candidate, attachments: [], productCard, violations: [],
+    }));
+    mockCreateProposal.mockImplementationOnce(async ({ options }) => ({
+        interactionId: 'd1b2c3d4-4444-4222-8333-777777777777', kind: 'PRODUCT_SELECTION',
+        options: options.map((row, i) => ({ ...row, option_id: `select:${i + 1}`, payload: `p1:y:select:${i + 1}` })),
+    }));
+
+    await processMessageJob(makeJob({ message: fx.message }));
+
+    const slots = mockCreateProposal.mock.calls[0][0].options;
+    expect(slots).toHaveLength(1); // only v-M: blank value, null id, UNKNOWN availability all drop out
+    expect(slots[0]).toEqual({ product_id: 'p-1', variant_id: 'v-M', title: 'Size M' });
+});
+
 test('B6-3 durable log: an ofMeta proposal unique collision is classified INTERACTION_PROPOSAL_UNIQUE_COLLISION (kind not silently wedged)', async () => {
     mockHandleOrderFlow.mockResolvedValueOnce({
         handled: true, response: 'Your order summary: ৳1710', confidence: 1.0,
@@ -1226,4 +1519,47 @@ test('B6-3 read-back contract: a resolved selection lands in the assistant turn 
         selection_recorded: true,
         selection: expect.objectContaining({ product_id: 'p-2', title: 'Jamdani' }),
     }));
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 3 (Lane B3) PART 3 — checkout CONTINUITY, receipt-label link.
+// A variant chosen by tap lands in the preorder cart (interactions.service →
+// bindVariant) and must survive into the order's line snapshot and the customer
+// receipt. The line shape below is EXACTLY what order.service.js:683-698 writes
+// into `order.items` from a variant-bound line (product_id/variant_id/
+// variant_name/productName/quantity/price/total); buildPostMutationResponse is the
+// real producer of the customer-facing receipt (the same function the committed
+// order path calls at message-worker:3111). This proves the receipt label is the
+// persisted variant truth — not a re-derived or fabricated field (directive §4).
+// ─────────────────────────────────────────────────────────────────────────────
+const { _private: workerPrivate } = require('src/jobs/message-worker');
+
+test('CONTINUITY: a variant order line from the created row renders its label on the receipt (directive §4)', () => {
+    const orderRow = {
+        order_number: '88213', order_status: 'confirmed', shop_name: 'Test shop',
+        payment_method: 'cod', payment_status: 'unpaid',
+        subtotal: 3000, delivery_fee: 60, total: 3060,
+        items: [{
+            product_id: 'p-1', variant_id: 'v-M', variant_name: 'Size: M',
+            productName: 'Denim Jacket', product_name: 'Denim Jacket', name: 'Denim Jacket',
+            quantity: 2, price: 1500, total: 3000,
+        }],
+    };
+    const receipt = workerPrivate.buildPostMutationResponse({ meta: {} }, 'en', orderRow);
+    expect(receipt).toContain('Denim Jacket');
+    expect(receipt).toContain('Size: M'); // the tap-bound variant reaches the receipt verbatim
+    expect(receipt).toContain('x2');
+    expect(receipt).toContain('88213');
+});
+
+test('CONTINUITY: a plain (no-variant) order line is never given a fabricated variant label', () => {
+    const orderRow = {
+        order_number: '90001', order_status: 'confirmed', shop_name: 'Test shop',
+        payment_method: 'cod', payment_status: 'unpaid',
+        subtotal: 100, delivery_fee: 0, total: 100,
+        items: [{ productName: 'Hair Cap', product_name: 'Hair Cap', name: 'Hair Cap', quantity: 1, price: 100, total: 100 }],
+    };
+    const receipt = workerPrivate.buildPostMutationResponse({ meta: {} }, 'en', orderRow);
+    expect(receipt).toContain('Hair Cap x1');
+    expect(receipt).not.toMatch(/\(\s*Size:/); // no phantom variant parenthetical
 });
