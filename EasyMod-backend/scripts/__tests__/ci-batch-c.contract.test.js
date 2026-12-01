@@ -113,19 +113,43 @@ describe('reuse_qualification input: opt-in, default OFF, both entry points', ()
         expect(releaseWf).toContain('Batch C');
     });
 
-    // Regression for the #339 startup_failure: a reusable-workflow CALLER must
-    // grant a permission scope before any CALLED job can request it. The qualify
-    // / record-qualification jobs request actions:read (to cross-check a prior
-    // run via the Actions API); if the caller job here ever loses that grant,
-    // the release.yml -> ci-cd.yml call fails to COMPILE and every push/dispatch
-    // hits startup_failure. This pin makes that regression fail CI loudly.
-    test('release.yml caller job grants actions:read so the called jobs may request it', () => {
+    // Regression for the #339 startup_failure class, root-caused by differential
+    // dispatch probes: a job-level `permissions:` block on a reusable-call job
+    // REPLACES the caller's workflow-level block as the plan-time permission
+    // ceiling for the called workflow. EVERY scope the callee declares — its own
+    // global block AND any job block — must appear in the caller job block at a
+    // width >= the widest request anywhere in ci-cd.yml, or GitHub fails the run
+    // at startup (startup_failure) before any job executes. Granting actions:read
+    // alone while dropping packages/pull-requests breaks the call exactly like
+    // declaring actions with no grant at all (both observed live).
+    const width = { none: 0, read: 1, write: 2 };
+    const permEntries = (text, indent) =>
+        [...text.replace(/\r\n/g, '\n').matchAll(new RegExp(`^${' '.repeat(indent)}([a-z-]+): (none|read|write)$`, 'gm'))]
+            .map((m) => [m[1], m[2]]);
+    const ceiling = (() => {
         const caller = releaseWf.slice(releaseWf.indexOf('  release:'));
-        const perms = caller.slice(0, caller.indexOf('uses:'));
-        expect(perms).toMatch(/permissions:/);
-        expect(perms).toMatch(/contents: read/);
-        expect(perms).toMatch(/actions: read/);
-        // and the two jobs that need it must actually request actions: read
+        return Object.fromEntries(permEntries(caller.slice(0, caller.indexOf('uses:')), 6));
+    })();
+    const required = {};
+    for (const [scope, level] of [...permEntries(wf, 2), ...permEntries(wf, 6)]) {
+        required[scope] = Math.max(required[scope] ?? -1, width[level]);
+    }
+
+    test('caller job block covers EVERY scope declared anywhere in ci-cd.yml (startup-failure ceiling)', () => {
+        expect(Object.keys(required).sort()).toEqual(
+            expect.arrayContaining(['contents', 'packages', 'pull-requests', 'actions']),
+        );
+        for (const [scope, want] of Object.entries(required)) {
+            expect(ceiling[scope]).toBeDefined();
+            expect(width[ceiling[scope]]).toBeGreaterThanOrEqual(want);
+        }
+        // ci-cd must never request actions: write even if the ceiling allows it
+        expect(required.actions).toBe(width.read);
+        expect(wf).not.toContain('actions: write');
+    });
+
+    test('release.yml caller grants actions:read and the two jobs request it', () => {
+        expect(ceiling.actions).toBe('read');
         for (const job of ['qualify', 'record-qualification']) {
             expect(jobBlock(job)).toMatch(/\n    permissions:\n      contents: read\n      actions: read\n/);
         }
