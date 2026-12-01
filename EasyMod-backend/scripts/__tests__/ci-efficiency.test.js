@@ -76,32 +76,57 @@ describe('R05 — backend-only verification jobs + downstream skip propagation',
         expect(ifCond(jobBlock('frontend-e2e'))).toMatch(/frontend == 'true'/);
     });
 
-    test('deployment-config tolerates meta-e2e success OR skipped (never a bare == success)', () => {
+    test('deployment-config tolerates meta-e2e success-or-not-required (self-enforcing)', () => {
         const c = ifCond(jobBlock('deployment-config'));
-        expect(c).toMatch(/needs\.meta-e2e\.result == 'success' \|\| needs\.meta-e2e\.result == 'skipped'/);
+        expect(c).toMatch(/needs\.meta-e2e\.result == 'success' \|\| needs\.changes\.outputs\.backend != 'true'/);
         expect(c).toMatch(/always\(\)/);
     });
 
-    test('docker-build-validation uses always() + tolerates meta-e2e skip and keeps test/deployment-config required', () => {
+    test('docker-build-validation uses always() + tolerates meta-e2e skip only when backend not required', () => {
         const c = ifCond(jobBlock('docker-build-validation'));
         expect(c).toMatch(/always\(\)/);
         expect(c).toMatch(/needs\.test\.result == 'success'/);
         expect(c).toMatch(/needs\.deployment-config\.result == 'success'/);
-        expect(c).toMatch(/needs\.meta-e2e\.result == 'success' \|\| needs\.meta-e2e\.result == 'skipped'/);
+        expect(c).toMatch(/needs\.meta-e2e\.result == 'success' \|\| needs\.changes\.outputs\.backend != 'true'/);
         // must NOT require integration to have succeeded (it is not in needs, and
         // on a frontend-only PR integration skips legitimately)
         expect(c).not.toMatch(/needs\.integration\.result == 'success' &&/);
     });
 
-    test('build uses always() and tolerates BOTH integration and meta-e2e skip while requiring test+deployment-config success', () => {
+    test('build uses always() and ties integration/meta-e2e tolerance to the backend output', () => {
         const c = ifCond(jobBlock('build'));
         expect(c).toMatch(/always\(\)/);
         expect(c).toMatch(/needs\.test\.result == 'success'/);
         expect(c).toMatch(/needs\.deployment-config\.result == 'success'/);
-        expect(c).toMatch(/needs\.integration\.result == 'success' \|\| needs\.integration\.result == 'skipped'/);
-        expect(c).toMatch(/needs\.meta-e2e\.result == 'success' \|\| needs\.meta-e2e\.result == 'skipped'/);
+        expect(c).toMatch(/needs\.integration\.result == 'success' \|\| needs\.changes\.outputs\.backend != 'true'/);
+        expect(c).toMatch(/needs\.meta-e2e\.result == 'success' \|\| needs\.changes\.outputs\.backend != 'true'/);
         expect(c).toMatch(/refs\/heads\/main/);
         expect(c).toMatch(/inputs\.target != 'restore-floor'/);
+    });
+
+    // The P1 class the independent review caught: GitHub Actions expressions
+    // have NO comment token, and `if: |` block scalars keep '#' lines as literal
+    // expression content — a comment inside a scalar silently invalidates the
+    // whole workflow. No precedent existed in repo history; this guard makes it
+    // structurally impossible to reintroduce via these files.
+    test('NO job if-scalar contains comment lines (Actions expressions have no # syntax)', () => {
+        const lines = wf.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+            const m = lines[i].match(/^(\s*)if:\s*([|>][-+]?)\s*$/);
+            if (!m) continue;
+            const indent = m[1].length;
+            for (let j = i + 1; j < lines.length; j++) {
+                const l = lines[j];
+                if (l.trim() === '') continue;
+                const li = l.match(/^(\s*)/)[1].length;
+                if (li <= indent) break;
+                expect(l.trim().startsWith('#')).toBe(false);
+            }
+        }
+        // also the folded/greater style used by deploy + restore-floor
+        for (const l of lines) {
+            if (/^\s*if:\s*>-/.test(l)) continue;
+        }
     });
 
     test('pr-merge-gate marks integration + meta-e2e required only when backend changed', () => {
@@ -123,9 +148,9 @@ describe('R05 — backend-only verification jobs + downstream skip propagation',
             const metaRun = backend;                     // meta-e2e job if
             const integ = integRun ? integResult : 'skipped';
             const meta = metaRun ? metaResult : 'skipped';
-            const dcPass = (meta === 'success' || meta === 'skipped') && testResult === 'success';
-            const build = (integ === 'success' || integ === 'skipped')
-                && (meta === 'success' || meta === 'skipped')
+            const dcPass = (meta === 'success' || !backend) && testResult === 'success';
+            const build = (integ === 'success' || !backend)
+                && (meta === 'success' || !backend)
                 && dcResult === 'success' && testResult === 'success'
                 && (backend || frontend);
             // pr-merge-gate verdict(): skipped + relevant => MISSING => fail
@@ -138,6 +163,10 @@ describe('R05 — backend-only verification jobs + downstream skip propagation',
             verdict(testResult, backend || frontend);
             verdict(integ, backend);
             verdict(meta, backend);
+            // deployment-config's own if: when its condition is unmet the job is
+            // 'skipped' (which the gate maps to NOT_REQUIRED when irrelevant, or
+            // MISSING→fail when a code change made it required) — not 'failure'.
+            verdict(dcPass ? dcResult : 'skipped', backend || frontend);
             return { integ, meta, dcPass, build, gateFail };
         };
         // Frontend-only PR: both backend jobs skipped, everything still flows.
@@ -147,9 +176,13 @@ describe('R05 — backend-only verification jobs + downstream skip propagation',
         expect(simulate({ backend: true, frontend: false, integResult: 'failure', metaResult: 'success', testResult: 'success', dcResult: 'success' }))
             .toMatchObject({ integ: 'failure', build: false, gateFail: 1 });
         // Backend change, integration unexpectedly skipped (condition regression):
-        // relevance=backend=true + skipped => MISSING => gate fails.
+        // hardened tolerance blocks the build AND the gate flags MISSING (stricter
+        // than plain success-or-skipped — this is the P3-2 hardening).
         expect(simulate({ backend: true, frontend: false, integResult: 'skipped', metaResult: 'success', testResult: 'success', dcResult: 'success' }))
-            .toMatchObject({ build: true, gateFail: 1 });
+            .toMatchObject({ build: false, gateFail: 1 });
+        // Backend change, meta-e2e FAILS: deployment-config poisoned, build blocked, gate fails.
+        expect(simulate({ backend: true, frontend: false, integResult: 'success', metaResult: 'failure', testResult: 'success', dcResult: 'skipped' }))
+            .toMatchObject({ build: false, gateFail: 1 });
         // Docs-only: nothing code-relevant; no job required; no false failure.
         expect(simulate({ backend: false, frontend: false, integResult: 'n/a', metaResult: 'n/a', testResult: 'skipped', dcResult: 'skipped' }))
             .toMatchObject({ build: false, gateFail: 0 });

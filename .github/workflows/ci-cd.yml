@@ -304,10 +304,12 @@ jobs:
       # a failing unit test fails this job and blocks the deploy.
       # R01 (efficiency 2026-12-01): the standalone `npm run test:security`
       # invocation was removed from CI — every suite it names is discovered and
-      # executed BLOCKING by `npm test` itself (proven by
-      # src/security/__tests__/ci-test-scope.contract.test.js, which fails if a
-      # curated path ever goes stale or falls outside the default discovery
-      # set). The local script remains available for targeted security work.
+      # executed BLOCKING by `npm test` itself (proven empirically at
+      # implementation time and pinned by scripts/__tests__/ci-efficiency.test.js
+      # plus the SECURITY_STALE/SECURITY_UNCOVERED invariant in
+      # scripts/check-test-discovery.js, which fail the unit gate if a curated
+      # path ever goes stale or falls outside a CI-required suite). The local
+      # script remains available for targeted security work.
       - name: Backend — install & test
         if: needs.changes.outputs.backend == 'true'
         working-directory: ./EasyMod-backend
@@ -501,6 +503,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [changes, test, meta-e2e]
+    # R05: meta-e2e is now backend-only, so it legitimately reports 'skipped' on
+    # a frontend-only change. Tolerance is tied to the SAME output that gates the
+    # job (`backend != 'true'`), not the literal 'skipped': success OR "not
+    # required for this diff" passes, while an ANOMALOUS skip (backend==true yet
+    # skipped) still blocks. A genuine meta-e2e failure blocks deployment-config.
     if: |
       always() &&
       (
@@ -508,12 +515,7 @@ jobs:
         (
           needs.changes.result == 'success' &&
           needs.test.result == 'success' &&
-          # R05: meta-e2e is now backend-only, so it legitimately reports
-          # 'skipped' on a frontend-only change. It can only be 'skipped' when
-          # backend was not touched, so success-or-skipped is exactly
-          # "passed, or not required for this diff" — a real failure still
-          # blocks deployment-config (and therefore the release).
-          (needs.meta-e2e.result == 'success' || needs.meta-e2e.result == 'skipped') &&
+          (needs.meta-e2e.result == 'success' || needs.changes.outputs.backend != 'true') &&
           (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
         )
       ) &&
@@ -797,15 +799,15 @@ jobs:
     # R05: needs [.. meta-e2e ..]. meta-e2e now reports 'skipped' on a
     # frontend-only PR, which would auto-skip this job under default needs
     # semantics — so always() + explicit guards: changes/test/deployment-config
-    # must have SUCCEEDED, and meta-e2e must be success-or-skipped (never a
-    # real failure). A genuine meta-e2e failure still blocks Docker validation.
+    # must have SUCCEEDED; meta-e2e tolerance is tied to `backend != 'true'`
+    # (same output gating it), so an anomalous backend==true skip still blocks.
     if: |
       always() &&
       github.event_name == 'pull_request' &&
       needs.changes.result == 'success' &&
       needs.test.result == 'success' &&
       needs.deployment-config.result == 'success' &&
-      (needs.meta-e2e.result == 'success' || needs.meta-e2e.result == 'skipped') &&
+      (needs.meta-e2e.result == 'success' || needs.changes.outputs.backend != 'true') &&
       (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
     permissions:
       contents: read
@@ -974,8 +976,9 @@ jobs:
     # report 'skipped' on a frontend-only main push. Without always() + explicit
     # guards that skip would silently cancel the frontend image build/publish.
     # Guards: changes/test/deployment-config must SUCCEED; integration and
-    # meta-e2e must be success-or-skipped. A real backend-verification failure
-    # therefore still blocks the build; a not-required skip does not.
+    # meta-e2e tolerance is tied to `backend != 'true'` (the same output gating
+    # them), so success OR "not required for this diff" publishes the frontend,
+    # while an anomalous backend==true skip or any real failure still blocks.
     if: |
       always() &&
       github.event_name != 'pull_request' &&
@@ -984,8 +987,8 @@ jobs:
       needs.changes.result == 'success' &&
       needs.test.result == 'success' &&
       needs.deployment-config.result == 'success' &&
-      (needs.integration.result == 'success' || needs.integration.result == 'skipped') &&
-      (needs.meta-e2e.result == 'success' || needs.meta-e2e.result == 'skipped') &&
+      (needs.integration.result == 'success' || needs.changes.outputs.backend != 'true') &&
+      (needs.meta-e2e.result == 'success' || needs.changes.outputs.backend != 'true') &&
       (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
     outputs:
       backend_tag: ${{ steps.meta.outputs.backend_tag }}
