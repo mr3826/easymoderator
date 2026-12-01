@@ -32,6 +32,7 @@ const {
     resumeCanaryAttempt,
     createDiagnostics,
     snapshotDiagnostics,
+    safeRequestId,
 } = require('./meta-discovery-canary');
 
 const logger = createLogger('MetaOAuthService');
@@ -247,7 +248,10 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
             // payloads) so the UI distinguishes "nothing listed" from "read
             // refused" from "permission missing" instead of guessing.
             discoveryReason: discoveryEmpty ? sanitizeDiscoveryReason(discoveryMeta) : null,
-            supportRef: discoveryEmpty && requestId ? String(requestId).slice(0, 64) : null,
+            // Server-authoritative correlation only: req.requestId can be a
+            // client-supplied X-Request-Id header, so a non-UUID value is
+            // dropped rather than echoed to the merchant as a "reference".
+            supportRef: discoveryEmpty ? (safeRequestId(requestId) || null) : null,
         };
     } catch (err) {
         if (diagnostics) {
@@ -340,19 +344,24 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
     // The Page token cannot outlive the long-lived user token it was minted
     // from; use that ceiling so token_expires_at is populated and the refresh
     // sweep (which only selects non-NULL token_expires_at) can see the channel.
-    // Without this, every connected Page silently expires at ~60 days with no
-    // renewal — token_expires_at was NULL for all rows in production.
+    // Page credentials captured during discovery carry no expiry of their own
+    // (retainPageCredential → null), so the ceiling IS the stored value; if the
+    // exchange omitted expires_in, warn loudly — leaving token_expires_at NULL
+    // would re-create the silent-60-day-death defect instead of fixing it.
     const credentialExpiryCeiling = Number.isFinite(callbackPayload.userTokenExpiresAtMs)
         ? new Date(callbackPayload.userTokenExpiresAtMs)
         : null;
     const pageCredentialExpiry = pageCredential.expiresAt instanceof Date
         ? pageCredential.expiresAt
         : null;
-    const tokenExpiresAt = pageCredentialExpiry && credentialExpiryCeiling
-        ? (pageCredentialExpiry.getTime() <= credentialExpiryCeiling.getTime()
-            ? pageCredentialExpiry
-            : credentialExpiryCeiling)
-        : (pageCredentialExpiry || credentialExpiryCeiling);
+    const tokenExpiresAt = pageCredentialExpiry || credentialExpiryCeiling;
+    if (!tokenExpiresAt) {
+        logger.warn('metaPageTokenExpiryUnknown', {
+            shopId,
+            assetId,
+            impact: 'token_expires_at stays NULL; the refresh sweep will not renew this channel',
+        });
+    }
 
     // Upsert into meta_channels. NOTE: the key is `userId` — upsertFromOAuth
     // destructures `userId` (not `connectedByUserId`); the old name left

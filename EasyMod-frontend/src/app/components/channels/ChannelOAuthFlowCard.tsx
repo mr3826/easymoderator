@@ -33,14 +33,14 @@ export function FacebookIcon({ color = FB_BRAND, size = 22 }: { color?: string; 
  * Unknown/absent reasons fall to the honest generic state: authorization
  * completed, connection could not be established.
  */
-const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "noPages"> = {
+const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "tokenInvalid" | "noPages"> = {
   SHOW_LIST_PERMISSION_MISSING_OR_AMBIGUOUS: "permission",
   REQUIRED_PAGE_GRANTS_HAVE_NO_INTERSECTION: "permission",
   PAGE_GRANT_MISSING_OR_AMBIGUOUS: "permission",
   STRICT_GRANT_NONE: "permission",
   AUTHORIZED_PAGE_HYDRATION_FAILED: "readRefused",
   DISCOVERED_PAGES_HAVE_NO_PAGE_TOKEN: "readRefused",
-  STRICT_PROBE_TOKEN_INVALID: "readRefused",
+  STRICT_PROBE_TOKEN_INVALID: "tokenInvalid",
   NO_DISCOVERABLE_AUTHORIZED_PAGES: "noPages",
   ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES: "noPages",
   LISTED_PAGES_OUTSIDE_GRANT_SCOPE: "noPages",

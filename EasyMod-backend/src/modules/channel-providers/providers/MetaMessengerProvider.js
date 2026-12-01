@@ -820,15 +820,15 @@ class MetaMessengerProvider extends ChannelProvider {
             && (hydrationStats.failed > 0 || hydrationStats.rejected > 0);
         const discoveryFailureReason = result.length > 0
             ? null
-            : meAccountsRaw.length === 0
-                ? hydrationUnresolved
-                    ? 'AUTHORIZED_PAGE_HYDRATION_FAILED'
-                    : pageGrant.mode === PAGE_GRANT_MODE.ALL
+            : hydrationUnresolved
+                ? 'AUTHORIZED_PAGE_HYDRATION_FAILED'
+                : meAccountsRaw.length === 0
+                    ? (pageGrant.mode === PAGE_GRANT_MODE.ALL
                         ? 'ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES'
-                        : 'NO_DISCOVERABLE_AUTHORIZED_PAGES'
-                : grantedListedCount === 0
-                    ? 'LISTED_PAGES_OUTSIDE_GRANT_SCOPE'
-                    : 'DISCOVERED_PAGES_HAVE_NO_PAGE_TOKEN';
+                        : 'NO_DISCOVERABLE_AUTHORIZED_PAGES')
+                    : grantedListedCount === 0
+                        ? 'LISTED_PAGES_OUTSIDE_GRANT_SCOPE'
+                        : 'DISCOVERED_PAGES_HAVE_NO_PAGE_TOKEN';
         if (diagnostics) {
             diagnostics.meAccountsPageCount = meAccountsRaw.length;
             diagnostics.authorizedPageCount = visiblePages.length;

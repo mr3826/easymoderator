@@ -219,7 +219,16 @@ async function main() {
 
     const proof = appsecretProof(userToken, appSecret);
     const appAccessToken = `${appId}|${appSecret}`;
-    probeSecrets = [userToken, appAccessToken, proof, appSecret];
+    // The debug_token call is authenticated with the app token and ITS proof;
+    // both must be in the scrub set or a prose echo of `Invalid appsecret_proof:
+    // <hex>` would leak into the artifact that gets pasted to Meta support.
+    probeSecrets = [
+        userToken,
+        appAccessToken,
+        proof,
+        appsecretProof(appAccessToken, appSecret),
+        appSecret,
+    ];
     let debugData;
     try {
         const response = await axios.get(`${GRAPH_BASE}/debug_token`, {

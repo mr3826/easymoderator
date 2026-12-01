@@ -103,6 +103,19 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
                 },
             });
             const debugData = response.data?.data || {};
+            // F3: debug_token reports an expired/revoked input token as HTTP
+            // 200 with data.is_valid:false — no exception — so the throw-path
+            // token-invalid check never sees it. Treat that shape as token-
+            // invalid so the UNKNOWN branch fails closed (the pre-fix code
+            // `mode !== EXPLICIT → []` did) instead of preserving base, which
+            // would keep advertising Pages whose authorization has just died.
+            if (debugData?.is_valid === false) {
+                return createGrant(
+                    PAGE_GRANT_MODE.UNKNOWN,
+                    [],
+                    'STRICT_PROBE_TOKEN_INVALID',
+                );
+            }
             const pageGrants = interpretPageGrants(debugData, appId);
             const operationalPageGrant = intersectPageGrants(
                 pageGrants.pages_messaging,
@@ -126,7 +139,13 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
             // through /me/accounts (enforced below in listManagedAssets —
             // FU-MD-02: this used to contradict its own comment and wipe them).
             logger.warn('metaPortfolioGrantProbeFailed', {
-                ...graphErrorSummary(err, [userToken, appAccessToken, appSecret, config.metaAppSecret]),
+                ...graphErrorSummary(err, [
+                    userToken,
+                    appAccessToken,
+                    appsecretProof(appAccessToken),
+                    appSecret,
+                    config.metaAppSecret,
+                ]),
                 token_invalid: isStrictProbeTokenInvalid(err),
             });
             return createGrant(
@@ -136,7 +155,7 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
                     ? 'STRICT_PROBE_TOKEN_INVALID'
                     : canPreserveBaseAfterStrictProbeFailure(err)
                         ? 'DEBUG_TOKEN_UNAVAILABLE'
-                        : 'STRICT_PROBE_FAILED_CLOSED',
+                        : 'STRICT_PROBE_TECHNICAL',
             );
         }
     }

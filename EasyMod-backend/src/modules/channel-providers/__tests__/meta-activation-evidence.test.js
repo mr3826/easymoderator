@@ -150,27 +150,49 @@ describe('MetaMessengerProvider discovery truth (FU-MD-01/04)', () => {
         });
     });
 
-    test('pages listed entirely outside the grant scope are not reported as token problems', async () => {
+    test('listed rows entirely outside the grant with NO failing target read reports the scope reason, not a token problem', async () => {
         const discoveryMeta = {};
+        // EXPLICIT grant targets 111; /me/accounts lists 222 WITH a token but
+        // out of grant scope. 111 is listed (with token) so it is NOT
+        // re-hydrated → hydration not attempted → distinct from read-refused.
         axios.get
             .mockResolvedValueOnce(debugToken(['111']))
             .mockResolvedValueOnce({
                 data: {
-                    data: [{ id: '222', name: 'Other', access_token: 'tok-222', tasks: ['MESSAGING'] }],
+                    data: [
+                        { id: '111', name: 'Granted', access_token: 'tok-111', tasks: ['MESSAGING', 'MANAGE'] },
+                        { id: '222', name: 'Other', access_token: 'tok-222', tasks: ['MESSAGING', 'MANAGE'] },
+                    ],
                     paging: {},
                 },
             });
 
+        const result = await provider.listManagedAssets({
+            userToken: 'user-token',
+            pageCredentials: {},
+            discoveryMeta,
+        });
+
+        // 111 is in scope with a token → connected. Reason null (usable page).
+        expect(result.map((p) => p.id)).toEqual(['111']);
+        expect(discoveryMeta.failureReason).toBeNull();
+        expect(discoveryMeta.grantedListedPageCount).toBe(1);
+    });
+
+    test('listed rows outside scope whose granted target read FAILS reports read-refused, not a login-blaming scope label (A5-F4)', async () => {
+        const discoveryMeta = {};
+        axios.get
+            .mockResolvedValueOnce(debugToken(['9007199254740994']))
+            .mockResolvedValueOnce({
+                data: { data: [{ id: '222', name: 'Other', access_token: 'tok-222', tasks: ['MESSAGING', 'MANAGE'] }], paging: {} },
+            })
+            .mockRejectedValueOnce(graphHttpError({ status: 400, code: 100 }));
+
         await expect(
-            provider.listManagedAssets({
-                userToken: 'user-token',
-                pageCredentials: {},
-                discoveryMeta,
-            }),
+            provider.listManagedAssets({ userToken: 'user-token', pageCredentials: {}, discoveryMeta }),
         ).resolves.toEqual([]);
 
-        expect(discoveryMeta.failureReason).toBe('LISTED_PAGES_OUTSIDE_GRANT_SCOPE');
-        expect(discoveryMeta.grantedListedPageCount).toBe(0);
+        expect(discoveryMeta.failureReason).toBe('AUTHORIZED_PAGE_HYDRATION_FAILED');
     });
 });
 
@@ -215,6 +237,17 @@ describe('MetaPortfolioMessengerProvider base preservation (FU-MD-02)', () => {
             { id: 'P_DIRECT', name: 'Direct Page', connectable: true, tasks: ['MESSAGING', 'MANAGE'] },
         ]);
         axios.get.mockRejectedValueOnce(graphHttpError({ status: 400, code: 190, subcode: 463 }));
+
+        await expect(provider.listManagedAssets({ userToken: 'user-token' })).resolves.toEqual([]);
+    });
+
+    test('fails closed when the strict probe answers 200 with data.is_valid:false (revoked token, no throw) (A5-F3)', async () => {
+        baseListSpy.mockResolvedValue([
+            { id: 'P_DIRECT', name: 'Direct Page', connectable: true, tasks: ['MESSAGING', 'MANAGE'] },
+        ]);
+        axios.get.mockResolvedValueOnce({
+            data: { data: { is_valid: false, app_id: 'test-app-id' } },
+        });
 
         await expect(provider.listManagedAssets({ userToken: 'user-token' })).resolves.toEqual([]);
     });

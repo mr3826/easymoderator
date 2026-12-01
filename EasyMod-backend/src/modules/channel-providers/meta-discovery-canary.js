@@ -295,6 +295,7 @@ module.exports = {
     MAX_WINDOW_MS,
     graphErrorSummary,
     sanitizeGraphMessage,
+    safeRequestId,
     validateCanaryEnvironment,
     assertValidCanaryEnvironment,
     readCanaryConfig,

@@ -484,6 +484,10 @@
         "title": "Facebook didn't release your Page to EasyModerator",
         "desc": "Your authorization included the Page, but Facebook wouldn't give us the Page's connection details. This is on Facebook's side. Try once more; if it continues, contact support with the reference below."
       },
+      "tokenInvalid": {
+        "title": "Your Facebook authorization is no longer valid",
+        "desc": "The connection Facebook gave us has expired or was revoked on Facebook's side. Please run Connect Facebook Page again to authorize fresh."
+      },
       "noPages": {
         "title": "No Facebook Page came back for this login",
         "desc": "Facebook confirmed the authorization, but it didn't return any Pages this Facebook login can connect. Usually that means the login used isn't the account that manages the Page, or it doesn't have a direct role on the Page yet.",

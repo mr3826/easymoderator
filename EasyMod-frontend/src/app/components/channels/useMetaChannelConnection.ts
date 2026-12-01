@@ -34,7 +34,8 @@ export const OAUTH_NONCE_KEY = "easymod_oauth_nonce";
 /**
  * Same-tab OAuth fallback: written by OAuthCallbackPage when it loads WITHOUT
  * an opener (popup was blocked / mobile custom-tab flow), consumed once here
- * after the app reloads on /manage-shop/channels.
+ * when a channel surface mounts (the callback page redirects to
+ * /manage-shop/chat-settings, which renders this hook).
  */
 export const OAUTH_PENDING_KEY = "easymod_oauth_pending";
 const POPUP_FEATURES = "width=600,height=700,left=200,top=100";
