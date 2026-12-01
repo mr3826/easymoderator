@@ -364,6 +364,7 @@ describe('production safety switches retain their intended defaults', () => {
         expect(env.GROWTH_OS_ENABLED).toBe('false');
         expect(env.DOMAIN_AGENT_RUNTIME_ENABLED).toBe('false');
         expect(env.AI_ORDER_MUTATIONS_ENABLED).toBe('false');
+        expect(env.AI_PREORDER_CART_EDITS_ENABLED).toBe('false');
         expect(env.AI_COURIER_BOOKING_ENABLED).toBe('false');
         expect(env.AI_PAYMENT_ACCEPTANCE_ENABLED).toBe('false');
         expect(env.AI_SUPPORT_CASE_ENABLED).toBe('false');
@@ -392,6 +393,7 @@ describe('production safety switches retain their intended defaults', () => {
         const env = buildRenderedEnv(validSource({
             DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
             AI_ORDER_MUTATIONS_ENABLED: 'true',
+            AI_PREORDER_CART_EDITS_ENABLED: 'true',
             AI_COURIER_BOOKING_ENABLED: 'true',
             AI_PAYMENT_ACCEPTANCE_ENABLED: 'true',
             AI_SUPPORT_CASE_ENABLED: 'true',
@@ -399,12 +401,15 @@ describe('production safety switches retain their intended defaults', () => {
         expect(env).toMatchObject({
             DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
             AI_ORDER_MUTATIONS_ENABLED: 'true',
+            AI_PREORDER_CART_EDITS_ENABLED: 'true',
             AI_COURIER_BOOKING_ENABLED: 'true',
             AI_PAYMENT_ACCEPTANCE_ENABLED: 'true',
             AI_SUPPORT_CASE_ENABLED: 'true',
         });
         expect(() => buildRenderedEnv(validSource({ AI_ORDER_MUTATIONS_ENABLED: 'TRUE' })))
             .toThrow(/AI_ORDER_MUTATIONS_ENABLED/);
+        expect(() => buildRenderedEnv(validSource({ AI_PREORDER_CART_EDITS_ENABLED: 'yes' })))
+            .toThrow(/AI_PREORDER_CART_EDITS_ENABLED/);
         expect(() => buildRenderedEnv(validSource({ AI_PAYMENT_ACCEPTANCE_ENABLED: 'yes' })))
             .toThrow(/AI_PAYMENT_ACCEPTANCE_ENABLED/);
     });

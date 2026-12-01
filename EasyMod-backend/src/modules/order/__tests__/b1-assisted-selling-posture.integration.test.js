@@ -409,7 +409,12 @@ describe('b1 posture P0-P2 — merchant authoring + production-shaped flag resol
         for (const v of [...T.variantsA, ...T.variantsB]) {
             T.initialStock[String(v.id)] = Number(v.quantity);
         }
-        expect(T.initialStock).toBeTruthy();
+        // Fixture precondition (P9 below is the real stock-authority check):
+        // the seeded variants must start with positive tracked stock, else the
+        // later untouched-stock assertion would pass vacuously.
+        const seededStocks = Object.values(T.initialStock);
+        expect(seededStocks.length).toBeGreaterThan(0);
+        for (const s of seededStocks) expect(s).toBeGreaterThan(0);
     }, 90000);
 
     test('P2 the b1 split resolves production-identically under NODE_ENV=production (explicit values; malformed fails closed)', async () => {
