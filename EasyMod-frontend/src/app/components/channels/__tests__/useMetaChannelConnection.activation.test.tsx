@@ -15,6 +15,7 @@ import {
   useMetaChannelConnection,
   OAUTH_NONCE_KEY,
   OAUTH_PENDING_KEY,
+  OAUTH_SAMETAB_MARKER_KEY,
 } from '../useMetaChannelConnection';
 
 const {
@@ -114,6 +115,9 @@ describe('popup user-activation fix', () => {
     });
 
     expect(assignMock).toHaveBeenCalledWith(REDIRECT_URL);
+    // The same-tab marker is what lets OAuthCallbackPage distinguish a real
+    // same-tab return from a COOP-severed popup (no duplicate exchange).
+    expect(sessionStorage.getItem(OAUTH_SAMETAB_MARKER_KEY)).toBe("1");
   });
 });
 

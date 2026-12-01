@@ -113,7 +113,7 @@ describe('handleCallback discovery contract', () => {
     });
 });
 
-describe('connectPage token-expiry ceiling', () => {
+describe('connectPage Page-token expiry contract', () => {
     const SHOP_ID = 'shop-abc';
     const USER_ID = 'user-xyz';
     const ASSET_ID = 'P1';
@@ -133,11 +133,15 @@ describe('connectPage token-expiry ceiling', () => {
         });
     });
 
-    test('populates tokenExpiresAt from the user-token ceiling so the refresh sweep sees the row', async () => {
+    // Reversal pin (Task 2 review): long-lived Page tokens have NO scheduled
+    // expiry per current Meta docs, and populating token_expires_at exposes
+    // the channel to the refresh job's any-failure → TOKEN_EXPIRED + webhook
+    // stamp clear path. The user-token expiry in the payload must NOT be
+    // substituted as the Page credential's expiry.
+    test('connectPage stores tokenExpiresAt NULL, never the user-token expiry', async () => {
         await oauthService.connectPage(ASSET_ID, 'My Page', 'temp', USER_ID, SHOP_ID, 'facebook');
 
         const arg = mockUpsertFromOAuth.mock.calls[0][0];
-        expect(arg.tokenExpiresAt).toBeInstanceOf(Date);
-        expect(arg.tokenExpiresAt.getTime()).toBe(CEILING);
+        expect(arg.tokenExpiresAt).toBeNull();
     });
 });

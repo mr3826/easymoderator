@@ -216,10 +216,11 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
             metaIdentity,
             userId,
             shopId,
-            // Meta Page tokens minted from this long-lived user token cannot
-            // outlive it; storing the ceiling lets the refresh sweep see the
-            // channel at all (token_expires_at IS NULL rows were never
-            // selected — connected Pages would silently die at ~60 days).
+            // Informational-only for now: the long-lived USER token's expiry.
+            // Deliberately NOT written as the Page credential's
+            // token_expires_at (long-lived Page tokens have no scheduled
+            // expiry — see connectPage above); kept server-side for the
+            // separately scoped token-lifecycle follow-up.
             userTokenExpiresAtMs: userTokenExpiresAt instanceof Date
                 ? userTokenExpiresAt.getTime()
                 : null,
@@ -341,38 +342,28 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
 
     const provider = getProvider('facebook');
 
-    // The Page token cannot outlive the long-lived user token it was minted
-    // from; use that ceiling so token_expires_at is populated and the refresh
-    // sweep (which only selects non-NULL token_expires_at) can see the channel.
-    // Page credentials captured during discovery carry no expiry of their own
-    // (retainPageCredential → null), so the ceiling IS the stored value; if the
-    // exchange omitted expires_in, warn loudly — leaving token_expires_at NULL
-    // would re-create the silent-60-day-death defect instead of fixing it.
-    const credentialExpiryCeiling = Number.isFinite(callbackPayload.userTokenExpiresAtMs)
-        ? new Date(callbackPayload.userTokenExpiresAtMs)
-        : null;
-    const pageCredentialExpiry = pageCredential.expiresAt instanceof Date
-        ? pageCredential.expiresAt
-        : null;
-    const tokenExpiresAt = pageCredentialExpiry || credentialExpiryCeiling;
-    if (!tokenExpiresAt) {
-        logger.warn('metaPageTokenExpiryUnknown', {
-            shopId,
-            assetId,
-            impact: 'token_expires_at stays NULL; the refresh sweep will not renew this channel',
-        });
-    }
-
-    // Upsert into meta_channels. NOTE: the key is `userId` — upsertFromOAuth
-    // destructures `userId` (not `connectedByUserId`); the old name left
-    // connected_by_user_id NULL on every connect.
+    // Meta Page tokens obtained from a long-lived User token are long-lived by
+    // construction, and current official docs state they have NO scheduled
+    // expiry ("Long-lived Page access token do not have an expiration date and
+    // only expire or are invalidated under certain conditions"). Writing a
+    // fabricated expiry — e.g. the minting user token's ~60-day ceiling — was
+    // reverted from this PR: `meta-token-refresh.job.js` selects rows with a
+    // non-NULL token_expires_at and marks TOKEN_EXPIRED + clears the webhook
+    // verification stamp on ANY caught exchange failure, including network
+    // errors or an unsupported `fb_exchange_token` call on a Page token. That
+    // would convert a missing expiry field into a delayed merchant
+    // disconnection. Invalidation is detected at send time instead; the
+    // proactive lifecycle model is a separately scoped follow-up (the user
+    // token expiry is kept in the callback payload as informational-only
+    // metadata for that work). Do NOT reintroduce a substituted expiry without
+    // provider evidence.
     let channel = await metaChannelService.upsertFromOAuth({
         shopId,
         platform,
         metaAssetId: assetId,
         displayName: authorizedPage.name || displayName,
         pageAccessToken: pageCredential.token,
-        tokenExpiresAt,
+        tokenExpiresAt: pageCredential.expiresAt || null,
         userId,
     });
 

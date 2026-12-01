@@ -29,16 +29,17 @@ import {
 } from "@/api/domains/meta-channels";
 import { getMetaErrorMessage, extractMetaApiError } from "@/lib/meta/error-messages";
 import { getErrorMessage } from "@shared/lib/http/errors";
+import {
+  OAUTH_NONCE_KEY,
+  OAUTH_PENDING_KEY,
+  OAUTH_SAMETAB_MARKER_KEY,
+  OAUTH_POPUP_FEATURES,
+} from "./oauthKeys";
 
-export const OAUTH_NONCE_KEY = "easymod_oauth_nonce";
-/**
- * Same-tab OAuth fallback: written by OAuthCallbackPage when it loads WITHOUT
- * an opener (popup was blocked / mobile custom-tab flow), consumed once here
- * when a channel surface mounts (the callback page redirects to
- * /manage-shop/chat-settings, which renders this hook).
- */
-export const OAUTH_PENDING_KEY = "easymod_oauth_pending";
-const POPUP_FEATURES = "width=600,height=700,left=200,top=100";
+// Single source of truth lives in ./oauthKeys (leaf module so route
+// containers can import it without this hook's module graph). Re-exported for
+// existing consumers/tests that import the keys from the hook module.
+export { OAUTH_NONCE_KEY, OAUTH_PENDING_KEY, OAUTH_SAMETAB_MARKER_KEY };
 
 export interface ActiveOAuth {
   step: "connecting" | "page-select";
@@ -304,7 +305,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     // old order (await initiate → window.open) loses user activation, which
     // mobile browsers block outright — and the Errand Label recording showed
     // merchants stuck in exactly that retry loop.
-    const popup = window.open("about:blank", "meta_oauth", POPUP_FEATURES);
+    const popup = window.open("about:blank", "meta_oauth", OAUTH_POPUP_FEATURES);
     try {
       sessionStorage.removeItem("easymod_oauth_channel_id");
       sessionStorage.removeItem(OAUTH_PENDING_KEY);
@@ -320,11 +321,18 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
 
       if (!popup) {
         // Popup blocked (mobile custom-tab flows included): fall back to a
-        // same-tab redirect. OAuthCallbackPage stores the pending code and
-        // this hook resumes the handshake on mount.
+        // same-tab redirect. The marker tells OAuthCallbackPage this is a
+        // genuine same-tab return (not a COOP-severed popup), and it writes
+        // the pending code for the auto-mounted resume on /manage-shop/channels.
+        sessionStorage.setItem(OAUTH_SAMETAB_MARKER_KEY, "1");
         window.location.assign(redirectUrl);
         return; // navigation owns the rest of the flow now
       }
+      // A popup really opened → this is not a same-tab flow; clear any stale
+      // marker so a later COOP-severed popup cannot be misread as one.
+      try {
+        sessionStorage.removeItem(OAUTH_SAMETAB_MARKER_KEY);
+      } catch { /* storage unavailable */ }
       oauthPopupRef.current = popup;
       // jsdom mocks may lack location; real about:blank popups always have it.
       if (popup.location) popup.location.href = redirectUrl;
@@ -562,7 +570,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     oauthInProgressRef.current = true;
     const reconnectChannelId = channel.id;
     // Synchronous popup within user activation (see handleConnect).
-    const popup = window.open("about:blank", "meta_oauth", POPUP_FEATURES);
+    const popup = window.open("about:blank", "meta_oauth", OAUTH_POPUP_FEATURES);
     try {
       sessionStorage.removeItem(OAUTH_PENDING_KEY);
       const { redirectUrl, state } = await reconnectMetaChannel(channel.id);
@@ -576,9 +584,15 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       sessionStorage.setItem("easymod_oauth_channel_id", reconnectChannelId);
 
       if (!popup) {
+        // Same-tab reconnect return: marker + stored easymod_oauth_channel_id
+        // carry the channel identity into the resume (see OAUTH_PENDING_KEY).
+        sessionStorage.setItem(OAUTH_SAMETAB_MARKER_KEY, "1");
         window.location.assign(redirectUrl);
         return;
       }
+      try {
+        sessionStorage.removeItem(OAUTH_SAMETAB_MARKER_KEY);
+      } catch { /* storage unavailable */ }
       oauthPopupRef.current = popup;
       if (popup.location) popup.location.href = redirectUrl;
       setActiveOAuth({ step: "connecting", reconnectChannelId });

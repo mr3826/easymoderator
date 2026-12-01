@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Loader2 } from 'lucide-react';
+import {
+  OAUTH_PENDING_KEY,
+  OAUTH_SAMETAB_MARKER_KEY,
+} from '@/app/components/channels/oauthKeys';
 
 // Same-origin signalling between the popup and the opener tab.
 // Facebook's COOP severs `window.opener` when the popup navigates to
@@ -85,18 +89,28 @@ export default function OAuthCallbackPage() {
       try {
         window.opener.postMessage(payload, window.location.origin);
       } catch { /* opener cross-origin — broadcast already delivered to the main tab */ }
-    } else {
-      // Same-tab redirect (popup was blocked / mobile custom tab): the SPA
-      // that started the flow is gone, so persist the one-time code+state for
-      // useMetaChannelConnection to resume when it remounts on /channels. The
-      // code is already single-use server-side and the state re-validates the
-      // stored nonce; it is removed the instant the resume path reads it.
+    } else if (sessionStorage.getItem(OAUTH_SAMETAB_MARKER_KEY)) {
+      // GENUINE same-tab redirect (the connect flow set the marker only when
+      // window.open returned null). Stash the single-use code+state for
+      // useMetaChannelConnection to resume when the connector remounts on
+      // /manage-shop/channels. The marker is consumed here so a later
+      // COOP-severed popup (opener null but NO marker) falls through to the
+      // broadcast-only path and can never queue a second exchange.
       try {
+        sessionStorage.removeItem(OAUTH_SAMETAB_MARKER_KEY);
         sessionStorage.setItem(
-          'easymod_oauth_pending',
+          OAUTH_PENDING_KEY,
           JSON.stringify({ code, state, channelId: reconnectChannelId }),
         );
       } catch { /* storage unavailable — nothing else to do but redirect */ }
+    } else {
+      // opener-less AND marker-less: a popup whose opener was severed by COOP.
+      // The main tab already received the BroadcastChannel message above, so
+      // writing pending here would risk a duplicate exchange — deliberately
+      // skipped.
+      try {
+        sessionStorage.removeItem(OAUTH_SAMETAB_MARKER_KEY);
+      } catch { /* ignore */ }
     }
     closeOrRedirect();
   }, [searchParams, t]);
