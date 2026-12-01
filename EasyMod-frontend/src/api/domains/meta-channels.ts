@@ -83,12 +83,35 @@ export interface MetaOAuthAsset {
   taskAvailability?: 'PRESENT' | 'UNAVAILABLE';
 }
 
+/**
+ * Stable, sanitized stage classification the backend emits when discovery
+ * returns zero Pages (enum names only — never a raw Graph error). Drives the
+ * accurate recovery states in NoMetaAssetsFound. Absent on older backends →
+ * the UI must fall back to its honest generic state, never a guessed cause.
+ */
+export type MetaDiscoveryReason =
+  | 'NO_DISCOVERABLE_AUTHORIZED_PAGES'
+  | 'ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES'
+  | 'AUTHORIZED_PAGE_HYDRATION_FAILED'
+  | 'LISTED_PAGES_OUTSIDE_GRANT_SCOPE'
+  | 'DISCOVERED_PAGES_HAVE_NO_PAGE_TOKEN'
+  | 'SHOW_LIST_PERMISSION_MISSING_OR_AMBIGUOUS'
+  | 'REQUIRED_PAGE_GRANTS_HAVE_NO_INTERSECTION'
+  | 'PAGE_GRANT_MISSING_OR_AMBIGUOUS'
+  | 'STRICT_PROBE_TOKEN_INVALID'
+  | 'STRICT_GRANT_NONE'
+  | 'AUTHORIZATION_INCONCLUSIVE'
+  | string;
+
 export interface MetaOAuthCallbackResult {
   pages: MetaOAuthAsset[];
   /** Opaque callback token; never a raw Meta access token. */
   tempToken: string;
   reconnectChannelId: string | null;
   reconnectAssetId: string | null;
+  discoveryReason?: MetaDiscoveryReason | null;
+  /** Correlation id the merchant can give support; safe to show. */
+  supportRef?: string | null;
 }
 
 export interface MetaConnectAssetResult extends MetaChannel {

@@ -30,6 +30,7 @@ const { evaluatePageEligibility } = require('../meta-page-eligibility');
 const {
     recordGraphError,
     sanitizeTasks,
+    graphErrorSummary,
 } = require('../meta-discovery-canary');
 const {
     PAGE_GRANT_MODE,
@@ -374,11 +375,30 @@ async function hydratePageByIdMinimal(pageId, userToken, pageCredentials, diagno
             diagnostics.hydration.minimal.status = hasToken ? 'PASS' : 'REJECTED';
             diagnostics.hydration.minimal.expectedPageToken = hasToken ? 'YES' : 'NO';
         }
-        if (!hasToken) return { page: null, status: 'rejected' };
+        if (!hasToken) {
+            // FU-MD candidate: a Meta 200 that carries no usable Page token or
+            // identity is a REJECTED read, not a silent success. Record it —
+            // without it the page vanishes from the picker with nothing in the
+            // logs to distinguish "Meta refused" from "Meta answered empty".
+            logger.warn('metaPageHydrationRejected', {
+                pageId,
+                stage: 'MINIMAL',
+                reason: pageIdMatches ? 'ACCESS_TOKEN_MISSING' : 'ID_MISMATCH',
+            });
+            return { page: null, status: 'rejected' };
+        }
 
         retainPageCredential(pageCredentials, page);
         return { page, status: 'succeeded' };
     } catch (err) {
+        // FU-MD-01: this catch used to log NOTHING outside a canary window.
+        // Secrets on this request (the user token included) are stripped by
+        // exact value before the message is serialized.
+        logger.warn('metaPageHydrationFailed', {
+            pageId,
+            stage: 'MINIMAL',
+            ...graphErrorSummary(err, [...requestSecrets(err), userToken]),
+        });
         if (diagnostics) {
             diagnostics.hydration.minimal.status = 'FAIL';
             recordGraphError(diagnostics, 'minimal_hydration', err);
@@ -431,12 +451,15 @@ async function hydratePageById(pageId, userToken, pageCredentials, diagnostics =
         }
         return { page, status: 'succeeded' };
     } catch (err) {
-        // Never serialize the Graph error or request config: either can contain
-        // the user token or its appsecret_proof.
+        // Never serialize the raw Graph error object or request config: either
+        // can contain the user token or its appsecret_proof. graphErrorSummary
+        // whitelists httpStatus/code/subcode and sanitizes the message, so the
+        // 2026-11-28 incident's "code 100, message unrecorded" gap cannot
+        // repeat (FU-MD-01).
         logger.warn('metaPageHydrationFailed', {
             pageId,
-            metaCode: err.response?.data?.error?.code || null,
-            metaSubcode: err.response?.data?.error?.error_subcode || null,
+            stage: 'RICH',
+            ...graphErrorSummary(err, [...requestSecrets(err), userToken]),
         });
         if (!isOptionalTasksFieldError(err)) {
             if (diagnostics && String(pageId) === diagnostics.expectedPageId) {
@@ -565,7 +588,7 @@ class MetaMessengerProvider extends ChannelProvider {
         return pageGrants.pages_messaging;
     }
 
-    async listManagedAssets({ userToken, pageCredentials, diagnostics = null }) {
+    async listManagedAssets({ userToken, pageCredentials, diagnostics = null, discoveryMeta = null }) {
         const pageGrants = await this.getPageGrants({ userToken, diagnostics });
         const operationalPageGrant = intersectPageGrants(
             pageGrants.pages_messaging,
@@ -588,13 +611,19 @@ class MetaMessengerProvider extends ChannelProvider {
         if (!grantCanAuthorizePages(showListGrant)
             || (showListGrant.mode === PAGE_GRANT_MODE.EXPLICIT && !showListGrant.pageIds.size)) {
             if (diagnostics) diagnostics.discoveryFailureReason = 'SHOW_LIST_PERMISSION_MISSING_OR_AMBIGUOUS';
+            if (discoveryMeta) {
+                discoveryMeta.failureReason = 'SHOW_LIST_PERMISSION_MISSING_OR_AMBIGUOUS';
+                discoveryMeta.meAccountsAttempted = false;
+            }
             logger.info('metaAssetsListed', {
                 META_PAGE_GRANT_MODE: pageGrant.mode,
                 OPERATIONAL_PAGE_GRANT_MODE: operationalPageGrant.mode,
                 MESSAGING_GRANT_MODE: pageGrants.pages_messaging.mode,
                 METADATA_GRANT_MODE: pageGrants.pages_manage_metadata.mode,
                 SHOW_LIST_GRANTED: showListGrant.mode,
-                ME_ACCOUNTS_PAGE_COUNT: 0,
+                // FU-MD-04: 0-pages and never-attempted must not look alike.
+                ME_ACCOUNTS_ATTEMPTED: false,
+                ME_ACCOUNTS_PAGE_COUNT: null,
                 AUTHORIZED_PAGE_COUNT: 0,
                 PAGE_TOKEN_AVAILABLE_COUNT: 0,
                 CONNECTABLE_PAGE_COUNT: 0,
@@ -605,10 +634,13 @@ class MetaMessengerProvider extends ChannelProvider {
 
         if (!grantCanAuthorizePages(pageGrant)
             || (pageGrant.mode === PAGE_GRANT_MODE.EXPLICIT && !pageGrant.pageIds.size)) {
-            if (diagnostics) {
-                diagnostics.discoveryFailureReason = pageGrant.mode === PAGE_GRANT_MODE.EXPLICIT
-                    ? 'REQUIRED_PAGE_GRANTS_HAVE_NO_INTERSECTION'
-                    : pageGrant.reason || 'PAGE_GRANT_MISSING_OR_AMBIGUOUS';
+            const gateFailureReason = pageGrant.mode === PAGE_GRANT_MODE.EXPLICIT
+                ? 'REQUIRED_PAGE_GRANTS_HAVE_NO_INTERSECTION'
+                : pageGrant.reason || 'PAGE_GRANT_MISSING_OR_AMBIGUOUS';
+            if (diagnostics) diagnostics.discoveryFailureReason = gateFailureReason;
+            if (discoveryMeta) {
+                discoveryMeta.failureReason = gateFailureReason;
+                discoveryMeta.meAccountsAttempted = false;
             }
             logger.info('metaAssetsListed', {
                 META_PAGE_GRANT_MODE: pageGrant.mode,
@@ -616,11 +648,12 @@ class MetaMessengerProvider extends ChannelProvider {
                 MESSAGING_GRANT_MODE: pageGrants.pages_messaging.mode,
                 METADATA_GRANT_MODE: pageGrants.pages_manage_metadata.mode,
                 SHOW_LIST_GRANTED: showListGrant.mode,
-                ME_ACCOUNTS_PAGE_COUNT: 0,
+                ME_ACCOUNTS_ATTEMPTED: false,
+                ME_ACCOUNTS_PAGE_COUNT: null,
                 AUTHORIZED_PAGE_COUNT: 0,
                 PAGE_TOKEN_AVAILABLE_COUNT: 0,
                 CONNECTABLE_PAGE_COUNT: 0,
-                DISCOVERY_FAILURE_REASON: diagnostics?.discoveryFailureReason || 'PAGE_GRANT_MISSING_OR_AMBIGUOUS',
+                DISCOVERY_FAILURE_REASON: gateFailureReason,
             });
             return [];
         }
@@ -688,8 +721,10 @@ class MetaMessengerProvider extends ChannelProvider {
 
         const pagesById = new Map();
         const targetIdsNeedingHydration = new Set();
+        let grantedListedCount = 0;
         for (const [pageId, page] of meAccountsById) {
             if (!grantAllowsPage(pageGrant, pageId)) continue;
+            grantedListedCount += 1;
             if (hasNonEmptyAccessToken(page)) {
                 retainPageCredential(pageCredentials, page);
                 pagesById.set(pageId, { ...page, source: 'ME_ACCOUNTS' });
@@ -775,23 +810,39 @@ class MetaMessengerProvider extends ChannelProvider {
 
         const pageTokenAvailableCount = visiblePages.filter((page) => hasNonEmptyAccessToken(page)).length;
         const connectablePageCount = result.filter((page) => page.connectable === true).length;
+        // FU-MD-04: each reason must state what was PROVEN. The old chain
+        // claimed "no page token" for listings whose rows were entirely
+        // grant-filtered, and "no discoverable pages" even when the granted
+        // Pages WERE enumerated as targets but the direct Page-node read was
+        // rejected (the exact 2026-11-28 shape), and two branches could never
+        // fire (result is a 1:1 map of visiblePages). Removed.
+        const hydrationUnresolved = hydrationStats.attempted > 0 && hydrationStats.succeeded === 0
+            && (hydrationStats.failed > 0 || hydrationStats.rejected > 0);
         const discoveryFailureReason = result.length > 0
             ? null
             : meAccountsRaw.length === 0
-                ? pageGrant.mode === PAGE_GRANT_MODE.ALL
-                    ? 'ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES'
-                    : 'NO_DISCOVERABLE_AUTHORIZED_PAGES'
-                : pageTokenAvailableCount === 0
-                    ? 'DISCOVERED_PAGES_HAVE_NO_PAGE_TOKEN'
-                    : connectablePageCount === 0
-                        ? 'DISCOVERED_PAGES_NOT_ELIGIBLE'
-                        : 'NO_AUTHORIZED_PAGES';
+                ? hydrationUnresolved
+                    ? 'AUTHORIZED_PAGE_HYDRATION_FAILED'
+                    : pageGrant.mode === PAGE_GRANT_MODE.ALL
+                        ? 'ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES'
+                        : 'NO_DISCOVERABLE_AUTHORIZED_PAGES'
+                : grantedListedCount === 0
+                    ? 'LISTED_PAGES_OUTSIDE_GRANT_SCOPE'
+                    : 'DISCOVERED_PAGES_HAVE_NO_PAGE_TOKEN';
         if (diagnostics) {
             diagnostics.meAccountsPageCount = meAccountsRaw.length;
             diagnostics.authorizedPageCount = visiblePages.length;
             diagnostics.pageTokenAvailableCount = pageTokenAvailableCount;
             diagnostics.connectablePageCount = connectablePageCount;
             diagnostics.discoveryFailureReason = discoveryFailureReason;
+        }
+        if (discoveryMeta) {
+            discoveryMeta.failureReason = discoveryFailureReason;
+            discoveryMeta.meAccountsAttempted = true;
+            discoveryMeta.meAccountsPageCount = meAccountsRaw.length;
+            discoveryMeta.grantedListedPageCount = grantedListedCount;
+            discoveryMeta.pageGrantMode = pageGrant.mode;
+            discoveryMeta.hydration = { ...hydrationStats };
         }
 
         logger.info('metaAssetsListed', {
@@ -800,7 +851,9 @@ class MetaMessengerProvider extends ChannelProvider {
             MESSAGING_GRANT_MODE: pageGrants.pages_messaging.mode,
             METADATA_GRANT_MODE: pageGrants.pages_manage_metadata.mode,
             SHOW_LIST_GRANTED: showListGrant.mode,
+            ME_ACCOUNTS_ATTEMPTED: true,
             ME_ACCOUNTS_PAGE_COUNT: meAccountsRaw.length,
+            GRANTED_LISTED_PAGE_COUNT: grantedListedCount,
             AUTHORIZED_PAGE_COUNT: visiblePages.length,
             PAGE_TOKEN_AVAILABLE_COUNT: pageTokenAvailableCount,
             CONNECTABLE_PAGE_COUNT: connectablePageCount,

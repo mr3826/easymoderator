@@ -24,40 +24,80 @@ export function FacebookIcon({ color = FB_BRAND, size = 22 }: { color?: string; 
   return <MessageSquare style={{ color, width: size, height: size }} />;
 }
 
+/**
+ * Map the backend's sanitized discovery reason (present only when the picker
+ * came back empty) to an EVIDENCE-BOUNDED merchant state. The old card told
+ * every merchant "this is usually a Meta Business access issue" and pushed
+ * four Business-Settings chores even when the backend had proved nothing of
+ * the sort — the exact unsupported attribution the pilot review flagged.
+ * Unknown/absent reasons fall to the honest generic state: authorization
+ * completed, connection could not be established.
+ */
+const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "noPages"> = {
+  SHOW_LIST_PERMISSION_MISSING_OR_AMBIGUOUS: "permission",
+  REQUIRED_PAGE_GRANTS_HAVE_NO_INTERSECTION: "permission",
+  PAGE_GRANT_MISSING_OR_AMBIGUOUS: "permission",
+  STRICT_GRANT_NONE: "permission",
+  AUTHORIZED_PAGE_HYDRATION_FAILED: "readRefused",
+  DISCOVERED_PAGES_HAVE_NO_PAGE_TOKEN: "readRefused",
+  STRICT_PROBE_TOKEN_INVALID: "readRefused",
+  NO_DISCOVERABLE_AUTHORIZED_PAGES: "noPages",
+  ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES: "noPages",
+  LISTED_PAGES_OUTSIDE_GRANT_SCOPE: "noPages",
+};
+
 export function NoMetaAssetsFound({
+  reason,
+  supportRef,
   onRetry,
   onCancel,
 }: {
+  reason?: string | null;
+  supportRef?: string | null;
   onRetry: () => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
+  const variant = (reason && DISCOVERY_REASON_VARIANT[reason]) || "generic";
   return (
     <div className="rounded-lg border border-em-warning-700/30 bg-em-warning-100 px-3 py-3 text-left">
       <div className="flex items-start gap-2">
         <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-em-warning-700" />
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-em-warning-700">{t("channels.noPages.title")}</p>
-          <p className="mt-1 text-xs text-em-warning-700">{t("channels.noPages.desc")}</p>
+          <p className="text-sm font-semibold text-em-warning-700">
+            {t(`channels.noPages.${variant}.title`)}
+          </p>
+          <p className="mt-1 text-xs text-em-warning-700">
+            {t(`channels.noPages.${variant}.desc`)}
+          </p>
         </div>
       </div>
 
-      <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-em-warning-700">
-        <li>{t("channels.noPages.step1")}</li>
-        <li>{t("channels.noPages.step2")}</li>
-        <li>{t("channels.noPages.step3")}</li>
-        <li>{t("channels.noPages.step4")}</li>
-      </ol>
+      {variant === "noPages" && (
+        <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-em-warning-700">
+          <li>{t("channels.noPages.noPages.step1")}</li>
+          <li>{t("channels.noPages.noPages.step2")}</li>
+          <li>{t("channels.noPages.noPages.step3")}</li>
+        </ol>
+      )}
+
+      {supportRef ? (
+        <p className="mt-2 text-[10px] text-em-warning-700/80" data-testid="noPages-supportRef">
+          {t("channels.noPages.support", { ref: supportRef })}
+        </p>
+      ) : null}
 
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-        <a
-          href="https://business.facebook.com/settings"
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`inline-flex flex-1 min-h-11 items-center justify-center rounded-lg border border-em-warning-700/30 bg-em-bg-surface px-3 py-2 text-xs font-semibold text-em-warning-700 hover:bg-em-warning-100 ${FOCUS_RING}`}
-        >
-          {t("channels.noPages.openSettings")}
-        </a>
+        {variant === "noPages" && (
+          <a
+            href="https://business.facebook.com/settings"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`inline-flex flex-1 min-h-11 items-center justify-center rounded-lg border border-em-warning-700/30 bg-em-bg-surface px-3 py-2 text-xs font-semibold text-em-warning-700 hover:bg-em-warning-100 ${FOCUS_RING}`}
+          >
+            {t("channels.noPages.openSettings")}
+          </a>
+        )}
         <button
           type="button"
           onClick={onRetry}
@@ -156,7 +196,12 @@ export default function ChannelOAuthFlowCard({
               : t("channels.connectCard.selectPagesHint")}
           </p>
           {availablePages.length === 0 ? (
-            <NoMetaAssetsFound onRetry={onRetryAssetLookup} onCancel={onCancel} />
+            <NoMetaAssetsFound
+              reason={activeOAuth.discoveryReason}
+              supportRef={activeOAuth.supportRef}
+              onRetry={onRetryAssetLookup}
+              onCancel={onCancel}
+            />
           ) : (
             <div className="space-y-2 max-h-72 overflow-y-auto">
               {availablePages.map((page) => {

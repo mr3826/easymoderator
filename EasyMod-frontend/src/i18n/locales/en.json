@@ -472,13 +472,27 @@
     "noChannels": "No Channels Connected",
     "noChannelsHint": "Connect your first channel to start receiving messages from customers.",
     "noPages": {
-      "desc": "This is usually a Meta Business access issue, not an EasyModerator problem. Meta only shows Pages assigned to the Facebook login you just used.",
+      "generic": {
+        "title": "Couldn't connect your Page just now",
+        "desc": "Facebook reported the authorization as successful, but EasyModerator couldn't establish the Page connection. Try once more. If it still fails, contact support and share the reference below so we can see exactly what happened."
+      },
+      "permission": {
+        "title": "Not all required permissions were granted",
+        "desc": "Facebook completed the sign-in, but one of the Page permissions EasyModerator needs was left off. Try again and keep the Page messaging and management permissions turned on."
+      },
+      "readRefused": {
+        "title": "Facebook didn't release your Page to EasyModerator",
+        "desc": "Your authorization included the Page, but Facebook wouldn't give us the Page's connection details. This is on Facebook's side. Try once more; if it continues, contact support with the reference below."
+      },
+      "noPages": {
+        "title": "No Facebook Page came back for this login",
+        "desc": "Facebook confirmed the authorization, but it didn't return any Pages this Facebook login can connect. Usually that means the login used isn't the account that manages the Page, or it doesn't have a direct role on the Page yet.",
+        "step1": "Check which Facebook account manages your Page — if you have more than one, sign in with that one when connecting.",
+        "step2": "If the Page is inside a Business Portfolio, ask someone with full control there to give your Facebook account a direct role on the Page.",
+        "step3": "Then try the connection again from this screen."
+      },
+      "support": "Support reference: {{ref}}",
       "openSettings": "Open Meta Business Settings",
-      "step1": "Open Meta Business Settings and select the correct Business Portfolio.",
-      "step2": "In Users > People, confirm this Facebook login has full control or assigned access.",
-      "step3": "In Accounts > Pages, confirm the Page is inside that portfolio.",
-      "step4": "Remove EasyModerator from Business Integrations, then retry the connection.",
-      "title": "No Facebook Page found",
       "tryAgain": "Try again"
     },
     "permissions": {

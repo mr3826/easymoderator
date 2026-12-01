@@ -21,7 +21,7 @@ const crypto = require('crypto');
 const MetaMessengerProvider = require('./MetaMessengerProvider');
 const config = require('../../../config/config');
 const { createLogger } = require('../../../utils/structured-logger');
-const { recordGraphError } = require('../meta-discovery-canary');
+const { recordGraphError, graphErrorSummary } = require('../meta-discovery-canary');
 const {
     PAGE_GRANT_MODE,
     interpretPageGrants,
@@ -57,6 +57,22 @@ function canPreserveBaseAfterStrictProbeFailure(err) {
         'ENOTFOUND',
         'ERR_NETWORK',
     ].includes(err?.code);
+}
+
+// A strict-probe error that specifically means "this user token is no longer
+// valid" (expired/revoked/app-removed) is the ONE case where hiding already
+// discovered Pages is correct — the authorization itself is gone. Every other
+// probe failure (network, rate limit, 5xx, our own app-secret blip) is a
+// technical ambiguity that must NOT discard Pages the base provider already
+// authorized (FU-MD-02, and this preserves the P0-02 auth-error fail-closed
+// contract).
+const STRICT_PROBE_TOKEN_INVALID_CODES = new Set([190, 463]);
+const STRICT_PROBE_TOKEN_INVALID_SUBCODES = new Set([458, 460, 462, 463, 464, 467]);
+
+function isStrictProbeTokenInvalid(err) {
+    const graphError = err?.response?.data?.error || {};
+    return STRICT_PROBE_TOKEN_INVALID_CODES.has(Number(graphError.code))
+        || STRICT_PROBE_TOKEN_INVALID_SUBCODES.has(Number(graphError.error_subcode));
 }
 
 function retainPageCredential(pageCredentials, page) {
@@ -107,17 +123,20 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
             if (diagnostics) recordGraphError(diagnostics, 'portfolio_strict_debug_token', err);
             // The base provider has already completed its normal discovery. A
             // fallback diagnostic failure must never hide Pages that are valid
-            // through /me/accounts.
+            // through /me/accounts (enforced below in listManagedAssets —
+            // FU-MD-02: this used to contradict its own comment and wipe them).
             logger.warn('metaPortfolioGrantProbeFailed', {
-                metaCode: err.response?.data?.error?.code || null,
-                metaSubcode: err.response?.data?.error?.error_subcode || null,
+                ...graphErrorSummary(err, [userToken, appAccessToken, appSecret, config.metaAppSecret]),
+                token_invalid: isStrictProbeTokenInvalid(err),
             });
             return createGrant(
                 PAGE_GRANT_MODE.UNKNOWN,
                 [],
-                canPreserveBaseAfterStrictProbeFailure(err)
-                    ? 'DEBUG_TOKEN_UNAVAILABLE'
-                    : 'STRICT_PROBE_FAILED_CLOSED',
+                isStrictProbeTokenInvalid(err)
+                    ? 'STRICT_PROBE_TOKEN_INVALID'
+                    : canPreserveBaseAfterStrictProbeFailure(err)
+                        ? 'DEBUG_TOKEN_UNAVAILABLE'
+                        : 'STRICT_PROBE_FAILED_CLOSED',
             );
         }
     }
@@ -132,8 +151,20 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
                 },
             });
             const page = response.data || {};
-            if (String(page.id || '') !== String(pageId)) return null;
-            if (typeof page.access_token !== 'string' || page.access_token.trim() === '') return null;
+            if (String(page.id || '') !== String(pageId)) {
+                logger.warn('metaPortfolioMinimalHydrationRejected', {
+                    pageId: String(pageId),
+                    reason: 'ID_MISMATCH',
+                });
+                return null;
+            }
+            if (typeof page.access_token !== 'string' || page.access_token.trim() === '') {
+                logger.warn('metaPortfolioMinimalHydrationRejected', {
+                    pageId: String(pageId),
+                    reason: 'ACCESS_TOKEN_MISSING',
+                });
+                return null;
+            }
             retainPageCredential(pageCredentials, page);
             if (diagnostics && String(pageId) === diagnostics.expectedPageId) {
                 diagnostics.hydration.minimal.httpStatus = Number.isInteger(response.status) ? response.status : 200;
@@ -163,25 +194,64 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
             }
             logger.warn('metaPortfolioMinimalHydrationFailed', {
                 pageId: String(pageId),
-                metaCode: err.response?.data?.error?.code || null,
-                metaSubcode: err.response?.data?.error?.error_subcode || null,
+                ...graphErrorSummary(err, [userToken, appsecretProof(userToken)]),
             });
             return null;
         }
     }
 
-    async listManagedAssets({ userToken, pageCredentials, diagnostics = null }) {
-        const baseAssets = await super.listManagedAssets({ userToken, pageCredentials, diagnostics });
+    async listManagedAssets({ userToken, pageCredentials, diagnostics = null, discoveryMeta = null }) {
+        const baseAssets = await super.listManagedAssets({
+            userToken,
+            pageCredentials,
+            diagnostics,
+            discoveryMeta,
+        });
         const strictPageGrant = await this.getStrictGrantedPageIds({ userToken, diagnostics });
+        const basePageCount = Array.isArray(baseAssets) ? baseAssets.length : 0;
         // ALL is already bounded by the base provider's authorized
         // /me/accounts response. Only EXPLICIT grants can add exact IDs that
         // were omitted from that response through direct hydration.
-        if (strictPageGrant.mode === PAGE_GRANT_MODE.UNKNOWN
-            && strictPageGrant.reason === 'DEBUG_TOKEN_UNAVAILABLE') {
+        if (strictPageGrant.mode === PAGE_GRANT_MODE.ALL) return baseAssets;
+        if (strictPageGrant.mode === PAGE_GRANT_MODE.UNKNOWN) {
+            // The token itself is proven dead — no page can operate. Correct
+            // fail-closed (preserves the P0-02 auth-error contract).
+            if (strictPageGrant.reason === 'STRICT_PROBE_TOKEN_INVALID') {
+                logger.warn('metaPortfolioStrictProbeTokenInvalidFailsClosed', {
+                    base_page_count: basePageCount,
+                });
+                if (discoveryMeta && basePageCount > 0) {
+                    discoveryMeta.failureReason = 'STRICT_PROBE_TOKEN_INVALID';
+                }
+                return [];
+            }
+            // FU-MD-02: the redundant second debug_token probe could fail for
+            // purely technical reasons (4xx/5xx blips, malformed-but-200
+            // payloads). The base discovery already intersected the same three
+            // grants against its own successful debug_token read, so an
+            // inconclusive probe here must NEVER hide those Pages — that wipe
+            // is exactly what turned a Meta hiccup into "no Pages available"
+            // for merchants. Preserve base and record the ambiguity honestly.
+            logger.warn('metaPortfolioProbeInconclusivePreservedBase', {
+                reason: strictPageGrant.reason || null,
+                base_page_count: basePageCount,
+            });
+            if (diagnostics) diagnostics.portfolioProbeInconclusivePreserved = true;
             return baseAssets;
         }
-        if (strictPageGrant.mode === PAGE_GRANT_MODE.ALL) return baseAssets;
-        if (strictPageGrant.mode !== PAGE_GRANT_MODE.EXPLICIT) return [];
+        if (strictPageGrant.mode === PAGE_GRANT_MODE.NONE) {
+            // Explicit absence dominates (NONE outranks everything in
+            // intersectPageGrants). Base discovery already fails closed on a
+            // NONE strict intersection, so this only fires on a contradictory
+            // second snapshot; the safer reading is no pages.
+            logger.warn('metaPortfolioStrictGrantNoneFailsClosed', {
+                base_page_count: basePageCount,
+            });
+            if (discoveryMeta && basePageCount > 0) {
+                discoveryMeta.failureReason = 'STRICT_GRANT_NONE';
+            }
+            return [];
+        }
 
         const byId = new Map(
             (Array.isArray(baseAssets) ? baseAssets : [])

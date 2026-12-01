@@ -46,8 +46,20 @@ export default function OAuthCallbackPage() {
           window.opener.postMessage({ type: 'OAUTH_ERROR', error }, window.location.origin);
         } catch { /* opener from different origin — broadcast already sent */ }
       }
-      sessionStorage.removeItem('easymod_oauth_channel_type');
-      sessionStorage.removeItem('easymod_oauth_nonce');
+      try {
+        sessionStorage.removeItem('easymod_oauth_channel_type');
+        sessionStorage.removeItem('easymod_oauth_nonce');
+        if (!window.opener) {
+          // Same-tab flow: leave a toast for the SPA; "access_denied" means the
+          // merchant cancelled — say so honestly instead of a generic failure.
+          sessionStorage.setItem(
+            'oauth_error',
+            error === 'access_denied'
+              ? t('oauthCallback.cancelled', 'Facebook authorization was cancelled. No Page was connected.')
+              : t('oauthCallback.providerError', { error }),
+          );
+        }
+      } catch { /* storage unavailable */ }
       setErrorMessage(t('oauthCallback.providerError', { error }));
       closeOrRedirect();
       return;
@@ -73,6 +85,18 @@ export default function OAuthCallbackPage() {
       try {
         window.opener.postMessage(payload, window.location.origin);
       } catch { /* opener cross-origin — broadcast already delivered to the main tab */ }
+    } else {
+      // Same-tab redirect (popup was blocked / mobile custom tab): the SPA
+      // that started the flow is gone, so persist the one-time code+state for
+      // useMetaChannelConnection to resume when it remounts on /channels. The
+      // code is already single-use server-side and the state re-validates the
+      // stored nonce; it is removed the instant the resume path reads it.
+      try {
+        sessionStorage.setItem(
+          'easymod_oauth_pending',
+          JSON.stringify({ code, state, channelId: reconnectChannelId }),
+        );
+      } catch { /* storage unavailable — nothing else to do but redirect */ }
     }
     closeOrRedirect();
   }, [searchParams, t]);

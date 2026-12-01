@@ -492,7 +492,11 @@ describe('ChatSettings', () => {
     }, { timeout: 2000 });
   });
 
-  it('explains Meta Business access when OAuth returns no Pages', async () => {
+  // The old copy told EVERY empty-picker merchant "this is usually a Meta
+  // Business access issue" — attribution the backend never proved (the
+  // Errand Label recording). The card now renders the backend's sanitized
+  // discovery reason, and says only what that reason supports.
+  it('shows the honest generic state (no Meta-Business blame) when no reason is available', async () => {
     mockListMetaChannels.mockResolvedValue([]);
     mockHandleMetaOAuthCallback.mockResolvedValue({ pages: [], tempToken: '' });
 
@@ -512,9 +516,47 @@ describe('ChatSettings', () => {
       await flushPromises();
     });
 
-    expect(await screen.findByText('No Facebook Page found')).toBeInTheDocument();
-    expect(screen.getByText(/usually a Meta Business access issue/i)).toBeInTheDocument();
-    expect(screen.getByText('Open Meta Business Settings')).toBeInTheDocument();
+    expect(
+      await screen.findByText("Couldn't connect your Page just now"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/usually a Meta Business access issue/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Open Meta Business Settings')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['NO_DISCOVERABLE_AUTHORIZED_PAGES', 'No Facebook Page came back for this login'],
+    ['AUTHORIZED_PAGE_HYDRATION_FAILED', "Facebook didn't release your Page to EasyModerator"],
+  ])('renders the %s state with its own copy and a support reference', async (reason, headline) => {
+    mockListMetaChannels.mockResolvedValue([]);
+    mockHandleMetaOAuthCallback.mockResolvedValue({
+      pages: [],
+      tempToken: '',
+      discoveryReason: reason,
+      supportRef: 'req-1234',
+    });
+
+    await renderComponent();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Connect Facebook Page/i }));
+
+    await waitFor(() => {
+      expect(lastBroadcastChannel).not.toBeNull();
+    });
+
+    await act(async () => {
+      lastBroadcastChannel?.onmessage?.({
+        data: { type: 'OAUTH_SUCCESS', code: 'code-123', state: 'state-123' },
+      });
+      await flushPromises();
+    });
+
+    expect(await screen.findByText(headline)).toBeInTheDocument();
+    expect(screen.getByText(/Support reference: req-1234/i)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/usually a Meta Business access issue/i),
+    ).not.toBeInTheDocument();
   });
 
   // ── HealthRow grid ─────────────────────────────────────────────────────
