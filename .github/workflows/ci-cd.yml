@@ -637,6 +637,21 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GOOGLE_GEMINI_API_KEY }}
           # Customer-photo matching is opt-in; renderer defaults to false.
           AI_PHOTO_MATCH_ENABLED: ${{ vars.AI_PHOTO_MATCH_ENABLED || 'false' }}
+          # AI commerce mutation kill-switches: operator-controllable via
+          # repository variables so activation is persistent + reversible
+          # through the release pipeline (never a host hand-edit a later
+          # release overwrites). Every default is 'false' — an unset variable
+          # renders strict false, byte-identical to the pre-mapping behavior.
+          # The renderer (render-production-env.js) still fail-closes any
+          # malformed value, so only exact 'true'/'false' repo values pass.
+          # b1 (founder 2026-12-01): cart edits are separate from order
+          # creation; enabling cart prep does NOT grant autonomous ordering.
+          DOMAIN_AGENT_RUNTIME_ENABLED: ${{ vars.DOMAIN_AGENT_RUNTIME_ENABLED || 'false' }}
+          AI_ORDER_MUTATIONS_ENABLED: ${{ vars.AI_ORDER_MUTATIONS_ENABLED || 'false' }}
+          AI_PREORDER_CART_EDITS_ENABLED: ${{ vars.AI_PREORDER_CART_EDITS_ENABLED || 'false' }}
+          AI_COURIER_BOOKING_ENABLED: ${{ vars.AI_COURIER_BOOKING_ENABLED || 'false' }}
+          AI_PAYMENT_ACCEPTANCE_ENABLED: ${{ vars.AI_PAYMENT_ACCEPTANCE_ENABLED || 'false' }}
+          AI_SUPPORT_CASE_ENABLED: ${{ vars.AI_SUPPORT_CASE_ENABLED || 'false' }}
           GEMINI_EMBEDDING_MODEL: ${{ secrets.GEMINI_EMBEDDING_MODEL }}
           EMBEDDING_PROVIDER: ${{ secrets.EMBEDDING_PROVIDER }}
           EMBEDDING_MODEL: ${{ secrets.EMBEDDING_MODEL }}
@@ -1345,6 +1360,21 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GOOGLE_GEMINI_API_KEY }}
           # Customer-photo matching is opt-in; renderer defaults to false.
           AI_PHOTO_MATCH_ENABLED: ${{ vars.AI_PHOTO_MATCH_ENABLED || 'false' }}
+          # AI commerce mutation kill-switches: operator-controllable via
+          # repository variables so activation is persistent + reversible
+          # through the release pipeline (never a host hand-edit a later
+          # release overwrites). Every default is 'false' — an unset variable
+          # renders strict false, byte-identical to the pre-mapping behavior.
+          # The renderer (render-production-env.js) still fail-closes any
+          # malformed value, so only exact 'true'/'false' repo values pass.
+          # b1 (founder 2026-12-01): cart edits are separate from order
+          # creation; enabling cart prep does NOT grant autonomous ordering.
+          DOMAIN_AGENT_RUNTIME_ENABLED: ${{ vars.DOMAIN_AGENT_RUNTIME_ENABLED || 'false' }}
+          AI_ORDER_MUTATIONS_ENABLED: ${{ vars.AI_ORDER_MUTATIONS_ENABLED || 'false' }}
+          AI_PREORDER_CART_EDITS_ENABLED: ${{ vars.AI_PREORDER_CART_EDITS_ENABLED || 'false' }}
+          AI_COURIER_BOOKING_ENABLED: ${{ vars.AI_COURIER_BOOKING_ENABLED || 'false' }}
+          AI_PAYMENT_ACCEPTANCE_ENABLED: ${{ vars.AI_PAYMENT_ACCEPTANCE_ENABLED || 'false' }}
+          AI_SUPPORT_CASE_ENABLED: ${{ vars.AI_SUPPORT_CASE_ENABLED || 'false' }}
           GEMINI_EMBEDDING_MODEL: ${{ secrets.GEMINI_EMBEDDING_MODEL }}
           EMBEDDING_PROVIDER: ${{ secrets.EMBEDDING_PROVIDER }}
           EMBEDDING_MODEL: ${{ secrets.EMBEDDING_MODEL }}

@@ -126,14 +126,33 @@ describe('AI runtime flags', () => {
             });
         });
 
-        test('garbage cart values fail closed to the fallback, never to enabled', () => {
+        // Founder §3: an EXPLICIT but malformed dedicated value must fail
+        // CLOSED, not fall through to the legacy flag. This is the case the
+        // pre-fix resolver got wrong: in production, 'yes' fell back to
+        // AI_ORDER_MUTATIONS_ENABLED and, when that was 'true', WRONGLY
+        // enabled cart edits. Only an ABSENT variable may use the fallback.
+        test('malformed cart value fails closed even when legacy order mutations are enabled', () => {
             withEnv({
                 NODE_ENV: 'production',
                 DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
                 AI_PREORDER_CART_EDITS_ENABLED: 'yes',
-                AI_ORDER_MUTATIONS_ENABLED: 'false',
+                AI_ORDER_MUTATIONS_ENABLED: 'true',
             }, () => {
                 expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
+                // the malformed cart value must not bleed into order creation
+                expect(isDomainAgentActionEnabled('CREATE_ORDER')).toBe(true);
+            });
+        });
+
+        test('unset cart flag keeps the approved compatibility fallback (contrast with malformed)', () => {
+            withEnv({
+                NODE_ENV: 'production',
+                DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
+                AI_PREORDER_CART_EDITS_ENABLED: undefined,
+                AI_ORDER_MUTATIONS_ENABLED: 'true',
+            }, () => {
+                // ABSENT, not malformed -> legacy fallback applies -> on
+                expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(true);
             });
         });
 
