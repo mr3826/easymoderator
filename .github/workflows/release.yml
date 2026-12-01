@@ -95,6 +95,18 @@ on:
         required: false
         default: ''
         type: string
+      # Batch C: default-off verification reuse. 'true' only skips the four
+      # source-verification jobs inside ci-cd.yml, and only when a FRESH
+      # candidate qualification record for this exact SHA passes every live
+      # Actions-API / build-input / Security-Scan freshness check. Any miss
+      # falls back to running the verifications exactly as before. Deployment
+      # freshness (dry run, DB probe, health, runtime verification, digests,
+      # rollback validators) and all authorization gates are never reused.
+      reuse_qualification:
+        description: 'Reuse a trusted candidate qualification record (true/false; default false = today)'
+        required: false
+        default: 'false'
+        type: string
 
 concurrency:
   group: release-main
@@ -108,6 +120,14 @@ permissions:
 jobs:
   release:
     name: Release engine
+    # Batch C: the called ci-cd.yml requests actions:read on its qualify /
+    # record-qualification jobs to cross-check a candidate run via the Actions
+    # API. A reusable-workflow caller must grant a scope before any called job can
+    # request it, so it is granted here; every OTHER called job keeps its own
+    # narrower permissions block, so the blast radius is exactly those two jobs.
+    permissions:
+      contents: read
+      actions: read
     # Reusable-call jobs do not accept timeout-minutes; the called ci-cd.yml
     # jobs carry their own caps (build 35, deploy 45, etc.).
     uses: ./.github/workflows/ci-cd.yml
@@ -126,4 +146,5 @@ jobs:
       expect_schema_drift: ${{ inputs.expect_schema_drift }}
       trace_from: ${{ inputs.trace_from }}
       trace_to: ${{ inputs.trace_to }}
+      reuse_qualification: ${{ inputs.reuse_qualification }}
     secrets: inherit
