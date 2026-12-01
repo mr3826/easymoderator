@@ -865,14 +865,7 @@ jobs:
     # semantics — so always() + explicit guards: changes/test/deployment-config
     # must have SUCCEEDED; meta-e2e tolerance is tied to `backend != 'true'`
     # (same output gating it), so an anomalous backend==true skip still blocks.
-    if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.changes.result == 'success' &&
-      needs.test.result == 'success' &&
-      needs.deployment-config.result == 'success' &&
-      (needs.meta-e2e.result == 'success' || needs.changes.outputs.backend != 'true') &&
-      (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
+    if: github.event_name == 'workflow_call'
     permissions:
       contents: read
       packages: none
@@ -3853,18 +3846,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
-    if: |
-      always() && !cancelled() &&
-      needs.changes.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') &&
-      github.ref == 'refs/heads/main' &&
-      inputs.reuse_qualification == 'true' &&
-      inputs.target != 'restore-floor' &&
-      inputs.target != 'probe'
+    if: github.event_name == 'workflow_call'
     permissions:
       contents: read
       actions: read
       packages: none
+    outputs:
+      valid: ${{ steps.verify.outputs.valid }}
+      reason: ${{ steps.verify.outputs.reason }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
