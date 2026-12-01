@@ -50,12 +50,29 @@ const isDomainAgentActionEnabled = (actionType) => {
     if (READ_ACTION_TYPES.includes(actionType)) return true;
     const flag = MUTATING_ACTION_FLAGS[actionType];
     if (!flag) return false;
+    return isMutatingFlagEnabled(flag);
+};
+
+// Founder §3 (activation-readiness 2026-12-01): resolve a mutating flag with a
+// strict unset-vs-malformed distinction.
+//   * UNSET (variable absent)  -> approved compatibility: dedicated split flags
+//     fall back to their legacy flag's EFFECTIVE value (via isRuntimeFlagEnabled,
+//     so the production/non-production default is preserved); non-split flags use
+//     their own effective value. This is the b1 migration-of-meaning contract.
+//   * Explicit 'true'/'false'  -> honored exactly.
+//   * Explicit but MALFORMED   -> FAIL CLOSED. A typo like 'yes'/'1'/'TRUE' can
+//     never enable a mutating path through the legacy fallback; it denies.
+// (Previously any non-'true'/'false' value fell through, which in a
+//  non-production NODE_ENV defaulted a malformed value to ENABLED.)
+const isMutatingFlagEnabled = (flag) => {
     const raw = process.env[flag];
+    if (raw === undefined) {
+        const fallback = FLAG_FALLBACKS[flag];
+        return isRuntimeFlagEnabled(fallback || flag);
+    }
     if (raw === 'true') return true;
     if (raw === 'false') return false;
-    const fallback = FLAG_FALLBACKS[flag];
-    if (fallback) return isRuntimeFlagEnabled(fallback);
-    return isRuntimeFlagEnabled(flag);
+    return false;
 };
 
 module.exports = { isRuntimeFlagEnabled, isDomainAgentActionEnabled, MUTATING_ACTION_FLAGS, FLAG_FALLBACKS, READ_ACTION_TYPES };
