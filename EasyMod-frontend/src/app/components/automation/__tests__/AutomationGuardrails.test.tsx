@@ -122,7 +122,7 @@ describe('page chrome (header removal C1/C6)', () => {
   it('keeps a breadcrumb back to the channels workspace and a clean heading order', async () => {
     renderPage();
     await screen.findByTestId('emergency-stop-button');
-    const crumb = screen.getByRole('link', { name: 'Channels & Automation' });
+    const crumb = screen.getByRole('link', { name: 'Facebook Pages' });
     expect(crumb).toHaveAttribute('href', '/manage-shop/channels');
     const levels = screen.getAllByRole('heading').map((h) => Number(h.tagName.slice(1)));
     expect(levels).toEqual([1, 2, 2, 2, 2]);

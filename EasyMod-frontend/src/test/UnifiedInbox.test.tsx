@@ -1933,7 +1933,7 @@ describe('ADR-0013 inbox contract (reasons, owner, effective mode, stop, takeove
     render(<UnifiedInbox />)
 
     await waitFor(() =>
-      expect(screen.getByTestId('inbox-ai-reply-mode')).toHaveTextContent('Paused — billing'),
+      expect(screen.getByTestId('inbox-ai-reply-mode')).toHaveTextContent('Replies paused'),
     )
     expect(screen.getByTestId('inbox-ai-reply-mode')).not.toHaveTextContent('Automatic replies')
   })

@@ -232,15 +232,16 @@ describe('OAuth callback redirect URI binding', () => {
 describe('OAuth callback null-state guards', () => {
     beforeEach(() => jest.clearAllMocks());
 
-    test('handleCallback rejects with status 400 and "Invalid or expired" when stateStore.take returns null', async () => {
+    test('handleCallback rejects with status 400 and merchant-safe copy when stateStore.take returns null', async () => {
         stateStore.take.mockResolvedValueOnce(null);
 
-        await expect(
-            oauthService.handleCallback('auth-code', 'stale-state', 'user-xyz', 'shop-abc'),
-        ).rejects.toMatchObject({
-            message: 'Invalid or expired OAuth state token',
-            status: 400,
-        });
+        const err = await oauthService
+            .handleCallback('auth-code', 'stale-state', 'user-xyz', 'shop-abc')
+            .then(() => null, (e) => e);
+        expect(err).toMatchObject({ status: 400 });
+        expect(err.message).toContain('sign-in step has expired');
+        // Stage 3 terminology guard: engineering vocabulary must not reach the merchant sentence.
+        expect(err.message).not.toMatch(/OAuth|token|state/i);
     });
 
     test('handleCallback returns an opaque callback token without retaining the Meta user token', async () => {
@@ -616,16 +617,19 @@ describe('connectPage() webhook verify wiring', () => {
         const result = await oauthService.connectPage(ASSET_ID, 'My Page', 'user-tok', USER_ID, SHOP_ID, 'facebook');
 
         expect(mockUpdateStatus).toHaveBeenCalledWith('chan-1', 'ERROR', 'webhook_subscription_failed');
-        expect(result.webhookWarning).toContain('network timeout');
+        // Stage 3: the client gets a machine sentinel, never the raw provider
+        // error text (which can embed tokens/scopes).
+        expect(result.webhookWarning).toBe('webhook_subscription_failed');
+        expect(result.webhookWarning).not.toContain('network timeout');
         expect(mockConfirmWebhookActive).not.toHaveBeenCalled();
     });
 
-    test('surfaces webhookWarning in returned object when verify fails', async () => {
+    test('surfaces a sentinel webhookWarning (not prose) when verify fails', async () => {
         mockVerifyWebhookSubscription.mockResolvedValue({ ok: false, fields: [] });
 
         const result = await oauthService.connectPage(ASSET_ID, 'My Page', 'user-tok', USER_ID, SHOP_ID, 'facebook');
 
-        expect(result.webhookWarning).toMatch(/could not be verified/i);
+        expect(result.webhookWarning).toBe('webhook_subscription_unverified');
     });
 
     test('webhookWarning is null when verify succeeds', async () => {

@@ -39,13 +39,13 @@ const channel = (seed: ChannelSeed): MetaChannel => ({
 
 const EXPECTED: Record<AiChipState, { label: string; aria: string }> = {
   unavailable: { label: 'Status unavailable', aria: 'AI reply status could not be loaded. This is not the same as AI being off.' },
-  notConnected: { label: 'Not connected', aria: 'No Meta channel is connected, so AI reply is off.' },
+  notConnected: { label: 'Not connected', aria: 'No Facebook Page connected yet, so AI replies are off.' },
   emergencyStop: { label: 'Emergency stop active', aria: 'Emergency stop is active — all AI replies are paused.' },
-  reconnectRequired: { label: 'Reconnect required', aria: 'A channel needs to be reconnected before AI or messaging can run.' },
-  auto: { label: 'AI auto-reply on', aria: 'AI is sending replies automatically on at least one channel.' },
+  reconnectRequired: { label: 'Reconnect required', aria: 'A Page needs to be reconnected before AI or messaging can run.' },
+  auto: { label: 'AI auto-reply on', aria: 'AI is sending replies automatically on at least one Page.' },
   draft: { label: 'AI drafts replies', aria: 'AI is preparing reply drafts for you to approve.' },
   manual: { label: 'Manual replies', aria: 'Replies are sent manually only.' },
-  mixed: { label: 'AI modes vary by channel', aria: 'AI reply modes differ across your channels.' },
+  mixed: { label: 'AI modes vary by Page', aria: 'AI reply modes differ across your Pages.' },
 };
 
 function renderChip() {

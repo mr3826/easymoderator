@@ -535,7 +535,7 @@
       "signUpSubtitle": "Use your name, email and password. Your name is also used for your first shop.",
       "signUpTitle": "Create your EasyModerator account",
       "signingIn": "Signing in…",
-      "signupNextStep": "After account creation, finish shop setup from the dashboard. To connect Messenger, go to Settings → Chat, complete Facebook Login, then choose an eligible Page in the in-app Page picker.",
+      "signupNextStep": "After signup, open “Pages” from the menu, sign in to Facebook, then pick the Page you want to connect.",
       "signupSlow": "Account creation is taking longer than usual — it may already be finished. Wait a minute, then try signing in with this email. You do not need to create a second account.",
       "termsJoin": "and",
       "termsOfService": "Terms of service",

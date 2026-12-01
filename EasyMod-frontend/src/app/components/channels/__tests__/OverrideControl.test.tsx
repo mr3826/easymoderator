@@ -22,7 +22,7 @@ describe('OverrideControl', () => {
     expect(screen.getByText('Inherited')).toBeInTheDocument();
     expect(screen.getByText(/Effective/)).toHaveTextContent('80%');
     expect(screen.queryByText('editor')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Override for this channel/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Use a custom setting for this Page/i }));
     expect(onStartOverride).toHaveBeenCalledTimes(1);
   });
 
@@ -66,7 +66,7 @@ describe('OverrideControl', () => {
     expect(screen.getByTestId('channel-read-only-reason')).toHaveTextContent(
       'Only the shop owner can change channel automation.',
     );
-    expect(screen.queryByRole('button', { name: /Override for this channel/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Use a custom setting for this Page/i })).not.toBeInTheDocument();
     expect(screen.queryByText('editor')).not.toBeInTheDocument();
   });
 });

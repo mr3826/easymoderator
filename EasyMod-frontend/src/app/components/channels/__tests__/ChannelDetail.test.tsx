@@ -156,7 +156,7 @@ describe('ChannelDetail', () => {
     // ("key 'manageShop.channels.modeSource (en)' returned an object instead
     // of string.") because t() was called on an object node. Human copy only.
     const source = screen.getByTestId('channel-mode-source');
-    expect(source).toHaveTextContent(/^Reply mode set by: Channel override$/);
+    expect(source).toHaveTextContent(/^Reply mode set by: This Page/);
     expect(source).not.toHaveTextContent(/returned an object/);
     expect(source).not.toHaveTextContent(/manageShop\.channels\./);
   });
@@ -201,7 +201,7 @@ describe('ChannelDetail', () => {
 
     await screen.findByTestId('channel-effective-mode');
     expect(screen.queryByTestId('channel-mode-override')).not.toBeInTheDocument();
-    expect(screen.getAllByText(/Only the shop owner can change channel automation/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Only the shop owner can change a Page/i).length).toBeGreaterThan(0);
   });
 
   it('never renders the legacy dead thresholds as live controls', async () => {
@@ -378,15 +378,15 @@ describe('ChannelDetail', () => {
     await screen.findByTestId('channel-effective-mode');
 
     expect(screen.getByTestId('channel-overrides-locked-by-stop')).toHaveTextContent(
-      /Automation is locked while the emergency stop is active/i,
+      /Automation is locked while the emergency stop is on/i,
     );
-    expect(screen.queryByRole('button', { name: 'Override for this channel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use a custom setting for this Page' })).not.toBeInTheDocument();
     expect(screen.getByTestId('channel-read-only-reason')).toHaveTextContent(
-      /emergency stop is active/i,
+      /emergency stop is on/i,
     );
 
     fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
-    expect(screen.queryByRole('button', { name: 'Override for this channel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use a custom setting for this Page' })).not.toBeInTheDocument();
     expect(metaApi.updateMetaChannelSettings).not.toHaveBeenCalled();
   });
 
@@ -412,7 +412,7 @@ describe('ChannelDetail', () => {
     expect(metaApi.updateMetaChannelSettings).not.toHaveBeenCalled();
   });
 
-  it('never seeds a channel override from a forced mode source', async () => {
+  it('never seeds a Page override from a forced mode source', async () => {
     metaApi.getMetaChannelSettings.mockResolvedValue(
       makeSettings({
         overrides: {},
@@ -423,14 +423,17 @@ describe('ChannelDetail', () => {
     renderDetail();
     await screen.findByTestId('channel-effective-mode');
 
-    expect(screen.queryByRole('button', { name: 'Override for this channel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use a custom setting for this Page' })).not.toBeInTheDocument();
     expect(screen.getByTestId('channel-read-only-reason')).toHaveTextContent(
-      /cannot be started from it/i,
+      /can.?t start yet/i,
     );
     expect(metaApi.updateMetaChannelSettings).not.toHaveBeenCalled();
   });
 
-  it('surfaces non-secret connection, 3-scope, and webhook diagnostics on the Advanced tab', async () => {
+  // Stage 3 terminology policy: the Advanced diagnostics show the connection
+  // state in merchant language and never surface raw enums / Graph scope names
+  // / field tokens / secrets.
+  it('surfaces merchant-readable connection diagnostics without raw scope tokens or secrets', async () => {
     metaApi.listMetaChannels.mockResolvedValue([
       {
         ...channel,
@@ -445,9 +448,10 @@ describe('ChannelDetail', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
 
     const diag = screen.getByTestId('channel-connection-diagnostics');
-    expect(diag).toHaveTextContent('CONNECTED');
-    expect(diag).toHaveTextContent('pages_show_list, pages_manage_metadata, pages_messaging');
-    expect(diag).toHaveTextContent('messages');
+    expect(diag).toHaveTextContent('Connected');
+    expect(diag).not.toHaveTextContent('CONNECTED');
+    expect(diag).not.toHaveTextContent('pages_show_list');
+    expect(diag).not.toHaveTextContent('pages_manage_metadata');
     expect(diag).not.toHaveTextContent('EAAG');
     expect(screen.queryByTestId('channel-mme-link-helper')).not.toBeInTheDocument();
   });

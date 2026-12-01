@@ -15,11 +15,11 @@ describe('Meta error mapping', () => {
   });
 
   it('maps the stable Page task rejection to merchant-facing copy', () => {
-    expect(getMetaErrorMessage('META_PAGE_TASKS_REQUIRED', null, 'en')).toContain('not eligible');
+    expect(getMetaErrorMessage('META_PAGE_TASKS_REQUIRED', null, 'en')).toContain('needs messaging access');
   });
 
   it('maps the canary discovery failure without blaming Page ownership', () => {
-    expect(getMetaErrorMessage('META_PAGE_DISCOVERY_FAILED', null, 'en')).toContain('discovery');
+    expect(getMetaErrorMessage('META_PAGE_DISCOVERY_FAILED', null, 'en')).toContain('couldn’t load your Pages');
   });
 
   it('keeps a top-level backend stable code through API error normalization', () => {
@@ -85,6 +85,6 @@ describe('Meta error mapping', () => {
 
   it('does not regress the existing numeric-code mappings', () => {
     expect(getMetaErrorMessage(190, null, 'en')).toContain('Reconnect');
-    expect(getMetaErrorMessage('META_PAGE_TASKS_REQUIRED', null, 'en')).toContain('not eligible');
+    expect(getMetaErrorMessage('META_PAGE_TASKS_REQUIRED', null, 'en')).toContain('needs messaging access');
   });
 });

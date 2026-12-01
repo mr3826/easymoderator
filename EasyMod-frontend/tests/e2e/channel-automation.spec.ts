@@ -690,7 +690,7 @@ test('overview renders Inherited / Overridden / Clamped / Stopped / PAUSED-billi
   await setupRoutes(page, state);
   await loginAndGo(page, '/manage-shop/channels');
 
-  await expect(page.getByRole('heading', { name: 'Channels & Automation' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Facebook Pages' })).toBeVisible();
 
   await expect(page.getByTestId(badgeFor('channel-inherited'))).toHaveText(BADGE_LABEL.inherited);
   await expect(page.getByTestId(badgeFor('channel-overridden'))).toHaveText(BADGE_LABEL.overridden);
@@ -734,7 +734,7 @@ test('detail offers only modes at or below the business ceiling and saves the ov
 
   // Inherited: no editor until the merchant opts into an override.
   await expect(page.getByTestId('channel-mode-override')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Override for this channel' }).click();
+  await page.getByRole('button', { name: 'Use a custom setting for this Page' }).click();
 
   const group = page.getByTestId('channel-mode-override');
   await expect(group).toHaveAttribute('role', 'radiogroup');
@@ -790,7 +790,7 @@ test('saving Page A does not change Page B', async ({ page }) => {
   await setupRoutes(page, state);
   await loginAndGo(page, '/manage-shop/channels/channel-inherited');
 
-  await page.getByRole('button', { name: 'Override for this channel' }).click();
+  await page.getByRole('button', { name: 'Use a custom setting for this Page' }).click();
   const group = page.getByTestId('channel-mode-override');
   await group.locator('input[value="MANUAL"]').click();
   await expect(page.getByTestId('channel-mode-source')).toContainText('Channel override');
@@ -816,7 +816,7 @@ test('staff sees the channel settings read-only with an accurate reason', async 
 
   await expect(page.getByTestId('channel-read-only-reason')).toBeVisible();
   await expect(page.getByTestId('channel-read-only-reason')).toContainText(/Only the shop owner/);
-  await expect(page.getByRole('button', { name: 'Override for this channel' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Use a custom setting for this Page' })).toHaveCount(0);
   await expect(page.getByTestId('channel-mode-override')).toHaveCount(0);
   // No write was attempted.
   expect(state.settingsPatches).toHaveLength(0);
