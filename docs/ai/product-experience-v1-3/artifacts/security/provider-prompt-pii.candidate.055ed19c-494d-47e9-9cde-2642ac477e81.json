@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "engineVariant": "candidate",
+  "runId": "055ed19c-494d-47e9-9cde-2642ac477e81",
+  "syntheticPhoneSentinelReachedProviderSeam": false,
+  "syntheticEmailSentinelReachedProviderSeam": false,
+  "providerSeamReached": true,
+  "expectedBaselineGap": false,
+  "baselineRouterOnly": false,
+  "status": "CANDIDATE_PII_SCRUBBED"
+}

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "engineVariant": "baseline-v1-2",
+  "runId": "e56898f8-838b-4524-bb81-e5e317fa3dcd",
+  "syntheticPhoneSentinelReachedProviderSeam": false,
+  "syntheticEmailSentinelReachedProviderSeam": false,
+  "providerSeamReached": true,
+  "expectedBaselineGap": false,
+  "baselineRouterOnly": true,
+  "status": "BASELINE_ROUTER_ONLY_SHARED_CANDIDATE_SANITIZER"
+}

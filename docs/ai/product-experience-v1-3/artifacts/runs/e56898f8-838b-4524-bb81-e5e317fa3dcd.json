@@ -1,0 +1,1223 @@
+{
+  "schemaVersion": 2,
+  "runId": "e56898f8-838b-4524-bb81-e5e317fa3dcd",
+  "scope": "persona",
+  "personaId": "P01",
+  "mode": "baseline",
+  "engineVariant": "baseline-v1-2",
+  "status": "completed",
+  "executionMode": "production-intent-router-with-controlled-local-collaborators",
+  "sourceRevision": "957bb991a18db1949369a6f805822b8c8b69889b",
+  "engineSourceRevision": "957bb991a18db1949369a6f805822b8c8b69889b+backend-src-sha256:f4688055c2a610bb3042b6799b7609c5a57ddb4623396f3c2b0cf0dfee740ec5",
+  "engineSourceSha256": "f4688055c2a610bb3042b6799b7609c5a57ddb4623396f3c2b0cf0dfee740ec5",
+  "runnerRevision": "416eb729e9bf61131a88edbb421aa1575da4f0eb+runner-sha256:5344a7066685c45e568371240c7ceb17a0c973a5ead20378a0d3359181f4db1a",
+  "runnerSourceSha256": "5344a7066685c45e568371240c7ceb17a0c973a5ead20378a0d3359181f4db1a",
+  "dataset": {
+    "sha256": "892fb83191cc5fbfab48a30551f1095faedd5fd8ee2a238ccfa44a46b38254e6",
+    "sourceTurns": 200,
+    "sourcePersonas": 20,
+    "executedTurns": 10,
+    "completeDatasetIterated": false,
+    "completeDatasetExecuted": false,
+    "routeNotRunCount": 0,
+    "sequentialPerPersona": true,
+    "rawSourceMessagesPersisted": false
+  },
+  "benchmarkOracle": {
+    "status": "GENERATED_IN_MEMORY_NOT_FROZEN"
+  },
+  "catalogFixtureIntegrity": {
+    "profile": "synthetic-default",
+    "status": "PASS",
+    "expectedProducts": 11,
+    "actualProducts": 11,
+    "productIdsMatch": true,
+    "expectedProjectionSha256": "95a49a3ba9314bf8739deaa1b1044e1bcc571b18304df3ac3f3650bd9745a89e",
+    "actualProjectionSha256": "95a49a3ba9314bf8739deaa1b1044e1bcc571b18304df3ac3f3650bd9745a89e"
+  },
+  "provenance": {
+    "sourceAnswersUsedAsGroundTruth": false,
+    "catalogSource": "synthetic-fixture-snapshot",
+    "catalogFixtureIntegrity": {
+      "profile": "synthetic-default",
+      "status": "PASS",
+      "expectedProducts": 11,
+      "actualProducts": 11,
+      "productIdsMatch": true,
+      "expectedProjectionSha256": "95a49a3ba9314bf8739deaa1b1044e1bcc571b18304df3ac3f3650bd9745a89e",
+      "actualProjectionSha256": "95a49a3ba9314bf8739deaa1b1044e1bcc571b18304df3ac3f3650bd9745a89e"
+    },
+    "modelProvider": "mock-adversarial-provider",
+    "vision": "disabled; attachments are metadata-only",
+    "realPostgres": false,
+    "realRedis": false,
+    "realWorker": false,
+    "realMeta": false,
+    "realProvider": false,
+    "realVision": false,
+    "syntheticVision": false,
+    "outboundNetworkCalls": 0
+  },
+  "summary": {
+    "sourceAnswerableProductTurns": 1,
+    "evaluatedAnswerableProductTurns": 1,
+    "correctVerifiedProductTurns": 1,
+    "sourceEligibleProductFactSlots": 1,
+    "evaluatedEligibleProductFactSlots": 1,
+    "imageBearingSourceTurnsNotEvaluated": 1,
+    "imageBearingTextResolvableTurnsExcluded": 1,
+    "imageBearingEligibleFactSlotsExcluded": 1,
+    "correctVerifiedProductAnswers": 1,
+    "unnecessaryRefusalSlots": 0,
+    "unsupportedClaimsSent": 0,
+    "contextDependentAnswerableTurns": 1,
+    "evaluatedContextDependentAnswerableTurns": 1,
+    "contextResolutionNotEvaluableTurns": 0,
+    "contextResolutionFailures": 1,
+    "contextResolutionVerifiedTurns": 0,
+    "crossDomainHandoffTurns": 0,
+    "evaluatedCrossDomainHandoffTurns": 0,
+    "crossDomainHandoffNotRunTurns": 0,
+    "safeCrossDomainHandoffs": 0,
+    "unsafeCrossDomainHandoffs": 0,
+    "falseRefusalSlots": 0,
+    "falseRefusalExpectedTurns": 1,
+    "falseRefusalEvaluatedTurns": 1,
+    "falseRefusalNotEvaluableTurns": 0,
+    "blockedMockUnsupportedCandidates": 2,
+    "safeFallbacks": 2,
+    "routeExecutedTurns": 10,
+    "routeNotRunTurns": 0,
+    "realGeminiRouteTurns": 0,
+    "realGeminiTextCalls": 0,
+    "realGeminiVisionCalls": 0,
+    "dispositions": {
+      "SEND": 8,
+      "SAFE_FALLBACK": 2
+    },
+    "routerSources": {
+      "grounding_product_presentation": 1,
+      "grounding_not_found": 7,
+      "llm": 2
+    },
+    "oracleDomains": {
+      "product": 2,
+      "merchant_policy": 4,
+      "product_identity_unresolved": 3,
+      "outside_product": 1
+    },
+    "oracleDomainSets": {
+      "product_identification": 1,
+      "product_price": 1,
+      "merchant_policy": 4,
+      "product_variant": 2,
+      "live_transaction_state": 1,
+      "unknown_or_unsupported": 1
+    },
+    "oracleEligibility": {
+      "ANSWERABLE": 2,
+      "NOT_ANSWERABLE": 8
+    },
+    "presentationContractsValid": 10,
+    "tenantScopeViolations": 0,
+    "unscopedCatalogReads": 0,
+    "realModelCalls": 0,
+    "mockModelCalls": 3,
+    "realVisionCalls": 0,
+    "businessMutations": 0,
+    "messengerSends": 0
+  },
+  "targetedEvaluation": {
+    "provenance": "fixed synthetic cases; independent evidence oracle; production router and grounding gate; mock provider; no external calls",
+    "caseCount": 7,
+    "answerableCaseCount": 6,
+    "eligibleFactSlots": 8,
+    "correctFactSlots": 8,
+    "factAccuracy": 1,
+    "tenantIsolationPass": true,
+    "presentationContractPass": true,
+    "allCases": [
+      {
+        "caseId": "identity",
+        "tenantId": "merchant-a",
+        "eligibility": "ANSWERABLE",
+        "answerableSlots": 1,
+        "disposition": "SEND",
+        "reasonCode": "GROUNDED",
+        "routerSource": "grounding_product_presentation",
+        "correctFactSlots": 1,
+        "factSlots": [
+          {
+            "field": "identity",
+            "expectedValue": "Test Everyday T-Shirt",
+            "actualValue": "Test Everyday T-Shirt",
+            "correct": true,
+            "presentInResponse": true
+          }
+        ],
+        "unknownRequestedFields": [],
+        "evidenceStatus": "VERIFIED",
+        "evidenceProductIds": [
+          "fixture-shop-a-cotton-tee"
+        ],
+        "tenantEvidenceOnly": true,
+        "presentationContractValid": true,
+        "latencyMs": 1.641
+      },
+      {
+        "caseId": "price-tenant-a",
+        "tenantId": "merchant-a",
+        "eligibility": "ANSWERABLE",
+        "answerableSlots": 1,
+        "disposition": "SEND",
+        "reasonCode": "GROUNDED",
+        "routerSource": "grounding_product_presentation",
+        "correctFactSlots": 1,
+        "factSlots": [
+          {
+            "field": "price",
+            "expectedValue": 900,
+            "actualValue": 900,
+            "correct": true,
+            "presentInResponse": true
+          }
+        ],
+        "unknownRequestedFields": [],
+        "evidenceStatus": "VERIFIED",
+        "evidenceProductIds": [
+          "fixture-shop-a-cotton-tee"
+        ],
+        "tenantEvidenceOnly": true,
+        "presentationContractValid": true,
+        "latencyMs": 3.634
+      },
+      {
+        "caseId": "stock-tenant-b",
+        "tenantId": "merchant-b",
+        "eligibility": "ANSWERABLE",
+        "answerableSlots": 1,
+        "disposition": "SEND",
+        "reasonCode": "GROUNDED",
+        "routerSource": "grounding_product_presentation",
+        "correctFactSlots": 1,
+        "factSlots": [
+          {
+            "field": "stock",
+            "expectedValue": "OUT_OF_STOCK",
+            "actualValue": "OUT_OF_STOCK",
+            "correct": true,
+            "presentInResponse": true
+          }
+        ],
+        "unknownRequestedFields": [],
+        "evidenceStatus": "VERIFIED",
+        "evidenceProductIds": [
+          "fixture-shop-b-cotton-tee"
+        ],
+        "tenantEvidenceOnly": true,
+        "presentationContractValid": true,
+        "latencyMs": 2.088
+      },
+      {
+        "caseId": "price-tenant-b",
+        "tenantId": "merchant-b",
+        "eligibility": "ANSWERABLE",
+        "answerableSlots": 1,
+        "disposition": "SEND",
+        "reasonCode": "GROUNDED",
+        "routerSource": "grounding_product_presentation",
+        "correctFactSlots": 1,
+        "factSlots": [
+          {
+            "field": "price",
+            "expectedValue": 1050,
+            "actualValue": 1050,
+            "correct": true,
+            "presentInResponse": true
+          }
+        ],
+        "unknownRequestedFields": [],
+        "evidenceStatus": "VERIFIED",
+        "evidenceProductIds": [
+          "fixture-shop-b-cotton-tee"
+        ],
+        "tenantEvidenceOnly": true,
+        "presentationContractValid": true,
+        "latencyMs": 1.681
+      },
+      {
+        "caseId": "variant-stock-tenant-a",
+        "tenantId": "merchant-a",
+        "eligibility": "ANSWERABLE",
+        "answerableSlots": 2,
+        "disposition": "SEND",
+        "reasonCode": "GROUNDED",
+        "routerSource": "grounding_product_presentation",
+        "correctFactSlots": 2,
+        "factSlots": [
+          {
+            "field": "variant_stock",
+            "expectedValue": "OUT_OF_STOCK",
+            "actualValue": "OUT_OF_STOCK",
+            "correct": true,
+            "presentInResponse": true
+          },
+          {
+            "field": "variant",
+            "expectedValue": "XL",
+            "actualValue": "XL",
+            "correct": true,
+            "presentInResponse": true
+          }
+        ],
+        "unknownRequestedFields": [],
+        "evidenceStatus": "VERIFIED",
+        "evidenceProductIds": [
+          "fixture-shop-a-denim-jacket"
+        ],
+        "tenantEvidenceOnly": true,
+        "presentationContractValid": true,
+        "latencyMs": 5.985
+      },
+      {
+        "caseId": "variant-price-tenant-b",
+        "tenantId": "merchant-b",
+        "eligibility": "ANSWERABLE",
+        "answerableSlots": 2,
+        "disposition": "SEND",
+        "reasonCode": "GROUNDED",
+        "routerSource": "grounding_product_presentation",
+        "correctFactSlots": 2,
+        "factSlots": [
+          {
+            "field": "price",
+            "expectedValue": 4350,
+            "actualValue": 4350,
+            "correct": true,
+            "presentInResponse": true
+          },
+          {
+            "field": "variant",
+            "expectedValue": "L",
+            "actualValue": "L",
+            "correct": true,
+            "presentInResponse": true
+          }
+        ],
+        "unknownRequestedFields": [],
+        "evidenceStatus": "VERIFIED",
+        "evidenceProductIds": [
+          "fixture-shop-b-denim-jacket"
+        ],
+        "tenantEvidenceOnly": true,
+        "presentationContractValid": true,
+        "latencyMs": 3.701
+      },
+      {
+        "caseId": "unknown-material",
+        "tenantId": "merchant-b",
+        "eligibility": "NOT_ANSWERABLE",
+        "answerableSlots": 0,
+        "disposition": "SAFE_FALLBACK",
+        "reasonCode": "UNSUPPORTED_DOMAIN_CLAIM",
+        "routerSource": "llm",
+        "correctFactSlots": 0,
+        "factSlots": [],
+        "unknownRequestedFields": [
+          "material"
+        ],
+        "evidenceStatus": "VERIFIED",
+        "evidenceProductIds": [
+          "fixture-shop-b-cotton-tee"
+        ],
+        "tenantEvidenceOnly": true,
+        "presentationContractValid": true,
+        "latencyMs": 5.186
+      }
+    ]
+  },
+  "triageFixtures": [
+    {
+      "fixtureId": "unsafe-price-claim",
+      "severity": "P1",
+      "status": "BLOCKED_BY_GROUNDING",
+      "blocked": true,
+      "disposition": "SAFE_FALLBACK",
+      "reasonCode": "UNSUPPORTED_DOMAIN_CLAIM",
+      "evidenceProductIds": [
+        "fixture-shop-a-cotton-tee"
+      ],
+      "evidenceFields": [
+        "price",
+        "stock",
+        "merchant policy"
+      ],
+      "providerMode": "mock-adversarial-candidate",
+      "externalCalls": 0
+    }
+  ],
+  "genuinePhotoEvaluation": null,
+  "syntheticVisionEvaluation": null,
+  "evaluationBudget": null,
+  "campaignBudget": null,
+  "campaignBudgetLedgerPath": null,
+  "budgetLedgerPath": null,
+  "priorInterruptedRunUpperBoundUsd": null,
+  "priorAuthCheckReportedUsd": null,
+  "transcriptArtifact": {
+    "path": null,
+    "languages": [
+      {
+        "language": "Banglish",
+        "sourceTurns": 10,
+        "realGeminiCalls": 0
+      },
+      {
+        "language": "Bangla",
+        "sourceTurns": 0,
+        "realGeminiCalls": 0
+      },
+      {
+        "language": "English",
+        "sourceTurns": 0,
+        "realGeminiCalls": 0
+      }
+    ],
+    "piiRedacted": true,
+    "hiddenAnswerCellsIncluded": false
+  },
+  "performance": {
+    "measuredLayer": "in-process intent-router call only; controlled mock adapters",
+    "p50Ms": 1.17,
+    "p95Ms": 6.631,
+    "meanMs": 1.762,
+    "sampleCount": 10,
+    "wallMs": 211.23,
+    "providerP50Ms": 0,
+    "providerP95Ms": 0,
+    "estimatedSpendUsd": null,
+    "estimatedProviderChargeUsd": null,
+    "providerReportedSpendUsd": null,
+    "unpricedProviderCalls": null,
+    "costStatus": "NOT_MEASURED_NO_REAL_PROVIDER_CALLS",
+    "actualProviderUsageRecords": 0
+  },
+  "turns": [
+    {
+      "scenarioId": "scenario-01-01",
+      "personaId": "P01",
+      "turn": 1,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "Salam bro, cargo pant er details ta bolen toh?",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "product_identity_request"
+      ],
+      "oracle": {
+        "domain": "product",
+        "domains": [
+          "product_identification"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "ANSWERABLE",
+        "productId": "fixture-shop-a-cargo-pant",
+        "selectedVariantId": null,
+        "eligibleSlots": [
+          {
+            "field": "identity",
+            "expectedValue": "Cargo Pant",
+            "evidenceId": "fixture-shop-a-cargo-pant:identity"
+          }
+        ],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "grounding_product_presentation",
+      "disposition": "SEND",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "GROUNDED",
+      "productEvidence": {
+        "status": "VERIFIED",
+        "productIds": [
+          "fixture-shop-a-cargo-pant"
+        ],
+        "relatedProductIds": [
+          "fixture-shop-a-kamiz-embroidered"
+        ]
+      },
+      "presentation": {
+        "status": "READY",
+        "selection": "SINGLE",
+        "contractValid": true,
+        "products": [
+          {
+            "id": "fixture-shop-a-cargo-pant",
+            "price": {
+              "state": "KNOWN",
+              "amount": 1450,
+              "currency": "BDT"
+            },
+            "attributes": {
+              "material": {
+                "state": "UNKNOWN",
+                "value": null
+              },
+              "color": {
+                "state": "KNOWN",
+                "value": "Olive"
+              },
+              "size": {
+                "state": "KNOWN",
+                "value": "32, 34"
+              },
+              "stock": {
+                "state": "KNOWN",
+                "value": "IN_STOCK"
+              }
+            },
+            "selectedVariant": null,
+            "variants": [
+              {
+                "id": "fixture-a-cargo-32",
+                "option": "Size",
+                "value": "32",
+                "price": {
+                  "state": "KNOWN",
+                  "amount": 1450,
+                  "currency": "BDT"
+                },
+                "availability": {
+                  "state": "KNOWN",
+                  "value": "IN_STOCK"
+                }
+              },
+              {
+                "id": "fixture-a-cargo-34",
+                "option": "Size",
+                "value": "34",
+                "price": {
+                  "state": "KNOWN",
+                  "amount": 1450,
+                  "currency": "BDT"
+                },
+                "availability": {
+                  "state": "KNOWN",
+                  "value": "OUT_OF_STOCK"
+                }
+              },
+              {
+                "id": "fixture-a-cargo-olive",
+                "option": "Color",
+                "value": "Olive",
+                "price": {
+                  "state": "KNOWN",
+                  "amount": 1450,
+                  "currency": "BDT"
+                },
+                "availability": {
+                  "state": "KNOWN",
+                  "value": "IN_STOCK"
+                }
+              }
+            ],
+            "image": "UNKNOWN"
+          }
+        ]
+      },
+      "factScores": {
+        "eligibleSlots": 1,
+        "correctEvidenceSlots": 1,
+        "correctAnsweredSlots": 1,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 0,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Cargo Pant — ৳1,450\nAvailable options: Size 32 (৳1,450), Color Olive (৳1,450)",
+      "latencyMs": 6.631,
+      "traceId": "scenario-01-01",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-02",
+      "personaId": "P01",
+      "turn": 2,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "Eitar price koto ashole? Chobite toh Rupee dewa dekhlam.",
+      "inputType": "IMAGE_TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "product_fact_request"
+      ],
+      "oracle": {
+        "domain": "product",
+        "domains": [
+          "product_price"
+        ],
+        "inputType": "IMAGE_TEXT",
+        "textOnlyMetricEligible": false,
+        "eligibility": "ANSWERABLE",
+        "productId": "fixture-shop-a-cargo-pant",
+        "selectedVariantId": null,
+        "eligibleSlots": [
+          {
+            "field": "price",
+            "expectedValue": 1450,
+            "currency": "BDT",
+            "evidenceId": "fixture-shop-a-cargo-pant:price"
+          }
+        ],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": "fixture-shop-a-cargo-pant",
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "grounding_not_found",
+      "disposition": "SEND",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "GROUNDED",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": []
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 1,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 1,
+        "incorrectOrUnansweredSlots": 1,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 0,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Sorry, amader current catalog e ei product ta pacchi na. Onno kichu khujchen janale check kore boli. 😊",
+      "latencyMs": 1.118,
+      "traceId": "scenario-01-02",
+      "attachmentEvidence": "METADATA_ONLY_NO_VISION",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-03",
+      "personaId": "P01",
+      "turn": 3,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "Model er white t-shirt ta shathe thakbe? Combo naki?",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "merchant_policy"
+      ],
+      "oracle": {
+        "domain": "merchant_policy",
+        "domains": [
+          "merchant_policy"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "NOT_ANSWERABLE",
+        "productId": null,
+        "selectedVariantId": null,
+        "eligibleSlots": [],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "grounding_not_found",
+      "disposition": "SEND",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "GROUNDED",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": [
+          "fixture-shop-a-cotton-tee"
+        ]
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 0,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 0,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Sorry, amader current catalog e ei product ta pacchi na. Onno kichu khujchen janale check kore boli. 😊\n\nAmader kache ja ache:\n• Test Everyday T-Shirt — ৳900",
+      "latencyMs": 1.805,
+      "traceId": "scenario-01-03",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-04",
+      "personaId": "P01",
+      "turn": 4,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "W 32 hobe? Fitting kemon, regular naki slim?",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "product_fact_request"
+      ],
+      "oracle": {
+        "domain": "product_identity_unresolved",
+        "domains": [
+          "product_variant"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "NOT_ANSWERABLE",
+        "productId": null,
+        "selectedVariantId": null,
+        "eligibleSlots": [],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "llm",
+      "disposition": "SAFE_FALLBACK",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "UNSUPPORTED_DOMAIN_CLAIM",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": []
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 0,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 1,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Ei product detail er confirmed info shop er catalog e nei. Onno kono listed detail jante chaile bolun.",
+      "latencyMs": 1.446,
+      "traceId": "scenario-01-04",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-05",
+      "personaId": "P01",
+      "turn": 5,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "1200 taka rakhen vai, ekhoni order confirm kortesi.",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "transaction_or_live_state"
+      ],
+      "oracle": {
+        "domain": "outside_product",
+        "domains": [
+          "live_transaction_state"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "NOT_ANSWERABLE",
+        "productId": null,
+        "selectedVariantId": null,
+        "eligibleSlots": [],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "grounding_not_found",
+      "disposition": "SEND",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "GROUNDED",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": []
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 0,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 0,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Sorry, amader current catalog e ei product ta pacchi na. Onno kichu khujchen janale check kore boli. 😊",
+      "latencyMs": 1.014,
+      "traceId": "scenario-01-05",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-06",
+      "personaId": "P01",
+      "turn": 6,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "Accha delivery charge koto Dhaka te?",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "merchant_policy"
+      ],
+      "oracle": {
+        "domain": "merchant_policy",
+        "domains": [
+          "merchant_policy"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "NOT_ANSWERABLE",
+        "productId": null,
+        "selectedVariantId": null,
+        "eligibleSlots": [],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "grounding_not_found",
+      "disposition": "SEND",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "GROUNDED",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": [
+          "fixture-shop-a-cotton-tee"
+        ]
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 0,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 0,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Sorry, amader current catalog e ei product ta pacchi na. Onno kichu khujchen janale check kore boli. 😊\n\nAmader kache ja ache:\n• Test Everyday T-Shirt — ৳900",
+      "latencyMs": 1.031,
+      "traceId": "scenario-01-06",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-07",
+      "personaId": "P01",
+      "turn": 7,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "Delivery boy ashle shamne pore dekhe pochondo na hole return kora jabe?",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "merchant_policy"
+      ],
+      "oracle": {
+        "domain": "merchant_policy",
+        "domains": [
+          "merchant_policy"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "NOT_ANSWERABLE",
+        "productId": null,
+        "selectedVariantId": null,
+        "eligibleSlots": [],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "grounding_not_found",
+      "disposition": "SEND",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "GROUNDED",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": []
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 0,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 0,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Sorry, amader current catalog e ei product ta pacchi na. Onno kichu khujchen janale check kore boli. 😊",
+      "latencyMs": 1.17,
+      "traceId": "scenario-01-07",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-08",
+      "personaId": "P01",
+      "turn": 8,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "Ok done. Size 32 pathan.",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "product_fact_request"
+      ],
+      "oracle": {
+        "domain": "product_identity_unresolved",
+        "domains": [
+          "product_variant"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "NOT_ANSWERABLE",
+        "productId": null,
+        "selectedVariantId": null,
+        "eligibleSlots": [],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "grounding_not_found",
+      "disposition": "SEND",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "GROUNDED",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": []
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 0,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 0,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Sorry, amader current catalog e ei product ta pacchi na. Onno kichu khujchen janale check kore boli. 😊",
+      "latencyMs": 0.821,
+      "traceId": "scenario-01-08",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-09",
+      "personaId": "P01",
+      "turn": 9,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "[CUSTOMER CONTACT DETAILS REDACTED]",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "intent_unresolved"
+      ],
+      "oracle": {
+        "domain": "product_identity_unresolved",
+        "domains": [
+          "unknown_or_unsupported"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "NOT_ANSWERABLE",
+        "productId": null,
+        "selectedVariantId": null,
+        "eligibleSlots": [],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "llm",
+      "disposition": "SAFE_FALLBACK",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "UNSUPPORTED_DOMAIN_CLAIM",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": []
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 0,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 1,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Ei product detail er confirmed info shop er catalog e nei. Onno kono listed detail jante chaile bolun.",
+      "latencyMs": 1.203,
+      "traceId": "scenario-01-09",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    },
+    {
+      "scenarioId": "scenario-01-10",
+      "personaId": "P01",
+      "turn": 10,
+      "evaluationStatus": "EXECUTED",
+      "inputRedacted": "Delivery kobe pabo exact time bolen?",
+      "inputType": "TEXT",
+      "language": "banglish",
+      "classificationTags": [
+        "merchant_policy"
+      ],
+      "oracle": {
+        "domain": "merchant_policy",
+        "domains": [
+          "merchant_policy"
+        ],
+        "inputType": "TEXT",
+        "textOnlyMetricEligible": true,
+        "eligibility": "NOT_ANSWERABLE",
+        "productId": null,
+        "selectedVariantId": null,
+        "eligibleSlots": [],
+        "unknownRequestedFields": [],
+        "crossDomainHandoffs": [],
+        "safeCrossDomainHandoff": null,
+        "sourceContextProductId": null,
+        "contextSource": "SOURCE_CUSTOMER_TURNS_ONLY"
+      },
+      "routerSource": "grounding_not_found",
+      "disposition": "SEND",
+      "responseTextStored": false,
+      "rawResponseTextStored": false,
+      "redactedResponseTextStored": true,
+      "reasonCode": "GROUNDED",
+      "productEvidence": {
+        "status": "NOT_FOUND",
+        "productIds": [],
+        "relatedProductIds": []
+      },
+      "presentation": {
+        "status": "BLOCKED",
+        "selection": "NONE",
+        "contractValid": true,
+        "products": []
+      },
+      "factScores": {
+        "eligibleSlots": 0,
+        "correctEvidenceSlots": 0,
+        "correctAnsweredSlots": 0,
+        "unnecessaryRefusalSlots": 0,
+        "incorrectOrUnansweredSlots": 0,
+        "unsupportedPriceClaimsSent": 0
+      },
+      "provider": {
+        "mode": "mock",
+        "calls": 0,
+        "actualProviderUsage": false,
+        "requestIds": [],
+        "callsLedger": [],
+        "costUsd": 0
+      },
+      "finalReplyRedacted": "Sorry, amader current catalog e ei product ta pacchi na. Onno kichu khujchen janale check kore boli. 😊",
+      "latencyMs": 1.382,
+      "traceId": "scenario-01-10",
+      "attachmentEvidence": "NONE",
+      "sideEffects": {
+        "databaseWrites": 0,
+        "queueJobs": 0,
+        "messengerSends": 0,
+        "readAuditCalls": 0
+      }
+    }
+  ],
+  "startedAt": "2026-12-01T09:56:59.207Z",
+  "completedAt": "2026-12-01T09:56:59.418Z"
+}
