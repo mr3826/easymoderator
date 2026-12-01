@@ -46,6 +46,9 @@ function notificationTitle(notification: NotificationRow, t: ReturnType<typeof u
     case "channel.refresh_failed_repeatedly":
       suffix = "channelRefreshFailedRepeatedly";
       break;
+    case "payment_confirmation":
+      suffix = "paymentConfirmation";
+      break;
     default:
       break;
   }

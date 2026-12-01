@@ -2735,7 +2735,7 @@
     },
     "channels": {
       "badge": {
-        "billingPaused": "Replies paused",
+        "billingPaused": "Replies paused — billing hold",
         "clamped": "Limited by shop",
         "inherited": "Inherited",
         "overridden": "Page setting",
@@ -3223,8 +3223,8 @@
         "name": "Business Info"
       },
       "channels": {
-        "desc": "Connect Facebook Pages and manage channel automation",
-        "name": "Channels & Automation"
+        "desc": "Connect your Facebook Pages and set up reply automation",
+        "name": "Facebook Pages"
       },
       "deliverySettings": {
         "desc": "Configure couriers, delivery charges and zones",
@@ -4465,7 +4465,8 @@
       "titles": {
         "metaReconnectRequired": "Facebook Page needs reconnection",
         "channelRefreshFailedRepeatedly": "Page connection needs attention",
-        "generic": "Account update"
+        "generic": "Account update",
+        "paymentConfirmation": "Payment request needs your decision"
       }
     }
   },

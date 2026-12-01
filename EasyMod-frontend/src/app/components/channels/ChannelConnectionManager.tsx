@@ -562,7 +562,7 @@ export function ChannelHealthGrid({
         ok={
           !channel.tokenExpiresAt || new Date(channel.tokenExpiresAt).getTime() > Date.now()
         }
-        okText={t("channels.health.notExpiredUnverified", "Not expired (unverified)")}
+        okText={t("channels.health.notExpiredUnverified", "Still valid")}
         badText={t("channels.health.expired", "Expired")}
       />
       <HealthRow

@@ -24,10 +24,10 @@ const MODE_LABEL: Record<Mode, string> = {
 
 const BADGE_LABEL: Record<Badge, string> = {
   inherited: 'Inherited',
-  overridden: 'Overridden',
-  clamped: 'Clamped by business',
+  overridden: 'Page setting',
+  clamped: 'Limited by shop',
   stopped: 'Stopped',
-  billingPaused: 'Paused — billing',
+  billingPaused: 'Replies paused — billing hold',
 };
 
 const RANK: Record<Mode, number> = { AUTO: 1, DRAFT: 2, MANUAL: 3 };
