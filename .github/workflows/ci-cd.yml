@@ -104,14 +104,6 @@ on:
         required: false
         type: string
         default: EASYMOD_AFTER_DONE
-      # Batch C (opt-in, default OFF): when 'true' on a trusted main run, the
-      # qualify job may reuse a fresh candidate qualification record and skip
-      # ONLY the four source-verification jobs. 'false'/empty/unset reduces
-      # byte-equivalently to the pre-Batch-C graph.
-      reuse_qualification:
-        required: false
-        type: string
-        default: 'false'
   workflow_dispatch:
     inputs:
       target:
@@ -179,11 +171,6 @@ on:
         description: 'Read-only inbound trace window end (ISO UTC); used only with target=probe.'
         required: false
         default: ''
-        type: string
-      reuse_qualification:
-        description: 'Batch C reuse (default false = zero behavior change). true lets a fresh, API-verified candidate qualification record skip ONLY test/integration/meta-e2e/frontend-e2e on this trusted main run. Every freshness/deploy check stays live.'
-        required: false
-        default: 'false'
         type: string
       # trace_marker is available through workflow_call. Direct dispatch uses
       # the same stable default to keep workflow_dispatch under GitHub's limit.
@@ -331,163 +318,6 @@ jobs:
           echo "build_backend=$build_backend" >> "$GITHUB_OUTPUT"
           echo "build_frontend=$build_frontend" >> "$GITHUB_OUTPUT"
 
-  # ── 1b. Batch C — trusted verification-reuse qualification ──────────────────
-  # Design: cicd-efficiency-20261201/BATCH-C-DESIGN.md. Runs ONLY when an
-  # operator explicitly opts in (reuse_qualification='true' on a trusted main
-  # dispatch/call). It discovers the newest completed green ci-cd.yml run for
-  # THIS exact SHA (never itself), downloads that run's qualification record
-  # artifact, cross-checks every recorded job conclusion against the Actions
-  # API (server-side truth — a record label alone is untrusted, mission §11),
-  # re-derives Security Scan freshness from the live API, and only then prints
-  # QUALIFY_VALID. Any failure mode (no candidate run, no/stale/tampered
-  # record, lockfile/dockerfile/workflow drift, API unreachable, security
-  # evidence mismatch) leaves outputs.valid unset, so the four source-
-  # verification jobs run exactly as they did before Batch C. This job never
-  # fails the promotion on a missing record, and it consults NO authorization
-  # state (DEPLOY-<sha>, PRODUCTION_DEPLOY_ENABLED, environment approval stay
-  # exclusively in deploy/restore-floor).
-  qualify:
-    name: Qualify candidate verification record
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: [changes]
-    if: |
-      always() && !cancelled() &&
-      needs.changes.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') &&
-      github.ref == 'refs/heads/main' &&
-      inputs.reuse_qualification == 'true' &&
-      inputs.target != 'restore-floor' &&
-      inputs.target != 'probe'
-    permissions:
-      contents: read
-      actions: read
-      packages: none
-    outputs:
-      valid: ${{ steps.verify.outputs.valid }}
-      reason: ${{ steps.verify.outputs.reason }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Discover trusted candidate run
-        id: discover
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          ME: ${{ github.run_id }}
-          TTL_SECONDS: '86400'
-        run: |
-          set -euo pipefail
-          # Same-workflow filter is essential: ci-cd.yml runs only ever come
-          # from the trusted release entrypoint (push->call) or a main dispatch.
-          # Newest-first listing default + head -n1 = the most recent green run
-          # for this SHA within the TTL window, excluding this very run.
-          # Deliberately NOT --paginate: the newest page of 100 completed runs
-          # cannot plausibly be reached before the TTL window expires, and an
-          # unbounded walk would re-scan the whole run history every promotion.
-          window="$(date -u -d "@$(( $(date -u +%s) - TTL_SECONDS ))" +%Y-%m-%dT%H:%M:%SZ)"
-          line="$(gh api "repos/$REPO/actions/workflows/ci-cd.yml/runs?branch=main&status=completed&per_page=100" \
-            --jq ".workflow_runs[] | select(.head_sha == \"$SHA\") | select(.id != $ME) | select(.conclusion == \"success\") | select(.created_at >= \"$window\") | [.id, .run_attempt, .created_at] | @tsv" 2>/dev/null | head -n1 || true)"
-          if [ -z "$line" ]; then
-            echo "QUALIFY_INVALID candidate_run_not_found"
-            echo "run_id=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          IFS=$'\t' read -r rid rattempt rcreated <<< "$line"
-          echo "candidate run: id=$rid attempt=$rattempt created=$rcreated"
-          echo "run_id=$rid" >> "$GITHUB_OUTPUT"
-          echo "run_attempt=$rattempt" >> "$GITHUB_OUTPUT"
-          echo "created_at=$rcreated" >> "$GITHUB_OUTPUT"
-
-      - name: Download qualification record artifact
-        if: steps.discover.outputs.run_id != ''
-        continue-on-error: true
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: candidate-qualification-${{ github.sha }}
-          path: _tmp/qualification
-          run-id: ${{ steps.discover.outputs.run_id }}
-          repository: ${{ github.repository }}
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Resolve live Security Scan evidence
-        if: steps.discover.outputs.run_id != ''
-        id: sec
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          # Newest completed Security Scan run for THIS sha, whatever its
-          # conclusion: the validator binds the record's security.run_id to it
-          # (anti-swap). A newer failing scan therefore invalidates reuse.
-          line="$(gh api "repos/$REPO/actions/workflows/security-scan.yml/runs?branch=main&head_sha=$SHA&status=completed&per_page=10" \
-            --jq '.workflow_runs[0] | [.id, .head_sha, .conclusion, .created_at] | @tsv' 2>/dev/null || true)"
-          if [ -n "$line" ]; then
-            IFS=$'\t' read -r sid shead scon screated <<< "$line"
-            echo "security run: id=$sid head=$shead conclusion=$scon created=$screated"
-            echo "run_id=$sid" >> "$GITHUB_OUTPUT"
-            echo "head_sha=$shead" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Verify candidate run against the Actions API
-        if: steps.discover.outputs.run_id != ''
-        id: verify
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          EXPECTED_SHA: ${{ github.sha }}
-          CAND_ID: ${{ steps.discover.outputs.run_id }}
-          SEC_RUN_ID: ${{ steps.sec.outputs.run_id }}
-          SEC_HEAD_SHA: ${{ steps.sec.outputs.head_sha }}
-        run: |
-          set -uo pipefail
-          REC=_tmp/qualification/candidate-qualification.json
-          invalid() {
-            echo "QUALIFY_INVALID $1"
-            echo "valid=false" >> "$GITHUB_OUTPUT"
-            echo "reason=$1" >> "$GITHUB_OUTPUT"
-            exit 0
-          }
-          [ -s "$REC" ] || invalid record_artifact_missing
-          rid="$(jq -r '.run_id | tostring' "$REC" 2>/dev/null || true)"
-          [ "$rid" = "$CAND_ID" ] || invalid record_run_id_mismatch
-          run_line="$(gh api "repos/$REPO/actions/runs/$CAND_ID" --jq '[.status, .conclusion, .run_attempt] | @tsv' 2>/dev/null || true)"
-          [ -n "$run_line" ] || invalid candidate_run_unreachable
-          IFS=$'\t' read -r rstatus rcon rattempt <<< "$run_line"
-          { [ "$rstatus" = "completed" ] && [ "$rcon" = "success" ]; } || invalid candidate_run_not_success
-          rec_attempt="$(jq -r '.run_attempt | tostring' "$REC" 2>/dev/null || true)"
-          [ "$rattempt" = "$rec_attempt" ] || invalid record_run_attempt_mismatch
-          # Server-side per-job truth: every job the record names must exist in
-          # the candidate run as completed with EXACTLY the recorded conclusion.
-          jobs_tsv="$(gh api --paginate "repos/$REPO/actions/runs/$CAND_ID/jobs?per_page=100" \
-            --jq '.jobs[] | [.name, .status, .conclusion] | @tsv' 2>/dev/null || true)"
-          [ -n "$jobs_tsv" ] || invalid candidate_jobs_unreachable
-          for key in test integration meta_e2e frontend_e2e build deployment_config; do
-            jname="$(jq -r --arg k "$key" '.jobs[$k].name // empty' "$REC")"
-            jres="$(jq -r --arg k "$key" '.jobs[$k].result // empty' "$REC")"
-            { [ -n "$jname" ] && [ -n "$jres" ]; } || invalid "record_job_key_missing:$key"
-            entry="$(awk -F'\t' -v n="$jname" '$1 == n { print $2 "|" $3; exit }' <<< "$jobs_tsv")"
-            [ "$entry" = "completed|$jres" ] || invalid "jobs_api_mismatch:$key"
-          done
-          # Pure validator: schema/sha/ref/TTL/jobs-vs-impact/digests/live
-          # lockfile+dockerfile+workflow drift/security env binding.
-          if out="$(node EasyMod-backend/scripts/verify-candidate-qualification.js "$REC" 2>&1)"; then
-            printf '%s\n' "$out"
-            echo "valid=true" >> "$GITHUB_OUTPUT"
-            echo "reason=qualified" >> "$GITHUB_OUTPUT"
-          else
-            printf '%s\n' "$out"
-            echo "valid=false" >> "$GITHUB_OUTPUT"
-            first="$(printf '%s\n' "$out" | grep '^QUALIFY_INVALID' | head -n1 | cut -d' ' -f2- || true)"
-            echo "reason=${first:-validator_rejected}" >> "$GITHUB_OUTPUT"
-          fi
-          exit 0
-
   # ── 2. Test gate — must pass before any image is built or deployed ──────────
   # This is the gate that makes the silent-failure bug class (job-not-enqueued /
   # sent:false) impossible to ship "green": backend unit tests run here, and the
@@ -496,18 +326,8 @@ jobs:
     name: Quality fast (affected backend/frontend)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [changes, qualify]
-    # Batch C: always()+!cancelled() preserves the implicit needs-success rule
-    # exactly (changes success is asserted explicitly; a skipped/failed
-    # non-required qualify only matters through the outputs.valid reference).
-    # The final negation term is FALSE whenever reuse_qualification != 'true'
-    # (push events leave inputs empty), so with the opt-in unset this job's
-    # behavior is identical to its pre-Batch-C condition.
-    if: |
-      always() && !cancelled() &&
-      needs.changes.result == 'success' &&
-      (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true') &&
-      !(inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     permissions:
       contents: read
       packages: none
@@ -579,14 +399,8 @@ jobs:
     # Pinned: Playwright 1.58.2 cannot install Chromium on ubuntu-26.04 (ubuntu-latest).
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [changes, qualify]
-    # Batch C gated (see test): identical to the pre-Batch-C condition unless
-    # reuse_qualification='true' AND qualify validated a fresh candidate record.
-    if: |
-      always() && !cancelled() &&
-      needs.changes.result == 'success' &&
-      needs.changes.outputs.frontend == 'true' &&
-      !(inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
     permissions:
       contents: read
       packages: none
@@ -661,7 +475,7 @@ jobs:
     name: Meta-shaped E2E (AI trust boundary)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [changes, qualify]
+    needs: [changes]
     # R05: this suite exercises the backend Meta transport trust boundary only
     # (the frontend Playwright lane covers the browser). Gating it on `backend`
     # stops it allocating a runner + PG/Redis containers for a frontend-only
@@ -669,13 +483,7 @@ jobs:
     # result as NOT_REQUIRED (it can only skip when backend was not touched),
     # so a frontend-only main push still publishes. The steps inside were
     # already backend-gated; this just avoids the empty allocation.
-    # Batch C: skipped-by-qualification follows the same NOT_REQUIRED tolerance
-    # downstream (see deployment-config/build); inert when the opt-in is off.
-    if: |
-      always() && !cancelled() &&
-      needs.changes.result == 'success' &&
-      needs.changes.outputs.backend == 'true' &&
-      !(inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')
+    if: needs.changes.outputs.backend == 'true'
     permissions:
       contents: read
       packages: none
@@ -734,26 +542,20 @@ jobs:
     name: Deployment configuration dry run
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [changes, qualify, test, meta-e2e]
+    needs: [changes, test, meta-e2e]
     # R05: meta-e2e is now backend-only, so it legitimately reports 'skipped' on
     # a frontend-only change. Tolerance is tied to the SAME output that gates the
     # job (`backend != 'true'`), not the literal 'skipped': success OR "not
     # required for this diff" passes, while an ANOMALOUS skip (backend==true yet
     # skipped) still blocks. A genuine meta-e2e failure blocks deployment-config.
-    # Batch C adds a third tolerated case to the test/meta-e2e terms: a skip
-    # produced by a VALID qualification record (reuse opt-in on AND
-    # qualify.outputs.valid == 'true'). The dry-run itself still executes
-    # fresh — Batch C never reuses deployment-side checks. With the opt-in off
-    # the two extra terms are always false, so this condition reduces to the
-    # pre-Batch-C expression exactly.
     if: |
       always() &&
       (
         ((github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && (inputs.target == 'probe' || inputs.target == 'restore-floor')) ||
         (
           needs.changes.result == 'success' &&
-          (needs.test.result == 'success' || (needs.test.result == 'skipped' && inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')) &&
-          (needs.meta-e2e.result == 'success' || needs.changes.outputs.backend != 'true' || (needs.meta-e2e.result == 'skipped' && inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')) &&
+          needs.test.result == 'success' &&
+          (needs.meta-e2e.result == 'success' || needs.changes.outputs.backend != 'true') &&
           (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
         )
       ) &&
@@ -1117,14 +919,8 @@ jobs:
     name: Backend integration (PostgreSQL + Redis)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [changes, qualify]
-    # Batch C gated (see meta-e2e): inert identical condition when the opt-in
-    # is off; skippable only on a qualified candidate record.
-    if: |
-      always() && !cancelled() &&
-      needs.changes.result == 'success' &&
-      needs.changes.outputs.backend == 'true' &&
-      !(inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
     permissions:
       contents: read
       packages: none
@@ -1230,7 +1026,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    needs: [changes, qualify, test, integration, meta-e2e, deployment-config]
+    needs: [changes, test, integration, meta-e2e, deployment-config]
     # R05: needs [.. integration, meta-e2e ..] which are now backend-only and
     # report 'skipped' on a frontend-only main push. Without always() + explicit
     # guards that skip would silently cancel the frontend image build/publish.
@@ -1238,20 +1034,16 @@ jobs:
     # meta-e2e tolerance is tied to `backend != 'true'` (the same output gating
     # them), so success OR "not required for this diff" publishes the frontend,
     # while an anomalous backend==true skip or any real failure still blocks.
-    # Batch C adds the qualification-valid case to test/integration/meta-e2e
-    # (skip produced ONLY by reuse opt-in + valid record). Publishing itself is
-    # never a reuse decision: build inputs come from this run's checkout and
-    # the exact-artifact validators below stay untouched.
     if: |
       always() &&
       github.event_name != 'pull_request' &&
       github.ref == 'refs/heads/main' &&
       inputs.target != 'restore-floor' &&
       needs.changes.result == 'success' &&
-      (needs.test.result == 'success' || (needs.test.result == 'skipped' && inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')) &&
+      needs.test.result == 'success' &&
       needs.deployment-config.result == 'success' &&
-      (needs.integration.result == 'success' || needs.changes.outputs.backend != 'true' || (needs.integration.result == 'skipped' && inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')) &&
-      (needs.meta-e2e.result == 'success' || needs.changes.outputs.backend != 'true' || (needs.meta-e2e.result == 'skipped' && inputs.reuse_qualification == 'true' && needs.qualify.outputs.valid == 'true')) &&
+      (needs.integration.result == 'success' || needs.changes.outputs.backend != 'true') &&
+      (needs.meta-e2e.result == 'success' || needs.changes.outputs.backend != 'true') &&
       (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
     outputs:
       backend_tag: ${{ steps.meta.outputs.backend_tag }}
@@ -1595,145 +1387,6 @@ jobs:
             VITE_BKASH_ENABLED=${{ vars.BKASH_ENABLED || 'false' }}
           cache-from: type=registry,ref=${{ env.GHCR_FRONTEND }}:buildcache
           cache-to: type=registry,ref=${{ env.GHCR_FRONTEND }}:buildcache,mode=max
-
-  # ── 3b. Batch C — emit the candidate qualification record ───────────────────
-  # Emitted by a fully green, COMPLETE-PAIR main candidate run (the trusted
-  # record side of BATCH-C-DESIGN.md). Nothing depends on this job: its mere
-  # presence is the attestation, and its failure NEVER reddens the candidate —
-  # every abnormal case logs a reason and skips the upload, which simply leaves
-  # the promotion with no record to reuse (jobs then run exactly as before).
-  # The pair-scope requirement (build_backend AND build_frontend success)
-  # means a backend- or frontend-only dispatch, whose un-built side is an
-  # operator-pinned rollback digest rather than a verified candidate digest,
-  # never records. Because needs.test must be 'success', a run that reused a
-  # qualification record never re-records, so no same-name artifact collision.
-  record-qualification:
-    name: Record candidate qualification
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: [changes, test, integration, meta-e2e, frontend-e2e, deployment-config, build]
-    if: |
-      always() &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name != 'pull_request' &&
-      inputs.target != 'restore-floor' &&
-      needs.changes.result == 'success' &&
-      needs.changes.outputs.build_backend == 'true' &&
-      needs.changes.outputs.build_frontend == 'true' &&
-      needs.test.result == 'success' &&
-      (needs.integration.result == 'success' || (needs.integration.result == 'skipped' && needs.changes.outputs.backend != 'true')) &&
-      (needs.meta-e2e.result == 'success' || (needs.meta-e2e.result == 'skipped' && needs.changes.outputs.backend != 'true')) &&
-      (needs.frontend-e2e.result == 'success' || (needs.frontend-e2e.result == 'skipped' && needs.changes.outputs.frontend != 'true')) &&
-      needs.deployment-config.result == 'success' &&
-      needs.build.result == 'success'
-    # actions: read is needed for the Security Scan run lookup via gh api;
-    # artifact UPLOAD runs under the same runtime token the existing evidence
-    # uploads (frontend-e2e, deployment-config) already use in this workflow —
-    # the branch-safety guard forbids any actions-write grant in this file, and
-    # the upload step below is continue-on-error so a permissions surprise can
-    # never redden a healthy candidate; it would only remove the reuse option.
-    permissions:
-      contents: read
-      actions: read
-      packages: none
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Assemble candidate qualification record
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
-          IMPACT_BACKEND: ${{ needs.changes.outputs.backend }}
-          IMPACT_FRONTEND: ${{ needs.changes.outputs.frontend }}
-          R_TEST: ${{ needs.test.result }}
-          R_INTEGRATION: ${{ needs.integration.result }}
-          R_META_E2E: ${{ needs.meta-e2e.result }}
-          R_FRONTEND_E2E: ${{ needs.frontend-e2e.result }}
-          R_BUILD: ${{ needs.build.result }}
-          R_DC: ${{ needs.deployment-config.result }}
-          BACKEND_DIGEST: ${{ needs.build.outputs.backend_digest }}
-          FRONTEND_DIGEST: ${{ needs.build.outputs.frontend_digest }}
-        run: |
-          set -uo pipefail
-          skip() { echo "RECORD_SKIPPED reason=$1"; exit 0; }
-          { [ -n "$BACKEND_DIGEST" ] && [ -n "$FRONTEND_DIGEST" ]; } || skip missing_build_digests
-          for f in package-lock.json EasyMod-frontend/package-lock.json EasyMod-growth/package-lock.json EasyMod-backend/Dockerfile EasyMod-frontend/Dockerfile .github/workflows/ci-cd.yml; do
-            test -f "$f" || skip "missing_input:$f"
-          done
-          sha_hex() { sha256sum "$1" | awk '{print $1}'; }
-          LOCK_ROOT="$(sha_hex package-lock.json)"
-          LOCK_FRONTEND="$(sha_hex EasyMod-frontend/package-lock.json)"
-          LOCK_GROWTH="$(sha_hex EasyMod-growth/package-lock.json)"
-          DF_BACKEND="$(sha_hex EasyMod-backend/Dockerfile)"
-          DF_FRONTEND="$(sha_hex EasyMod-frontend/Dockerfile)"
-          WF_SHA="$(sha_hex .github/workflows/ci-cd.yml)"
-          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          # Security evidence: newest completed Security Scan run for THIS sha.
-          # Short bounded wait because the scan runs concurrently with the
-          # pipeline; no completed run -> no record (fail-closed, never a fake).
-          sec_line=""
-          for _attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            sec_line="$(gh api "repos/$REPO/actions/workflows/security-scan.yml/runs?branch=main&head_sha=$SHA&status=completed&per_page=10" --jq '.workflow_runs[0] | [.id, .head_sha, .conclusion, .created_at] | @tsv' 2>/dev/null || true)"
-            [ -n "$sec_line" ] && break
-            sleep 10
-          done
-          [ -n "$sec_line" ] || skip security_scan_not_completed
-          IFS=$'\t' read -r SEC_ID SEC_HEAD SEC_CONCL SEC_CREATED <<< "$sec_line"
-          # Job display names must match this file's `name:` values exactly —
-          # the qualify job cross-checks them against the Actions API. Any
-          # rename changes this workflow's own hash and invalidates every
-          # previously recorded candidate (workflow_sha256 drift), which is the
-          # intended fail-closed behavior.
-          jq -n \
-            --arg repo "$REPO" --arg sha "$SHA" --arg run_id "$RUN_ID" \
-            --arg run_attempt "$RUN_ATTEMPT" --arg built_at "$built_at" \
-            --arg impact_backend "$IMPACT_BACKEND" --arg impact_frontend "$IMPACT_FRONTEND" \
-            --arg test_name "Quality fast (affected backend/frontend)" --arg test_result "$R_TEST" \
-            --arg integration_name "Backend integration (PostgreSQL + Redis)" --arg integration_result "$R_INTEGRATION" \
-            --arg meta_name "Meta-shaped E2E (AI trust boundary)" --arg meta_result "$R_META_E2E" \
-            --arg fe_name "EasyModerator frontend Playwright (mock-only)" --arg fe_result "$R_FRONTEND_E2E" \
-            --arg build_name "Build & publish immutable images" --arg build_result "$R_BUILD" \
-            --arg dc_name "Deployment configuration dry run" --arg dc_result "$R_DC" \
-            --arg backend_digest "$BACKEND_DIGEST" --arg frontend_digest "$FRONTEND_DIGEST" \
-            --arg lock_root "$LOCK_ROOT" --arg lock_frontend "$LOCK_FRONTEND" --arg lock_growth "$LOCK_GROWTH" \
-            --arg df_backend "$DF_BACKEND" --arg df_frontend "$DF_FRONTEND" \
-            --arg workflow_sha "$WF_SHA" \
-            --arg sec_id "$SEC_ID" --arg sec_head "$SEC_HEAD" --arg sec_concl "$SEC_CONCL" --arg sec_created "$SEC_CREATED" \
-            '{schema: 1, repo: $repo, sha: $sha, ref: "refs/heads/main",
-              run_id: ($run_id | tonumber), run_attempt: ($run_attempt | tonumber), built_at: $built_at,
-              impact: {backend: ($impact_backend == "true"), frontend: ($impact_frontend == "true")},
-              jobs: {
-                test: {name: $test_name, result: $test_result},
-                integration: {name: $integration_name, result: $integration_result},
-                meta_e2e: {name: $meta_name, result: $meta_result},
-                frontend_e2e: {name: $fe_name, result: $fe_result},
-                build: {name: $build_name, result: $build_result},
-                deployment_config: {name: $dc_name, result: $dc_result}
-              },
-              digests: {backend: $backend_digest, worker: $backend_digest, frontend: $frontend_digest},
-              inputs: {
-                lockfile_sha256: {root: $lock_root, frontend: $lock_frontend, growth: $lock_growth},
-                dockerfile_sha256: {backend: $df_backend, frontend: $df_frontend}
-              },
-              workflow_sha256: $workflow_sha,
-              security: {run_id: ($sec_id | tonumber? // 0), head_sha: $sec_head, conclusion: $sec_concl, created_at: $sec_created}
-            }' > candidate-qualification.json
-          echo "RECORD_EMITTED sha=$SHA run_id=$RUN_ID security_run=$SEC_ID"
-
-      - name: Upload qualification record
-        if: hashFiles('candidate-qualification.json') != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: candidate-qualification-${{ github.sha }}
-          path: candidate-qualification.json
-          if-no-files-found: error
-          retention-days: 14
 
   # ── 4. Deploy to DO droplet ──────────────────────────────────────────────────
   deploy:
