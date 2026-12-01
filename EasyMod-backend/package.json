@@ -93,7 +93,7 @@
     "undici": "6.29.1",
     "uuid": "11.1.1",
     "web-push": "^3.6.7",
-    "websocket-driver": "0.7.5"
+    "websocket-driver": "0.8.0"
   },
   "devDependencies": {
     "husky": "^9.1.7",
