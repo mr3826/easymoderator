@@ -213,6 +213,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       packages: none
       pull-requests: read
     outputs:
