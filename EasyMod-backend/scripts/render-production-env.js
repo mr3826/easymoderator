@@ -218,6 +218,11 @@ function buildRenderedEnv(source = process.env) {
         GROWTH_OS_ENABLED: strictBooleanFlag(source.GROWTH_OS_ENABLED, 'GROWTH_OS_ENABLED', 'false'),
         DOMAIN_AGENT_RUNTIME_ENABLED: strictBooleanFlag(source.DOMAIN_AGENT_RUNTIME_ENABLED, 'DOMAIN_AGENT_RUNTIME_ENABLED', 'false'),
         AI_ORDER_MUTATIONS_ENABLED: strictBooleanFlag(source.AI_ORDER_MUTATIONS_ENABLED, 'AI_ORDER_MUTATIONS_ENABLED', 'false'),
+        // b1 split (founder decision 2026-12-01): cart preparation renders an
+        // explicit 'false' by default so a future AI_ORDER_MUTATIONS_ENABLED=true
+        // does NOT silently re-open cart edits; enabling edits is a deliberate,
+        // separately revocable operator action.
+        AI_PREORDER_CART_EDITS_ENABLED: strictBooleanFlag(source.AI_PREORDER_CART_EDITS_ENABLED, 'AI_PREORDER_CART_EDITS_ENABLED', 'false'),
         AI_COURIER_BOOKING_ENABLED: strictBooleanFlag(source.AI_COURIER_BOOKING_ENABLED, 'AI_COURIER_BOOKING_ENABLED', 'false'),
         AI_PAYMENT_ACCEPTANCE_ENABLED: strictBooleanFlag(source.AI_PAYMENT_ACCEPTANCE_ENABLED, 'AI_PAYMENT_ACCEPTANCE_ENABLED', 'false'),
         AI_SUPPORT_CASE_ENABLED: strictBooleanFlag(source.AI_SUPPORT_CASE_ENABLED, 'AI_SUPPORT_CASE_ENABLED', 'false'),

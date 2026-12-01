@@ -71,4 +71,81 @@ describe('AI runtime flags', () => {
             expect(isDomainAgentActionEnabled('READ_PRODUCT')).toBe(false);
         });
     });
+
+    // b1 (founder decision 2026-12-01): preorder-cart edits have their own
+    // switch; UNSET falls back to AI_ORDER_MUTATIONS_ENABLED's EFFECTIVE value
+    // so every pre-existing configuration resolves identically to before.
+    describe('b1 — AI_PREORDER_CART_EDITS_ENABLED resolution', () => {
+        test('EDIT_PREORDER_CART is registered as a distinct flag mapping', () => {
+            expect(MUTATING_ACTION_FLAGS.EDIT_PREORDER_CART).toBe('AI_PREORDER_CART_EDITS_ENABLED');
+            expect(MUTATING_ACTION_FLAGS.CANCEL_ORDER_SESSION).toBe('AI_ORDER_MUTATIONS_ENABLED');
+            expect(MUTATING_ACTION_FLAGS.CREATE_ORDER).toBe('AI_ORDER_MUTATIONS_ENABLED');
+        });
+
+        test('unset cart flag falls back to the mutations flag (migration-of-meaning)', () => {
+            withEnv({
+                NODE_ENV: 'production',
+                DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
+                AI_PREORDER_CART_EDITS_ENABLED: undefined,
+                AI_ORDER_MUTATIONS_ENABLED: 'false',
+            }, () => {
+                expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
+            });
+            withEnv({
+                NODE_ENV: 'production',
+                DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
+                AI_PREORDER_CART_EDITS_ENABLED: undefined,
+                AI_ORDER_MUTATIONS_ENABLED: 'true',
+            }, () => {
+                expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(true);
+            });
+        });
+
+        test('explicit true separates cart prep from order creation (the founder scenario)', () => {
+            withEnv({
+                NODE_ENV: 'production',
+                DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
+                AI_PREORDER_CART_EDITS_ENABLED: 'true',
+                AI_ORDER_MUTATIONS_ENABLED: 'false',
+            }, () => {
+                expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(true);
+                expect(isDomainAgentActionEnabled('CREATE_ORDER')).toBe(false);
+                expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(false);
+            });
+        });
+
+        test('explicit false keeps cart edits off even when order mutations are on', () => {
+            withEnv({
+                NODE_ENV: 'production',
+                DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
+                AI_PREORDER_CART_EDITS_ENABLED: 'false',
+                AI_ORDER_MUTATIONS_ENABLED: 'true',
+            }, () => {
+                expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
+                expect(isDomainAgentActionEnabled('CREATE_ORDER')).toBe(true);
+            });
+        });
+
+        test('garbage cart values fail closed to the fallback, never to enabled', () => {
+            withEnv({
+                NODE_ENV: 'production',
+                DOMAIN_AGENT_RUNTIME_ENABLED: 'true',
+                AI_PREORDER_CART_EDITS_ENABLED: 'yes',
+                AI_ORDER_MUTATIONS_ENABLED: 'false',
+            }, () => {
+                expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
+            });
+        });
+
+        test('parent runtime flag still dominates an explicit cart true', () => {
+            withEnv({
+                NODE_ENV: 'production',
+                DOMAIN_AGENT_RUNTIME_ENABLED: 'false',
+                AI_PREORDER_CART_EDITS_ENABLED: 'true',
+                AI_ORDER_MUTATIONS_ENABLED: 'false',
+            }, () => {
+                expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
+            });
+        });
+    });
 });
