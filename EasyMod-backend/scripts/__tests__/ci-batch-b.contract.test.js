@@ -250,8 +250,12 @@ describe('R03 — build job publishes per artifact scope and reuses verified :<s
 describe('no test-scope leak — verification jobs and gating untouched by build_*', () => {
     test('test / integration / meta-e2e / frontend-e2e conditions still reference backend/frontend only', () => {
         expect(ifCond(jobBlock('test'))).toMatch(/needs\.changes\.outputs\.backend == 'true' \|\| needs\.changes\.outputs\.frontend == 'true'/);
-        expect(ifCond(jobBlock('integration'))).toBe("needs.changes.outputs.backend == 'true'");
-        expect(ifCond(jobBlock('meta-e2e'))).toBe("needs.changes.outputs.backend == 'true'");
+        // Batch C intentionally adds the always()/qualify guard wrapper to all
+        // four verification lanes; the ORIGINAL impact terms must stay present
+        // verbatim (byte-substring) — the guarded shape and the reuse=false
+        // equivalence are pinned in ci-batch-c.contract.test.js.
+        expect(ifCond(jobBlock('integration'))).toMatch(/needs\.changes\.outputs\.backend == 'true'/);
+        expect(ifCond(jobBlock('meta-e2e'))).toMatch(/needs\.changes\.outputs\.backend == 'true'/);
         expect(ifCond(jobBlock('frontend-e2e'))).toMatch(/needs\.changes\.outputs\.frontend == 'true'/);
         for (const j of ['test', 'integration', 'meta-e2e', 'frontend-e2e', 'deployment-config']) {
             expect(jobBlock(j)).not.toMatch(/build_backend|build_frontend/);
