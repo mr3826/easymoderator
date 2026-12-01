@@ -25,7 +25,12 @@ const required = [
     ['previous frontend capture', 'previous_frontend_image=$(resolve_container_digest easymod-frontend-1'],
     ['RepoDigest capture', "{{index .RepoDigests 0}}"],
     ['running digest guard', 'running services are not backed by content-addressed images'],
-    ['candidate digest outputs', 'backend_digest: ${{ steps.backend_image.outputs.digest || inputs.existing_backend_digest }}'],
+    // Batch B: the fallback chain gains a REVISION-VERIFIED reuse term
+    // (steps.resolve_published) between fresh build and operator input; the
+    // contract this pin guards — every candidate digest is content-addressed
+    // and comes from build output or an explicit operator pin — is preserved
+    // and now also passes through an arm64+revision-labeled validation gate.
+    ['candidate digest outputs', 'backend_digest: ${{ steps.backend_image.outputs.digest || steps.resolve_published.outputs.backend || inputs.existing_backend_digest }}'],
     ['candidate immutable assertion', 'assert_immutable_ref() {'],
     ['rendered compose image guard', 'config --images'],
     ['deployment metadata', 'deployment-metadata.json'],
