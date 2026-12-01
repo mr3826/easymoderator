@@ -13,6 +13,9 @@ import type {
   ProductExtractResult,
   ProductUploadPayload,
   UpdateProductPayload,
+  ProductVariantListResult,
+  ProductVariantSyncItem,
+  ProductVariantsSyncResult,
 } from '../types/product';
 import type { AxiosResponse } from 'axios';
 
@@ -135,6 +138,43 @@ export async function updateProduct(
  */
 export async function deleteProduct(productId: string): Promise<void> {
   await httpClient.delete(`/api/product/${productId}`);
+}
+
+/**
+ * B2 (Batch 3 §6B): read the AUTHORITATIVE relational variant rows for a
+ * product — ALL rows (active + inactive) — from `GET /api/product/:id/variants`
+ * (evidence 05 §6). The Products editor uses this instead of
+ * `product.product_variants` (which `getProduct` returns ACTIVE-only) so that
+ * deactivated rows stay visible and can be re-activated rather than silently
+ * dropped. Tenant scoping is enforced server-side; a non-member/foreign id
+ * surfaces as 403/404 through the shared error path.
+ */
+export async function getProductVariants(productId: string): Promise<ProductVariantListResult> {
+  const response: AxiosResponse<ApiResponse<ProductVariantListResult>> = await httpClient.get(
+    `/api/product/${productId}/variants`,
+  );
+  return response.data.data;
+}
+
+/**
+ * B2: authoritative full-set sync of a product's variant rows via
+ * `PUT /api/product/:id/variants` (evidence 05 §6). Items with `id` patch,
+ * without `id` create; existing ACTIVE rows absent from the set deactivate
+ * (never hard-delete — order_items RESTRICT). Returns the final set plus the
+ * stock-coherence result (`product_quantity`/`stock_synced`) the editor
+ * refetches against. `__noRetry` prevents a duplicated mutation on flake,
+ * matching create/update.
+ */
+export async function syncProductVariants(
+  productId: string,
+  variants: ProductVariantSyncItem[],
+): Promise<ProductVariantsSyncResult> {
+  const response: AxiosResponse<ApiResponse<ProductVariantsSyncResult>> = await httpClient.put(
+    `/api/product/${productId}/variants`,
+    { variants },
+    { __noRetry: true },
+  );
+  return response.data.data;
 }
 
 /**

@@ -23,6 +23,26 @@ describe('product embedding text variant normalization', () => {
         expect(text).not.toContain('invalid style object');
     });
 
+    it('B4(f): merchant aliases enter the embedding doc — alt-names are how customers search', () => {
+        const text = buildEmbeddingText({
+            name: 'Jamdani Saree',
+            name_bn: 'জামদানি শাড়ি',
+            aliases: ['shari', ' জামদানি ', 'saree', ''],
+        });
+
+        expect(text).toContain('shari');
+        expect(text).toContain('জামদানি');
+    });
+
+    it('B4(f): products without aliases keep byte-identical docs (no drift for unaffected rows)', () => {
+        const withEmpty = buildEmbeddingText({ name: 'Classic Shirt', aliases: [], tags: ['cotton'] });
+        const undefinedAliases = buildEmbeddingText({ name: 'Classic Shirt', tags: ['cotton'] });
+        const preAliasShape = buildEmbeddingText({ name: 'Classic Shirt', tags: ['cotton'] });
+
+        expect(withEmpty).toBe(undefinedAliases);
+        expect(withEmpty).toBe(preAliasShape);
+    });
+
     it('preserves legacy string variants as size text without admitting object entries', () => {
         const text = buildEmbeddingText({
             name: 'Legacy Item',

@@ -100,6 +100,8 @@ export const apiClient = {
   createProduct: productDomain.createProduct,
   updateProduct: productDomain.updateProduct,
   deleteProduct: productDomain.deleteProduct,
+  getProductVariants: productDomain.getProductVariants,
+  syncProductVariants: productDomain.syncProductVariants,
   uploadProductImage: productDomain.uploadProductImage,
   extractProductsFromUpload: productDomain.extractProductsFromUpload,
   getCategories: productDomain.getCategories,

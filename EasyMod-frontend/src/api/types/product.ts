@@ -16,6 +16,71 @@ export interface ProductVariantStock {
   is_active: boolean;
 }
 
+/**
+ * Full authoritative variant row as serialised by the B1 merchant write path
+ * (`GET/POST/PATCH/PUT /api/product/:id/variants`, evidence 05 §6). This is the
+ * editor's source of truth — the D2 read view (`ProductVariantStock`) carries
+ * only the stock triple.
+ *
+ * Shape mirrors the entity's `toJSON()` exactly (product-variant.entity.js):
+ * `price`/`compare_at_price` are DECIMAL(10,2), so Postgres returns them as
+ * STRINGS (e.g. "750.00") or null; null price MEANS INHERIT the product price.
+ * `attributes` is preserved server-side and never edited here (the local-image
+ * orphan-sweep caveat, evidence 05 §5.5), so it is read-only in the client.
+ */
+export interface ProductVariant {
+  id: string;
+  product_id: string;
+  shop_id?: string | null;
+  option_name: string;
+  option_value: string;
+  sku: string | null;
+  price: number | string | null;
+  compare_at_price: number | string | null;
+  quantity: number;
+  is_active: boolean;
+  attributes?: Record<string, unknown> | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** `GET /:id/variants` → ALL rows (active + inactive) ordered created_at ASC. */
+export interface ProductVariantListResult {
+  product_id: string;
+  variants: ProductVariant[];
+}
+
+/**
+ * One item of the `PUT /:id/variants` full-set sync (evidence 05 §6). Include
+ * `id` to patch an existing row; omit it to create. `attributes` is
+ * intentionally absent so a merchant's stored variant image survives a
+ * scalar-only edit (omitting a field leaves the server value untouched).
+ */
+export interface ProductVariantSyncItem {
+  id?: string;
+  option_name: string;
+  option_value: string;
+  sku?: string | null;
+  price?: number | null;
+  compare_at_price?: number | null;
+  quantity?: number;
+  is_active?: boolean;
+}
+
+/** `PUT /:id/variants` result — the authoritative final set + stock sync. */
+export interface ProductVariantsSyncResult {
+  product_id: string;
+  variants: ProductVariant[];
+  created: string[];
+  updated: string[];
+  deactivated: string[];
+  product_quantity: number;
+  product_in_stock: boolean;
+  previous_quantity: number | null;
+  stock_synced: number | null;
+  track_quantity: boolean;
+}
+
 export interface Product {
   id: string;
   name: string;

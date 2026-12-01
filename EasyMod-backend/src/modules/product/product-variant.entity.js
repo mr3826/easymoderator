@@ -26,6 +26,18 @@ const ProductVariant = sequelize.define('ProductVariant', {
         },
         onDelete: 'CASCADE'
     },
+    // Tenant column that ALREADY EXISTS in the deployed schema
+    // (20260520_000_initial_schema.js; relaxed to nullable by
+    // 20260823_002_reconcile_legacy_entity_drift.js — declared nullable here
+    // to match the live column, no migration). Batch 2-legacy rows may carry
+    // NULL; the Batch-3 merchant write path (product.service.js variant sync
+    // engine) always stamps it from the owning product's shop_id so new rows
+    // are directly tenant-queryable. Readers keep scoping via the product
+    // join (evidence 05 §1).
+    shop_id: {
+        type: DataTypes.UUID,
+        allowNull: true
+    },
     // e.g. 'Color', 'Size', 'Material'
     option_name: {
         type: DataTypes.STRING(100),

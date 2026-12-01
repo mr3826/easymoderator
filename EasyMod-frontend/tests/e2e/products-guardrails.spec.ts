@@ -1,8 +1,10 @@
 /**
  * Products-catalog guardrails proof (mock-only, CI subset). Execution-class
  * worklist: server overview/coverage, stock filters, full-page add/edit routes,
- * image/variant read-only surfaces, upload dialog focus trap + Escape, category
- * impact counts, 390px no-overflow, axe `.em-products`.
+ * image read-only surfaces + authoritative editable variants (Batch 3 A6:
+ * approved behavior change — variants authoritative+editable), upload dialog
+ * focus trap + Escape, category impact counts, 390px no-overflow, axe
+ * `.em-products`.
  */
 import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
@@ -28,6 +30,16 @@ const productForDetail = {
         { id: 'variant-1', option_name: 'Size', option_value: 'M', quantity: 4, is_active: true },
     ],
 };
+
+// Batch 3 A6: approved behavior change — variants authoritative+editable.
+// The edit route seeds its variant editor from the B1 subroute
+// GET /api/product/:id/variants (ALL rows, full ProductVariant shape — not the
+// ACTIVE-only `product_variants` stock triple from getProduct), and syncs via
+// PUT /api/product/:id/variants. Mirror of productForDetail.product_variants
+// expanded to the authoritative row shape.
+const authoritativeVariantRows = [
+    { id: 'variant-1', product_id: 'prod-1', option_name: 'Size', option_value: 'M', sku: null, price: null, compare_at_price: null, quantity: 4, is_active: true, attributes: {} },
+];
 
 type CategoryFixture = {
     id: string;
@@ -87,6 +99,8 @@ const KNOWN_PATHS = new Set([
 ]);
 const KNOWN_PATTERNS = [
     /^\/api\/product\/[\w-]+$/,
+    // Batch 3 A6: authoritative variant subroute (GET all rows / PUT full-set sync).
+    /^\/api\/product\/[\w-]+\/variants$/,
     /^\/api\/category\/[\w-]+$/,
     /^\/api\/notifications\/in-app\/[\w-]+\/read$/,
 ];
@@ -108,6 +122,7 @@ async function setupRoutes(
         unexpected: [] as string[],
         createPayloads: [] as Record<string, unknown>[],
         updatePayloads: [] as Record<string, unknown>[],
+        variantSyncPayloads: [] as Record<string, unknown>[],
         categoryUpdates: [] as Array<{ id: string; body: Record<string, unknown> }>,
         categoryDeletes: [] as string[],
     };
@@ -183,6 +198,31 @@ async function setupRoutes(
             return route.fulfill({ status: 201, json: json({ ...body, id: 'prod-new', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }) });
         }
         if (path === '/api/product/images') return route.fulfill({ json: json({ url: 'https://example.com/img.png' }) });
+        // Batch 3 A6: approved behavior change — variants authoritative+editable.
+        // GET serves the full relational set (all rows, all columns); PUT records
+        // the sync body and echoes B1's result envelope (new rows get ids).
+        const variantsMatch = path.match(/^\/api\/product\/([\w-]+)\/variants$/);
+        if (variantsMatch && method === 'GET') {
+            return route.fulfill({ json: json({ product_id: variantsMatch[1], variants: authoritativeVariantRows }) });
+        }
+        if (variantsMatch && method === 'PUT') {
+            const body = request.postDataJSON() as Record<string, unknown>;
+            state.variantSyncPayloads.push(body);
+            const items = Array.isArray(body.variants) ? body.variants as Array<Record<string, unknown>> : [];
+            const variants = items.map((item, index) => ({
+                sku: null, price: null, compare_at_price: null, quantity: 0, is_active: true, attributes: {},
+                ...item,
+                product_id: variantsMatch[1],
+                id: (typeof item.id === 'string' && item.id) || `variant-new-${index + 1}`,
+            }));
+            return route.fulfill({ json: json({
+                product_id: variantsMatch[1], variants,
+                created: variants.filter((variant) => String(variant.id).startsWith('variant-new')).map((variant) => String(variant.id)),
+                updated: variants.filter((variant) => !String(variant.id).startsWith('variant-new')).map((variant) => String(variant.id)),
+                deactivated: [], product_quantity: 0, product_in_stock: false,
+                previous_quantity: null, stock_synced: null, track_quantity: true,
+            }) });
+        }
         const productMatch = path.match(/^\/api\/product\/([\w-]+)$/);
         if (productMatch && method === 'GET') return route.fulfill({ json: json(currentProduct) });
         if (productMatch && method === 'PATCH') {
@@ -326,7 +366,12 @@ test('full-page add route saves a product with only its required fields', async 
     expect(state.unexpected).toEqual([]);
 });
 
-test('product details keep images read-only and persisted variants read-only in the edit route', async ({ page }) => {
+// Batch 3 A6: approved behavior change — variants authoritative+editable
+// (founder directives §5 + addendum A6). The old "read-only on this page"
+// precedence banner is INTENTIONALLY gone from the edit route: the relational
+// rows now seed the editor from GET /api/product/:id/variants and are edited
+// in place (deactivate, never hard-delete). Images stay read-only.
+test('product details keep images read-only and persisted variants authoritative+editable in the edit route', async ({ page }) => {
     const state = await setupRoutes(page, [productForDetail], undefined, { product: productForDetail });
     await loginAndGo(page, '/products/prod-1');
 
@@ -338,8 +383,17 @@ test('product details keep images read-only and persisted variants read-only in 
 
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(page).toHaveURL(/\/products\/prod-1\/edit$/);
-    await expect(page.getByText('Saved product variants are managed as separate records and take precedence over option groups here. They are read-only on this page.')).toBeVisible();
-    await expect(page.getByText('Size: M')).toBeVisible();
+    // Old read-only doctrine pin removed from the edit route (approved change):
+    await expect(page.getByText('Saved product variants are managed as separate records and take precedence over option groups here. They are read-only on this page.')).toHaveCount(0);
+    // New truth: the authoritative row is editable, seeded from the subroute.
+    await expect(page.getByText('Add each combination you actually sell — one row per option value, with its own price and stock.')).toBeVisible();
+    await expect(page.getByLabel('Option name (e.g. Size, Colour)')).toHaveValue('Size');
+    await expect(page.getByLabel('Option value (e.g. Medium)')).toHaveValue('M');
+    await expect(page.getByLabel('Stock', { exact: true })).toHaveValue('4');
+    await expect(page.getByLabel('For sale')).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Add variant' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Stop selling' })).toBeVisible();
+    // Legacy option-group vocabulary never appears in the edit route.
     await expect(page.getByRole('button', { name: 'Add Variant Group' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Remove variant group 1' })).toHaveCount(0);
     expect(state.unexpected).toEqual([]);
@@ -354,7 +408,10 @@ test('edit route sends explicit clears for dirty optional product fields', async
     await page.getByLabel('Category', { exact: true }).selectOption({ label: 'No category' });
     await page.getByLabel('Low Stock Threshold').fill('');
     await page.getByRole('button', { name: /Additional Details/ }).click();
-    await page.getByLabel('SKU', { exact: true }).fill('');
+    // Batch 3 A6: approved behavior change — variants authoritative+editable.
+    // The seeded variant row renders its own 'SKU' label, so getByLabel('SKU')
+    // is ambiguous on the edit route; the product-level field is #product-sku.
+    await page.locator('#product-sku').fill('');
     await page.getByLabel('Brand / Manufacturer').fill('');
     await page.getByRole('button', { name: 'Remove tag: Featured' }).click();
     await page.getByRole('button', { name: 'Clear all images' }).click();
@@ -375,6 +432,12 @@ test('edit route sends explicit clears for dirty optional product fields', async
         images: [],
         image_url: null,
     }]);
+    // Batch 3 A6: approved behavior change — variants authoritative+editable.
+    // The edit route now fetches the relational set from
+    // /api/product/:id/variants (and refetches after save); an untouched
+    // variant editor must never leak a sync PUT, and no variant key may
+    // appear in the PATCH body above.
+    expect(state.variantSyncPayloads).toEqual([]);
     await expect(page).toHaveURL(/\/products\/prod-1$/);
     expect(state.unexpected).toEqual([]);
 });

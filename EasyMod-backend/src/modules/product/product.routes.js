@@ -33,6 +33,15 @@ router.get('/:productId/upsells', productController.getProductUpsells);
 router.get('/stock-exceptions', productController.getStockExceptions);
 router.get('/overview', productController.getOverview);
 
+// B1 — Authoritative merchant variant write path (evidence 05 §6). Same
+// router-level authenticate + validate chain as the product CRUD routes;
+// tenant scoping/ownership is the service's product row-scoped lookup.
+router.get('/:id/variants', validate(productValidator.listVariants), productController.listProductVariants);
+router.post('/:id/variants', validate(productValidator.createVariant), productController.createProductVariant);
+router.put('/:id/variants', validate(productValidator.syncVariants), productController.syncProductVariants);
+router.patch('/:id/variants/:variantId', validate(productValidator.updateVariant), productController.updateProductVariant);
+router.delete('/:id/variants/:variantId', validate(productValidator.deleteVariant), productController.deleteProductVariant);
+
 router.get('/:id', validate(productValidator.getProductById), productController.getProductById);
 router.post('/', validate(productValidator.createProduct), productController.createProductRest);
 router.patch('/:id', validate(productValidator.updateProduct), productController.updateProductById);

@@ -4,15 +4,21 @@
  * Builds a canonical text document from a product record and upserts it
  * into the vector store (Qdrant via rag.service).
  *
- * Document format (optimised for Bengali + Banglish search):
- *   "<name> | <name_bn> | sizes: <variants> | price: <price> BDT |
- *    category: <category> | <ai_tags> | <description>"
+ * Document format (optimised for Bengali + Banglish search) — single source
+ * of truth is buildEmbeddingText (product-embedding-text.js):
+ *   "<name> | <name_bn> | <aliases> | sizes/variants: … | category: … |
+ *    <ai_category> <ai_color> <ai_material> <style> | <tags + ai_tags> |
+ *    <description> <ai_description> | SKU: <sku>"
  *
- * Stock quantity is intentionally NOT embedded — it changes too often.
- * Stock is fetched live via StockStatusGuard (Redis TTL cache).
+ * Price and stock quantity are intentionally NOT embedded — they change too
+ * often and are read LIVE from the products table at selection/checkout
+ * (StockStatusGuard + product-search), so an index write is never needed for
+ * a price-only change (B4e). Inactive products are not embedded; the WRITE
+ * PATH purges their point on deactivation (B4d) instead of leaving the last
+ * live doc to rot in the store.
  *
- * Called automatically after product create/update via product-ai.service.js.
- * Can also be called directly for bulk re-indexing.
+ * Called from the product create/update triggers (directly, or via
+ * product-ai.service.js after enrichment) and for bulk re-indexing.
  */
 
 const { ingestData } = require('../rag/rag.service');

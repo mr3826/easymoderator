@@ -548,6 +548,55 @@ describe('P+02 OT-03 variant selection → session cart binding (real rows)', ()
         const Order = require('../../order/order.entity');
         expect(await Order.count({ where: { shop_id: shop.id } })).toBe(0);
     });
+
+    // ─── Batch 3 (Lane B3) PART 3 — checkout CONTINUITY past the bind ─────────
+    // The existing OT-03 tests prove a variant tap writes variant_id/label into
+    // the REAL session cart through the gated EDIT_PREORDER_CART path. This leg
+    // continues that chain through the deterministic order-build seams the confirm
+    // step actually calls (getCartItems → generateOrderSummary → the CREATE_ORDER
+    // confirmation contract summary), so the customer's chosen variant is what is
+    // summarized and hashed at confirm-time — the same value that then flows to the
+    // persisted order line (order.service.js items snapshot) and the receipt (the
+    // receipt-render half is pinned by the runnable worker unit test
+    // message-worker.reply-mode.test.js CONTINUITY). No order row is created here
+    // (the machine is never advanced past the bind by a selection tap).
+    test('OT-03 variant survives confirm-build: cart line, order summary text and confirmation contract all carry the variant', async () => {
+        const OrderSessionService = require('../../order/order-session-standalone.service');
+        const shop = await fx.makeShop();
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const lawn = await makeProduct(shop.id);
+        const sizeM = await makeVariant(lawn.id, { option_value: 'M', quantity: 4 });
+        const session = await ot3Session(shop, customer, conversation, lawn);
+        const proposal = await ot3Proposal(shop, customer, conversation, lawn, sizeM);
+
+        const res = await interactions.resolveInteraction({
+            payload: proposal.options[1].payload, shopId: shop.id, customerChannelId: 'psid-ot3',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: true,
+        });
+        expect(res.resolved).toBe(true);
+        expect(res.meta.variant_bound).toBe(true);
+
+        const fresh = await OrderSession.findByPk(session.id);
+        // (1) the cart line the confirm step reads back is variant-bound
+        const cart = OrderSessionService.getCartItems(fresh, fresh.step_data);
+        expect(cart[0]).toMatchObject({
+            product_id: String(lawn.id), variant_id: String(sizeM.id), variant_label: 'M',
+        });
+        // (2) the summary the customer confirms actually shows that variant
+        const summary = OrderSessionService.generateOrderSummary(fresh, fresh.step_data, 'en');
+        expect(summary).toMatch(/Lawn Two Piece.*M/);
+        // (3) the confirmation contract (what the CREATE_ORDER hash is built from)
+        //     pins the variant id, so a repriced/re-stocked variant invalidates it
+        const contractSummary = OrderSessionService.buildContractOrderSummary(fresh, fresh.step_data);
+        expect(contractSummary.items[0]).toMatchObject({
+            productId: String(lawn.id), variantId: String(sizeM.id),
+        });
+
+        const Order = require('../../order/order.entity');
+        expect(await Order.count({ where: { shop_id: shop.id } })).toBe(0);
+    });
 });
 
 // ─── Batch 1b B6: kernel corrections on the REAL database ────────────────────

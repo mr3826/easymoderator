@@ -12,6 +12,25 @@ const MAX_NAME_BN_LENGTH = 500;
 const MAX_ALIASES = 10;
 const MAX_ALIAS_LENGTH = 120;
 
+// B1 (Batch 3 §6A) authoritative merchant variant write path. Caps mirror the
+// LIVE product_variants columns read back from the deployed schema (evidence
+// 05 §1): option_name VARCHAR(100), option_value VARCHAR(255), price/
+// compare_at_price DECIMAL(10,2), quantity INTEGER NOT NULL DEFAULT 0. sku is
+// VARCHAR(255) in the DB but the entity declares STRING(100)
+// (product-variant.entity.js) — the write path enforces the narrower 100 so
+// the entity stays the contract. Prices are optional and NULL MEANS INHERIT
+// products.price (order.service.js resolves variant?.price ?? product.price);
+// a set price must be positive with at most 2 decimals — otherwise checkout
+// would 409 CATLOG_PRICE_INVALID on merchant-authored data.
+const MAX_VARIANT_OPTION_NAME = 100;
+const MAX_VARIANT_OPTION_VALUE = 255;
+const MAX_VARIANT_SKU = 100;
+const MAX_VARIANT_QUANTITY = 1000000;
+const MAX_VARIANT_PRICE = 99999999.99; // DECIMAL(10,2) ceiling
+const MAX_VARIANTS_PER_PRODUCT = 50;
+const MAX_VARIANT_ATTR_KEYS = 20;
+const MAX_VARIANT_ATTR_STRING = 500;
+
 const nameBnSchema = Joi.string()
     .trim()
     .allow(null)
@@ -59,6 +78,99 @@ const aliasesSchema = Joi.array()
         }
         return normalized;
     });
+
+// Attributes is a JSONB column intended for small flat metadata (color hex,
+// image URL). NESTED structures, arrays and null values are rejected: they
+// cannot be validated for tenant rules at the service boundary and would turn
+// the column into an unbounded blob. The note at the bottom of this comment
+// block applies to money fields below.
+const variantAttributesSchema = Joi.object()
+    .pattern(
+        Joi.string().trim().min(1).max(64),
+        Joi.alternatives().try(
+            Joi.string().trim().max(MAX_VARIANT_ATTR_STRING),
+            // Joi.number() already rejects NaN/Infinity by default.
+            Joi.number(),
+            Joi.boolean()
+        )
+    )
+    .max(MAX_VARIANT_ATTR_KEYS)
+    .allow(null)
+    .messages({
+        'object.base': 'Variant attributes must be a flat object',
+        'object.unknown': 'Variant attribute values must be text, number or boolean',
+        'object.max': `Variant attributes are limited to ${MAX_VARIANT_ATTR_KEYS} keys`,
+        'string.max': `Variant attribute text must be ${MAX_VARIANT_ATTR_STRING} characters or fewer`
+    });
+
+// DECIMAL(10,2) columns silently ROUND extra decimals in Postgres; that would
+// make the merchant's saved price differ from what the editor sent. Reject at
+// the boundary instead. (Joi's .precision() is NOT used: empirically it does
+// not reject 10.005 on this Joi version — see the variants validator matrix.)
+const twoDecimals = (value, helpers) => {
+    if (value === null || value === undefined) return value;
+    const scaled = Math.abs(value) * 100;
+    if (Math.abs(scaled - Math.round(scaled)) > 1e-6) {
+        return helpers.error('number.precision');
+    }
+    return value;
+};
+
+const variantMoney = (label) => Joi.number()
+    .positive()
+    .max(MAX_VARIANT_PRICE)
+    .allow(null)
+    .custom(twoDecimals)
+    .messages({
+        'number.base': `${label} must be a number`,
+        'number.positive': `${label} must be a positive number — send null to inherit the product price`,
+        'number.max': `${label} must not exceed ${MAX_VARIANT_PRICE}`,
+        'number.precision': `${label} must have at most 2 decimal places`
+    });
+
+// The concrete sellable combination identity is (option_name, option_value);
+// grounding (product-evidence.service.js relationalVariantsOf) DROPS rows whose
+// option_name/option_value are not non-empty strings, so the write path must
+// never accept blanks. Case-insensitive de-duplication happens in the service.
+// `defaults` applies create-time defaults (quantity 0, is_active true). It is
+// ONLY safe on the create schema: a Joi default materializes the key in the
+// validated value, so a PATCH that omits quantity would otherwise look like an
+// explicit quantity:0 write and zero the row's stock. Patch/sync-item schemas
+// must not set defaults; the SERVICE applies them only to rows it creates.
+const buildVariantFieldSchema = ({ required, defaults }) => ({
+    option_name: Joi.string().trim().min(1).max(MAX_VARIANT_OPTION_NAME)[required ? 'required' : 'optional']().messages({
+        'string.empty': 'Variant option name is required',
+        'string.max': `Variant option name must not exceed ${MAX_VARIANT_OPTION_NAME} characters`
+    }),
+    option_value: Joi.string().trim().min(1).max(MAX_VARIANT_OPTION_VALUE)[required ? 'required' : 'optional']().messages({
+        'string.empty': 'Variant option value is required',
+        'string.max': `Variant option value must not exceed ${MAX_VARIANT_OPTION_VALUE} characters`
+    }),
+    // Empty string is accepted at the boundary and normalized to NULL in the
+    // service — the partial unique index only excludes NULL skus, so storing
+    // '' would make a second unscoped variant collide on '' (evidence 05 §1).
+    sku: Joi.string().trim().allow('', null).optional().max(MAX_VARIANT_SKU).messages({
+        'string.max': `Variant SKU must not exceed ${MAX_VARIANT_SKU} characters`
+    }),
+    price: variantMoney('Variant price'),
+    compare_at_price: variantMoney('Variant compare at price'),
+    quantity: (() => {
+        const quantity = Joi.number().integer().min(0).max(MAX_VARIANT_QUANTITY).messages({
+            'number.base': 'Variant quantity must be a number',
+            'number.integer': 'Variant quantity must be a whole number',
+            'number.min': 'Variant quantity must be a non-negative integer',
+            'number.max': `Variant quantity must not exceed ${MAX_VARIANT_QUANTITY}`
+        });
+        return defaults ? quantity.default(0) : quantity.optional();
+    })(),
+    is_active: Joi.boolean().optional(),
+    attributes: variantAttributesSchema
+});
+
+const variantUuidParam = {
+    id: Joi.string().uuid().required().messages({ 'string.uuid': 'Product ID must be a valid UUID' }),
+    variantId: Joi.string().uuid().required().messages({ 'string.uuid': 'Variant ID must be a valid UUID' })
+};
 
 class ProductValidator {
     createProduct = {
@@ -234,6 +346,61 @@ class ProductValidator {
         })
     };
 
+    // ── B1 authoritative variant write path (evidence 05 §6) ──────────────────
+    // GET /api/product/:id/variants
+    listVariants = {
+        params: Joi.object({ id: variantUuidParam.id })
+    };
+
+    // POST /api/product/:id/variants — one concrete sellable row
+    createVariant = {
+        params: Joi.object({ id: variantUuidParam.id }),
+        body: Joi.object(buildVariantFieldSchema({ required: true, defaults: true }))
+    };
+
+    // PATCH /api/product/:id/variants/:variantId — partial scalar patch; the
+    // row's ID is stable (never delete-recreate, founder §5). No defaults:
+    // omitted fields keep their stored values.
+    updateVariant = {
+        params: Joi.object(variantUuidParam),
+        body: Joi.object(buildVariantFieldSchema({ required: false, defaults: false }))
+            .min(1).messages({ 'object.min': 'At least one variant field to update is required' })
+    };
+
+    // DELETE /api/product/:id/variants/:variantId — DEACTIVATES the row
+    // (is_active=false). Hard deletes are not offered: order_items.variant_id
+    // is ON DELETE RESTRICT and historical order references must survive.
+    deleteVariant = {
+        params: Joi.object(variantUuidParam)
+    };
+
+    // PUT /api/product/:id/variants — full-set sync for the Products editor.
+    // Item with id → patch; without id → create; existing ACTIVE row absent
+    // from the set → deactivate (never delete). ≤ MAX_VARIANTS_PER_PRODUCT
+    // ACTIVE rows after sync (service-enforced; the array cap here is the
+    // payload-size ceiling).
+    syncVariants = {
+        params: Joi.object({ id: variantUuidParam.id }),
+        body: Joi.object({
+            variants: Joi.array()
+                .items(Joi.object({
+                    id: Joi.string().uuid().optional().messages({
+                        'string.uuid': 'Variant id must be a valid UUID'
+                    }),
+                    ...buildVariantFieldSchema({ required: true, defaults: false })
+                }))
+                .max(MAX_VARIANTS_PER_PRODUCT * 2)
+                .required()
+                .messages({
+                    'array.base': 'variants must be an array of variant rows',
+                    // Payload-size ceiling only: inactive rows may be echoed back,
+                    // so the array may exceed the 50 ACTIVE limit. The service
+                    // enforces the authoritative cap on the FINAL active count.
+                    'array.max': `The variants payload may contain at most ${MAX_VARIANTS_PER_PRODUCT * 2} rows`
+                })
+        })
+    };
+
     aiExtract = {
         body: Joi.object({
             filename: Joi.string().trim().optional(),
@@ -286,4 +453,13 @@ class ProductValidator {
     };
 }
 
-module.exports = new ProductValidator();
+const validator = new ProductValidator();
+
+// Single source of truth for the variant limits the service re-checks against
+// the FINAL state of the set (payload caps cannot see untouched rows).
+validator.variantLimits = {
+    MAX_VARIANTS_PER_PRODUCT,
+    MAX_VARIANT_QUANTITY
+};
+
+module.exports = validator;

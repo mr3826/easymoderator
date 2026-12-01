@@ -19,8 +19,16 @@
  * see vision-policy.service.js.
  *
  * Called:
- *  - After product create/update (async, non-blocking)
- *  - By background job for products where ai_processed_at IS NULL
+ *  - After product create, and after product updates that touch ai_* input
+ *    fields or images (async, non-blocking; see AI_ENRICHMENT_INPUT_FIELDS
+ *    in product.service.js)
+ *  - By the processPendingProducts sweep for products that were never
+ *    processed OR whose last merchant write trails their last enrichment by
+ *    more than ENRICHMENT_STALENESS_WINDOW_MS (crash-lost trigger backstop)
+ *
+ * Freshness contract: the ai_* write is compare-and-set on the product row's
+ * updated_at, so an older async derivation can never overwrite newer
+ * merchant-authored state (merchant data is authoritative over ai_*).
  */
 
 const Product = require('./product.entity');
@@ -53,6 +61,16 @@ const processProduct = async (productId, shopId) => {
     const product = await Product.findOne({ where: { id: productId, shop_id: shopId } });
     if (!product) return false;
 
+    // B4(d): a product deactivated while a processing job is in flight must
+    // not be re-enriched — the write path purged it from the indexes.
+    if (product.is_active === false) return false;
+
+    // B4(c): capture the row version this derivation is based on. The ai_*
+    // write below CASes on it, so an out-of-order/older async run can never
+    // bury a newer merchant write (the pre-fix instance .update() wrote
+    // unconditionally).
+    const derivedFromVersion = product.updated_at ?? null;
+
     // Collect image URLs (images array takes priority, fallback to image_url)
     const imageUrls = (product.images || []).filter(Boolean);
     if (!imageUrls.length && product.image_url) imageUrls.push(product.image_url);
@@ -84,7 +102,13 @@ const processProduct = async (productId, shopId) => {
             (attrs.tags || []).join(' ')
         ].filter(Boolean);
 
-        await product.update({
+        // Merchant-authored columns are NEVER written here — the payload keys
+        // are all ai_* (pinned by product-ai.freshness.test.js). The write is
+        // a compare-and-set on the captured row version (B4c): 0 affected
+        // means a newer write landed mid-derivation (a merchant edit — which
+        // carries its own re-queue trigger — or a sibling enrichment run that
+        // already persisted). Discard this stale result instead of clobbering.
+        const aiPayload = {
             ai_description:  attrs.description || null,
             ai_tags:         attrs.tags || [],
             ai_category:     attrs.category || null,
@@ -96,7 +120,14 @@ const processProduct = async (productId, shopId) => {
             },
             ai_search_text:  searchParts.join(' ').toLowerCase(),
             ai_processed_at: new Date()
-        });
+        };
+        const casWhere = { id: productId, shop_id: shopId };
+        if (derivedFromVersion) casWhere.updated_at = derivedFromVersion;
+        const [affected] = await Product.update(aiPayload, { where: casWhere });
+        if (!affected) {
+            console.log(`[ProductAI] Discarded stale enrichment for product ${productId} (row version moved on)`);
+            return false;
+        }
 
         // Upsert enriched product into vector store for RAG-based inbox matching
         await embedProduct(productId, shopId);
@@ -137,6 +168,10 @@ const deriveAttributesFromText = (product) => {
 
     const haystack = [
         product.name, product.name_bn, product.category, product.description,
+        // B4(f): merchant alt-names are exactly what customers type in Bangla/
+        // Banglish — they must reach ai_search_text (and the embedding doc via
+        // buildEmbeddingText) or an aliases-only edit changes nothing indexable.
+        (Array.isArray(product.aliases) ? product.aliases : []).join(' '),
         (product.tags || []).join(' '),
     ].filter(Boolean).join(' ').toLowerCase();
 
@@ -192,20 +227,53 @@ const queueProductProcessing = (productId, shopId) => {
     });
 };
 
+// B4(b): how far a merchant write must trail the last enrichment before the
+// sweep treats the row as stale. Enrichment stamps ai_processed_at and bumps
+// updated_at in the SAME write (Sequelize timestamps, ±ms apart), so without a
+// window every freshly enriched row would look stale forever and re-queue on
+// every sweep run — the redundant-inference trap. 60 seconds is ~4 orders of
+// magnitude above that jitter and far below any realistic human edit cadence,
+// while still bounding the crash-recovery lag (a lost setImmediate is swept
+// on the next run).
+const ENRICHMENT_STALENESS_WINDOW_MS = 60000;
+
 /**
- * Process all products for a shop that haven't been AI-analyzed yet.
- * Used for initial setup or after adding new products in bulk.
+ * Process all products for a shop that need (re-)analysis:
+ *  - never processed (ai_processed_at IS NULL)  [original behavior]
+ *  - processed BEFORE the row's last merchant write by more than the
+ *    staleness window — the crash-lost setImmediate / missed-trigger backstop
+ *    (B4b: before this, non-null-but-stale ai_* rows were never swept).
+ * Used for initial setup, after bulk additions, or as the periodic sweep.
+ *
+ * SWEEP PRECONDITION (review 08 P3-2 / evidence 07 note 1): the stale-non-null
+ * branch keys on ROW-level updated_at, so non-merchant bumps (checkout stock
+ * decrement, status writes) also qualify a row — harmless while idle, but an
+ * idle re-derive/re-embed of a byte-identical doc at provider cost once
+ * scheduled. This function currently has ZERO production callers (verified by
+ * grep at the RC boundary); any future scheduler must first gate this branch on
+ * an enrichment-relevant change (explicit dirty marker or ai-input-column
+ * comparison), not raw updated_at. See 08_INTEGRATION_REVIEW.md P3-2 and durable
+ * register entry 08C R-2 (evidence/08C_RC_REGISTER.md).
  *
  * @param {string} shopId
  * @param {number} limit  - max products to process in one run (default 50)
  */
 const processPendingProducts = async (shopId, limit = 50) => {
-    const { Op } = require('sequelize');
+    const { Op, literal } = require('sequelize');
+    const windowSeconds = Math.round(ENRICHMENT_STALENESS_WINDOW_MS / 1000);
     const pending = await Product.findAll({
         where: {
             shop_id: shopId,
-            ai_processed_at: null,
-            is_active: true
+            is_active: true,
+            [Op.or]: [
+                { ai_processed_at: null },
+                {
+                    // Column-vs-column comparison: only rows genuinely written
+                    // after their last enrichment (beyond the window) qualify.
+                    ai_processed_at: { [Op.ne]: null },
+                    updated_at: { [Op.gt]: literal(`ai_processed_at + interval '${windowSeconds} seconds'`) },
+                },
+            ],
         },
         limit,
         order: [['created_at', 'DESC']]
@@ -246,4 +314,5 @@ module.exports = {
     queueProductProcessing,
     processPendingProducts,
     deriveAttributesFromText,
+    ENRICHMENT_STALENESS_WINDOW_MS,
 };

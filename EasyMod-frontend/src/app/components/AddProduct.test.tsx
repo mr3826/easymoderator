@@ -5,12 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import AddProduct from "./AddProduct";
 
-const { mockCreateProduct, mockUpdateProduct, mockGetProduct, mockGetCategories, mockUploadProductImage } = vi.hoisted(() => ({
+const { mockCreateProduct, mockUpdateProduct, mockGetProduct, mockGetCategories, mockUploadProductImage, mockGetProductVariants, mockSyncProductVariants } = vi.hoisted(() => ({
   mockCreateProduct: vi.fn(),
   mockUpdateProduct: vi.fn(),
   mockGetProduct: vi.fn(),
   mockGetCategories: vi.fn(),
   mockUploadProductImage: vi.fn(),
+  mockGetProductVariants: vi.fn(),
+  mockSyncProductVariants: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -24,6 +26,8 @@ vi.mock("@/api", () => ({
     getProduct: mockGetProduct,
     getCategories: mockGetCategories,
     uploadProductImage: mockUploadProductImage,
+    getProductVariants: mockGetProductVariants,
+    syncProductVariants: mockSyncProductVariants,
   },
 }));
 
@@ -46,6 +50,45 @@ const baseProduct = {
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-02T00:00:00.000Z",
 };
+
+// Mirrors the B1 PUT /:id/variants result shape (evidence 05 §6): rows without
+// an id are assigned one server-side; active quantities roll up into the
+// parent aggregate for a tracked product.
+function serverVariant(row: Record<string, unknown>, index: number) {
+  return {
+    id: (row.id as string) ?? `var-new-${index}`,
+    product_id: "prod-1",
+    shop_id: "shop-1",
+    option_name: row.option_name as string,
+    option_value: row.option_value as string,
+    sku: (row.sku as string | null) ?? null,
+    price: (row.price as number | null) ?? null,
+    compare_at_price: (row.compare_at_price as number | null) ?? null,
+    quantity: (row.quantity as number) ?? 0,
+    is_active: row.is_active !== false,
+    attributes: {},
+    created_at: "2026-11-01T00:00:00.000Z",
+    updated_at: "2026-11-01T00:00:00.000Z",
+  };
+}
+
+function syncResult(rows: Record<string, unknown>[]) {
+  const variants = rows.map(serverVariant);
+  const active = variants.filter((variant) => variant.is_active);
+  const sum = active.reduce((total, variant) => total + variant.quantity, 0);
+  return {
+    product_id: "prod-1",
+    variants,
+    created: rows.filter((row) => !row.id).map((_, index) => `var-new-${index}`),
+    updated: rows.filter((row) => row.id).map((row) => row.id as string),
+    deactivated: [],
+    product_quantity: sum,
+    product_in_stock: sum > 0,
+    previous_quantity: 0,
+    stock_synced: sum,
+    track_quantity: true,
+  };
+}
 
 function renderAt(path: string) {
   const queryClient = new QueryClient({
@@ -84,6 +127,8 @@ beforeEach(() => {
     { id: "cat-2", name: "Shirts", parent_id: "cat-1", is_active: false, created_at: "", updated_at: "" },
   ]);
   mockUploadProductImage.mockResolvedValue("https://cdn.example/image.jpg");
+  mockGetProductVariants.mockResolvedValue({ product_id: "prod-1", variants: [] });
+  mockSyncProductVariants.mockImplementation((_id: string, rows: Record<string, unknown>[]) => Promise.resolve(syncResult(rows)));
   if (!URL.createObjectURL) {
     Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn() });
   }
@@ -199,7 +244,7 @@ describe("AddProduct route editor", () => {
     await waitFor(() => expect(mockUpdateProduct).toHaveBeenCalledWith("prod-1", { name_bn: null }));
   });
 
-  it("loads the authoritative edit product and submits only dirty fields including explicit clears", async () => {
+  it("loads the authoritative edit product, shows legacy options read-only, and submits only dirty scalar fields", async () => {
     mockGetProduct.mockResolvedValue({
       ...baseProduct,
       images: ["https://cdn.example/one.jpg", "https://cdn.example/two.jpg"],
@@ -209,21 +254,28 @@ describe("AddProduct route editor", () => {
 
     expect(await screen.findByDisplayValue("Test T-Shirt")).toBeInTheDocument();
     expect(mockGetProduct).toHaveBeenCalledWith("prod-1");
-    expect(screen.getByLabelText("products.form.priceAdjustment")).not.toBeVisible();
-    fireEvent.click(screen.getByText("products.form.catalogMetadata"));
-    expect(screen.getByLabelText("products.form.priceAdjustment")).toBeInTheDocument();
+    // Edit mode shows the AUTHORITATIVE relational editor. The legacy blob
+    // group is read-only (never converted into a sellable row) and the old
+    // cartesian group editor is gone.
+    expect(await screen.findByText("products.form.variants.legacyNote")).toBeInTheDocument();
+    expect(screen.getByText("Size: S, M")).toBeInTheDocument();
+    expect(screen.queryByLabelText("products.form.priceAdjustment")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "products.form.addVariantGroup" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "products.form.variants.add" })).toBeInTheDocument();
+    // No relational rows yet → the empty authoritative editor offers a first row.
+    expect(await screen.findByText("products.form.variants.empty")).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText("common.description"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("products.columns.category"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "products.form.clearImages" }));
     fireEvent.click(saveButton());
 
     await waitFor(() => expect(mockUpdateProduct).toHaveBeenCalledTimes(1));
-    expect(mockUpdateProduct).toHaveBeenCalledWith("prod-1", {
-      description: null,
-      category_id: null,
-      images: [],
-      image_url: null,
-    });
+    const patch = mockUpdateProduct.mock.calls[0][1];
+    expect(patch).toEqual({ description: null, category_id: null, images: [], image_url: null });
+    // The legacy blob is never sent, and untouched variants trigger no PUT sync.
+    expect(patch).not.toHaveProperty("variants");
+    expect(mockSyncProductVariants).not.toHaveBeenCalled();
     expect(mockCreateProduct).not.toHaveBeenCalled();
   });
 
@@ -382,26 +434,108 @@ describe("AddProduct route editor", () => {
     expect(await screen.findByText("Products index destination")).toBeInTheDocument();
   });
 
-  it("keeps relational variants read-only and preserves their precedence", async () => {
+  it("seeds the authoritative relational rows for editing and syncs the full set on save", async () => {
     mockGetProduct.mockResolvedValue({
       ...baseProduct,
       product_variants: [{ id: "rel-1", quantity: 4, is_active: true, option_name: "Size", option_value: "M" }],
       variants: [{ name: "Color", options: ["Blue"] }],
     });
+    mockGetProductVariants.mockResolvedValue({
+      product_id: "prod-1",
+      variants: [{ id: "rel-1", product_id: "prod-1", option_name: "Size", option_value: "M", sku: null, price: null, compare_at_price: null, quantity: 4, is_active: true, attributes: {} }],
+    });
     renderAt("/products/prod-1/edit");
 
-    expect(await screen.findByText("products.form.relationalVariantPrecedence")).toBeInTheDocument();
-    expect(screen.getByText("Size: M")).toBeInTheDocument();
+    // The saved relational row loads into editable fields (server authority).
+    expect(await screen.findByDisplayValue("Size")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("M")).toBeInTheDocument();
+    // The ambiguous legacy blob stays read-only and is never auto-converted.
+    expect(screen.getByText("products.form.variants.legacyNote")).toBeInTheDocument();
+    expect(screen.getByText("Color: Blue")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "products.form.addVariantGroup" })).not.toBeInTheDocument();
+
+    // Raise the existing row's stock and add a new concrete combination, then save.
+    const quantityInputs = screen.getAllByLabelText(/products\.form\.variants\.quantityLabel/);
+    fireEvent.change(quantityInputs[0], { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: "products.form.variants.add" }));
+    const nameInputs = screen.getAllByLabelText(/products\.form\.variants\.nameLabel/);
+    const valueInputs = screen.getAllByLabelText(/products\.form\.variants\.valueLabel/);
+    fireEvent.change(nameInputs[1], { target: { value: "Size" } });
+    fireEvent.change(valueInputs[1], { target: { value: "L" } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(mockSyncProductVariants).toHaveBeenCalledTimes(1));
+    expect(mockSyncProductVariants).toHaveBeenCalledWith("prod-1", [
+      expect.objectContaining({ id: "rel-1", option_name: "Size", option_value: "M", quantity: 9, is_active: true }),
+      expect.objectContaining({ option_name: "Size", option_value: "L", quantity: 0, is_active: true }),
+    ]);
+    // A variant-only edit must not touch the product blob or scalar patch.
+    expect(mockUpdateProduct).not.toHaveBeenCalled();
+    const syncPayload = mockSyncProductVariants.mock.calls[0][1];
+    expect(syncPayload.every((item: Record<string, unknown>) => !("attributes" in item))).toBe(true);
+    expect(await screen.findByText("Product detail destination")).toBeInTheDocument();
   });
 
-  it("preserves legacy string variants without rendering controls that rewrite them", async () => {
+  it("deactivates an existing variant without hard-deleting it", async () => {
+    mockGetProduct.mockResolvedValue(baseProduct);
+    mockGetProductVariants.mockResolvedValue({
+      product_id: "prod-1",
+      variants: [{ id: "rel-1", product_id: "prod-1", option_name: "Size", option_value: "M", sku: null, price: null, compare_at_price: null, quantity: 4, is_active: true, attributes: {} }],
+    });
+    renderAt("/products/prod-1/edit");
+
+    await screen.findByDisplayValue("M");
+    fireEvent.click(screen.getByRole("button", { name: "products.form.variants.deactivate" }));
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(mockSyncProductVariants).toHaveBeenCalledWith("prod-1", [
+      expect.objectContaining({ id: "rel-1", is_active: false }),
+    ]));
+  });
+
+  it("blocks the save with an inline error when a variant combination is duplicated", async () => {
+    mockGetProduct.mockResolvedValue(baseProduct);
+    mockGetProductVariants.mockResolvedValue({ product_id: "prod-1", variants: [] });
+    renderAt("/products/prod-1/edit");
+
+    await screen.findByText("products.form.variants.empty");
+    fireEvent.click(screen.getByRole("button", { name: "products.form.variants.add" }));
+    fireEvent.click(screen.getByRole("button", { name: "products.form.variants.add" }));
+    const nameInputs = screen.getAllByLabelText(/products\.form\.variants\.nameLabel/);
+    const valueInputs = screen.getAllByLabelText(/products\.form\.variants\.valueLabel/);
+    fireEvent.change(nameInputs[0], { target: { value: "Size" } });
+    fireEvent.change(valueInputs[0], { target: { value: "M" } });
+    fireEvent.change(nameInputs[1], { target: { value: "size" } });
+    fireEvent.change(valueInputs[1], { target: { value: "m" } });
+    fireEvent.click(saveButton());
+
+    expect(await screen.findAllByText("products.form.variants.errors.duplicateOption")).toHaveLength(2);
+    expect(mockSyncProductVariants).not.toHaveBeenCalled();
+  });
+
+  it("maps a server 409 SKU conflict on sync to localized copy and stays on the editor", async () => {
+    mockGetProductVariants.mockResolvedValue({ product_id: "prod-1", variants: [] });
+    mockSyncProductVariants.mockRejectedValueOnce({ code: "PRODUCT_VARIANT_SKU_CONFLICT", statusCode: 409, type: "CONFLICT", message: "raw" });
+    renderAt("/products/prod-1/edit");
+
+    await screen.findByText("products.form.variants.empty");
+    fireEvent.click(screen.getByRole("button", { name: "products.form.variants.add" }));
+    fireEvent.change(screen.getByLabelText(/products\.form\.variants\.nameLabel/), { target: { value: "Size" } });
+    fireEvent.change(screen.getByLabelText(/products\.form\.variants\.valueLabel/), { target: { value: "XL" } });
+    fireEvent.click(saveButton());
+
+    expect(await screen.findByText("products.form.variants.errors.duplicateSku")).toBeInTheDocument();
+    expect(screen.queryByText("Product detail destination")).not.toBeInTheDocument();
+  });
+
+  it("preserves legacy string variants as read-only descriptive options in edit mode", async () => {
     mockGetProduct.mockResolvedValue({ ...baseProduct, variants: ["Small", "Large"] });
     renderAt("/products/prod-1/edit");
 
-    expect(await screen.findByText("products.form.legacyVariantsReadOnly")).toBeInTheDocument();
+    expect(await screen.findByText("products.form.variants.legacyNote")).toBeInTheDocument();
     expect(screen.getByText("Small")).toBeInTheDocument();
     expect(screen.getByText("Large")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "products.form.addVariantGroup" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "products.form.variants.add" })).toBeInTheDocument();
   });
 });

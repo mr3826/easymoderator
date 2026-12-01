@@ -109,3 +109,9 @@ graphify-out/
 .code-review-graph/
 # Local screenshots / scratch captures
 partner-card-live.png
+
+# Generated PE-v1 replay evidence (written on every run by
+# EasyMod-backend/src/modules/ai/product-experience/__tests__/production-router-replay.test.js;
+# local-only by the docs' own doctrine — SCOPE_AND_DECISIONS.md / SIMULATION_BASELINE.md
+# describe artifacts/ as "local evidence artifact; not committed") — review 08 P3-3.
+docs/ai/product-experience-v1/artifacts/

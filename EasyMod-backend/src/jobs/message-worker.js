@@ -3199,6 +3199,79 @@ async function processMessageJob(job) {
         }
     }
 
+    // ── Batch 3 (Lane B3) VARIANT GLUE (amendment §6C, founder §6/§9) ────────
+    // The MULTIPLE glue above is product-level discovery ("which product?"). When
+    // a turn focuses on EXACTLY ONE verified product that carries live in-stock
+    // variants and the customer has not already chosen one, this authors a
+    // PRODUCT_SELECTION proposal whose slots are the VARIANTS ("which size/colour?")
+    // so the configure step is a tap, not typing. It reuses the SEAM EXACTLY as the
+    // product glue does: the concrete catalog ids are passed as DATA and
+    // interactions.createProposal re-validates every variant_id against the live,
+    // active, shop-owned catalog and stamps the cat:v1 offer digest
+    // (interactions.service.js buildCatalogSelectionOptions) — a foreign / inactive
+    // / re-parented variant rejects the WHOLE proposal, so the LLM/card layer can
+    // never author an operation id or smuggle a cross-tenant row. This is a
+    // presentation-only seam: it calls NO order/session writer and creates NO order.
+    // A variant tap is resolved by the existing kernel — handleSelectionTap
+    // re-validates the variant live and collects it into the preorder cart ONLY
+    // through the gated EDIT_PREORDER_CART path (OrderSessionService.bindVariant
+    // with the caller's mutationsAllowed), so under the mutation kill-switch OFF the
+    // tap records intent and answers with live facts (never a half-bind); a bare
+    // variant slot with no live in-stock variant, or a product that already has a
+    // selectedVariant carried in context, offers nothing. interaction_choices OFF,
+    // an orderFlow turn (a checkout step owns the proposal), a proposal already made
+    // this turn, createProposal failure/null, or zero eligible variants ⇒ output is
+    // byte-identical to Batch 1a/1b (no turnInteractionId, no quick replies). The
+    // quick replies ride the SAME existing send site (metadata.interaction_id →
+    // renderQuickReplies); the single product card is not re-rendered (options never
+    // reach the wire — the provider rebuilds the element from title/subtitle/image).
+    if (!turnInteractionId && !orderFlow.handled
+        && productPresentation?.selection === 'SINGLE') {
+        try {
+            const pilotFeatures = require('../modules/pilot-features/pilot-features.service');
+            if (await pilotFeatures.isInteractionChoicesEnabled(shopId)) {
+                const focus = (productPresentation.products || [])[0] || null;
+                const alreadyChosen = Boolean(focus?.selectedVariant?.id);
+                // Mirror the reply text's own bar (renderMessengerProductPresentation
+                // lists only KNOWN IN_STOCK variants) so a tap can never bind an
+                // offer the customer never saw as available.
+                const variantSlots = (!focus || alreadyChosen) ? [] : (focus.variants || [])
+                    .filter((v) => v && v.id
+                        && v.availability?.state === 'KNOWN' && v.availability?.value === 'IN_STOCK'
+                        && typeof v.value === 'string' && v.value.trim())
+                    .slice(0, 13)
+                    .map((v) => {
+                        const valueLabel = String(v.value).trim();
+                        const optionLabel = typeof v.option === 'string' ? v.option.trim() : '';
+                        return {
+                            product_id: String(focus.id),
+                            variant_id: String(v.id),
+                            title: (optionLabel ? `${optionLabel} ${valueLabel}` : valueLabel).trim(),
+                        };
+                    });
+                const interactions = require('../modules/interactions/interactions.service');
+                const proposal = variantSlots.length ? await interactions.createProposal({
+                    shopId,
+                    customerId: conversation.customer_id || null,
+                    customerChannelId: recipientId,
+                    metaChannelId,
+                    conversationId,
+                    kind: 'PRODUCT_SELECTION',
+                    language: detectedLanguage === 'en' ? 'en' : 'bn',
+                    options: variantSlots, // catalog ids are DATA — service re-validates against the shop
+                }) : null;
+                if (proposal?.interactionId) turnInteractionId = proposal.interactionId;
+            }
+        } catch (variantErr) {
+            const uniqueCollision = variantErr?.name === 'SequelizeUniqueConstraintError'
+                || /idx_customer_interactions_live|duplicate key value/i.test(String(variantErr?.message || ''));
+            lifecycleLogger.error(uniqueCollision ? 'INTERACTION_PROPOSAL_UNIQUE_COLLISION' : 'INTERACTION_PROPOSAL_FAILED', variantErr, {
+                shopId, conversationId, turnId, kind: 'PRODUCT_SELECTION', site: 'variant_glue',
+            });
+            turnInteractionId = turnInteractionId || null; // non-fatal: Batch 1a/1b behavior
+        }
+    }
+
     // ── Grounding gate: EasyModerator owns the SEND decision ────────────────
     // The last point at which merchant facts can still be withdrawn. Runs on
     // every reply regardless of which provider (or cache tier) produced it, so

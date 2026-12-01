@@ -73,12 +73,14 @@ const CREATE_TABLE = `
         price numeric,
         compare_at_price numeric,
         quantity integer,
+        track_quantity boolean NOT NULL DEFAULT false,
         in_stock boolean DEFAULT true,
         is_active boolean DEFAULT true,
         variants jsonb,
         images jsonb,
         image_url text,
         tags jsonb,
+        aliases jsonb NOT NULL DEFAULT '[]',
         brand text,
         description text,
         sku text,
@@ -157,7 +159,12 @@ const loadProductSearch = (pgClient) => {
             // Translate :named params to $n positional params for node-postgres.
             query: async (sql, { replacements = {} } = {}) => {
                 const order = [];
-                const text = sql.replace(/:(\w+)/g, (_, key) => {
+                // PE-02 budget gates arrive as untyped bind params; Postgres cannot
+                // infer a type from "$N IS NULL". Cast those two occurrences only.
+                const sqlTyped = sql
+                    .replace(/:minPrice IS NULL/g, 'CAST(:minPrice AS numeric) IS NULL')
+                    .replace(/:maxPrice IS NULL/g, 'CAST(:maxPrice AS numeric) IS NULL');
+                const text = sqlTyped.replace(/(?<!:):(\w+)/g, (_, key) => {
                     order.push(replacements[key]);
                     return `$${order.length}`;
                 });
@@ -791,4 +798,13 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, faqKeywordMatch, rrf, cosine };
+// Batch 3 (review-08 P3-8): the helper surface is also exported so the
+// variant-aware post-change leg can drive the SAME schema/seed/stub code from
+// evidence/ (scripts are under evidence/retrieval-eval-run/postchange-20261201/)
+// instead of duplicating it — measurement semantics of run() are unchanged.
+module.exports = {
+    run, faqKeywordMatch, rrf, cosine,
+    setupDb, dropDb, withClient, evalUrl, loadProductSearch,
+    isClear, scoreQuery, aggregate,
+    ADMIN_PG, EVAL_DB, TOP_N,
+};

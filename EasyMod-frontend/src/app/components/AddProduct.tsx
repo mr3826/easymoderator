@@ -18,15 +18,25 @@ import {
 } from "./ProductFormFields";
 import {
   createIdempotencyKey,
+  descriptiveVariantLabels,
+  emptyVariantRow,
+  hasVariantErrors,
   normalizeProduct,
   normalizedAliases,
   toCreatePayload,
   toPatch,
+  toVariantSyncItems,
   validateProductDraft,
   validateProductField,
+  validateVariantRows,
+  VARIANT_SYNC_ERROR_KEYS,
+  variantRowsFromProduct,
+  variantRowsSignature,
   type ProductDraft,
   type ProductFieldErrors,
   type ProductFormField,
+  type VariantRowDraft,
+  type VariantValidation,
 } from "./products/productForm";
 
 type ImageEntry = {
@@ -154,6 +164,15 @@ export default function AddProduct() {
   const [uploadingCount, setUploadingCount] = useState(0);
   const [imageSequence, setImageSequence] = useState(0);
 
+  // B2 authoritative variant editor (edit mode only — needs a product id to
+  // write the relational set). Rows are seeded from GET /:id/variants and
+  // re-adopted from the PUT sync response; the server is the authority.
+  const [variantRows, setVariantRows] = useState<VariantRowDraft[]>([]);
+  const variantBaselineRef = useRef<string>("");
+  const variantSeededForRef = useRef<string | null>(null);
+  const [variantErrors, setVariantErrors] = useState<VariantValidation | null>(null);
+  const [variantTouched, setVariantTouched] = useState(false);
+
   const productQuery = useQuery<Product>({
     queryKey: ["product", productId],
     queryFn: () => apiClient.getProduct(productId!),
@@ -166,6 +185,13 @@ export default function AddProduct() {
     queryFn: () => apiClient.getCategories({ include_inactive: true }),
     retry: 1,
   });
+  const variantsQuery = useQuery({
+    queryKey: ["product-variants", productId],
+    queryFn: () => apiClient.getProductVariants(productId!),
+    enabled: isEditMode,
+    refetchOnMount: "always",
+    retry: 1,
+  });
 
   const categoryOptions = useMemo(
     () => flattenCategories(categoryQuery.data ?? [], inactiveCategoryLabel),
@@ -175,6 +201,7 @@ export default function AddProduct() {
   const variantsAreRelational = relationalVariants.length > 0;
   const hasLegacyVariantStrings = draft.variants.some((variant) => typeof variant === "string");
   const variantsAreEditable = !variantsAreRelational && !hasLegacyVariantStrings;
+  const descriptiveLegacyLabels = descriptiveVariantLabels(draft.variants);
 
   useEffect(() => {
     savedRef.current = false;
@@ -186,6 +213,12 @@ export default function AddProduct() {
     previewUrlsRef.current.clear();
     imageEntriesRef.current = [];
     setImageEntries([]);
+    // Reset the authoritative variant editor on every product switch.
+    variantSeededForRef.current = null;
+    setVariantRows([]);
+    variantBaselineRef.current = "";
+    setVariantErrors(null);
+    setVariantTouched(false);
 
     if (!productId) {
       const emptyDraft = normalizeProduct(null);
@@ -223,6 +256,18 @@ export default function AddProduct() {
     setSaveError(null);
   }, [productId, productQuery.data, productQuery.isFetchedAfterMount, productQuery.isFetching, productQuery.isSuccess]);
 
+  // Seed the authoritative variant rows ONCE per product from GET /:id/variants
+  // (all rows). After a save we re-adopt from the PUT response directly, so we
+  // deliberately do NOT clobber in-progress merchant edits on refetch.
+  useEffect(() => {
+    if (!isEditMode || !variantsQuery.isSuccess || !variantsQuery.data) return;
+    if (variantSeededForRef.current === String(productId)) return;
+    const rows = variantRowsFromProduct(variantsQuery.data.variants);
+    setVariantRows(rows);
+    variantBaselineRef.current = variantRowsSignature(rows);
+    variantSeededForRef.current = String(productId);
+  }, [isEditMode, productId, variantsQuery.data, variantsQuery.isSuccess]);
+
   useEffect(() => () => {
     previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     previewUrlsRef.current.clear();
@@ -236,7 +281,9 @@ export default function AddProduct() {
     if (!valuesEqual(imageSnapshot, baselineRef.current.images) && !dirty.includes("images")) dirty.push("images");
     return dirty;
   }, [draft, imageEntries]);
-  const hasUnsavedChanges = editorReady && (dirtyFields.length > 0 || uploadingCount > 0);
+  const variantsDirty = isEditMode && editorReady
+    && variantRowsSignature(variantRows) !== variantBaselineRef.current;
+  const hasUnsavedChanges = editorReady && (dirtyFields.length > 0 || uploadingCount > 0 || variantsDirty);
   const blocker = useBlocker(() => hasUnsavedChanges && !savedRef.current);
   const discardDialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(discardDialogRef, blocker.state === "blocked");
@@ -390,6 +437,36 @@ export default function AddProduct() {
     updateVariantGroup(groupIndex, { options: group.options.filter((_, index) => index !== optionIndex) });
   };
 
+  // ── B2 authoritative variant row handlers (edit mode) ────────────────────
+  const applyVariantRows = (next: VariantRowDraft[]) => {
+    setVariantRows(next);
+    if (variantTouched) setVariantErrors(validateVariantRows(next));
+  };
+
+  const updateVariantRow = (index: number, changes: Partial<VariantRowDraft>) => {
+    applyVariantRows(variantRows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...changes } : row)));
+  };
+
+  const addVariantRow = () => {
+    applyVariantRows([...variantRows, emptyVariantRow()]);
+  };
+
+  // Existing rows are NEVER hard-deleted (order_items RESTRICT + historical
+  // order references, evidence 05 §5.2): "remove" DEACTIVATES them so the
+  // merchant can still re-activate. Only unsaved, never-created rows drop.
+  const removeVariantRow = (index: number) => {
+    const target = variantRows[index];
+    if (!target) return;
+    const next = target.id
+      ? variantRows.map((row, rowIndex) => (rowIndex === index ? { ...row, is_active: false } : row))
+      : variantRows.filter((_, rowIndex) => rowIndex !== index);
+    applyVariantRows(next);
+  };
+
+  const restoreVariantRow = (index: number) => {
+    updateVariantRow(index, { is_active: true });
+  };
+
   const addTag = () => {
     const tag = newTag.trim();
     if (!tag || draft.tags.includes(tag)) return;
@@ -429,7 +506,10 @@ export default function AddProduct() {
     }
 
     const errors = validateProductDraft(draft);
-    if (isEditMode && !dirtyFields.includes("variants")) delete errors.variants;
+    // In edit mode the sellable set is the AUTHORITATIVE relational editor
+    // below; the legacy descriptive blob is shown read-only and is never
+    // validated as an editable field (founder §5 — no auto-convert).
+    if (isEditMode) delete errors.variants;
     setTouched(Object.fromEntries(FORM_FIELDS.map((field) => [field, true])));
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -448,7 +528,20 @@ export default function AddProduct() {
       return;
     }
 
-    if (isEditMode && dirtyFields.length === 0) {
+    // Authoritative variant validation (edit mode) mirrors the B1 caps so the
+    // merchant sees inline errors instead of a surprise 400/409 on sync. The
+    // server still re-checks the FINAL set authoritatively (evidence 05 §5).
+    const nextVariantErrors = isEditMode ? validateVariantRows(variantRows) : null;
+    if (isEditMode) {
+      setVariantErrors(nextVariantErrors);
+      setVariantTouched(true);
+    }
+    if (isEditMode && nextVariantErrors && hasVariantErrors(nextVariantErrors)) {
+      setSaveError(null);
+      return;
+    }
+
+    if (isEditMode && dirtyFields.length === 0 && !variantsDirty) {
       savedRef.current = true;
       navigate("/products");
       return;
@@ -459,8 +552,30 @@ export default function AddProduct() {
     setSaveError(null);
     try {
       let savedProduct: Product;
+      let syncedVariantRows: VariantRowDraft[] | null = null;
       if (isEditMode) {
-        savedProduct = await apiClient.updateProduct(productId!, toPatch(draft, dirtyFields));
+        savedProduct = dirtyFields.length > 0
+          ? await apiClient.updateProduct(productId!, toPatch(draft, dirtyFields))
+          : productQuery.data!;
+        if (variantsDirty) {
+          try {
+            const sync = await apiClient.syncProductVariants(productId!, toVariantSyncItems(variantRows));
+            // Adopt the server's authoritative final set (ids assigned to newly
+            // created rows) — this IS the refetch the directive asks for.
+            syncedVariantRows = variantRowsFromProduct(sync.variants);
+          } catch (syncError: unknown) {
+            // The product patch (if any) already persisted; keep the variant
+            // edits for retry and surface the mapped 409/400 rather than the
+            // raw code. B1 returns AppError codes via the shared handler.
+            const code = (syncError as { code?: string })?.code;
+            const message = code && VARIANT_SYNC_ERROR_KEYS[code]
+              ? t(VARIANT_SYNC_ERROR_KEYS[code])
+              : getErrorMessage(syncError, t("products.form.saveFailed"));
+            setSaveError(message);
+            toast.error(message);
+            return;
+          }
+        }
       } else {
         const payload = toCreatePayload(draft);
         const fingerprint = JSON.stringify(payload);
@@ -473,6 +588,7 @@ export default function AddProduct() {
       await Promise.allSettled([
         queryClient.invalidateQueries({ queryKey: ["products"] }),
         queryClient.invalidateQueries({ queryKey: ["product", savedProduct.id] }),
+        queryClient.invalidateQueries({ queryKey: ["product-variants", savedProduct.id] }),
         queryClient.invalidateQueries({ queryKey: ["categories"] }),
       ]);
       const savedDraft = normalizeProduct(savedProduct);
@@ -481,6 +597,11 @@ export default function AddProduct() {
       const savedImages = makeImageEntries(savedDraft.images);
       imageEntriesRef.current = savedImages;
       setImageEntries(savedImages);
+      if (syncedVariantRows) {
+        setVariantRows(syncedVariantRows);
+        variantBaselineRef.current = variantRowsSignature(syncedVariantRows);
+        variantSeededForRef.current = String(savedProduct.id);
+      }
       savedRef.current = true;
       createRequestRef.current = null;
       navigate(isEditMode ? `/products/${encodeURIComponent(savedProduct.id)}` : "/products");
@@ -916,7 +1037,7 @@ export default function AddProduct() {
                 <h2 id="product-variations-title" className="text-lg font-semibold text-em-text-primary">
                   {t("products.form.productVariants")}
                 </h2>
-                {variantsAreEditable && (
+                {!isEditMode && variantsAreEditable && (
                   <button
                     type="button"
                     onClick={addVariantGroup}
@@ -929,7 +1050,245 @@ export default function AddProduct() {
                 )}
               </div>
 
-              {variantsAreRelational ? (
+              {isEditMode ? (
+                <div className="space-y-4">
+                  {/* Ambiguous legacy descriptive options stay visible but are
+                      NEVER converted into sellable variants (founder §5). */}
+                  {descriptiveLegacyLabels.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="rounded-lg border border-em-border bg-em-bg-muted px-3 py-2 text-xs text-em-text-secondary">
+                        {t("products.form.variants.legacyNote")}
+                      </p>
+                      <ul className="flex flex-wrap gap-2">
+                        {descriptiveLegacyLabels.map((label, index) => (
+                          <li key={`desc-${index}`} className="rounded-full bg-em-bg-muted px-3 py-1 text-sm text-em-text-secondary">
+                            {label}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <p className="text-sm text-em-text-secondary">{t("products.form.variants.help")}</p>
+
+                  {variantsQuery.isLoading && (
+                    <div className="flex min-h-16 items-center gap-3 text-em-text-secondary" role="status">
+                      <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      {t("products.form.variants.loading")}
+                    </div>
+                  )}
+
+                  {variantsQuery.isError && (
+                    <div className="flex flex-col items-start gap-2 rounded-lg border border-em-danger-700/20 bg-em-danger-100 px-3 py-2 text-sm text-em-danger-700" role="alert">
+                      <span>{t("products.form.variants.loadFailed")}</span>
+                      <button
+                        type="button"
+                        onClick={() => void variantsQuery.refetch()}
+                        className="min-h-11 rounded-lg border border-em-danger-700/30 px-3 font-medium hover:bg-em-danger-100"
+                      >
+                        {t("common.retry")}
+                      </button>
+                    </div>
+                  )}
+
+                  {!variantsQuery.isLoading && !variantsQuery.isError && (
+                    <div className="space-y-3">
+                      {variantRows.length === 0 && (
+                        <p className="rounded-lg bg-em-bg-muted px-3 py-3 text-sm text-em-text-secondary">
+                          {t("products.form.variants.empty")}
+                        </p>
+                      )}
+
+                      <ul className="space-y-3">
+                        {variantRows.map((row, index) => {
+                          const rowErrors = variantTouched ? variantErrors?.rows[index] ?? {} : {};
+                          const duplicateOption = variantTouched && Boolean(variantErrors?.duplicateOptionIndexes.includes(index));
+                          const duplicateSku = variantTouched && Boolean(variantErrors?.duplicateSkuIndexes.includes(index));
+                          return (
+                            <li key={row.key} className={`rounded-lg border border-em-border bg-em-bg-surface p-3 ${row.is_active ? "" : "opacity-70"}`}>
+                              <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-1">
+                                  <label htmlFor={`av-${row.key}-name`} className="block text-sm font-medium text-em-text-primary">
+                                    {t("products.form.variants.nameLabel")}
+                                    <span aria-hidden="true" className="ml-1 text-em-danger-700">*</span>
+                                  </label>
+                                  <ProductTextInput
+                                    id={`av-${row.key}-name`}
+                                    autoComplete="off"
+                                    value={row.option_name}
+                                    placeholder={t("products.form.variants.namePlaceholder")}
+                                    maxLength={VALIDATION.MAX_VARIANT_OPTION_NAME}
+                                    onChange={(event) => updateVariantRow(index, { option_name: event.target.value })}
+                                    onBlur={() => setVariantTouched(true)}
+                                    aria-invalid={Boolean(rowErrors.option_name)}
+                                    disabled={!editorReady || isSaving}
+                                  />
+                                  {rowErrors.option_name && <p className="text-sm text-em-danger-700" role="alert">{t(rowErrors.option_name)}</p>}
+                                  {duplicateOption && <p className="text-sm text-em-danger-700" role="alert">{t("products.form.variants.errors.duplicateOption")}</p>}
+                                </div>
+
+                                <div className="space-y-1">
+                                  <label htmlFor={`av-${row.key}-value`} className="block text-sm font-medium text-em-text-primary">
+                                    {t("products.form.variants.valueLabel")}
+                                    <span aria-hidden="true" className="ml-1 text-em-danger-700">*</span>
+                                  </label>
+                                  <ProductTextInput
+                                    id={`av-${row.key}-value`}
+                                    autoComplete="off"
+                                    value={row.option_value}
+                                    placeholder={t("products.form.variants.valuePlaceholder")}
+                                    maxLength={VALIDATION.MAX_VARIANT_OPTION_VALUE}
+                                    onChange={(event) => updateVariantRow(index, { option_value: event.target.value })}
+                                    onBlur={() => setVariantTouched(true)}
+                                    aria-invalid={Boolean(rowErrors.option_value)}
+                                    disabled={!editorReady || isSaving}
+                                  />
+                                  {rowErrors.option_value && <p className="text-sm text-em-danger-700" role="alert">{t(rowErrors.option_value)}</p>}
+                                </div>
+
+                                <div className="space-y-1">
+                                  <label htmlFor={`av-${row.key}-sku`} className="block text-sm font-medium text-em-text-primary">{t("products.form.variants.skuLabel")}</label>
+                                  <ProductTextInput
+                                    id={`av-${row.key}-sku`}
+                                    autoComplete="off"
+                                    value={row.sku}
+                                    maxLength={VALIDATION.MAX_VARIANT_SKU}
+                                    onChange={(event) => updateVariantRow(index, { sku: event.target.value })}
+                                    onBlur={() => setVariantTouched(true)}
+                                    aria-invalid={Boolean(rowErrors.sku || duplicateSku)}
+                                    disabled={!editorReady || isSaving}
+                                  />
+                                  {(rowErrors.sku || duplicateSku) && (
+                                    <p className="text-sm text-em-danger-700" role="alert">{t(rowErrors.sku ?? "products.form.variants.errors.duplicateSku")}</p>
+                                  )}
+                                </div>
+
+                                <div className="space-y-1">
+                                  <label htmlFor={`av-${row.key}-quantity`} className="block text-sm font-medium text-em-text-primary">{t("products.form.variants.quantityLabel")}</label>
+                                  <ProductTextInput
+                                    id={`av-${row.key}-quantity`}
+                                    type="number"
+                                    inputMode="numeric"
+                                    min="0"
+                                    step="1"
+                                    value={row.quantity}
+                                    onChange={(event) => updateVariantRow(index, { quantity: event.target.value })}
+                                    onBlur={() => setVariantTouched(true)}
+                                    aria-invalid={Boolean(rowErrors.quantity)}
+                                    disabled={!editorReady || isSaving}
+                                  />
+                                  {rowErrors.quantity && <p className="text-sm text-em-danger-700" role="alert">{t(rowErrors.quantity)}</p>}
+                                </div>
+
+                                <div className="space-y-1">
+                                  <label htmlFor={`av-${row.key}-price`} className="block text-sm font-medium text-em-text-primary">{t("products.form.variants.priceLabel")}</label>
+                                  <ProductTextInput
+                                    id={`av-${row.key}-price`}
+                                    type="number"
+                                    inputMode="decimal"
+                                    min="0.01"
+                                    step="0.01"
+                                    value={row.price}
+                                    placeholder={t("products.form.variants.inheritPricePlaceholder", { price: draft.price })}
+                                    onChange={(event) => updateVariantRow(index, { price: event.target.value })}
+                                    onBlur={() => setVariantTouched(true)}
+                                    aria-invalid={Boolean(rowErrors.price)}
+                                    disabled={!editorReady || isSaving}
+                                  />
+                                  {rowErrors.price
+                                    ? <p className="text-sm text-em-danger-700" role="alert">{t(rowErrors.price)}</p>
+                                    : <p className="text-xs text-em-text-secondary">{t("products.form.variants.inheritPriceHint")}</p>}
+                                </div>
+
+                                <div className="space-y-1">
+                                  <label htmlFor={`av-${row.key}-compare`} className="block text-sm font-medium text-em-text-primary">{t("products.form.variants.compareLabel")}</label>
+                                  <ProductTextInput
+                                    id={`av-${row.key}-compare`}
+                                    type="number"
+                                    inputMode="decimal"
+                                    min="0.01"
+                                    step="0.01"
+                                    value={row.compare_at_price}
+                                    onChange={(event) => updateVariantRow(index, { compare_at_price: event.target.value })}
+                                    onBlur={() => setVariantTouched(true)}
+                                    aria-invalid={Boolean(rowErrors.compare_at_price)}
+                                    disabled={!editorReady || isSaving}
+                                  />
+                                  {rowErrors.compare_at_price && <p className="text-sm text-em-danger-700" role="alert">{t(rowErrors.compare_at_price)}</p>}
+                                </div>
+                              </div>
+
+                              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-em-border pt-3">
+                                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium text-em-text-primary">
+                                  <input
+                                    type="checkbox"
+                                    checked={row.is_active}
+                                    onChange={(event) => updateVariantRow(index, { is_active: event.target.checked })}
+                                    className="h-4 w-4 rounded border-em-border-strong accent-em-violet-600"
+                                    disabled={!editorReady || isSaving}
+                                  />
+                                  {t("products.form.variants.activeLabel")}
+                                </label>
+                                <div className="flex items-center gap-2">
+                                  {!row.is_active && (
+                                    <span className="rounded-full bg-em-bg-muted px-2 py-0.5 text-xs text-em-text-secondary">{t("products.form.variants.inactiveBadge")}</span>
+                                  )}
+                                  {!row.id ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeVariantRow(index)}
+                                      disabled={isSaving}
+                                      aria-label={t("products.form.variants.deleteNew")}
+                                      className="inline-flex min-h-11 items-center gap-1 rounded px-3 text-sm text-em-danger-700 hover:bg-em-danger-100"
+                                    >
+                                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                      {t("common.delete")}
+                                    </button>
+                                  ) : row.is_active ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeVariantRow(index)}
+                                      disabled={isSaving}
+                                      aria-label={t("products.form.variants.deactivate")}
+                                      className="inline-flex min-h-11 items-center gap-1 rounded px-3 text-sm text-em-danger-700 hover:bg-em-danger-100"
+                                    >
+                                      <X className="h-4 w-4" aria-hidden="true" />
+                                      {t("products.form.variants.deactivate")}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => restoreVariantRow(index)}
+                                      disabled={isSaving}
+                                      className="min-h-11 rounded px-3 text-sm font-medium text-em-violet-700 hover:bg-em-info-100"
+                                    >
+                                      {t("products.form.variants.restore")}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+
+                      {variantTouched && variantErrors?.tooManyActive && (
+                        <p className="text-sm text-em-danger-700" role="alert">{t(variantErrors.tooManyActive)}</p>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={addVariantRow}
+                        disabled={!editorReady || isSaving}
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-em-border-strong px-3 text-sm font-medium text-em-text-primary hover:bg-em-bg-muted disabled:opacity-50"
+                      >
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                        {t("products.form.variants.add")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : variantsAreRelational ? (
                 <div className="space-y-3">
                   <p className="rounded-lg border border-em-info-700/20 bg-em-info-100 px-3 py-2 text-sm text-em-info-700">
                     {t("products.form.relationalVariantPrecedence")}

@@ -46,6 +46,12 @@ const mockController = {
     createProduct: jest.fn((_req, res) => res.status(201).json({ success: true })),
     updateProduct: jest.fn((_req, res) => res.status(200).json({ success: true })),
     deleteProduct: jest.fn((_req, res) => res.status(200).json({ success: true })),
+    // B1 variant write path (registration order below must not shadow these).
+    listProductVariants: jest.fn((_req, res) => res.status(200).json({ success: true, data: { variants: [] } })),
+    createProductVariant: jest.fn((_req, res) => res.status(201).json({ success: true })),
+    updateProductVariant: jest.fn((_req, res) => res.status(200).json({ success: true })),
+    deleteProductVariant: jest.fn((_req, res) => res.status(200).json({ success: true })),
+    syncProductVariants: jest.fn((_req, res) => res.status(200).json({ success: true })),
 };
 
 jest.mock('../../../middleware/auth.middleware', () => ({ authenticate: mockAuthenticate }));
@@ -60,6 +66,11 @@ jest.mock('../product.validator', () => ({
     legacyGet: {},
     legacyUpdate: {},
     legacyDelete: {},
+    listVariants: {},
+    createVariant: {},
+    updateVariant: {},
+    deleteVariant: {},
+    syncVariants: {},
 }));
 jest.mock('../../helpers', () => ({ validate: () => (_req, _res, next) => next() }));
 

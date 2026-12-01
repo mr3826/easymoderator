@@ -1,4 +1,11 @@
-import type { Product, CreateProductPayload, UpdateProductPayload } from '@/api/types/product';
+import type {
+  Product,
+  CreateProductPayload,
+  UpdateProductPayload,
+  ProductVariant,
+  ProductVariantSyncItem,
+} from '@/api/types/product';
+import { VALIDATION } from '@/app/constants/product';
 
 export interface ProductDraft {
   name: string;
@@ -260,4 +267,257 @@ export function toPatch(
   }
 
   return payload;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// B2 — Authoritative variant editor (amendment §6B / founder directives §4–§5).
+//
+// A concrete sellable COMBINATION is exactly ONE relational product_variants
+// row (evidence 05 §5): the (option_name, option_value) pair plus per-variant
+// sku/price/compare_at_price/quantity/is_active. The editor never generates a
+// cartesian product of option DEFINITIONS (that would manufacture inventory
+// the merchant does not sell), and never auto-converts an ambiguous legacy
+// JSON blob into rows — it shows the relational truth and edits that (founder
+// §5). Fields mirror B1's writable columns; `attributes` is intentionally
+// OMITTED from every sync payload so an existing variant image survives a
+// scalar-only edit and the B1 image tenant guard is never re-triggered (the
+// orphan-sweep caveat, evidence 05 §5.5).
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface VariantRowDraft {
+  /** Stable React key: the row id when known, else a client-generated id. */
+  key: string;
+  /** Present → existing row (PATCH in place); absent → new row (CREATE). */
+  id?: string;
+  option_name: string;
+  option_value: string;
+  sku: string;
+  /** '' → null on the wire = INHERIT the product price (evidence 05 §5.6). */
+  price: string;
+  /** '' → null on the wire. */
+  compare_at_price: string;
+  quantity: string;
+  is_active: boolean;
+}
+
+/** UI error keys for one variant row's fields (mirrors B1 validator caps). */
+export type VariantRowFieldErrors = Partial<{
+  option_name: 'products.form.variants.errors.optionNameRequired' | 'products.form.variants.errors.optionNameTooLong';
+  option_value: 'products.form.variants.errors.optionValueRequired' | 'products.form.variants.errors.optionValueTooLong';
+  sku: 'products.form.variants.errors.skuTooLong';
+  price: 'products.form.variants.errors.priceInvalid';
+  compare_at_price: 'products.form.variants.errors.compareInvalid';
+  quantity: 'products.form.variants.errors.quantityInvalid';
+}>;
+
+export interface VariantValidation {
+  rows: VariantRowFieldErrors[];
+  /** Row indexes that collide on (option_name, option_value) among ACTIVE rows. */
+  duplicateOptionIndexes: number[];
+  /** Row indexes that share a non-empty SKU (across active AND inactive). */
+  duplicateSkuIndexes: number[];
+  /** Set when more than MAX_VARIANTS_ACTIVE rows are flagged for sale. */
+  tooManyActive?: 'products.form.variants.errors.tooManyActive';
+}
+
+let variantRowSeed = 0;
+export function newVariantRowKey(): string {
+  variantRowSeed += 1;
+  return `new-variant-${Date.now().toString(36)}-${variantRowSeed}`;
+}
+
+export function emptyVariantRow(): VariantRowDraft {
+  return {
+    key: newVariantRowKey(),
+    option_name: '',
+    option_value: '',
+    sku: '',
+    price: '',
+    compare_at_price: '',
+    quantity: '0',
+    is_active: true,
+  };
+}
+
+// DECIMAL columns arrive from Postgres as strings ("750.00"); collapse to plain
+// numeric text for a <input type="number">, and keep NULL as '' (inherit).
+function moneyInput(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '';
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? String(parsed) : '';
+}
+
+export function variantRowFromProduct(variant: ProductVariant): VariantRowDraft {
+  return {
+    key: String(variant.id),
+    id: String(variant.id),
+    option_name: typeof variant.option_name === 'string' ? variant.option_name : '',
+    option_value: typeof variant.option_value === 'string' ? variant.option_value : '',
+    sku: typeof variant.sku === 'string' ? variant.sku : '',
+    price: moneyInput(variant.price),
+    compare_at_price: moneyInput(variant.compare_at_price),
+    quantity: Number.isFinite(Number(variant.quantity)) ? String(Number(variant.quantity)) : '0',
+    is_active: variant.is_active !== false,
+  };
+}
+
+export function variantRowsFromProduct(variants: ProductVariant[] | undefined | null): VariantRowDraft[] {
+  if (!Array.isArray(variants)) return [];
+  return variants.map(variantRowFromProduct);
+}
+
+/**
+ * Normalised signature for dirty detection: trims text, collapses blank money
+ * to '' and blank quantity to '0', so a re-save of an untouched row is a no-op
+ * and whitespace/format churn never marks the editor dirty.
+ */
+export function variantRowsSignature(rows: VariantRowDraft[]): string {
+  return JSON.stringify(rows.map((row) => [
+    row.id ?? null,
+    row.option_name.trim(),
+    row.option_value.trim(),
+    row.sku.trim(),
+    row.price.trim(),
+    row.compare_at_price.trim(),
+    row.quantity.trim() || '0',
+    row.is_active !== false,
+  ]));
+}
+
+// B1 mirrors DECIMAL(10,2) rounding at the boundary instead of silently
+// truncating; replicate the same ≤2-decimal rejection client-side.
+function hasExtraDecimals(value: number): boolean {
+  const scaled = Math.abs(value) * 100;
+  return Math.abs(scaled - Math.round(scaled)) > 1e-6;
+}
+
+function validateMoney(value: string): boolean | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined; // blank = inherit / unset, always valid
+  const parsed = Number(trimmed);
+  const invalid =
+    !Number.isFinite(parsed) ||
+    parsed <= 0 ||
+    parsed > VALIDATION.MAX_VARIANT_PRICE ||
+    hasExtraDecimals(parsed);
+  return invalid;
+}
+
+export function validateVariantRows(rows: VariantRowDraft[]): VariantValidation {
+  const result: VariantValidation = {
+    rows: rows.map(() => ({})),
+    duplicateOptionIndexes: [],
+    duplicateSkuIndexes: [],
+  };
+
+  const optionOwners = new Map<string, number>();
+  const skuOwners = new Map<string, number>();
+
+  rows.forEach((row, index) => {
+    const errors = result.rows[index];
+    const name = row.option_name.trim();
+    const value = row.option_value.trim();
+    const sku = row.sku.trim();
+    const isActive = row.is_active !== false;
+
+    if (!name) errors.option_name = 'products.form.variants.errors.optionNameRequired';
+    else if (name.length > VALIDATION.MAX_VARIANT_OPTION_NAME) errors.option_name = 'products.form.variants.errors.optionNameTooLong';
+
+    if (!value) errors.option_value = 'products.form.variants.errors.optionValueRequired';
+    else if (value.length > VALIDATION.MAX_VARIANT_OPTION_VALUE) errors.option_value = 'products.form.variants.errors.optionValueTooLong';
+
+    if (sku && sku.length > VALIDATION.MAX_VARIANT_SKU) errors.sku = 'products.form.variants.errors.skuTooLong';
+
+    if (validateMoney(row.price)) errors.price = 'products.form.variants.errors.priceInvalid';
+    if (validateMoney(row.compare_at_price)) errors.compare_at_price = 'products.form.variants.errors.compareInvalid';
+
+    const qty = row.quantity.trim();
+    if (qty) {
+      const parsed = Number(qty);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > VALIDATION.MAX_VARIANT_QUANTITY) {
+        errors.quantity = 'products.form.variants.errors.quantityInvalid';
+      }
+    }
+
+    // Option identity is unique among ACTIVE rows only (a deactivated row keeps
+    // its combination for history; re-activating a clash is caught when both
+    // are active — mirroring evidence 05 §5.3 / B1 duplicate test).
+    if (isActive && name && value) {
+      const key = `${name.toLowerCase()}|${value.toLowerCase()}`;
+      const owner = optionOwners.get(key);
+      if (owner !== undefined) result.duplicateOptionIndexes.push(owner, index);
+      else optionOwners.set(key, index);
+    }
+    // SKU uniqueness spans ALL rows — the partial unique index excludes only
+    // NULL, so an inactive row still holds its SKU (evidence 05 §1).
+    if (sku) {
+      const key = sku.toLowerCase();
+      const owner = skuOwners.get(key);
+      if (owner !== undefined) result.duplicateSkuIndexes.push(owner, index);
+      else skuOwners.set(key, index);
+    }
+  });
+
+  const activeCount = rows.filter((row) => row.is_active !== false).length;
+  if (activeCount > VALIDATION.MAX_VARIANTS_ACTIVE) result.tooManyActive = 'products.form.variants.errors.tooManyActive';
+
+  return result;
+}
+
+export function hasVariantErrors(validation: VariantValidation): boolean {
+  return (
+    validation.rows.some((row) => Object.keys(row).length > 0) ||
+    Boolean(validation.tooManyActive) ||
+    validation.duplicateOptionIndexes.length > 0 ||
+    validation.duplicateSkuIndexes.length > 0
+  );
+}
+
+/** Build the `PUT /:id/variants` payload — attributes deliberately excluded. */
+export function toVariantSyncItems(rows: VariantRowDraft[]): ProductVariantSyncItem[] {
+  return rows.map((row) => {
+    const item: ProductVariantSyncItem = {
+      option_name: row.option_name.trim(),
+      option_value: row.option_value.trim(),
+      sku: row.sku.trim() || null,
+      price: row.price.trim() ? Number(row.price) : null,
+      compare_at_price: row.compare_at_price.trim() ? Number(row.compare_at_price) : null,
+      quantity: row.quantity.trim() ? Number(row.quantity) : 0,
+      is_active: row.is_active !== false,
+    };
+    if (row.id) item.id = row.id;
+    return item;
+  });
+}
+
+/** Map a B1 409 code to a localized list-level message key. */
+export const VARIANT_SYNC_ERROR_KEYS: Record<string, string> = {
+  PRODUCT_VARIANT_LIMIT: 'products.form.variants.errors.tooManyActive',
+  PRODUCT_VARIANT_DUPLICATE_OPTION: 'products.form.variants.errors.duplicateOption',
+  PRODUCT_VARIANT_SKU_CONFLICT: 'products.form.variants.errors.duplicateSku',
+};
+
+/**
+ * Read-only labels for the LEGACY descriptive blob (never converted into rows).
+ * Strings render as-is; option groups collapse to "Name: opt, opt". Used so an
+ * ambiguous-legacy product still shows its descriptive options as truth while
+ * the authoritative relational set is edited separately.
+ */
+export function descriptiveVariantLabels(variants: unknown[]): string[] {
+  const labels: string[] = [];
+  for (const variant of variants) {
+    if (typeof variant === 'string') {
+      const label = variant.trim();
+      if (label) labels.push(label);
+      continue;
+    }
+    if (!isRecord(variant)) continue;
+    const name = typeof variant.name === 'string' ? variant.name.trim() : '';
+    const options = Array.isArray(variant.options)
+      ? variant.options.filter((option): option is string => typeof option === 'string' && option.trim().length > 0)
+      : [];
+    if (name) labels.push(options.length ? `${name}: ${options.join(', ')}` : name);
+    else if (options.length) labels.push(options.join(', '));
+  }
+  return labels;
 }
