@@ -448,6 +448,11 @@ module.exports = {
     SCHEMA_VERSION,
     DEFAULT_CURRENCY,
     MAX_PRODUCT_CARDS,
+    // Contextual-commerce §6: the SAME inflection-aware option-value matcher the
+    // presentation lane uses, exported so the order step machine can resolve a
+    // typed variant answer ("32", "32 size", "নীলটা") to the exact catalog row a
+    // tap would bind — one matcher, one truth, no parallel implementation.
+    optionValueAppears,
     buildProductPresentation,
     buildMessengerProductCard,
     buildMessengerProductCardList,

@@ -20,6 +20,10 @@ jest.mock('../../product/product-search.service', () => ({
     checkStock: jest.fn(),
     searchForOrder: jest.fn(),
 }));
+// Contextual-commerce §6: matchTypedVariant reads concrete variant rows. The
+// default empty set keeps every legacy step test on its exact prior path;
+// variant-disambiguation tests override findAll per case.
+jest.mock('../../product/product-variant.entity', () => ({ findAll: jest.fn(async () => []) }));
 jest.mock('../../ai/image-product-matcher.service', () => ({
     matchImageMessage: jest.fn(),
 }));
@@ -1438,5 +1442,128 @@ describe('OT-03 bindVariant — variant collection into the pending session cart
         );
         expect(Object.keys(legacy[0])).not.toContain('variant_id');
         expect(Object.keys(legacy[0])).not.toContain('variant_label');
+    });
+});
+
+describe('COLLECTING_QUANTITY — contextual-commerce §6 typed variant equivalence', () => {
+    const ProductVariant = require('../../product/product-variant.entity');
+    const jeans = () => makeSession({
+        current_step: 'COLLECTING_QUANTITY',
+        status: 'ACTIVE',
+        expires_at: new Date(Date.now() + 60 * 60 * 1000),
+        customer_channel_id: 'psid-1',
+        step_data: { language: 'bn' },
+        product_info: { id: 'prod-1', name: 'Classic Blue Denim Jeans', price: 1290, quantity: 30, track_quantity: true },
+    });
+    const sizeRow = (over = {}) => ({ id: 'v-32', option_name: 'Size', option_value: '32', price: null, quantity: 6, ...over });
+
+    beforeEach(() => {
+        ProductVariant.findAll.mockResolvedValue([]);
+        productSearch.checkStock.mockResolvedValue({
+            available: true, quantity: 30,
+            product: { price: 1290, quantity: 30, track_quantity: true },
+        });
+    });
+    afterEach(() => { ProductVariant.findAll.mockResolvedValue([]); });
+
+    test('"32" binds the Size-32 variant — NEVER 32 units (the misinterpretation accident)', async () => {
+        ProductVariant.findAll.mockResolvedValue([sizeRow()]);
+        const bindSpy = jest.spyOn(OrderSessionService, 'bindVariant')
+            .mockResolvedValue({ bound: true, target: 'product_info', current_step: 'COLLECTING_QUANTITY' });
+        const session = jeans();
+        const r = await OrderSessionService.handleCurrentStep(session, '32', null, {});
+        expect(bindSpy).toHaveBeenCalledWith(session, 'prod-1', 'v-32', expect.objectContaining({
+            variant: expect.objectContaining({ label: '32' }),
+        }));
+        expect(r.current_step).toBe('COLLECTING_QUANTITY');
+        expect(r.prompt).toContain('32');
+        expect(r.step_data.cart).toBeUndefined();
+        expect(productSearch.checkStock).not.toHaveBeenCalled();
+    });
+
+    test('Bengali inflection "নীলটা" binds the নীল option (same matcher as the tap lane)', async () => {
+        ProductVariant.findAll.mockResolvedValue([sizeRow({ id: 'v-blue', option_name: 'Color', option_value: 'নীল' })]);
+        const bindSpy = jest.spyOn(OrderSessionService, 'bindVariant')
+            .mockResolvedValue({ bound: true, target: 'product_info', current_step: 'COLLECTING_QUANTITY' });
+        const r = await OrderSessionService.handleCurrentStep(jeans(), 'নীলটা', null, {});
+        expect(bindSpy).toHaveBeenCalledWith(expect.anything(), 'prod-1', 'v-blue', expect.anything());
+        expect(r.prompt).toContain('নীল');
+    });
+
+    test('"2" with sizes 28/30/32 is a QUANTITY (no option match → legacy path)', async () => {
+        ProductVariant.findAll.mockResolvedValue([
+            sizeRow({ id: 'v-28', option_value: '28' }), sizeRow({ id: 'v-30', option_value: '30' }), sizeRow(),
+        ]);
+        const bindSpy = jest.spyOn(OrderSessionService, 'bindVariant');
+        const r = await OrderSessionService.handleCurrentStep(jeans(), '2', null, {});
+        expect(bindSpy).not.toHaveBeenCalled();
+        expect(productSearch.checkStock).toHaveBeenCalledWith('prod-1', 'shop-1', 2);
+        expect(r.current_step).toBe('ADD_MORE');
+        expect(r.step_data.cart[0].quantity).toBe(2);
+    });
+
+    test('"2 ta" keeps the quantity meaning even when a "2" option exists (explicit unit wins)', async () => {
+        ProductVariant.findAll.mockResolvedValue([sizeRow({ id: 'v-2', option_value: '2' })]);
+        const bindSpy = jest.spyOn(OrderSessionService, 'bindVariant');
+        const r = await OrderSessionService.handleCurrentStep(jeans(), '2 ta', null, {});
+        expect(bindSpy).not.toHaveBeenCalled();
+        expect(r.current_step).toBe('ADD_MORE');
+        expect(r.step_data.cart[0].quantity).toBe(2);
+    });
+
+    test('an out-of-stock option is answered honestly and nothing binds', async () => {
+        ProductVariant.findAll.mockResolvedValue([sizeRow({ quantity: 0 })]);
+        const bindSpy = jest.spyOn(OrderSessionService, 'bindVariant');
+        const r = await OrderSessionService.handleCurrentStep(jeans(), '32', null, {});
+        expect(bindSpy).not.toHaveBeenCalled();
+        expect(r.current_step).toBe('COLLECTING_QUANTITY');
+        expect(r.prompt).toContain('স্টকে নেই');
+        expect(r.step_data.cart).toBeUndefined();
+    });
+
+    test('once a variant is chosen, numbers are quantities again (legacy byte-path)', async () => {
+        ProductVariant.findAll.mockResolvedValue([sizeRow()]);
+        const session = jeans();
+        session.product_info.variant_id = 'v-32';
+        const bindSpy = jest.spyOn(OrderSessionService, 'bindVariant');
+        const r = await OrderSessionService.handleCurrentStep(session, '32', null, {});
+        expect(bindSpy).not.toHaveBeenCalled();
+        expect(r.current_step).toBe('ADD_MORE');
+        expect(r.step_data.cart[0].quantity).toBe(32);
+    });
+
+    test('a gate denial binds nothing, stays on the step, and never falls through to quantity', async () => {
+        ProductVariant.findAll.mockResolvedValue([sizeRow()]);
+        jest.spyOn(OrderSessionService, 'bindVariant').mockRejectedValue(new Error('Action Gate denied'));
+        const r = await OrderSessionService.handleCurrentStep(jeans(), '32', null, {});
+        expect(r.current_step).toBe('COLLECTING_QUANTITY');
+        expect(r.prompt).toContain('যুক্ত করা যায়নি');
+        expect(r.step_data.cart).toBeUndefined();
+        expect(productSearch.checkStock).not.toHaveBeenCalled();
+    });
+
+    test('C05 combined "32 সাইজ, ২টা নিবো" binds Size 32 AND carts quantity 2 in one turn', async () => {
+        ProductVariant.findAll.mockResolvedValue([sizeRow()]);
+        productSearch.checkStock.mockResolvedValue({
+            available: true, quantity: 6,
+            product: { price: 1290, quantity: 30, track_quantity: true },
+            selectedVariant: { id: 'v-32', quantity: 6, price: null },
+        });
+        const session = jeans();
+        const r = await OrderSessionService.handleCurrentStep(session, '32 সাইজ, ২টা নিবো', null, {});
+        expect(r.current_step).toBe('ADD_MORE');
+        expect(r.step_data.cart[0]).toMatchObject({ product_id: 'prod-1', quantity: 2, variant_id: 'v-32' });
+        expect(productSearch.checkStock).toHaveBeenCalledWith('prod-1', 'shop-1', 2, { variantId: 'v-32' });
+    });
+
+    test('ambiguous option values (two rows match) never bind the wrong one', async () => {
+        ProductVariant.findAll.mockResolvedValue([
+            sizeRow({ id: 'v-a', option_name: 'Size', option_value: '32' }),
+            sizeRow({ id: 'v-b', option_name: 'Waist', option_value: '32' }),
+        ]);
+        const bindSpy = jest.spyOn(OrderSessionService, 'bindVariant');
+        const r = await OrderSessionService.handleCurrentStep(jeans(), '32', null, {});
+        expect(bindSpy).not.toHaveBeenCalled();
+        expect(r.current_step).toBe('ADD_MORE'); // falls to the legacy quantity path
     });
 });

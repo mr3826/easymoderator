@@ -3003,9 +3003,23 @@ async function processMessageJob(job) {
     {
         const ofMeta = orderFlow.meta || {};
         let proposalKind = null;
-        if (ofMeta.order_session === 'continue' && ofMeta.step === 'ORDER_SUMMARY' && ofMeta.session_id) {
-            proposalKind = 'CHECKOUT_DECISION';
-        } else if (ofMeta.order_session === 'question_deferred' && ofMeta.session_id) {
+        // §9 state-appropriate choices: the verified summary keeps Confirm;
+        // an INCOMPLETE checkout (ADD_MORE) gets Continue/Edit/Cancel; the
+        // numbered product picker gets the SAME PRODUCT_SELECTION taps the
+        // discovery lane offers (handleSelectionTap already owns the
+        // SELECTING_PRODUCT continuation — only the authoring was missing).
+        let confirmEligible = true;
+        if (ofMeta.order_session === 'continue' && ofMeta.session_id) {
+            if (ofMeta.step === 'ORDER_SUMMARY') {
+                proposalKind = 'CHECKOUT_DECISION';
+            } else if (ofMeta.step === 'ADD_MORE') {
+                proposalKind = 'CHECKOUT_DECISION';
+                confirmEligible = false;
+            } else if (ofMeta.step === 'SELECTING_PRODUCT') {
+                proposalKind = 'PRODUCT_SELECTION';
+            }
+        }
+        if (ofMeta.order_session === 'question_deferred' && ofMeta.session_id) {
             proposalKind = 'CHECKOUT_RESUME';
         } else if (ofMeta.order_session === 'suspended_for_handoff' && ofMeta.session_id) {
             proposalKind = 'HUMAN_SUPPORT';
@@ -3033,6 +3047,16 @@ async function processMessageJob(job) {
                             language: detectedLanguage === 'en' ? 'en' : 'bn',
                             session: boundSession,
                             contextVersion: interactions.contextVersionFor(boundSession),
+                            // Picker taps: the machine's OWN numbered candidates
+                            // as catalog DATA (service re-validates every id live).
+                            ...(proposalKind === 'PRODUCT_SELECTION'
+                                ? { options: ((boundSession.step_data && boundSession.step_data.product_candidates) || [])
+                                    .filter((c) => c && c.id)
+                                    .map((c) => ({
+                                        product_id: String(c.id),
+                                        title: String(c.name_bn || c.name || '').trim().slice(0, 20),
+                                    })) }
+                                : { confirmEligible }),
                         })
                         : null;
                     turnInteractionId = proposal?.interactionId || null;

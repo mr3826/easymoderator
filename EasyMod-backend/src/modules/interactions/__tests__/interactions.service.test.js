@@ -1106,3 +1106,65 @@ describe('PRODUCT_SELECTION — numbered equivalence + resolved-selection read-b
         expect(await interactions.getResolvedSelection({ shopId: SHOP, conversationId: CONV })).toBeNull();
     });
 });
+
+describe('checkout.continue — contextual-commerce §9 Continue ≠ Confirm', () => {
+    const continueRow = (version = 'ADD_MORE:') => liveRow({
+        bound_context_version: version,
+        options: [
+            { option_id: 'checkout.continue', operation_id: 'checkout.continue', title: 'চালিয়ে যান' },
+            { option_id: 'checkout.change', operation_id: 'checkout.change', title: 'পরিবর্তন' },
+            { option_id: 'checkout.cancel', operation_id: 'checkout.cancel', title: 'বাতিল করুন' },
+        ],
+    });
+
+    test('at ADD_MORE feeds the canonical typed equivalent "done" to the EXISTING machine', async () => {
+        Model.findByPk.mockResolvedValue(continueRow());
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'ADD_MORE', step_data: {},
+        });
+        OrderSessionService.processStep.mockResolvedValue({ prompt: 'আপনার নাম কী?', current_step: 'COLLECTING_NAME' });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'checkout.continue'), ...scope,
+        });
+
+        expect(res.resolved).toBe(true);
+        expect(OrderSessionService.processStep).toHaveBeenCalledWith(
+            SID, SHOP, 'done', null, expect.objectContaining({ mutationsAllowed: true }),
+        );
+        expect(res.meta.continued).toBe(true);
+        expect(res.meta.step).toBe('COLLECTING_NAME');
+    });
+
+    test('at a capture step it is an honest no-op — "done" is NEVER fed into a name/phone field', async () => {
+        // Version-matched row so the kernel's stale-context fence passes and the
+        // DISPATCH-level step guard is what this test exercises (defense in depth).
+        Model.findByPk.mockResolvedValue(continueRow('COLLECTING_NAME:'));
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'COLLECTING_NAME', step_data: {},
+        });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'checkout.continue'), ...scope,
+        });
+
+        expect(res.resolved).toBe(true);
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+        expect(res.response).toContain('চালিয়ে যাওয়ার মতো কিছু নেই');
+    });
+
+    test('a stale continue tap (session moved on) rejects with no machine call', async () => {
+        Model.findByPk.mockResolvedValue(continueRow()); // bound ADD_MORE:
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'COLLECTING_NAME', step_data: {},
+        });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'checkout.continue'), ...scope,
+        });
+
+        expect(res.resolved).toBe(false);
+        expect(res.code).toBe('INTERACTION_STALE_CONTEXT');
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+});

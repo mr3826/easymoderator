@@ -851,3 +851,131 @@ describe('Commerce journey (Batch 3) — mid-journey variant deactivation + tena
         expect(await orderCount(IDS.shopA)).toBe(1);
     }, 90000);
 });
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Contextual-commerce amendment §14: ONE coherent production-shaped conversation
+// mixing Banglish, Bangla and English through the REAL worker → bridge → step
+// machine → interaction kernel → Action Gate, under the live cart-only posture.
+describe('Commerce journey (contextual-commerce) — J10 one coherent multilingual conversation, cart-only posture', () => {
+    const J = {};
+
+    test('J10 Banglish start captures variant+quantity, Bangla interruption preserves cart, Continue tap advances, English checkout reaches a variant-honest summary, confirm/cancel stay honestly blocked with ZERO orders', async () => {
+        // Fixture: a product with a concrete numeric Size option (the "32" case).
+        const product = await models.Product.create({
+            shop_id: IDS.shopA, name: 'Denim Jeans', price: 1290,
+            quantity: 30, track_quantity: true, in_stock: true, is_active: true,
+        });
+        const variant = await ProductVariant.create({
+            product_id: product.id, shop_id: IDS.shopA, name: 'Size 32',
+            option_name: 'Size', option_value: '32', price: null, quantity: 6, is_active: true,
+        });
+        J.thread = await makeThread({
+            shopId: IDS.shopA, metaChannelId: IDS.channelA,
+            name: 'Journey Customer J10', psid: '7000000000000105',
+        });
+        const sessionFor = () => OrderSession.findOne({
+            where: { shop_id: IDS.shopA, customer_channel_id: J.thread.psid, status: 'ACTIVE' },
+        });
+
+        // ── Turn 1 (English): typed order start identifies the single product
+        // (J3's proven search shape — a combined free-text start can legitimately
+        // land on the picker when search returns 2+ candidates; F-C start-capture
+        // is covered by the initial-capture unit suite with a controlled search).
+        await runInbound(J.thread, 'I want to order Denim Jeans');
+        let session = await sessionFor();
+        expect(session).not.toBeNull();
+        expect(session.current_step).toBe('COLLECTING_QUANTITY');
+
+        // ── Turn 2 (Banglish): combined variant + quantity as the configure
+        // answer — "32" is Size 32, "2 ta" is the quantity, ONE turn, no re-ask.
+        await runInbound(J.thread, '32 size, 2 ta nibo');
+        session = await sessionFor();
+        expect(session.current_step).toBe('ADD_MORE'); // supplied fields captured, never re-asked
+        expect(session.step_data.cart[0]).toMatchObject({
+            product_id: String(product.id), variant_id: String(variant.id), quantity: 2, price: 1290,
+        });
+        // §9: the incomplete checkout offers Continue/Change/Cancel — never Confirm.
+        const addMoreQrs = lastSentQuickReplies();
+        const titles = addMoreQrs.map((q) => q.title);
+        expect(titles).toContain('চালিয়ে যান');
+        expect(titles).not.toContain('নিশ্চিত করুন');
+        expect(titles).not.toContain('Confirm order');
+        const continuePayload = addMoreQrs.find((q) => q.title === 'চালিয়ে যান').payload;
+        expect((await gateAudits(IDS.shopA, 'authorized', 'EDIT_PREORDER_CART')).length).toBeGreaterThanOrEqual(1);
+
+        // ── Turn 3 (Bangla): a price/delivery QUESTION mid-checkout defers,
+        // answers, and preserves the cart (no field written, no step change).
+        const cartBefore = JSON.stringify(session.step_data.cart);
+        await runInbound(J.thread, 'ডেলিভারি চার্জ কত?');
+        session = await sessionFor();
+        expect(session.current_step).toBe('ADD_MORE');
+        expect(JSON.stringify(session.step_data.cart)).toBe(cartBefore);
+        expect(session.step_data.awaiting_resume).toBe('ADD_MORE');
+
+        // ── Turn 4: the Continue TAP = the typed "শেষ"/"done" operation.
+        await runInbound(J.thread, 'চালিয়ে যান', { quick_reply: { payload: continuePayload } });
+        session = await sessionFor();
+        expect(session.current_step).toBe('COLLECTING_NAME');
+
+        // ── Turns 5-8 (English name/phone, Dhaka address): the machine's own
+        // dynamic collection loop to the verified summary.
+        const answerByStep = {
+            COLLECTING_NAME: 'Test Customer',
+            COLLECTING_PHONE: '01711111111',
+            COLLECTING_ADDRESS: 'House 12, Road 5, Mirpur 10, Dhaka',
+            COLLECTING_ZONE: '1',
+            COLLECTING_PAYMENT: 'cod',
+            COLLECTING_NOTES: 'no',
+        };
+        for (let guard = 0; guard < 10; guard += 1) {
+            session = await sessionFor();
+            if (session.current_step === 'ORDER_SUMMARY') break;
+            const answer = answerByStep[session.current_step];
+            if (!answer) throw new Error(`unexpected order step: ${session.current_step}`);
+            await runInbound(J.thread, answer);
+        }
+        session = await sessionFor();
+        expect(session.current_step).toBe('ORDER_SUMMARY');
+        // Amendment 3: product, variant, quantity, price preserved end-to-end.
+        const summaryRows = await sql(
+            `SELECT content FROM messages WHERE conversation_id = :conv AND sender = 'ai' ORDER BY created_at DESC LIMIT 3`,
+            { conv: J.thread.conversation.id },
+        );
+        const summaryText = summaryRows.map((r) => r.content).join('\n');
+        expect(summaryText).toMatch(/Denim Jeans · 32 x2 — ৳2580/);
+        const summaryQrs = lastSentQuickReplies();
+        // The summary turn's language follows the LAST customer message (the
+        // collection loop answers in English) — accept either registry title.
+        const confirmSlot = summaryQrs.find((q) => q.title === 'নিশ্চিত করুন' || q.title === 'Confirm order');
+        expect(confirmSlot).toBeTruthy();
+        const confirmPayload = confirmSlot.payload;
+
+        // ── Turn 9: Confirm under the LIVE cart-only posture (mutations flag off):
+        // honest merchant-review wording, ZERO orders attributable to this session.
+        const authorizedCreatesBefore = (await gateAudits(IDS.shopA, 'authorized', 'CREATE_ORDER')).length;
+        process.env.AI_ORDER_MUTATIONS_ENABLED = 'false';
+        try {
+            const beforeConfirm = await aiMessageIds(J.thread);
+            await runInbound(J.thread, 'নিশ্চিত করুন', { quick_reply: { payload: confirmPayload } });
+            const confirmReply = await newAiMessage(J.thread, beforeConfirm);
+            expect(confirmReply.content).toMatch(/টিম সদস্য|team member/i);
+            expect(confirmReply.content).not.toMatch(/অর্ডারটি নিশ্চিত করা হয়েছে|order has been confirmed/i);
+            session = await sessionFor();
+            expect(session.current_step).toBe('ORDER_SUMMARY');
+            expect(session.created_order_id ?? null).toBeNull();
+            expect((await gateAudits(IDS.shopA, 'authorized', 'CREATE_ORDER')).length).toBe(authorizedCreatesBefore);
+            expect((await gateAudits(IDS.shopA, 'denied', 'CREATE_ORDER')).length).toBeGreaterThanOrEqual(1);
+
+            // ── Turn 10 (Banglish cancel): CANCEL_ORDER_SESSION rides the same
+            // denied flag — honest copy, session preserved, no silent broadening.
+            await runInbound(J.thread, 'cancel koren');
+            session = await sessionFor();
+            expect(session).not.toBeNull(); // still ACTIVE — the denial is honest
+            expect((await gateAudits(IDS.shopA, 'denied', 'CANCEL_ORDER_SESSION')).length).toBeGreaterThanOrEqual(1);
+        } finally {
+            delete process.env.AI_ORDER_MUTATIONS_ENABLED;
+        }
+        // Amendment 5 (scoped, not global): zero orders for THIS customer.
+        expect(await models.Order.count({ where: { shop_id: IDS.shopA, customer_id: J.thread.customer.id } })).toBe(0);
+    }, 180000);
+});

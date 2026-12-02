@@ -1636,3 +1636,73 @@ test('CONTINUITY: a plain (no-variant) order line is never given a fabricated va
     expect(receipt).toContain('Hair Cap x1');
     expect(receipt).not.toMatch(/\(\s*Size:/); // no phantom variant parenthetical
 });
+
+test('§9: an ADD_MORE turn attaches Continue/Edit/Cancel (confirmEligible false) — never Confirm', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true,
+        response: 'আরো কিছু নিতে চান?',
+        confidence: 1.0,
+        meta: { order_session: 'continue', step: 'ADD_MORE', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ADD_MORE', status: 'ACTIVE', step_data: {},
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-2', options: [] });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'CHECKOUT_DECISION',
+        confirmEligible: false,
+        session: expect.objectContaining({ current_step: 'ADD_MORE' }),
+    }));
+    expect(mockStoreAIResponse.mock.calls[0][2]).toMatchObject({ interaction_id: 'iid-2' });
+});
+
+test('§5: a SELECTING_PRODUCT turn offers PRODUCT_SELECTION taps over the machine’s own candidates', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true,
+        response: 'পণ্য নির্বাচন করুন',
+        confidence: 1.0,
+        meta: { order_session: 'continue', step: 'SELECTING_PRODUCT', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'SELECTING_PRODUCT', status: 'ACTIVE',
+        step_data: { product_candidates: [
+            { id: 'p-1', name: 'Classic Blue Denim Jeans', name_bn: null },
+            { id: 'p-2', name: 'Hoodie', name_bn: 'হুডি' },
+        ] },
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-3', options: [] });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'PRODUCT_SELECTION',
+        options: [
+            { product_id: 'p-1', title: 'Classic Blue Denim J' },
+            { product_id: 'p-2', title: 'হুডি' },
+        ],
+    }));
+});
+
+test('§9: the ORDER_SUMMARY proposal keeps confirmEligible true (legacy four unchanged)', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true,
+        response: 'Review: ৳1650 — confirm?',
+        confidence: 1.0,
+        meta: { order_session: 'continue', step: 'ORDER_SUMMARY', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ORDER_SUMMARY', status: 'ACTIVE',
+        step_data: { confirmed_summary_hash: 'h1' },
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-4', options: [] });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'CHECKOUT_DECISION',
+        confirmEligible: true,
+    }));
+});

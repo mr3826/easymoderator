@@ -36,6 +36,7 @@ const {
     isNegatedMutation,
     isNegatedPurchase,
     isOrderCancel,
+    isQuestionShaped,
     normalizeForCancel,
     normalizeForIntent,
     classify,
@@ -69,6 +70,17 @@ const ORDER_TRUTH_DEFER_INTENTS = new Set([
     'ORDER_STATUS_LOOKUP',
     'ORDER_POST_PURCHASE_REQUEST',
 ]);
+// Contextual-commerce §8: steps where the machine awaits a genuine ANSWER.
+// Informational intents defer here only when the message is question-shaped;
+// non-question text is the answer itself and must reach the step machine.
+const ANSWER_STEPS = new Set([
+    'SELECTING_PRODUCT', 'ADDING_PRODUCT', 'ADD_MORE', 'COLLECTING_QUANTITY',
+    'COLLECTING_NAME', 'COLLECTING_PHONE', 'COLLECTING_ADDRESS', 'COLLECTING_ZONE',
+    'AWAITING_PAYMENT_CLAIM', 'AWAITING_PAYMENT_SENDER',
+]);
+const informationalDefers = (intentId, step, message) =>
+    INFORMATIONAL_DEFER_INTENTS.has(intentId)
+    && (!ANSWER_STEPS.has(step) || isQuestionShaped(message));
 const RESUME_PHRASE = /^(?:continue|next|resume|back|chalu|chalao|agho[ui]n|এগিয়ে|আবার শুরু|ok(?:ay)?|yes|ha|হ্যাঁ|1)[\s!.]*$/i;
 
 // ── Intent detection ────────────────────────────────────────────────────────
@@ -214,13 +226,21 @@ async function handleOrderFlow({
 
         // (c) Informational / other-order questions: answer from evidence via
         // the normal pipeline; the checkout step is NOT written and resumes
-        // after (deterministic hint from markAwaitingResume). Exception: in
-        // product-picker steps (SELECTING/ADDING/ADD_MORE) the machine is the
-        // right owner of such text (numbered picks, "আর লাগবে না", product
-        // searches) — deferring there would break legitimate answers.
-        const PICKER_STEPS = new Set(['SELECTING_PRODUCT', 'ADDING_PRODUCT', 'ADD_MORE']);
-        const deferrableNow = !PICKER_STEPS.has(active.current_step);
-        if (deferrableNow && (INFORMATIONAL_DEFER_INTENTS.has(intentId) || ORDER_TRUTH_DEFER_INTENTS.has(intentId))) {
+        // after (deterministic hint from markAwaitingResume).
+        //
+        // Contextual-commerce §8: at steps where the machine is awaiting a
+        // genuine ANSWER (product pick, quantity/variant configure, identity
+        // capture) an informational intent defers ONLY when the message is
+        // question-shaped. Non-question text there IS the answer ("32 size",
+        // "L", "black polo", "delivery address mirpur 10") — deferring it
+        // strands a legitimate checkout answer as a product search, and the
+        // old picker-only exclusion left price/stock questions at pickers to
+        // be swallowed as invalid picker input. Other-order truth keeps its
+        // unconditional deferral everywhere (a quoted order number is never
+        // a field answer). Steps outside this set (summary, notes,
+        // confirmation) keep today's unconditional informational deferral.
+        if (informationalDefers(intentId, active.current_step, message)
+            || ORDER_TRUTH_DEFER_INTENTS.has(intentId)) {
             const defer = await Promise.resolve(OrderSessionService
                 .markAwaitingResume(active.id, shopId, { step: active.current_step }))
                 .catch(() => ({ deferred: false }));
@@ -347,7 +367,8 @@ async function handleOrderFlow({
             if (suspendedIntent === 'HUMAN_HANDOFF_REQUEST' || suspendedIntent === 'SENTIMENT_HANDOFF') {
                 return { handled: false, meta: { order_session: 'already_suspended', intentId: suspendedIntent } };
             }
-            if (INFORMATIONAL_DEFER_INTENTS.has(suspendedIntent) || ORDER_TRUTH_DEFER_INTENTS.has(suspendedIntent)) {
+            if (informationalDefers(suspendedIntent, suspendedStep, message)
+                || ORDER_TRUTH_DEFER_INTENTS.has(suspendedIntent)) {
                 const defer = await Promise.resolve(OrderSessionService
                     .markAwaitingResume(resumable.id, shopId, { step: suspendedStep }))
                     .catch(() => ({ deferred: false }));
@@ -489,6 +510,11 @@ async function handleOrderFlow({
         initial_message: message,
         entities,
         language,
+        // §7: let the session capture quantity/variant already supplied in the
+        // starting message through the SAME gated cart path, under this
+        // caller's authoritative clamp (never the merchant default).
+        mutationsAllowed,
+        ...(traceId ? { traceId } : {}),
     };
 
     if (products.length === 1) {

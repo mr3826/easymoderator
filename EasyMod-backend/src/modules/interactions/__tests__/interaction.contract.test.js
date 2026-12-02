@@ -233,3 +233,28 @@ describe('PRODUCT_SELECTION registry', () => {
         expect(contract.isSelectOperation(null)).toBe(false);
     });
 });
+
+describe('contextual-commerce §9 — state-appropriate CHECKOUT_DECISION', () => {
+    test('the verified summary keeps its EXACT legacy four, in order (default confirmEligible)', () => {
+        expect(contract.optionsForKind('CHECKOUT_DECISION', 'bn', { boundSession: true })
+            .map((o) => o.option_id))
+            .toEqual(['checkout.review', 'checkout.change', 'checkout.cancel', 'checkout.confirm']);
+    });
+
+    test('an INCOMPLETE checkout offers Continue/Change/Cancel — never Confirm or Review', () => {
+        expect(contract.optionsForKind('CHECKOUT_DECISION', 'bn', { boundSession: true, confirmEligible: false })
+            .map((o) => o.option_id))
+            .toEqual(['checkout.continue', 'checkout.change', 'checkout.cancel']);
+    });
+
+    test('Continue titles stay inside the Meta 20-char cap and the payload parses as a registered op', () => {
+        expect(contract.titleFor('checkout.continue', 'bn')).toBe('চালিয়ে যান');
+        expect(contract.titleFor('checkout.continue', 'en')).toBe('Continue');
+        const id = '44444444-4444-4444-4444-444444444444';
+        expect(contract.parsePayload(contract.buildPayload(id, 'checkout.continue')))
+            .toEqual({ interactionId: id, optionId: 'checkout.continue' });
+        expect(contract.validateOptions(
+            contract.optionsForKind('CHECKOUT_DECISION', 'en', { boundSession: true, confirmEligible: false }),
+        )).toBe(true);
+    });
+});
