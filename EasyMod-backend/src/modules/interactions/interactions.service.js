@@ -76,6 +76,10 @@ async function createProposal({
     contextVersion = null,
     createdBy = 'worker',
     options: catalogRows = null,
+    // §9: CHECKOUT_DECISION renders Continue/Edit/Cancel when the bound session
+    // is an INCOMPLETE checkout (confirmEligible=false), and the legacy
+    // Review/Change/Cancel/Confirm at the verified summary (default true).
+    confirmEligible = true,
 }) {
     if (!shopId || !conversationId || !customerChannelId || !KINDS[kind]) {
         return null;
@@ -94,6 +98,7 @@ async function createProposal({
     } else {
         options = optionsForKind(kind, language === 'en' ? 'en' : 'bn', {
             boundSession: Boolean(session),
+            confirmEligible,
         });
     }
     if (options.length === 0) return null;
@@ -494,6 +499,25 @@ async function dispatch({
                     meta: { cancel_failed: true },
                 };
             }
+        }
+        case 'checkout.continue': {
+            // §9 Continue ≠ Confirm: advances an INCOMPLETE checkout by feeding
+            // the canonical typed equivalent ("done") to the EXISTING machine —
+            // no new authority, no order creation. The row's context version
+            // already pins the step; re-check it here so a tap can never feed
+            // "done" into a capture step (where it would be stored as a name).
+            const session = await OrderSessionService.getSessionForInteraction(row.bound_entity_id, shopId);
+            if (!session || session.current_step !== 'ADD_MORE') {
+                return { response: pick(
+                    'এই ধাপে এখন চালিয়ে যাওয়ার মতো কিছু নেই — বলুন কী করতে চান।',
+                    'There is nothing to continue at this step — tell me what you would like to do.',
+                ) };
+            }
+            const step = await OrderSessionService.processStep(
+                row.bound_entity_id, shopId, 'done', null,
+                { mutationsAllowed, conversationId, traceId },
+            );
+            return { response: step.prompt, meta: { continued: true, step: step.current_step } };
         }
         case 'checkout.confirm': {
             const step = await OrderSessionService.processStep(

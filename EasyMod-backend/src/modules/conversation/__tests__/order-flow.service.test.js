@@ -616,3 +616,88 @@ describe('isOrderCancel', () => {
         expect(isOrderCancel(msg)).toBe(false);
     });
 });
+
+describe('handleOrderFlow — contextual-commerce §8 informational deferral at answer steps', () => {
+    const activeAt = (step) => OrderSessionService.getActiveSession.mockResolvedValue({
+        id: 'sess-1', status: 'ACTIVE', current_step: step, step_data: {},
+    });
+
+    beforeEach(() => {
+        OrderSessionService.processStep.mockResolvedValue({ prompt: 'next', current_step: 'COLLECTING_NAME' });
+        OrderSessionService.markAwaitingResume.mockResolvedValue({ deferred: true, resume_hint: 'hint' });
+    });
+
+    test('a price QUESTION at the product picker defers to the pipeline (was: swallowed as invalid picker input)', async () => {
+        activeAt('SELECTING_PRODUCT');
+        const r = await handleOrderFlow(base({ message: 'এইটার দাম কত?', language: 'bn' }));
+        expect(r.handled).toBe(false);
+        expect(r.meta.order_session).toBe('question_deferred');
+        expect(r.meta.resume_step).toBe('SELECTING_PRODUCT');
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    test('a stock QUESTION at ADD_MORE defers; the cart step is preserved', async () => {
+        activeAt('ADD_MORE');
+        const r = await handleOrderFlow(base({ message: 'XL size ache?', language: 'bn' }));
+        expect(r.handled).toBe(false);
+        expect(r.meta.order_session).toBe('question_deferred');
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
+    test('a product NAME at ADDING_PRODUCT stays machine-owned (no question shape)', async () => {
+        activeAt('ADDING_PRODUCT');
+        const r = await handleOrderFlow(base({ message: 'black polo shirt', language: 'en' }));
+        expect(r.handled).toBe(true);
+        expect(OrderSessionService.processStep).toHaveBeenCalled();
+        expect(OrderSessionService.markAwaitingResume).not.toHaveBeenCalled();
+    });
+
+    test('"32 size" at COLLECTING_QUANTITY is a configure ANSWER, not a deferred inquiry', async () => {
+        activeAt('COLLECTING_QUANTITY');
+        const r = await handleOrderFlow(base({ message: '32 size', language: 'bn' }));
+        expect(r.handled).toBe(true);
+        expect(OrderSessionService.processStep).toHaveBeenCalled();
+        expect(OrderSessionService.markAwaitingResume).not.toHaveBeenCalled();
+    });
+
+    test('"delivery address mirpur 10" at COLLECTING_ADDRESS is stored, not deferred as policy talk', async () => {
+        activeAt('COLLECTING_ADDRESS');
+        const r = await handleOrderFlow(base({ message: 'delivery address mirpur 10', language: 'en' }));
+        expect(r.handled).toBe(true);
+        expect(OrderSessionService.processStep).toHaveBeenCalled();
+        expect(OrderSessionService.markAwaitingResume).not.toHaveBeenCalled();
+    });
+
+    test('a question-shaped stock answer at COLLECTING_QUANTITY still defers (answer then resume)', async () => {
+        activeAt('COLLECTING_QUANTITY');
+        const r = await handleOrderFlow(base({ message: '32 size ache?', language: 'bn' }));
+        expect(r.handled).toBe(false);
+        expect(r.meta.order_session).toBe('question_deferred');
+    });
+
+    test('ORDER_SUMMARY keeps its unconditional informational deferral (unchanged)', async () => {
+        activeAt('ORDER_SUMMARY');
+        const r = await handleOrderFlow(base({ message: 'delivery charge koto', language: 'bn' }));
+        expect(r.handled).toBe(false);
+        expect(r.meta.order_session).toBe('question_deferred');
+    });
+
+    test('other-order truth defers even at a picker (a quoted order number is never a pick)', async () => {
+        activeAt('SELECTING_PRODUCT');
+        const r = await handleOrderFlow(base({ message: 'order 12345 kothay', language: 'bn' }));
+        expect(r.handled).toBe(false);
+        expect(r.meta.order_session).toBe('question_deferred');
+    });
+
+    test('a SUSPENDED session mirrors the rule: non-question configure answer resumes the machine', async () => {
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+        OrderSessionService.getResumableSession.mockResolvedValue({
+            id: 'sess-2', status: 'SUSPENDED', current_step: 'COLLECTING_QUANTITY', step_data: {},
+        });
+        OrderSessionService.resumeSession.mockResolvedValue({ resumed: true });
+        const r = await handleOrderFlow(base({ message: '32 size', language: 'bn' }));
+        expect(r.handled).toBe(true);
+        expect(r.meta.resumed_from_suspension).toBe(true);
+        expect(OrderSessionService.processStep).toHaveBeenCalled();
+    });
+});

@@ -296,7 +296,7 @@ const gatewayLabel = (gw, lang) => (GATEWAY_LABELS[gw] ? pickLang(lang, GATEWAY_
 const BN_DIGITS = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
 const QTY_WORDS = {
     ekta: 1, akta: 1, ektা: 1, একটা: 1, একটি: 1, ek: 1, এক: 1, one: 1, single: 1,
-    duita: 2, duito: 2, dui: 2, duto: 2, দুইটা: 2, দুটি: 2, দুটো: 2, দুই: 2, two: 2,
+    duita: 2, duitta: 2, duito: 2, dui: 2, duto: 2, দুইটা: 2, দুটি: 2, দুটো: 2, দুই: 2, two: 2,
     tinta: 3, tin: 3, তিনটা: 3, তিনটি: 3, তিন: 3, three: 3,
     charta: 4, char: 4, চারটা: 4, চারটি: 4, চার: 4, four: 4,
     pachta: 5, pach: 5, পাঁচটা: 5, পাঁচ: 5, five: 5,
@@ -316,6 +316,25 @@ const extractQuantity = (text) => {
     // Otherwise look for a spoken-quantity word.
     for (const [word, value] of Object.entries(QTY_WORDS)) {
         if (new RegExp(`(^|\\s)${word}(\\s|$)`).test(t)) return value;
+    }
+    return null;
+};
+
+// Contextual-commerce §7: a quantity the customer ALREADY stated in the
+// starting message ("2 ta nibo", "duitta nibo") must be captured, not re-asked.
+// Deliberately STRICTER than extractQuantity: a unit word (ta/টি/pcs) or a
+// spoken quantity word is required so a number inside a product name
+// ("iPhone 15 nibo") is never mistaken for pieces.
+const strictInitialQuantity = (text) => {
+    if (!text || typeof text !== 'string') return null;
+    const t = text.toLowerCase().replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d).trim();
+    const unit = t.match(/(?:^|\s)(\d{1,2})\s*(?:ta|ti|টা|টি|pcs?|pc)(?:\s|$|[!.?])/);
+    if (unit) {
+        const n = parseInt(unit[1], 10);
+        if (n >= 1 && n <= 99) return n;
+    }
+    for (const [word, value] of Object.entries(QTY_WORDS)) {
+        if (new RegExp(`(^|\\s)${word}(\\s|$|[!.?])`).test(t)) return value;
     }
     return null;
 };
@@ -490,7 +509,13 @@ class OrderSessionService {
             entities = {},
             language = 'bn',            // 'bn' | 'en' | 'mixed' — single-language replies
             product_info: incomingProductInfo = null,
-            product_candidates = null   // Fix 14: array of 2+ matching products → numbered picker
+            product_candidates = null,   // Fix 14: array of 2+ matching products → numbered picker
+            // Contextual-commerce §7: the caller's authoritative mutation clamp.
+            // Default FALSE — auto-capturing supplied fields is a gated cart write
+            // and only runs when the AI pipeline explicitly passes its resolved
+            // clamp (merchant/dashboard callers keep today's behavior).
+            mutationsAllowed = false,
+            traceId = null
         } = data;
         let product_info = incomingProductInfo;
         const channel = inputChannel || platform || 'messenger';
@@ -623,9 +648,34 @@ class OrderSessionService {
             expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000) // 24 hours
         });
 
+        let startPrompt = this.generateStepPrompt(session.current_step, session.step_data, language);
+        // Contextual-commerce §7 (progressive clarification): when the starting
+        // message ALREADY supplies the quantity ("duitta nibo") or a concrete
+        // variant ("32 size er jeans ta nibo"), re-enter the SAME step machine
+        // with the customer's own words so the supplied field is captured
+        // through the existing gated path — never re-asked. No recognized
+        // field → the prompt stays byte-identical to today's ask. Question-
+        // shaped messages and a denied clamp never auto-configure.
+        if (product_info && initial_message && mutationsAllowed === true
+            && !isQuestionShaped(initial_message)) {
+            try {
+                const suppliedQty = strictInitialQuantity(initial_message);
+                const suppliedVariant = await OrderSessionService.matchTypedVariant(session, initial_message);
+                if (suppliedQty !== null || suppliedVariant) {
+                    const configured = await this.handleCurrentStep(session, initial_message, null, {
+                        mutationsAllowed: true,
+                        conversationId: validConversationId,
+                        traceId,
+                    });
+                    const movedOn = configured && configured.current_step !== 'COLLECTING_QUANTITY';
+                    const variantNoted = Boolean(session.product_info && session.product_info.variant_id);
+                    if ((movedOn || variantNoted) && configured.prompt) startPrompt = configured.prompt;
+                }
+            } catch (_) { /* keep the default ask — nothing was committed */ }
+        }
         return {
             session_id: session.id,
-            prompt: this.generateStepPrompt(session.current_step, session.step_data, language),
+            prompt: startPrompt,
             resumed: false
         };
     }
@@ -742,7 +792,65 @@ class OrderSessionService {
             }
 
             case 'COLLECTING_QUANTITY': {
-                const qty = extractQuantity(answer);
+                // Contextual-commerce §6 (free-text equivalence): a typed option
+                // value ("32", "32 size", "L", "নীলটা") is the SAME decision as a
+                // PRODUCT_SELECTION variant tap — never a quantity. Without this
+                // guard extractQuantity reads "32" as 32 UNITS (a dangerous
+                // misinterpretation when Size 32 exists) and bare values like "L"
+                // are lost to a re-ask. Runs only while no variant is chosen yet;
+                // once chosen, numbers are quantities exactly as before.
+                let quantityText = answer;
+                const typedVariant = await OrderSessionService.matchTypedVariant(session, answer);
+                if (typedVariant) {
+                    const prodForVariant = session.product_info || {};
+                    if (prodForVariant.track_quantity === true
+                        && finiteNumberOrNull(typedVariant.quantity) !== null
+                        && finiteNumberOrNull(typedVariant.quantity) < 1) {
+                        prompt = pickLang(lang,
+                            `দুঃখিত, “${typedVariant.option_value}” এই মুহূর্তে স্টকে নেই — অন্য অপশন বা পণ্য দেখাব?`,
+                            `Sorry — “${typedVariant.option_value}” is out of stock right now. Want to see another option?`);
+                        break;
+                    }
+                    let bound = null;
+                    try {
+                        bound = await OrderSessionService.bindVariant(
+                            session, prodForVariant.id, String(typedVariant.id), {
+                                shopId: session.shop_id,
+                                customerChannelId: session.customer_channel_id,
+                                metaChannelId: session.meta_channel_id || null,
+                                conversationId, traceId, mutationsAllowed,
+                                variant: {
+                                    label: String(typedVariant.option_value).slice(0, 60),
+                                    price: finiteNumberOrNull(typedVariant.price),
+                                },
+                            },
+                        );
+                    } catch (_) {
+                        bound = null; // gate denial / scope failure — nothing binds
+                    }
+                    // Fail-closed: a recognized option answer NEVER falls through
+                    // to the quantity parser as-is (that is the 32-units accident).
+                    if (!bound || !bound.bound) {
+                        prompt = pickLang(lang,
+                            'অপশনটি এখন যুক্ত করা যায়নি — আমাদের টিম বিষয়টি দেখে দেবে। কয়টা নিবেন?',
+                            'I could not set that option right now — our team will check. How many would you like?');
+                        break;
+                    }
+                    // C05 combined decision ("32 size, ২টা নিবো"): the option is
+                    // bound; strip ITS token and capture the remaining quantity
+                    // in the same turn. No quantity left → ask only for it.
+                    const escapedOption = String(typedVariant.option_value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    quantityText = String(answer).replace(new RegExp(escapedOption, 'i'), ' ');
+                    if (!extractQuantity(quantityText)) {
+                        prompt = pickLang(lang,
+                            `অপশন “${typedVariant.option_value}” নোট হয়েছে ✅\n\nকয়টা নিবেন?`,
+                            `Option “${typedVariant.option_value}” noted ✅\n\nHow many would you like?`);
+                        break;
+                    }
+                    // else fall through: product_info now carries the variant, so
+                    // the stock check + cart line below bind the precise option.
+                }
+                const qty = extractQuantity(quantityText);
                 if (qty) {
                     // Verify the requested quantity is actually in stock NOW, before we
                     // walk the customer through name/phone/address only to fail at order
@@ -3230,6 +3338,50 @@ class OrderSessionService {
             prompt: OrderSessionService.generateOrderSummary(session, step_data, lang),
             completed: false,
         };
+    }
+
+    /**
+     * Contextual-commerce §6: resolve a TYPED configure answer to the exact live
+     * variant row a PRODUCT_SELECTION tap would bind. Returns the variant row
+     * (id, option_value, price, quantity) or null. Rules, all fail-closed:
+     *   - only while the product being configured has NO variant chosen yet;
+     *   - question-shaped text is an inquiry, never a configure answer (the
+     *     bridge defers it; this guard also protects direct processStep callers);
+     *   - an explicit quantity unit ("2 ta", "২টা", "3 pcs") keeps the quantity
+     *     meaning — a bare number matching an option value ("32") is the option;
+     *   - the match uses the SAME inflection-aware optionValueAppears matcher as
+     *     the presentation lane (Bengali determiners, NFKC, Bangla numerals);
+     *   - ambiguous (2+ rows match) → null, so we never bind the wrong option.
+     * Concrete catalog rows only — the legacy products.variants blob is never
+     * authority here (PE-03: unverified options must not become cart facts).
+     */
+    static async matchTypedVariant(session, answer) {
+        const prod = session?.product_info;
+        if (!prod || !prod.id || prod.variant_id) return null;
+        const text = String(answer || '').trim();
+        if (!text || isQuestionShaped(text)) return null;
+        const { optionValueAppears } = require('../ai/product-experience/product-presentation');
+        const ProductVariant = require('../product/product-variant.entity');
+        const rows = await ProductVariant.findAll({
+            where: { product_id: prod.id, is_active: true },
+        }).catch(() => null);
+        if (!rows || !rows.length) return null;
+        const matches = rows.filter((v) => v && v.option_value != null
+            && optionValueAppears(text, String(v.option_value)));
+        if (matches.length !== 1) return null;
+        // An explicit quantity UNIT attached to the matched number ("2 ta",
+        // "২টা", "3 pcs") keeps the quantity meaning. A detached determiner
+        // ("jeans ta nibo") or a unit on a DIFFERENT number ("32 size, ২টা")
+        // is ordinary grammar — the option match stands.
+        const normalizedText = text.replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d);
+        const normalizedValue = String(matches[0].option_value).replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d);
+        const escapedValue = normalizedValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // Only a NUMERIC option value can carry a quantity unit ("32টা" = 32
+        // pieces). On a word value ("নীলটা") the same suffix is the Bengali
+        // determiner the matcher already inflects — never a unit.
+        if (/^\d+$/.test(normalizedValue)
+            && new RegExp(`${escapedValue}\\s*(?:ta|ti|টা|টি|pcs?|pc)(?:\\s|$|[!.?])`, 'i').test(normalizedText)) return null;
+        return matches[0];
     }
 
     // ─── OT-03: variant collection from PRODUCT_SELECTION taps ────────────────

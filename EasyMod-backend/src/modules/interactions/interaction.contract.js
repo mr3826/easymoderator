@@ -58,6 +58,11 @@ const bnNumber = (n) => String(n).split('').map((d) => BN_DIGITS[Number(d)] ?? d
 const OPERATIONS = Object.freeze({
     'delivery.info': { kind: KINDS.CLARIFY_NEEDS, titles: { bn: 'ডেলিভারি তথ্য', en: 'Delivery info' } },
     'support.human': { kind: KINDS.CLARIFY_NEEDS, titles: { bn: 'মানুষকে দিন', en: 'Talk to a person' } },
+    // Contextual-commerce §9: Continue is the INCOMPLETE-checkout decision
+    // (advance the preserved cart), distinct from Confirm (commit the verified
+    // summary). Rendered only when the bound session is not at ORDER_SUMMARY;
+    // dispatch feeds the canonical typed equivalent ("done") to the machine.
+    'checkout.continue': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'চালিয়ে যান', en: 'Continue' } },
     'checkout.review': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'আবার দেখুন', en: 'Review order' } },
     'checkout.change': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'পরিবর্তন', en: 'Change something' } },
     'checkout.cancel': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'বাতিল করুন', en: 'Cancel checkout' } },
@@ -85,7 +90,7 @@ const OPERATIONS = Object.freeze({
 
 const KIND_OPERATIONS = Object.freeze({
     [KINDS.CLARIFY_NEEDS]: ['delivery.info', 'support.human'],
-    [KINDS.CHECKOUT_DECISION]: ['checkout.review', 'checkout.change', 'checkout.cancel', 'checkout.confirm'],
+    [KINDS.CHECKOUT_DECISION]: ['checkout.continue', 'checkout.review', 'checkout.change', 'checkout.cancel', 'checkout.confirm'],
     [KINDS.HUMAN_SUPPORT]: ['support.wait', 'support.continue'],
     [KINDS.CHECKOUT_RESUME]: ['checkout.resume', 'checkout.later'],
     // Full allowed set for the kind; the concrete live slots of a row are the
@@ -151,7 +156,7 @@ function titleFor(operationId, language) {
  * identically to the pre-Batch-1b table above. The binding ids are kept on the
  * option object as row DATA (never authority — dispatch re-validates them).
  */
-function optionsForKind(kind, language, { boundSession = false, rows = null } = {}) {
+function optionsForKind(kind, language, { boundSession = false, rows = null, confirmEligible = true } = {}) {
     if (kind === KINDS.PRODUCT_SELECTION) {
         const options = [];
         const used = new Set();
@@ -197,6 +202,15 @@ function optionsForKind(kind, language, { boundSession = false, rows = null } = 
     for (const operationId of ids) {
         const op = OPERATIONS[operationId];
         if (op.requiresBound === 'order_session' && !boundSession) continue;
+        // §9 state-appropriate semantics: an INCOMPLETE checkout offers
+        // Continue/Edit/Cancel (never Confirm — there is no verified summary to
+        // bind); the complete ORDER_SUMMARY keeps its exact legacy four
+        // (Review/Change/Cancel/Confirm). Default confirmEligible=true preserves
+        // every pre-amendment caller byte-for-byte.
+        if (kind === KINDS.CHECKOUT_DECISION) {
+            if (operationId === 'checkout.continue' && confirmEligible) continue;
+            if ((operationId === 'checkout.confirm' || operationId === 'checkout.review') && !confirmEligible) continue;
+        }
         const title = titleFor(operationId, language);
         if (!title) continue;
         options.push({ option_id: operationId, operation_id: operationId, title });
