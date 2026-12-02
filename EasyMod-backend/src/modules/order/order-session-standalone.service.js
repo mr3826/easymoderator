@@ -106,6 +106,10 @@ const OrderSession = sequelize.define('OrderSession', {
         type: DataTypes.UUID,
         allowNull: true,
     },
+    conversation_id: {
+        type: DataTypes.UUID,
+        allowNull: true,
+    },
     customer_channel_id: {
         type: DataTypes.STRING,
         allowNull: false
@@ -479,6 +483,7 @@ class OrderSessionService {
             customer_id,
             customer_channel_id,
             meta_channel_id = null,
+            conversation_id = null,
             channel: inputChannel = null,
             platform = null,
             initial_message,
@@ -489,6 +494,13 @@ class OrderSessionService {
         } = data;
         let product_info = incomingProductInfo;
         const channel = inputChannel || platform || 'messenger';
+        // The column is FK-less; a malformed (non-UUID) value would throw at
+        // INSERT and silently lose the session start, so only a well-formed id
+        // is ever persisted. Dangling-but-valid ids are acceptable (link-only).
+        const validConversationId = typeof conversation_id === 'string'
+            && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversation_id)
+            ? conversation_id
+            : null;
         const resolvedCustomerId = await resolveSessionCustomerId({
             shopId: shop_id,
             customerId: customer_id,
@@ -519,6 +531,12 @@ class OrderSessionService {
             // Resume existing session if it's not too old (24 hours)
             const hoursSinceLastActivity = (Date.now() - existingSession.last_activity_at) / (1000 * 60 * 60);
             if (hoursSinceLastActivity < 24) {
+                // Backfill the thread link on the resume path so pre-fix sessions
+                // (e.g. rows created with NULL conversation_id) heal on the
+                // customer's next turn instead of staying unlinkable for 24h.
+                if (validConversationId && !existingSession.conversation_id) {
+                    await existingSession.update({ conversation_id: validConversationId }).catch(() => {});
+                }
                 return {
                     session_id: existingSession.id,
                     prompt: this.generateStepPrompt(existingSession.current_step, existingSession.step_data, existingSession.step_data?.language),
@@ -538,6 +556,7 @@ class OrderSessionService {
                 customer_id: resolvedCustomerId,
                 customer_channel_id,
                 meta_channel_id,
+                conversation_id: validConversationId,
                 channel,
                 current_step: 'SELECTING_PRODUCT',
                 step_data: { initial_message, entities, language, product_candidates },
@@ -587,6 +606,7 @@ class OrderSessionService {
             customer_id: resolvedCustomerId,
             customer_channel_id,
             meta_channel_id,
+            conversation_id: validConversationId,
             channel,
             // When we already know the product, jump straight to asking the quantity
             // ("koyta niben?") — the bot must verify pieces, not assume 1.

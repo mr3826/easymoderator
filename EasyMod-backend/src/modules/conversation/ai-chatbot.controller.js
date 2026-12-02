@@ -476,6 +476,7 @@ class AIChatbotController {
                 shop_id,
                 customer_channel_id,
                 platform,
+                conversation_id,
                 meta_channel_id: ingestionResult.meta_channel_id ?? null,
                 customer_id: ingestionResult.customer_id ?? null,
                 initial_message: message,
