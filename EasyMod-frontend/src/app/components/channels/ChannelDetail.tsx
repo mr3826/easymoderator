@@ -27,6 +27,7 @@ import { getShopAISettings } from "@/api/domains/shop";
 import type { AiReplyMode } from "@/api/types/conversation";
 import { authService } from "@/app/lib/auth";
 import { getErrorMessage } from "@shared/lib/http/errors";
+import { getMerchantLastErrorLabel } from "@/lib/meta/error-messages";
 import { ChannelHealthGrid } from "./ChannelConnectionManager";
 import ChannelOAuthFlowCard from "./ChannelOAuthFlowCard";
 import { useMetaChannelConnection } from "./useMetaChannelConnection";
@@ -632,18 +633,6 @@ export default function ChannelDetail() {
               )}
             </div>
 
-            <ReadOnlyBusinessRows
-              note={t("manageShop.channels.detail.deadSetting")}
-              rows={[
-                {
-                  label: t("manageShop.channels.detail.maxAutoOrderValue"),
-                  value:
-                    business?.max_auto_order_value === undefined
-                      ? t("manageShop.channels.detail.unavailable")
-                      : String(business.max_auto_order_value),
-                },
-              ]}
-            />
           </section>
         )}
 
@@ -941,26 +930,12 @@ export default function ChannelDetail() {
                 <div>
                   <dt className="text-em-text-secondary">{t("manageShop.channels.detail.statusLabel")}</dt>
                   <dd className="mt-0.5 font-medium text-em-text-primary">
-                    {channel.status}
+                    {t(`channels.status.${channel.status}`, { defaultValue: channel.status })}
                     {channel.needsReconnect && (
                       <span className="ml-2 rounded bg-em-warning-100 px-1.5 py-0.5 text-[11px] font-medium text-em-warning-700">
                         {t("manageShop.channels.detail.reconnectRequired")}
                       </span>
                     )}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-em-text-secondary">{t("manageShop.channels.detail.permissionsLabel")}</dt>
-                  <dd className="mt-0.5 font-mono text-[11px] text-em-text-primary">
-                    {t("manageShop.channels.detail.permissionsScopes")}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-em-text-secondary">{t("manageShop.channels.detail.webhookFieldsLabel")}</dt>
-                  <dd className="mt-0.5 font-medium text-em-text-primary">
-                    {channel.webhookSubscribedFields?.length
-                      ? channel.webhookSubscribedFields.join(", ")
-                      : t("channels.health.notVerified")}
                   </dd>
                 </div>
                 <div>
@@ -987,7 +962,7 @@ export default function ChannelDetail() {
                 {channel.lastError && (
                   <div className="sm:col-span-2">
                     <dt className="text-em-text-secondary">{t("manageShop.channels.detail.lastErrorLabel")}</dt>
-                    <dd className="mt-0.5 text-em-danger-700">{channel.lastError}</dd>
+                    <dd className="mt-0.5 text-em-danger-700">{getMerchantLastErrorLabel(channel.lastError, t)}</dd>
                   </div>
                 )}
               </dl>
@@ -1083,7 +1058,10 @@ export default function ChannelDetail() {
             </div>
 
             {Array.isArray(settings.deprecated_fields) && settings.deprecated_fields.length > 0 && (
-              <div className="rounded-xl border border-em-border bg-em-bg-muted p-4 text-xs text-em-text-secondary">
+              <div
+                data-testid="channel-deprecated-fields"
+                className="rounded-xl border border-em-border bg-em-bg-muted p-4 text-xs text-em-text-secondary"
+              >
                 <p className="font-semibold text-em-text-primary">
                   {t("manageShop.channels.detail.deprecatedTitle")}
                 </p>

@@ -121,14 +121,14 @@ describe('ChannelsOverview', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('channel-badge-inherit')).toHaveTextContent('Inherited');
-      expect(screen.getByTestId('channel-badge-override')).toHaveTextContent('Overridden');
-      expect(screen.getByTestId('channel-badge-clamped')).toHaveTextContent('Clamped');
+      expect(screen.getByTestId('channel-badge-override')).toHaveTextContent('Page setting');
+      expect(screen.getByTestId('channel-badge-clamped')).toHaveTextContent('Limited by shop');
       expect(screen.getByTestId('channel-badge-stopped')).toHaveTextContent('Stopped');
-      expect(screen.getByTestId('channel-badge-billing')).toHaveTextContent('Paused');
+      expect(screen.getByTestId('channel-badge-billing')).toHaveTextContent('Replies paused');
     });
     // Warnings come from the list payload; no per-channel settings GET.
     expect(screen.getByTestId('channel-card-clamped')).toHaveTextContent(
-      'A stored channel override is clamped by the business default.',
+      'A Page setting was limited by the shop default.',
     );
     expect(metaApi.getMetaChannelSettings).not.toHaveBeenCalled();
   });
@@ -137,7 +137,7 @@ describe('ChannelsOverview', () => {
     metaApi.listMetaChannels.mockResolvedValue([]);
     renderOverview();
 
-    expect(await screen.findByText('No channels connected')).toBeInTheDocument();
+    expect(await screen.findByText('No Pages connected')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Connect a Page/i })).toBeInTheDocument();
   });
 
@@ -147,7 +147,7 @@ describe('ChannelsOverview', () => {
 
     const addBtn = await screen.findByTestId('channels-add-another');
     expect(addBtn).toBeInTheDocument();
-    expect(screen.queryByText('No channels connected')).not.toBeInTheDocument();
+    expect(screen.queryByText('No Pages connected')).not.toBeInTheDocument();
 
     fireEvent.click(addBtn);
     expect(await screen.findByRole('button', { name: /Connect Facebook Page/i })).toBeInTheDocument();
@@ -160,7 +160,7 @@ describe('ChannelsOverview', () => {
     metaApi.listMetaChannels.mockRejectedValueOnce(new Error('boom'));
     renderOverview();
 
-    expect(await screen.findByText(/Channels could not load/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Your Pages could not load/i)).toBeInTheDocument();
     metaApi.listMetaChannels.mockResolvedValue([baseChannel('c1')]);
     screen.getByRole('button', { name: /Retry/i }).click();
     await waitFor(() => expect(metaApi.listMetaChannels).toHaveBeenCalledTimes(2));

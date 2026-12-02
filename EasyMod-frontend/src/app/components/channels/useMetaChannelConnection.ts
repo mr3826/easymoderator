@@ -103,15 +103,22 @@ export interface UseMetaChannelConnectionResult {
 export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
   const { t, i18n } = useTranslation();
 
-  // Surface the *real* reason a Meta connect/callback failed. Shows a
-  // merchant-friendly headline (mapped from the Meta error) plus the raw
-  // backend message as a sub-line, and logs the full error for support/QA.
+  // Surface the *real* reason a Meta connect/callback failed to the merchant in
+  // plain language (mapped headline from the Meta error). The raw backend/Graph
+  // message is never shown — it leaks tokens, scopes, and internal verbs — but
+  // it is always logged for support/QA, alongside any server correlation id.
   const reportConnectError = (context: string, err: unknown) => {
     const { code, message } = extractMetaApiError(err);
     const lang = i18n.language?.startsWith("en") ? "en" : "bn";
     const friendly = getMetaErrorMessage(code, message, lang);
-    console.error(`[Meta connect] ${context} failed`, { code, message, err });
-    toast.error(friendly, message ? { description: message, duration: 12000 } : undefined);
+    const requestId = (err as { response?: { data?: { requestId?: unknown } } })?.response?.data?.requestId;
+    const supportRef = typeof requestId === "string" ? requestId.slice(0, 64) : null;
+    console.error(`[Meta connect] ${context} failed`, { code, message, supportRef, err });
+    const hint = t("channels.errors.supportHint", "If it keeps failing, contact support and share this reference.");
+    toast.error(friendly, {
+      description: supportRef ? `${hint} (${t("channels.noPages.support", { ref: supportRef })})` : hint,
+      duration: 12000,
+    });
   };
 
   // Single source of truth: the channel list is the shared react-query cache
@@ -474,12 +481,9 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       }
       const refreshed = await fetchChannels();
       if (!refreshed) {
-        throw new Error(
-          t(
-            "channels.errors.refreshFailed",
-            "The connection was saved, but the channel status could not be refreshed. Reload the page to verify.",
-          ),
-        );
+        // The raw backend status sentence must not reach the merchant toast.
+        console.error("[Meta connect] channel list refresh failed", { webhookWarning });
+        throw new Error(t("channels.errors.refreshFailed"));
       }
       if (activeOAuth.reconnectChannelId) {
         queryClient.invalidateQueries({
@@ -492,25 +496,13 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       setSelectedPageIds(new Set());
       setTempToken("");
       if (actionRequired) {
-        // A5-3: channels.actionRequired has no locale entry yet (locale files
-        // are owned by a separate stream). Inline bilingual default follows
-        // the D7 error-messages pattern — i18n.t prefers the real translation
-        // as soon as the key lands, so this needs no follow-up edit.
-        const lang = i18n.language?.startsWith("en") ? "en" : "bn";
-        toast.warning(
-          webhookWarning
-          || i18n.t("channels.actionRequired", {
-            lng: lang,
-            defaultValue: lang === "bn"
-              ? "Page টি সংরক্ষিত হয়েছে, তবে এর Messenger সংযোগ যাচাই করা যায়নি। Channel টি খুলে webhook test চালান।"
-              : "The Page was saved, but its Messenger connection could not be verified. Open the channel and run a webhook test.",
-          }),
-          { duration: 12000 },
-        );
+        // Merchant copy only; the backend webhookWarning sentence stays in logs.
+        if (webhookWarning) console.warn("[Meta connect] webhook warning", { webhookWarning });
+        toast.warning(t("channels.actionRequired"), { duration: 12000 });
       } else {
         toast.success(t("channels.connectSuccess"));
         if (webhookWarning) {
-          setTimeout(() => toast.warning(webhookWarning!, { duration: 12000 }), 500);
+          setTimeout(() => toast.warning(t("channels.webhookWarning.unverified"), { duration: 12000 }), 500);
         }
       }
     } catch (err) {
@@ -529,9 +521,15 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
           duration: 8000,
         });
       } else {
-        toast.error(t("channels.test.failed", { error: result.ping.error }), {
-          duration: 15000,
-        });
+        console.warn("[Meta connect] connection test failed", { error: result.ping.error });
+        const reasonKey = `channels.test.failedReason.${result.ping.error}`;
+        const detail = i18n.exists(reasonKey) ? t(reasonKey) : "";
+        toast.error(
+          detail
+            ? `${t("channels.test.failed")} ${detail}.`
+            : t("channels.test.failed"),
+          { duration: 15000 },
+        );
       }
     } catch (err: unknown) {
       toast.error(getErrorMessage(err, t("channels.test.error")));

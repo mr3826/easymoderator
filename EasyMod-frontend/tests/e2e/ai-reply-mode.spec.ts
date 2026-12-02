@@ -677,7 +677,7 @@ test('Scenario B: the mode control is accessible; channels expose a labeled narr
   // workspace. No legacy Page-level AI participation toggle may survive.
   await page.goto('/manage-shop/chat-settings');
   await expect(page).toHaveURL(/\/manage-shop\/channels$/);
-  await expect(page.getByRole('heading', { name: 'Channels & Automation' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Facebook Pages' })).toBeVisible();
   await expect(page.getByRole('switch')).toHaveCount(0);
   await expect(page.getByText(/Page AI participation/i)).toHaveCount(0);
 
@@ -689,13 +689,13 @@ test('Scenario B: the mode control is accessible; channels expose a labeled narr
   await expect(page.getByTestId('channel-mode-override')).toHaveCount(0);
   await expect(page.getByRole('switch')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Override for this channel' }).click();
+  await page.getByRole('button', { name: 'Use a custom setting for this Page' }).click();
   const override = page.getByTestId('channel-mode-override');
   await expect(override).toHaveAttribute('role', 'radiogroup');
   // MANUAL business ceiling: only MANUAL may be stored for this channel.
   await expect(override.locator('input[value="MANUAL"]')).toHaveCount(1);
   await expect(override.locator('input[value="AUTO"]')).toHaveCount(0);
-  await expect(page.getByText(/cannot be more automated than the business default/i)).toBeVisible();
+  await expect(page.getByText(/less automatic than the shop default/i)).toBeVisible();
   await expect(page.getByTestId('channel-override-revert-automation_mode')).toBeVisible();
 
   fixture.assertNoUnexpectedApiRequests();

@@ -163,7 +163,7 @@ test('page header: compact title + contextual pills, no signal band, no header C
     await expect(page.getByTestId('dashboard-primary-action')).toHaveCount(0);
     await expect(page.getByText(/Mode: Drafts for review/)).toBeVisible();
     await expect(page.getByText(/Confidence: 75%/)).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Channels & Automation' })).toHaveAttribute('href', '/manage-shop/channels');
+    await expect(page.getByRole('link', { name: 'Facebook Pages' })).toHaveAttribute('href', '/manage-shop/channels');
     expect(state.unexpected).toEqual([]);
 });
 

@@ -18,7 +18,7 @@ const PLATFORM = Joi.string().valid('facebook').required();
 exports.initiate = {
     body: Joi.object({
         platform: PLATFORM.messages({
-            'any.only': 'platform must be facebook',
+            'any.only': 'Only Facebook Pages can be connected here.',
             'any.required': 'platform is required',
         }),
     }),
@@ -31,11 +31,11 @@ exports.initiate = {
 exports.callback = {
     body: Joi.object({
         code: Joi.string().trim().min(10).required().messages({
-            'any.required': 'OAuth code is required',
+            'any.required': 'The sign-in was incomplete. Please connect again.',
         }),
         state: Joi.string().trim().min(40).max(128).required().messages({
-            'string.min': 'Invalid state token',
-            'string.max': 'Invalid state token',
+            'string.min': 'The sign-in attempt is not valid. Please connect again.',
+            'string.max': 'The sign-in attempt is not valid. Please connect again.',
             'any.required': 'State token is required',
         }),
     }),
@@ -55,12 +55,12 @@ exports.connectAsset = {
         // Range guard preserved so old in-flight raw tokens can fail cleanly
         // through service validation instead of Joi shape validation.
         tempToken: Joi.string().trim().min(40).max(512).required().messages({
-            'string.min': 'tempToken is too short',
+            'string.min': 'This connection attempt has expired. Please connect again.',
             'string.max': 'tempToken is too long',
             'any.required': 'tempToken is required',
         }),
         platform: PLATFORM.messages({
-            'any.only': 'platform must be facebook',
+            'any.only': 'Only Facebook Pages can be connected here.',
             'any.required': 'platform is required',
         }),
     }),
@@ -69,7 +69,7 @@ exports.connectAsset = {
 exports.channelIdParam = {
     params: Joi.object({
         channelId: Joi.string().uuid().required().messages({
-            'string.uuid': 'channelId must be a valid UUID',
+            'string.uuid': 'This page reference is not valid. Refresh and try again.',
             'any.required': 'channelId is required',
         }),
     }),
@@ -80,7 +80,7 @@ exports.channelIdParam = {
 exports.updatePurposeLabel = {
     params: Joi.object({
         channelId: Joi.string().uuid().required().messages({
-            'string.uuid': 'channelId must be a valid UUID',
+            'string.uuid': 'This page reference is not valid. Refresh and try again.',
             'any.required': 'channelId is required',
         }),
     }),

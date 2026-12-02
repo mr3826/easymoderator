@@ -259,7 +259,7 @@ test('save is dirty-gated and PUTs the 10-key extended payload then refreshes th
     await page.getByLabel('Tagline').fill('Fast, honest replies');
     await page.getByLabel('City').fill('Dhaka');
     await page.getByLabel('Email').fill('care@easymod.test');
-    await page.getByLabel('Facebook').fill('https://facebook.com/test');
+    await page.getByLabel('Facebook', { exact: true }).fill('https://facebook.com/test');
     await page.getByLabel('Website').fill('https://easymod.test');
     await page.getByLabel('Instagram').fill('https://instagram.com/easymod.test');
     await page.getByLabel('WhatsApp').fill('01711000000');

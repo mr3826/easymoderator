@@ -342,77 +342,26 @@
   "channels": {
     "actions": {
       "disconnect": "Disconnect",
-      "refreshList": "Refresh list",
-      "refreshPermissions": "Refresh permissions",
       "test": "Test",
-      "testTitle": "Webhook test"
+      "testTitle": "Send a test message",
+      "refreshPermissions": "Reconnect & refresh access",
+      "refreshList": "Update"
     },
     "badge": {
       "actionRequired": "Action Required",
       "error": "Error",
       "reconnect": "Reconnect"
     },
-    "configure": "Configure",
     "connectCard": {
       "addAnother": "Add another Facebook Page",
       "connectCount": "Connect ({{count}})",
-      "loginPopup": "Log in to Meta in the pop-up...",
+      "loginPopup": "Continue in the Facebook window that opened...",
       "pageTaskRequired": "Messaging and Page management access are required on this Page",
-      "reconnectHint": "Log in to Facebook again to refresh this Page's permissions. Only this Page can be selected.",
+      "reconnectHint": "Sign in to Facebook again to renew this Page’s access. Only this Page can be chosen.",
       "selectPagesHint": "Select the Pages you want to connect (one or more)",
       "title": "Connect Facebook Page"
     },
-    "connectChannel": "Connect Channel",
-    "connectFirst": "Connect First Channel",
-    "connectModal": {
-      "aiActiveNotice": "AI auto-reply is now active",
-      "back": "Back",
-      "cancelWaiting": "Cancel",
-      "channels": {
-        "facebook": {
-          "description": "For your Facebook Page — receive DMs and orders",
-          "name": "Facebook Messenger",
-          "tagline": "For your Facebook Page"
-        }
-      },
-      "comingSoon": "Coming Soon",
-      "doneButton": "Done",
-      "oauthButton": {
-        "facebook": "Connect with Facebook"
-      },
-      "oauthHowItWorks": "How this works",
-      "oauthPrivacyNote": "We never see your Facebook password",
-      "oauthSteps": {
-        "facebook": [
-          "Facebook will ask for your Page permissions",
-          "Select your Facebook Page",
-          "EasyModerator connects automatically"
-        ]
-      },
-      "pageSelect": {
-        "connectButton": "Connect Pages",
-        "connectButton_one": "Connect {{count}} Page",
-        "connectButton_other": "Connect {{count}} Pages",
-        "hint": "We found these Pages in your Facebook account",
-        "noPages": "No Pages found. Make sure you manage at least one Facebook Page.",
-        "title": "Which Page do you want to connect?"
-      },
-      "selectButton": "Select",
-      "steps": {
-        "complete": "Complete",
-        "connect": "Connect",
-        "pageSelect": "Choose Page",
-        "select": "Select"
-      },
-      "subtitle": "Connect your Facebook Page to receive customer messages",
-      "successMessage": "{{channel}} messages will now appear here",
-      "successTitle": "Connection Successful!",
-      "title": "Connect Channel",
-      "waitingMessage": "Grant permissions on the page, then close the window",
-      "waitingTitle": {
-        "facebook": "Waiting for Facebook..."
-      }
-    },
+    "connectFirst": "Connect your first Page",
     "connectSuccess": "Connected successfully.",
     "consent": {
       "activity": "Consent activity",
@@ -433,32 +382,33 @@
     },
     "disconnectModal": {
       "confirm": "Yes, Disconnect",
-      "message": "You will stop receiving messages on this channel. You can reconnect later.",
+      "message": "This Page will stop sending new customer messages to EasyModerator. You can reconnect later.",
       "title": "Disconnect {{name}}?"
     },
-    "disconnected": "Channel disconnected",
+    "disconnected": "Page disconnected",
     "disconnectedNamed": "{{name}} disconnected",
-    "errorTitle": "Error Loading Channels",
+    "errorTitle": "Couldn’t load your Pages",
     "errors": {
       "connectionFailed": "Connection failed. Please try again.",
-      "disconnectFailed": "Failed to disconnect channel",
-      "loadFailed": "Failed to load channels",
+      "disconnectFailed": "Couldn’t disconnect the Page",
+      "loadFailed": "Couldn’t load your Pages",
       "oauthInProgress": "A connection is already in progress. Finish the previous one first.",
       "oauthInitFailed": "Could not start connection. Please try again.",
-      "oauthStateMismatch": "OAuth validation failed — please try again",
-      "refreshFailed": "Failed to refresh channels"
+      "oauthStateMismatch": "The Facebook sign-in didn’t finish properly. Please try again.",
+      "refreshFailed": "Connected, but we couldn’t reload the status. Reload the page to verify.",
+      "supportHint": "If it keeps failing, contact support and share this reference."
     },
     "health": {
       "active": "Active",
       "connected": "Connected",
       "connection": "Connection",
       "expired": "Expired",
-      "lastWebhook": "Last webhook",
+      "lastWebhook": "Last checked",
       "noneYet": "None yet",
-      "notExpiredUnverified": "Not expired (unverified)",
+      "notExpiredUnverified": "Still valid",
       "notVerified": "Not verified",
-      "token": "Token",
-      "webhook": "Webhook"
+      "token": "Access valid",
+      "webhook": "Messages"
     },
     "label": {
       "cleared": "Label cleared",
@@ -469,28 +419,28 @@
     },
     "lastSync": "Last Sync",
     "messagesToday": "Messages Today",
-    "noChannels": "No Channels Connected",
-    "noChannelsHint": "Connect your first channel to start receiving messages from customers.",
+    "noChannels": "No Facebook Pages connected",
+    "noChannelsHint": "Connect your Facebook Page to start receiving customer messages.",
     "noPages": {
       "generic": {
         "title": "Couldn't connect your Page just now",
-        "desc": "Facebook reported the authorization as successful, but EasyModerator couldn't establish the Page connection. Try once more. If it still fails, contact support and share the reference below so we can see exactly what happened."
+        "desc": "Facebook said the sign-in worked, but we couldn’t finish connecting your Page. Try once more. If it still fails, contact support and share the reference below so we can see exactly what happened."
       },
       "permission": {
         "title": "Not all required permissions were granted",
         "desc": "Facebook completed the sign-in, but one of the Page permissions EasyModerator needs was left off. Try again and keep the Page messaging and management permissions turned on."
       },
       "readRefused": {
-        "title": "Facebook didn't release your Page to EasyModerator",
-        "desc": "Your authorization included the Page, but Facebook wouldn't give us the Page's connection details. This is on Facebook's side. Try once more; if it continues, contact support with the reference below."
+        "title": "Facebook didn’t share your Page details with us",
+        "desc": "Your sign-in included the Page, but Facebook didn’t give us the Page’s connection details. This is on Facebook’s side. Try once more; if it continues, contact support with the reference below."
       },
       "tokenInvalid": {
-        "title": "Your Facebook authorization is no longer valid",
-        "desc": "The connection Facebook gave us has expired or was revoked on Facebook's side. Please run Connect Facebook Page again to authorize fresh."
+        "title": "The Facebook login link expired",
+        "desc": "Facebook’s login link expired before we could finish. Sign in again and pick your Page."
       },
       "noPages": {
-        "title": "No Facebook Page came back for this login",
-        "desc": "Facebook confirmed the authorization, but it didn't return any Pages this Facebook login can connect. Usually that means the login used isn't the account that manages the Page, or it doesn't have a direct role on the Page yet.",
+        "title": "We couldn’t see any Pages for that Facebook account",
+        "desc": "Facebook confirmed the sign-in, but we couldn’t see any Pages for that account. Usually that means the account used isn’t the one that manages the Page, or it doesn’t have a direct role on the Page yet.",
         "step1": "Check which Facebook account manages your Page — if you have more than one, sign in with that one when connecting.",
         "step2": "If the Page is inside a Business Portfolio, ask someone with full control there to give your Facebook account a direct role on the Page.",
         "step3": "Then try the connection again from this screen."
@@ -501,31 +451,54 @@
     },
     "permissions": {
       "hide": "Hide permissions",
-      "note": "EasyModerator uses these permissions to list Pages you manage, receive and send direct Messenger messages for a selected Page, and subscribe that Page to message webhooks. Instagram and advertising permissions are not requested.",
-      "pagesManageMetadata": "subscribe to realtime webhooks",
+      "note": "These let us list your Pages, reply to customers on Messenger, and receive new messages in real time. Instagram and advertising permissions are not requested.",
+      "pagesManageMetadata": "get new messages instantly",
       "pagesMessaging": "read and send Messenger messages",
       "pagesShowList": "see your Page list",
       "show": "What permissions are needed?"
     },
     "reconnectPage": "Reconnect Facebook Page",
-    "refreshed": "Channels refreshed",
+    "refreshed": "Pages updated",
     "settings": {
-      "subtitle": "Connect and manage your Facebook Page channels",
-      "title": "Channel Settings"
+      "subtitle": "Connect and manage your Facebook Pages",
+      "title": "Page settings"
     },
     "statusActive": "Active",
     "statusError": "Error",
     "statusInactive": "Inactive",
-    "subtitle": "Manage your communication channels",
-    "successToast": "{{channel}} connected successfully!",
+    "subtitle": "Manage your Facebook Pages",
     "test": {
-      "error": "Test failed — check backend logs",
-      "failed": "Webhook failed: {{error}}",
-      "ok": "Webhook OK ({{ms}}ms)"
+      "error": "Couldn’t run the test. Try again or contact support.",
+      "failed": "Your test message didn’t go through. Reconnect the Page and try once more.",
+      "ok": "Test passed — messages are flowing.",
+      "failedReason": {
+        "verification_failed": "Message delivery couldn’t be confirmed",
+        "channel_not_connected": "This Page is not connected anymore"
+      }
     },
-    "title": "Channels",
+    "title": "Facebook Pages",
     "tokenExpired": "Connection has expired. Please reconnect.",
-    "tokenExpiresIn": "Connection expires in {{days}} days."
+    "tokenExpiresIn": "Connection expires in {{days}} days.",
+    "webhookWarning": {
+      "unverified": "Messenger delivery couldn’t be confirmed for this Page. Open the Page and run a connection test."
+    },
+    "actionRequired": "The Page was saved, but we couldn’t confirm it can receive messages. Open the Page and run a connection test.",
+    "lastError": {
+      "identityMissing": "Your Facebook account couldn’t be linked to this Page. Reconnect the Page.",
+      "webhookUnverified": "Message delivery isn’t confirmed yet — run a connection test.",
+      "reassigned": "This Page was connected to another shop.",
+      "deauthRequired": "Access was removed on Facebook. Reconnect to resume replies.",
+      "tokenExpired": "Your Facebook login expired. Reconnect to keep replies running.",
+      "instagramRemoved": "Instagram is no longer supported.",
+      "generic": "Something went wrong earlier. If replies stop, reconnect the Page or contact support."
+    },
+    "status": {
+      "CONNECTED": "Connected",
+      "TOKEN_EXPIRED": "Login expired — reconnect",
+      "REVOKED": "Access removed",
+      "ERROR": "Needs attention",
+      "DISCONNECTED": "Disconnected"
+    }
   },
   "checkout": {
     "wallet_payment": {
@@ -1285,17 +1258,17 @@
     },
     "cancel": "Cancel",
     "connections": {
-      "connectedNotActive": "Connected · inactive",
-      "connectedUnverified": "Connected · not verified",
-      "connectedVerified": "Connected · verified",
+      "connectedNotActive": "Connected — paused",
+      "connectedUnverified": "Connected — not checked",
+      "connectedVerified": "Connected",
       "courierRow": "Courier",
       "disconnected": "Disconnected",
-      "metaRow": "Meta channels",
+      "metaRow": "Facebook Pages",
       "missingCount": "{{count}} steps missing",
       "notSetUp": "Not set up",
       "ready": "Ready",
       "reconnect": "Reconnect",
-      "reconnectFailed": "Could not start reconnecting. The channel stays disconnected until it is reconnected — try again or open channel settings.",
+      "reconnectFailed": "Couldn’t start reconnecting. The Page stays disconnected until you reconnect it — try again or open Pages.",
       "reconnectRequired": "Reconnect required",
       "setupIncomplete": "Setup incomplete",
       "title": "Connections",
@@ -1621,9 +1594,9 @@
         "providerAccepted": "Approved AI replies accepted by Messenger: {{count}}",
         "providerNone": "No approved AI reply has reached Messenger yet",
         "title": "Operational evidence",
-        "webhookNever": "No webhook verification recorded",
-        "webhookStale": "Webhook verification is older than {{days}} days",
-        "webhookVerifiedAt": "Page webhook verified {{time}}"
+        "webhookNever": "Message delivery hasn’t been checked yet — send a test reply.",
+        "webhookStale": "The last delivery check is old — send a fresh test reply.",
+        "webhookVerifiedAt": "Delivery confirmed {{time}}"
       },
       "eyebrow": "Business Setup Progress",
       "goToDashboard": "Go To Dashboard",
@@ -1652,7 +1625,7 @@
       "stateUnavailable": "Shop setup status could not be loaded.",
       "states": {
         "action_required": {
-          "description": "An approved AI reply failed to reach Messenger or is stuck in delivery. Open the channel settings, re-check the connection, and send a fresh test reply.",
+          "description": "An approved AI reply failed to reach Messenger or is stuck in delivery. Open the Page settings, check the connection, then send a fresh test reply.",
           "title": "A test reply failed to deliver"
         },
         "configured": {
@@ -1660,11 +1633,11 @@
           "title": "Setup is configured — not verified live yet"
         },
         "verified_operational": {
-          "description": "The page webhook is freshly verified and a merchant-approved AI reply reached Messenger. EasyModerator is operational for live customer conversations.",
+          "description": "Message delivery for this Page was confirmed recently and an approved AI reply reached Messenger. EasyModerator is ready for real customer conversations.",
           "title": "Verified end to end"
         },
         "waiting_for_test": {
-          "description": "Some channel evidence exists, but we cannot yet confirm a merchant-approved AI reply reached Messenger within the last {{windowDays}} days. Send a test message and approve the reply in Inbox.",
+          "description": "Some connection details exist, but we cannot yet confirm an approved AI reply reached Messenger in the last {{windowDays}} days. Send a test message and approve the reply in the Inbox.",
           "title": "Waiting for a verified test reply"
         }
       },
@@ -1696,9 +1669,9 @@
       "warnings": {
         "AI_AUTO_ENABLED": "Automatic replies are enabled; verify the shop setup and safety gates before launch.",
         "LOW_PRODUCT_COUNT": "Three or more active products are recommended before launch.",
-        "OPERATIONAL_TEST_FAILED": "An approved AI reply failed to reach Messenger or could not be reconciled. Check the channel connection, then approve a fresh test reply.",
-        "WEBHOOK_NOT_VERIFIED": "No webhook verification was found for the connected page. Send a test message before launch.",
-        "WEBHOOK_VERIFICATION_STALE": "The most recent webhook verification is older than the accepted window. Re-run the channel webhook check before launch."
+        "OPERATIONAL_TEST_FAILED": "A customer reply isn’t flowing yet. Check the Page connection, then approve a test reply.",
+        "WEBHOOK_NOT_VERIFIED": "We haven’t confirmed that messages can reach this Page yet. Send a test message before launch.",
+        "WEBHOOK_VERIFICATION_STALE": "The last delivery confirmation is old. Run a connection test before launch."
       },
       "warningsTitle": "Things to fix before launch",
       "welcomeBullets": [
@@ -1739,18 +1712,18 @@
   },
   "errors": {
     "meta": {
-      "accessRevoked": "Page access revoked. Please reconnect.",
-      "channelDisconnected": "Channel disconnected. Use the Reconnect button to restore.",
+      "accessRevoked": "You removed access on Facebook. Reconnect your Page.",
+      "channelDisconnected": "This Page is disconnected — reconnect to bring it back.",
       "dailyLimitReached": "Daily message limit reached. Try again after midnight.",
       "fallback": "Something went wrong. Try reconnecting, or contact support.",
-      "needsMessageAccess": "EasyModerator needs message access - please re-authorize",
-      "pageDiscoveryFailed": "Meta Page discovery could not be verified. Retry authorization; no Page was connected.",
-      "pageNotFound": "We couldn't find that page. Did you switch business managers?",
-      "pageTasksRequired": "This Page is not eligible for Messenger. Re-authorize it with Messaging and Page management access.",
-      "sessionInvalid": "Session token invalid. Please reconnect your Facebook page.",
-      "tokenExpired": "Reconnect your page (security token expired)",
-      "tooManyRequests": "Too many requests to Meta. Wait a few minutes and try again.",
-      "webhookFailed": "Webhook verification failed. Check your app settings in Meta App Dashboard."
+      "needsMessageAccess": "Allow Messenger access again to keep replies flowing.",
+      "pageDiscoveryFailed": "We couldn’t load your Pages from Facebook. Try connecting again.",
+      "pageNotFound": "We couldn’t find that Page. Did you switch Facebook accounts?",
+      "pageTasksRequired": "This Page needs messaging access. Reconnect and keep the Page options switched on.",
+      "sessionInvalid": "Facebook sign-in ended unexpectedly. Please connect your Page again.",
+      "tokenExpired": "Reconnect your Page — the login link expired.",
+      "tooManyRequests": "Facebook is busy right now. Wait a few minutes and try again.",
+      "webhookFailed": "Message delivery couldn’t be confirmed. Reconnect the Page; if it continues, tell support."
     }
   },
   "faqSettings": {
@@ -2762,10 +2735,10 @@
     },
     "channels": {
       "badge": {
-        "billingPaused": "Paused — billing",
-        "clamped": "Clamped by business",
+        "billingPaused": "Replies paused — billing hold",
+        "clamped": "Limited by shop",
         "inherited": "Inherited",
-        "overridden": "Overridden",
+        "overridden": "Page setting",
         "stopped": "Stopped"
       },
       "connector": {
@@ -2781,8 +2754,8 @@
         "wed": "Wed"
       },
       "defaults": {
-        "ceiling": "Business ceiling",
-        "desc": "The business-wide reply mode is the ceiling. A channel can only narrow it.",
+        "ceiling": "Shop-wide limit",
+        "desc": "The shop-wide reply mode is the limit. A Page can be less automatic than the shop default, never more.",
         "edit": "Edit defaults",
         "title": "Business defaults",
         "unavailable": "Business defaults unavailable"
@@ -2790,25 +2763,22 @@
       "detail": {
         "addSlot": "Add time slot for {{day}}",
         "alwaysActive": "Always active (clear hours)",
-        "back": "Back to channels",
+        "back": "Back to Pages",
         "businessHours": "Business hours",
-        "businessHoursDesc": "Hours apply in the channel timezone. Both single-slot and multi-slot day shapes are supported; overnight ranges are allowed.",
+        "businessHoursDesc": "Hours follow this Page’s timezone. One or several time slots per day work, including overnight.",
         "businessOnly": "Business only (read-only here)",
         "closeTime": "Closing time for {{day}}, slot {{index}}",
         "closing": "Closing message",
         "confidenceLabel": "Confidence threshold",
         "connection": "Connection",
-        "deadSetting": "This legacy setting is stored but has no runtime consumer. It is not enforced at channel scope.",
-        "deprecatedDesc": "These legacy confidence fields are accepted for old clients but are runtime-dead. The single confidence threshold above is authoritative.",
-        "deprecatedTitle": "Deprecated settings",
-        "diagnosticsTitle": "Channel diagnostics",
+        "diagnosticsTitle": "Connection details",
         "disabled": "Disabled",
         "editAtBusiness": "Edit at business defaults",
         "effective": "Effective",
-        "emergencyStopLocksOverrides": "Automation is locked while the emergency stop is active. Resume AI replies before changing channel overrides.",
+        "emergencyStopLocksOverrides": "Automation is locked while the emergency stop is on. Resume AI replies before changing this Page’s settings.",
         "enabled": "Enabled",
         "escalation": "Escalation reply template",
-        "greetingDisclosure": "The Meta AI-disclosure line is always added by EasyModerator and cannot be overridden.",
+        "greetingDisclosure": "The AI-disclosure line is always added by EasyModerator and can’t be turned off.",
         "greetingEnabled": "Send a greeting on the first AI reply",
         "greetingLabel": "Greeting",
         "greetingPlaceholder": "Optional greeting text (max 500 characters)",
@@ -2817,7 +2787,7 @@
         "hoursClosedConfirmTitle": "Save with no opening hours?",
         "hoursClosedSaveAnyway": "Save anyway",
         "hoursClosedWarning": "No opening hours set — automatic AI replies will be paused at all times.",
-        "hoursFailClosed": "Invalid or unparseable hours are treated as CLOSED, so no automatic reply is sent.",
+        "hoursFailClosed": "If the hours look wrong, auto-replies pause until they’re fixed.",
         "inherited": "Inherited",
         "invalidThreshold": "Enter a confidence threshold between 0 and 100.",
         "language": "Primary language",
@@ -2829,25 +2799,24 @@
         "mmeRefHint": "Letters, numbers, ., _, and - only (max 64 chars). Saved safely as a referral tag.",
         "mmeRefLabel": "Campaign or source tag (optional)",
         "mmeRefPlaceholder": "e.g. eid_promo_2026",
-        "modeForcedNoSeed": "The effective mode is currently set by the shop state, not by this channel, so a channel override cannot be started from it.",
+        "modeForcedNoSeed": "Right now the shop’s state sets the reply mode, so this Page’s own setting can’t start yet.",
         "modeLabel": "Reply mode",
-        "narrowOnly": "Only modes at or below the business ceiling are offered. A channel cannot be more automated than the business default.",
+        "narrowOnly": "A Page can be less automatic than the shop default, never more.",
         "openTime": "Opening time for {{day}}, slot {{index}}",
         "orderCreation": "Allow order creation",
-        "orderCreationDesc": "When enabled, the AI may take orders on this channel. A mid-turn disable is honoured before any order mutation.",
+        "orderCreationDesc": "When on, AI can take orders from this Page. Turning it off mid-chat stops new orders immediately.",
         "overridden": "Overridden",
-        "ownerOnly": "Only the shop owner can change channel automation. You can review the current settings here.",
-        "permissionsLabel": "Meta permissions (3-scope boundary)",
-        "permissionsScopes": "pages_show_list, pages_manage_metadata, pages_messaging",
+        "ownerOnly": "Only the shop owner can change a Page’s automation. You can review the current settings here.",
+        "permissionsLabel": "Access from Facebook",
         "purposeLabel": "Purpose label",
         "reconnectRequired": "Reconnect required",
         "removeSlot": "Remove time slot {{index}} for {{day}}",
         "revert": "Revert to default",
         "save": "Save",
-        "saveError": "Could not save channel settings. Try again.",
+        "saveError": "Couldn’t save the Page settings. Try again.",
         "saving": "Saving...",
         "source": "Source",
-        "startOverride": "Override for this channel",
+        "startOverride": "Use a custom setting for this Page",
         "statusLabel": "Status",
         "tabs": {
           "advanced": "Advanced",
@@ -2856,28 +2825,37 @@
           "reply": "Reply behavior",
           "rules": "Operating rules"
         },
-        "tabsLabel": "Channel settings sections",
+        "tabsLabel": "Page settings sections",
         "timezone": "Timezone",
         "timezoneDefault": "Shop default",
         "tokenExpiringSoon": "Expiring soon",
-        "tokenExpiryLabel": "Token expires",
+        "tokenExpiryLabel": "Connection expires",
         "unavailable": "Unavailable",
-        "webhookFieldsLabel": "Subscribed webhook fields",
-        "webhookVerifiedLabel": "Webhook verified"
+        "webhookFieldsLabel": "Message types we receive",
+        "webhookVerifiedLabel": "Delivery checked",
+        "title": "Page settings",
+        "webhookFields": {
+          "messages": "Customer messages and replies",
+          "messaging_postbacks": "Button taps on messages",
+          "message_deliveries": "Delivery receipts",
+          "message_reads": "Read receipts"
+        },
+        "deprecatedTitle": "Deprecated settings",
+        "deprecatedDesc": "These older confidence fields are kept only for compatibility with older integrations. They no longer affect replies — the single setting above is the one that applies."
       },
       "effectiveMode": "Effective mode",
       "empty": {
         "cta": "Connect a Page",
         "desc": "Connect a Facebook Page to start receiving customer messages.",
-        "title": "No channels connected"
+        "title": "No Pages connected"
       },
-      "loadError": "Channels could not load. Try again.",
-      "loading": "Loading channels...",
-      "loadingDetail": "Loading channel settings...",
+      "loadError": "Your Pages could not load. Try again.",
+      "loading": "Loading Pages...",
+      "loadingDetail": "Loading Page settings...",
       "manage": "Manage",
       "modeSource": {
         "businessDefault": "Business default",
-        "channelOverride": "Channel override",
+        "channelOverride": "This Page’s setting",
         "emergencyStop": "Emergency stop",
         "failClosed": "Unavailable (safe default)",
         "shopInactive": "Shop inactive"
@@ -2885,13 +2863,13 @@
       "modeSourceLabel": "Reply mode set by",
       "overrideCount": "{{count}} overrides",
       "retry": "Retry",
-      "subtitle": "Connect Pages and review each channel's effective automation.",
-      "title": "Channels & Automation",
+      "subtitle": "Connect Pages and review each one’s reply automation.",
+      "title": "Facebook Pages",
       "warnings": {
-        "clamped": "A stored channel override is clamped by the business default.",
+        "clamped": "A Page setting was limited by the shop default.",
         "invalidOverride": "A stored override value is invalid and was ignored.",
         "malformedHours": "Business hours cannot be parsed; automation is closed (fail-closed).",
-        "tokenExpiry": "Page access token expires within 14 days. Reconnect to renew it."
+        "tokenExpiry": "Your Page connection expires within 14 days. Reconnect to keep replies running."
       }
     },
     "deliverySettings": {
@@ -3245,8 +3223,8 @@
         "name": "Business Info"
       },
       "channels": {
-        "desc": "Connect Facebook Pages and manage channel automation",
-        "name": "Channels & Automation"
+        "desc": "Connect your Facebook Pages and set up reply automation",
+        "name": "Facebook Pages"
       },
       "deliverySettings": {
         "desc": "Configure couriers, delivery charges and zones",
@@ -3544,7 +3522,7 @@
     "addons": "Add-ons",
     "aiStatus": {
       "auto": {
-        "aria": "AI is sending replies automatically on at least one channel.",
+        "aria": "AI is sending replies automatically on at least one Page.",
         "label": "AI auto-reply on"
       },
       "draft": {
@@ -3560,15 +3538,15 @@
         "label": "Manual replies"
       },
       "mixed": {
-        "aria": "AI reply modes differ across your channels.",
-        "label": "AI modes vary by channel"
+        "aria": "AI reply modes differ across your Pages.",
+        "label": "AI modes vary by Page"
       },
       "notConnected": {
-        "aria": "No Meta channel is connected, so AI reply is off.",
+        "aria": "No Facebook Page connected yet, so AI replies are off.",
         "label": "Not connected"
       },
       "reconnectRequired": {
-        "aria": "A channel needs to be reconnected before AI or messaging can run.",
+        "aria": "A Page needs to be reconnected before AI or messaging can run.",
         "label": "Reconnect required"
       },
       "unavailable": {
@@ -3622,13 +3600,13 @@
     }
   },
   "oauthCallback": {
-    "cancelled": "Facebook authorization was cancelled. No Page was connected.",
-    "connecting": "Connecting...",
+    "cancelled": "You cancelled the Facebook sign-in — no Page was connected.",
+    "connecting": "Completing connection...",
     "connectingToAccount": "Connecting to your account",
     "errorTitle": "Facebook connection could not continue",
-    "missingParams": "Meta did not return the required login details. Please retry from Chat Settings.",
-    "providerError": "Facebook couldn't complete the authorization. Try once more; if it continues, contact support.",
-    "retry": "Back to Chat Settings"
+    "missingParams": "The sign-in from Facebook was incomplete. Go back to Pages and try again.",
+    "providerError": "Facebook couldn’t finish the sign-in. Try once more; if it keeps happening, contact support.",
+    "retry": "Back to Pages"
   },
   "orderConfidence": {
     "actionFailed": "Could not save. Try again.",
@@ -4483,7 +4461,13 @@
       "review": "Review",
       "title": "Notifications",
       "unread": "{{count}} unread",
-      "updateFailed": "Failed to update notification"
+      "updateFailed": "Failed to update notification",
+      "titles": {
+        "metaReconnectRequired": "Facebook Page needs reconnection",
+        "channelRefreshFailedRepeatedly": "Page connection needs attention",
+        "generic": "Account update",
+        "paymentConfirmation": "Payment request needs your decision"
+      }
     }
   },
   "subscription": {

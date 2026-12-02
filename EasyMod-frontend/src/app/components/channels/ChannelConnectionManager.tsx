@@ -187,16 +187,9 @@ export default function ChannelConnectionManager({ embedded = false }: { embedde
           {permissionsExpanded && (
             <div className="rounded-lg bg-em-bg-muted border border-em-border p-3 text-xs text-em-text-secondary">
               <ul className="space-y-1 list-disc list-inside">
-                <li>
-                  <strong>pages_show_list</strong> — {t("channels.permissions.pagesShowList")}
-                </li>
-                <li>
-                  <strong>pages_messaging</strong> — {t("channels.permissions.pagesMessaging")}
-                </li>
-                <li>
-                  <strong>pages_manage_metadata</strong> —{" "}
-                  {t("channels.permissions.pagesManageMetadata")}
-                </li>
+                <li>{t("channels.permissions.pagesShowList")}</li>
+                <li>{t("channels.permissions.pagesMessaging")}</li>
+                <li>{t("channels.permissions.pagesManageMetadata")}</li>
               </ul>
               <p className="mt-2 text-em-text-secondary text-[11px]">{t("channels.permissions.note")}</p>
             </div>
@@ -553,7 +546,7 @@ export function ChannelHealthGrid({
         label={t("channels.health.connection", "Connection")}
         ok={channel.status === "CONNECTED"}
         okText={t("channels.health.connected", "Connected")}
-        badText={channel.status}
+        badText={t(`channels.status.${channel.status}`, { defaultValue: "Needs attention" })}
       />
       <HealthRow
         label={t("channels.health.webhook", "Webhook")}
@@ -569,7 +562,7 @@ export function ChannelHealthGrid({
         ok={
           !channel.tokenExpiresAt || new Date(channel.tokenExpiresAt).getTime() > Date.now()
         }
-        okText={t("channels.health.notExpiredUnverified", "Not expired (unverified)")}
+        okText={t("channels.health.notExpiredUnverified", "Still valid")}
         badText={t("channels.health.expired", "Expired")}
       />
       <HealthRow

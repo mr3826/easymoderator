@@ -139,7 +139,24 @@ export function extractMetaApiError(err: unknown): ExtractedApiError {
   return { code, message };
 }
 
-/** Resolve a mapping to merchant copy; inline fallback only while the locale key is absent. */
+/**
+ * Maps a stored meta_channels.last_error token to merchant language. Backend
+ * values are engineering vocabulary (`webhook_subscription_unverified`,
+ * `Refresh failed: <raw Graph text>` …) and must never render verbatim.
+ * Known tokens map; anything else falls back to a neutral sentence — the raw
+ * value stays visible only to support via the admin surface.
+ */
+export function getMerchantLastErrorLabel(lastError: string | null | undefined, t: (key: string, opts?: Record<string, unknown>) => string): string {
+  const value = String(lastError || "");
+  if (!value) return "";
+  if (value.startsWith("meta_identity_mapping_")) return t("channels.lastError.identityMissing");
+  if (value.startsWith("webhook_subscription_")) return t("channels.lastError.webhookUnverified");
+  if (value.startsWith("reassigned_to_new_shop")) return t("channels.lastError.reassigned");
+  if (value.startsWith("meta_deauthorized_")) return t("channels.lastError.deauthRequired");
+  if (value.startsWith("meta_token_invalid_") || value.startsWith("Refresh failed")) return t("channels.lastError.tokenExpired");
+  if (value.startsWith("instagram_")) return t("channels.lastError.instagramRemoved");
+  return t("channels.lastError.generic");
+}
 function resolveMappingText(mapping: MetaErrorMapping, lang: "bn" | "en"): string {
   if (mapping.fallback) {
     return i18n.t(mapping.key, {

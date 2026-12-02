@@ -156,13 +156,13 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
     // Recover state (validates CSRF nonce)
     const stored = await stateStore.take(state);
     if (!stored) {
-        throw Object.assign(new Error('Invalid or expired OAuth state token'), { status: 400 });
+        throw Object.assign(new Error('This sign-in step has expired. Please try connecting again.'), { status: 400 });
     }
 
     // Bind the callback to the authenticated user and shop that initiated it.
     // Switching shops in another tab must not retarget an in-flight flow.
     if (stored.userId !== userId || stored.shopId !== shopId || stored.platform !== 'facebook') {
-        throw Object.assign(new Error('OAuth state does not match the initiating account'), { status: 403 });
+        throw Object.assign(new Error('This sign-in does not match the shop it was started from. Please start the connection again.'), { status: 403 });
     }
 
     const platform = stored.platform;
@@ -281,23 +281,23 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
  */
 async function connectPage(assetId, displayName, tempToken, userId, shopId, platform) {
     if (!platform) {
-        throw Object.assign(new Error('platform is required to connect a Meta asset'), { status: 400 });
+        throw Object.assign(new Error('Please choose a Facebook Page to connect.'), { status: 400 });
     }
 
     const callbackPayload = await stateStore.get(callbackKey(shopId, platform, tempToken));
     if (!callbackPayload || callbackPayload.platform !== platform) {
-        throw Object.assign(new Error('OAuth callback expired. Please reconnect Facebook and select the Page again.'), { status: 400 });
+        throw Object.assign(new Error('The Facebook sign-in timed out. Please connect again and select the Page.'), { status: 400 });
     }
     if (callbackPayload.userId && callbackPayload.userId !== userId) {
-        throw Object.assign(new Error('OAuth callback belongs to a different user.'), { status: 403 });
+        throw Object.assign(new Error('This sign-in belongs to a different account. Please reconnect with the same account.'), { status: 403 });
     }
     if (callbackPayload.shopId && callbackPayload.shopId !== shopId) {
-        throw Object.assign(new Error('OAuth callback belongs to a different shop.'), { status: 403 });
+        throw Object.assign(new Error('This sign-in belongs to a different shop. Please reconnect from the shop you want to use.'), { status: 403 });
     }
 
     const authorizedPage = findAuthorizedPage(callbackPayload.pages, assetId);
     if (!authorizedPage) {
-        throw Object.assign(new Error('This Facebook Page was not selected in the Meta authorization step. Please reconnect and select it in Facebook first.'), { status: 403 });
+        throw Object.assign(new Error('This Page was not selected during the Facebook sign-in. Please connect again and choose the Page.'), { status: 403 });
     }
 
     if (callbackPayload.reconnectChannelId || callbackPayload.reconnectAssetId) {
@@ -309,7 +309,7 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
             : null;
         if (!targetChannel || String(targetChannel.id) !== String(callbackPayload.reconnectChannelId)) {
             throw new AppError(
-                'Reconnect must update the Page connection that started this OAuth flow.',
+                'This reconnect no longer matches the Page it started from. Close the popup and reconnect from that Page\u2019s card.',
                 409,
                 'META_RECONNECT_TARGET_MISMATCH',
             );
@@ -334,7 +334,7 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
     );
     if (!pageCredential) {
         throw new AppError(
-            'Meta did not return a server-side Page access token. Please reconnect Facebook.',
+            'Facebook did not finish granting access to this Page. Please connect again, or contact support.',
             502,
             'META_PAGE_ACCESS_TOKEN_MISSING',
         );
@@ -374,7 +374,7 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
             lastError: 'meta_identity_mapping_missing',
         });
         throw Object.assign(
-            new Error('Meta identity could not be bound to this Page. Please reconnect Facebook.'),
+            new Error('Your Facebook account could not be linked to this Page. Please connect again.'),
             { status: 502, code: 'META_IDENTITY_MAPPING_REQUIRED' },
         );
     }
@@ -438,12 +438,14 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
             channel = await metaChannelService.confirmWebhookActive(channel.id, verify.fields);
             logger.info('Webhook subscribed + verified', { channelId: channel.id, platform });
         } else {
-            webhookWarning = 'Webhook subscription could not be verified — action required.';
+            // Sentinel, not prose: frontend maps to localized copy.
+            webhookWarning = 'webhook_subscription_unverified';
             channel = await metaChannelService.updateStatus(channel.id, 'ERROR', 'webhook_subscription_unverified');
             logger.warn('Webhook unverified after subscribe', { channelId: channel.id, fields: verify.fields });
         }
     } catch (err) {
-        webhookWarning = `Webhook subscription failed: ${err.message}`;
+        // Raw provider text stays in the logger below; the client gets a sentinel.
+        webhookWarning = 'webhook_subscription_failed';
         channel = await metaChannelService.updateStatus(channel.id, 'ERROR', 'webhook_subscription_failed');
         logger.warn('Webhook subscription failed', { channelId: channel.id, err: err.message });
     }

@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import { useMetaChannelConnection, OAUTH_NONCE_KEY } from '../useMetaChannelConnection';
 import { ChannelHealthGrid } from '../ChannelConnectionManager';
 import type { MetaChannel } from '@/api/domains/meta-channels';
+import i18n from '@/i18n';
 
 const {
   mockListMetaChannels,
@@ -61,7 +62,12 @@ vi.mock('sonner', () => ({
 }));
 
 const NONCE = 'nonce-abc-123';
-const WEBHOOK_WARNING = 'Webhook subscription could not be verified — action required.';
+// The backend now returns a machine sentinel (never prose) for a soft webhook
+// warning; the component renders localized merchant copy regardless, so the
+// raw token/scope wording must never reach the toast (AC-16 terminology guard).
+const WEBHOOK_WARNING = 'webhook_subscription_unverified';
+const ACTION_REQUIRED = i18n.t('channels.actionRequired');
+const WEBHOOK_UNVERIFIED_COPY = i18n.t('channels.webhookWarning.unverified');
 
 function channelFixture(overrides: Partial<MetaChannel> = {}): MetaChannel {
   return {
@@ -172,7 +178,8 @@ describe('useMetaChannelConnection — connect toasts (D6)', () => {
 
     expect(mockConnectMetaAsset).toHaveBeenCalledTimes(1);
     expect(mockToastSuccess).not.toHaveBeenCalled();
-    expect(mockToastWarning).toHaveBeenCalledWith(WEBHOOK_WARNING, { duration: 12000 });
+    expect(mockToastWarning).toHaveBeenCalledWith(ACTION_REQUIRED, { duration: 12000 });
+    expect(String(mockToastWarning.mock.calls[0][0])).not.toMatch(/webhook|token|subscription/i);
   });
 
   it('fires the action-required warning even when the backend carries no warning sentence', async () => {
@@ -212,8 +219,9 @@ describe('useMetaChannelConnection — connect toasts (D6)', () => {
     expect(mockToastSuccess).toHaveBeenCalledTimes(1);
     expect(mockToastWarning).not.toHaveBeenCalled(); // still delayed at this point
     await waitFor(() => {
-      expect(mockToastWarning).toHaveBeenCalledWith(WEBHOOK_WARNING, { duration: 12000 });
+      expect(mockToastWarning).toHaveBeenCalledWith(WEBHOOK_UNVERIFIED_COPY, { duration: 12000 });
     }, { timeout: 1500 });
+    expect(String(mockToastWarning.mock.calls[0][0])).not.toMatch(/webhook|token|subscription/i);
   });
 
   it('a mixed multi-Page connect (one CONNECTED, one ERROR) never claims blanket success', async () => {
@@ -240,7 +248,8 @@ describe('useMetaChannelConnection — connect toasts (D6)', () => {
 
     expect(mockConnectMetaAsset).toHaveBeenCalledTimes(2);
     expect(mockToastSuccess).not.toHaveBeenCalled();
-    expect(mockToastWarning).toHaveBeenCalledWith(WEBHOOK_WARNING, { duration: 12000 });
+    expect(mockToastWarning).toHaveBeenCalledWith(ACTION_REQUIRED, { duration: 12000 });
+    expect(String(mockToastWarning.mock.calls[0][0])).not.toMatch(/webhook|token|subscription/i);
   });
 });
 

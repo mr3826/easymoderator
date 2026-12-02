@@ -183,7 +183,7 @@ describe('same-tab OAuth return → ChannelsOverview (route integration)', () =>
     );
 
     expect(
-      await screen.findByText("Facebook didn't release your Page to EasyModerator", {}, { timeout: 4000 }),
+      await screen.findByText("Facebook didn’t share your Page details with us", {}, { timeout: 4000 }),
     ).toBeInTheDocument();
   });
 

@@ -168,7 +168,7 @@ describe('ChatSettings', () => {
 
   it('renders the Chat Channel Settings header', async () => {
     await renderComponent();
-    expect(screen.getByText('Channel Settings')).toBeInTheDocument();
+    expect(screen.getByText('Page settings')).toBeInTheDocument();
   });
 
   it('does not render the redundant AI model information card', async () => {
@@ -183,7 +183,7 @@ describe('ChatSettings', () => {
   // the same connection surface.
   it('renders the shared ChannelConnectionManager surface', async () => {
     await renderComponent();
-    expect(screen.getByText('Channel Settings')).toBeInTheDocument();
+    expect(screen.getByText('Page settings')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Add another Facebook Page/i })).toBeInTheDocument();
     }, { timeout: 2000 });
@@ -488,7 +488,7 @@ describe('ChatSettings', () => {
     await waitFor(() => {
       const pageNames = screen.queryAllByText(/My Facebook Page/i);
       expect(pageNames.length).toBe(0);
-      expect(screen.getByText('Channel Settings')).toBeInTheDocument();
+      expect(screen.getByText('Page settings')).toBeInTheDocument();
     }, { timeout: 2000 });
   });
 
@@ -526,8 +526,8 @@ describe('ChatSettings', () => {
   });
 
   it.each([
-    ['NO_DISCOVERABLE_AUTHORIZED_PAGES', 'No Facebook Page came back for this login'],
-    ['AUTHORIZED_PAGE_HYDRATION_FAILED', "Facebook didn't release your Page to EasyModerator"],
+    ['NO_DISCOVERABLE_AUTHORIZED_PAGES', "We couldn’t see any Pages for that Facebook account"],
+    ['AUTHORIZED_PAGE_HYDRATION_FAILED', "Facebook didn’t share your Page details with us"],
   ])('renders the %s state with its own copy and a support reference', async (reason, headline) => {
     mockListMetaChannels.mockResolvedValue([]);
     mockHandleMetaOAuthCallback.mockResolvedValue({
@@ -570,7 +570,7 @@ describe('ChatSettings', () => {
       expect(screen.getAllByText('Connected').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Active').length).toBeGreaterThan(0);
       // A8 F-4 relabel: timestamp-only token check now reads honestly.
-      expect(screen.getAllByText('Not expired (unverified)').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Still valid').length).toBeGreaterThan(0);
     }, { timeout: 2000 });
   });
 

@@ -30,8 +30,31 @@ interface RowResult {
 const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
 
-function notificationTitle(notification: NotificationRow) {
-  return notification.customer_data?.title || notification.type.replace(/_/g, " ");
+// Internal notification types must not render as raw snake_case titles
+// ("meta reconnect required"). Known connectivity types map to merchant copy;
+// a backend-supplied title still wins when present; any other unknown type
+// falls back to a neutral label instead of leaking the enum. Switch (not a
+// dotted-literal map) so the i18n coverage scanner never treats a DB enum
+// string as a translation key.
+function notificationTitle(notification: NotificationRow, t: ReturnType<typeof useTranslation>["t"]) {
+  if (notification.customer_data?.title) return notification.customer_data.title as string;
+  let suffix = "";
+  switch (notification.type) {
+    case "meta_reconnect_required":
+      suffix = "metaReconnectRequired";
+      break;
+    case "channel.refresh_failed_repeatedly":
+      suffix = "channelRefreshFailedRepeatedly";
+      break;
+    case "payment_confirmation":
+      suffix = "paymentConfirmation";
+      break;
+    default:
+      break;
+  }
+  if (suffix) return t(`shell.notifications.titles.${suffix}`);
+  if (/^(channel|meta|payment)[._]/i.test(notification.type)) return t("shell.notifications.titles.generic");
+  return notification.type.replace(/_/g, " ");
 }
 
 function notificationTime(notification: NotificationRow) {
@@ -251,7 +274,7 @@ export default function InAppNotificationCenter() {
                                 onClick={() => setOpen(false)}
                                 className={`block truncate text-sm font-semibold text-em-text-primary hover:text-em-violet-700 ${FOCUS_RING}`}
                               >
-                                {notificationTitle(notification)}
+                                {notificationTitle(notification, t)}
                               </Link>
                             ) : (
                               <a
@@ -259,11 +282,11 @@ export default function InAppNotificationCenter() {
                                 onClick={() => setOpen(false)}
                                 className={`block truncate text-sm font-semibold text-em-text-primary hover:text-em-violet-700 ${FOCUS_RING}`}
                               >
-                                {notificationTitle(notification)}
+                                {notificationTitle(notification, t)}
                               </a>
                             )
                           ) : (
-                            <div className="truncate text-sm font-semibold text-em-text-primary">{notificationTitle(notification)}</div>
+                            <div className="truncate text-sm font-semibold text-em-text-primary">{notificationTitle(notification, t)}</div>
                           )}
                           {expired && (
                             <span

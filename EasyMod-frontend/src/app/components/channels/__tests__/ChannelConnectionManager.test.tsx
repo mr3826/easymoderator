@@ -71,7 +71,7 @@ describe('ChannelConnectionManager', () => {
   it('renders the connection surface without a Page-level AI participation control', async () => {
     renderManager();
 
-    expect(await screen.findByText('Channel Settings')).toBeInTheDocument();
+    expect(await screen.findByText('Page settings')).toBeInTheDocument();
     expect(screen.queryByText(/Page AI participation/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/AI will not draft or send replies for this Page/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/automatic replies for this Page/i)).not.toBeInTheDocument();
@@ -89,7 +89,7 @@ describe('ChannelConnectionManager', () => {
       expect(screen.getAllByText('Active').length).toBeGreaterThan(0);
       // A8 F-4: the token cell only knows the stored expiry timestamp, so it
       // must read as a timestamp claim, not a provider-verified "Valid".
-      expect(screen.getAllByText('Not expired (unverified)').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Still valid').length).toBeGreaterThan(0);
       expect(screen.queryByText('Valid')).not.toBeInTheDocument();
     });
   });
@@ -100,7 +100,7 @@ describe('ChannelConnectionManager', () => {
     expect(
       await screen.findByRole('button', { name: /Add another Facebook Page/i }),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Channel Settings')).not.toBeInTheDocument();
+    expect(screen.queryByText('Page settings')).not.toBeInTheDocument();
     expect(screen.queryByTestId('channel-health-grid')).not.toBeInTheDocument();
   });
 

@@ -68,7 +68,7 @@ beforeEach(() => {
 describe('page chrome (header removal C1/C6)', () => {
   it('renders a compact title, no signal band, no header CTA and no shop-level pills when empty', async () => {
     renderWithClient(<ChannelsOverview />);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Channels & Automation' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Facebook Pages' })).toBeInTheDocument();
     // The removal itself is pinned: no page-level signal badge, no aggregate band.
     expect(screen.queryByTestId('channels-signal')).toBeNull();
     expect(screen.queryByTestId('dashboard-primary-action')).toBeNull();
@@ -76,7 +76,7 @@ describe('page chrome (header removal C1/C6)', () => {
     expect(screen.queryByText(/Overrides:/)).toBeNull();
     // The empty-state guidance carries the connect path (onboarding copy stays).
     expect(await screen.findByRole('button', { name: 'Connect a Page' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: 'No channels connected' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'No Pages connected' })).toBeInTheDocument();
   });
 
   it('reports connected channels and a stopped workspace honestly at record level', async () => {

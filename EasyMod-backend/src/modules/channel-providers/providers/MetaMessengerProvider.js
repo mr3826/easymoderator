@@ -495,9 +495,10 @@ class MetaMessengerProvider extends ChannelProvider {
         // so a caller can neither broaden nor narrow the consent request.
         const configId = String(config.metaLoginConfigId || '').trim();
         if (!LOGIN_CONFIG_ID_PATTERN.test(configId)) {
+            // Operational detail stays in logs; the merchant sees only a safe line.
+            logger.error('META_LOGIN_CONFIG_ID missing or malformed — Login-for-Business dialog cannot be built');
             throw new AppError(
-                'Facebook login is not configured. Set META_LOGIN_CONFIG_ID to the '
-                + 'Meta Login Configuration ID for this app.',
+                'Facebook Page sign-in is temporarily unavailable on our side. Please try again shortly or contact support.',
                 500,
                 'META_LOGIN_CONFIG_ID_INVALID',
             );
@@ -892,8 +893,9 @@ class MetaMessengerProvider extends ChannelProvider {
         }
 
         if (!appScopedUserId) {
+            logger.error('Identity response missing app-scoped user id', { stage: 'getOAuthIdentity' });
             throw new AppError(
-                'Meta OAuth identity response did not include an app-scoped user ID',
+                'Your Facebook account could not be verified for this Page. Please connect again.',
                 502,
                 'META_IDENTITY_UNAVAILABLE',
             );

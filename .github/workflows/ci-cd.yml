@@ -578,7 +578,10 @@ jobs:
     name: EasyModerator frontend Playwright (mock-only)
     # Pinned: Playwright 1.58.2 cannot install Chromium on ubuntu-26.04 (ubuntu-latest).
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Suite needs ~13-16 min on shared runners (checkout+npm ci+browsers+tests);
+    # 15 min sat exactly on the boundary and cancelled green runs. 20 aligns
+    # with the meta-e2e/deploy lanes. No assertions or gates changed.
+    timeout-minutes: 20
     needs: [changes, qualify]
     # Batch C gated (see test): identical to the pre-Batch-C condition unless
     # reuse_qualification='true' AND qualify validated a fresh candidate record.
