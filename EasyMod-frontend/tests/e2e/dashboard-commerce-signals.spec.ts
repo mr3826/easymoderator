@@ -424,8 +424,8 @@ test('D6 AI chip: full 8-state matrix from the channels payload only (billing fa
         ['auto', 'auto', 'AI auto-reply on'],
         ['draft', 'draft', 'AI drafts replies'],
         ['manual', 'manual', 'Manual replies'],
-        ['mixed', 'mixed', 'AI modes vary by channel'],
-        ['autoBillingOff', 'mixed', 'AI modes vary by channel'],
+        ['mixed', 'mixed', 'AI modes vary by Page'],
+        ['autoBillingOff', 'mixed', 'AI modes vary by Page'],
         ['emergency', 'emergencyStop', 'Emergency stop active'],
         ['reconnect', 'reconnectRequired', 'Reconnect required'],
     ];
@@ -473,7 +473,7 @@ test('D7 ConnectionHealth meta row: verified / unverified / reconnect (real POST
     await metaRow.getByTestId('connection-reconnect-ch-1').click();
     // 5b9423fd: a 200 without redirectUrl now renders the dedicated
     // reconnectFailed copy (was the generic "Status unavailable" fallback).
-    await expect(metaRow.getByRole('status')).toContainText('Could not start reconnecting');
+    await expect(metaRow.getByRole('status')).toContainText('Couldn’t start reconnecting');
     // Exactly one reconnect attempt (the click) — the server would return the
     // real OAuth redirect URL; we never fabricate one client-side.
     expect(state.reconnectPosts).toBe(1);

@@ -701,7 +701,7 @@ test('overview renders Inherited / Overridden / Clamped / Stopped / PAUSED-billi
 
   // The clamped channel surfaces a warning; the effective mode is the ceiling.
   await expect(page.getByTestId('channel-card-channel-clamped')).toContainText(
-    'A stored channel override is clamped by the business default.',
+    'A Page setting was limited by the shop default.',
   );
   await expect(page.getByTestId('channel-card-channel-clamped')).toContainText(MODE_LABEL.DRAFT);
 });
@@ -742,7 +742,7 @@ test('detail offers only modes at or below the business ceiling and saves the ov
   await expect(group.locator('input[value="AUTO"]')).toHaveCount(0);
   await expect(group.locator('input[value="DRAFT"]')).toHaveCount(1);
   await expect(group.locator('input[value="MANUAL"]')).toHaveCount(1);
-  await expect(page.getByText(/cannot be more automated than the business default/i)).toBeVisible();
+  await expect(page.getByText(/less automatic than the shop default/i)).toBeVisible();
 
   const patchRequest = page.waitForRequest((request) =>
     new URL(request.url()).pathname === '/api/channels/meta/channel-inherited/settings'
@@ -755,7 +755,7 @@ test('detail offers only modes at or below the business ceiling and saves the ov
 
   // Effective mode updates from the post-write payload.
   await expect(page.getByTestId('channel-effective-mode')).toContainText(MODE_LABEL.MANUAL);
-  await expect(page.getByTestId('channel-mode-source')).toContainText('Channel override');
+  await expect(page.getByTestId('channel-mode-source')).toContainText('This Page’s setting');
   await expect(page.getByTestId('channel-override-revert-automation_mode')).toBeVisible();
 });
 
@@ -766,7 +766,7 @@ test('revert removes the override, restores inheritance and returns focus to the
   await loginAndGo(page, '/manage-shop/channels/channel-overridden');
 
   await expect(page.getByTestId('channel-effective-mode')).toContainText(MODE_LABEL.DRAFT);
-  await expect(page.getByTestId('channel-mode-source')).toContainText('Channel override');
+  await expect(page.getByTestId('channel-mode-source')).toContainText('This Page’s setting');
 
   const revertRequest = page.waitForRequest((request) =>
     new URL(request.url()).pathname === '/api/channels/meta/channel-overridden/settings'
@@ -793,11 +793,11 @@ test('saving Page A does not change Page B', async ({ page }) => {
   await page.getByRole('button', { name: 'Use a custom setting for this Page' }).click();
   const group = page.getByTestId('channel-mode-override');
   await group.locator('input[value="MANUAL"]').click();
-  await expect(page.getByTestId('channel-mode-source')).toContainText('Channel override');
+  await expect(page.getByTestId('channel-mode-source')).toContainText('This Page’s setting');
 
   await page.goto('/manage-shop/channels/channel-overridden');
   await expect(page.getByTestId('channel-effective-mode')).toContainText(MODE_LABEL.DRAFT);
-  await expect(page.getByTestId('channel-mode-source')).toContainText('Channel override');
+  await expect(page.getByTestId('channel-mode-source')).toContainText('This Page’s setting');
   // Page B's stored override is still DRAFT — Page A's MANUAL write did not
   // leak across channels (both editors exist because the business ceiling is AUTO).
   await expect(page.getByTestId('channel-mode-override').locator('input[value="DRAFT"]'))

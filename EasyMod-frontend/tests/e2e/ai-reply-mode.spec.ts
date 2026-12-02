@@ -695,7 +695,7 @@ test('Scenario B: the mode control is accessible; channels expose a labeled narr
   // MANUAL business ceiling: only MANUAL may be stored for this channel.
   await expect(override.locator('input[value="MANUAL"]')).toHaveCount(1);
   await expect(override.locator('input[value="AUTO"]')).toHaveCount(0);
-  await expect(page.getByText(/cannot be more automated than the business default/i)).toBeVisible();
+  await expect(page.getByText(/less automatic than the shop default/i)).toBeVisible();
   await expect(page.getByTestId('channel-override-revert-automation_mode')).toBeVisible();
 
   fixture.assertNoUnexpectedApiRequests();
