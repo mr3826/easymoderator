@@ -33,13 +33,17 @@ export function FacebookIcon({ color = FB_BRAND, size = 22 }: { color?: string; 
  * Unknown/absent reasons fall to the honest generic state: authorization
  * completed, connection could not be established.
  */
-const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "tokenInvalid" | "noPages"> = {
+const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "tokenInvalid" | "noPages" | "notAssigned"> = {
   SHOW_LIST_PERMISSION_MISSING_OR_AMBIGUOUS: "permission",
   REQUIRED_PAGE_GRANTS_HAVE_NO_INTERSECTION: "permission",
   PAGE_GRANT_MISSING_OR_AMBIGUOUS: "permission",
   STRICT_GRANT_NONE: "permission",
   AUTHORIZED_PAGE_HYDRATION_FAILED: "readRefused",
   DISCOVERED_PAGES_HAVE_NO_PAGE_TOKEN: "readRefused",
+  // Business granted the app the Page, but the Facebook profile behind this
+  // sign-in cannot perform tasks on it — a recoverable access assignment, not
+  // a Facebook fault and not our failure.
+  GRANTED_PAGE_NOT_PERSONALLY_ACCESSIBLE: "notAssigned",
   STRICT_PROBE_TOKEN_INVALID: "tokenInvalid",
   NO_DISCOVERABLE_AUTHORIZED_PAGES: "noPages",
   ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES: "noPages",
@@ -73,11 +77,11 @@ export function NoMetaAssetsFound({
         </div>
       </div>
 
-      {variant === "noPages" && (
+      {(variant === "noPages" || variant === "notAssigned") && (
         <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-em-warning-700">
-          <li>{t("channels.noPages.noPages.step1")}</li>
-          <li>{t("channels.noPages.noPages.step2")}</li>
-          <li>{t("channels.noPages.noPages.step3")}</li>
+          <li>{t(`channels.noPages.${variant}.step1`)}</li>
+          <li>{t(`channels.noPages.${variant}.step2`)}</li>
+          <li>{t(`channels.noPages.${variant}.step3`)}</li>
         </ol>
       )}
 
@@ -88,7 +92,7 @@ export function NoMetaAssetsFound({
       ) : null}
 
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-        {variant === "noPages" && (
+        {(variant === "noPages" || variant === "notAssigned") && (
           <a
             href="https://business.facebook.com/settings"
             target="_blank"
@@ -190,11 +194,13 @@ export default function ChannelOAuthFlowCard({
 
       {activeOAuth.step === "page-select" && (
         <div>
-          <p className="text-xs text-em-text-secondary mb-3">
-            {isReconnectMode
-              ? t("channels.connectCard.reconnectHint")
-              : t("channels.connectCard.selectPagesHint")}
-          </p>
+          {availablePages.length > 0 && (
+            <p className="text-xs text-em-text-secondary mb-3">
+              {isReconnectMode
+                ? t("channels.connectCard.reconnectHint")
+                : t("channels.connectCard.selectPagesHint")}
+            </p>
+          )}
           {availablePages.length === 0 ? (
             <NoMetaAssetsFound
               reason={activeOAuth.discoveryReason}
@@ -278,6 +284,11 @@ export default function ChannelOAuthFlowCard({
               })}
             </div>
           )}
+          {/* In the empty-picker state the card above already carries
+              "Try again"/"Cancel" — repeating them below produced duplicate
+              Cancel actions and a disabled "Connect (0)" button during a
+              failure the merchant cannot act on (founder screenshot review). */}
+          {availablePages.length > 0 && (
           <div className="mt-3 flex gap-2">
             <button
               onClick={onCancel}
@@ -294,6 +305,7 @@ export default function ChannelOAuthFlowCard({
               {t("channels.connectCard.connectCount", { count: selectedPageCount })}
             </button>
           </div>
+          )}
         </div>
       )}
     </div>

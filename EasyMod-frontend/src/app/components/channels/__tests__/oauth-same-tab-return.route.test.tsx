@@ -170,7 +170,8 @@ describe('same-tab OAuth return → ChannelsOverview (route integration)', () =>
       tempToken: 'tmp-1',
       reconnectChannelId: null,
       reconnectAssetId: null,
-      discoveryReason: 'AUTHORIZED_PAGE_HYDRATION_FAILED',
+      // Niloy 2026-12-02 shape: EXPLICIT business grant, zero personal Pages.
+      discoveryReason: 'GRANTED_PAGE_NOT_PERSONALLY_ACCESSIBLE',
       supportRef: '11111111-1111-4111-8111-111111111111',
     });
 
@@ -183,8 +184,14 @@ describe('same-tab OAuth return → ChannelsOverview (route integration)', () =>
     );
 
     expect(
-      await screen.findByText("Facebook didn’t share your Page details with us", {}, { timeout: 4000 }),
+      await screen.findByText("Your Facebook account can't manage this Page yet", {}, { timeout: 4000 }),
     ).toBeInTheDocument();
+    // Actionable recovery: the card must show the assignment steps, not blame.
+    expect(
+      screen.getByText(/ask the business admin to give your Facebook account full control/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/This is on Facebook/i)).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
   });
 
   it('forged/mismatched state fails safely without exchanging', async () => {

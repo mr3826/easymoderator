@@ -119,7 +119,7 @@ describe('MetaMessengerProvider discovery truth (FU-MD-01/04)', () => {
         expect(loggedEvents('metaAssetsListed')[0].ME_ACCOUNTS_PAGE_COUNT).toBeNull();
     });
 
-    test('EXPLICIT grant whose direct Page-node reads are rejected reports AUTHORIZED_PAGE_HYDRATION_FAILED with sanitized detail (2026-11-28 shape)', async () => {
+    test('EXPLICIT grant, zero /me/accounts rows, rejected id-read reports GRANTED_PAGE_NOT_PERSONALLY_ACCESSIBLE (2026-11-28 + Niloy 2026-12-02 shape)', async () => {
         const discoveryMeta = {};
         axios.get
             .mockResolvedValueOnce(debugToken(['9007199254740993']))
@@ -139,7 +139,12 @@ describe('MetaMessengerProvider discovery truth (FU-MD-01/04)', () => {
             }),
         ).resolves.toEqual([]);
 
-        expect(discoveryMeta.failureReason).toBe('AUTHORIZED_PAGE_HYDRATION_FAILED');
+        // Zero listed Pages while an EXPLICIT target exists is a person-task
+        // gap (docs: app User must own/perform a Task on the Page), not a
+        // hydration retry failure — the more precise reason must win while the
+        // sanitized #100 capture stays in the log.
+        expect(discoveryMeta.failureReason).toBe('GRANTED_PAGE_NOT_PERSONALLY_ACCESSIBLE');
+        expect(discoveryMeta.meAccountsPageCount).toBe(0);
         const [hydrationWarn] = loggedEvents('metaPageHydrationFailed');
         expect(hydrationWarn).toMatchObject({
             pageId: '9007199254740993',
