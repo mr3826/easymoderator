@@ -201,6 +201,10 @@ function buildRenderedEnv(source = process.env) {
         META_DISCOVERY_CANARY_PAGE_ID: source.META_DISCOVERY_CANARY_PAGE_ID || '',
         META_DISCOVERY_CANARY_EXPIRES_AT: source.META_DISCOVERY_CANARY_EXPIRES_AT || '',
         META_USER_PROFILE_ENABLED: source.META_USER_PROFILE_ENABLED || 'false',
+        // Human↔AI coexistence: subscribes message_echoes additively at connect
+        // and stores external Page replies (Business Suite / Page inbox) while
+        // pausing the AI. Off = byte-identical legacy behavior.
+        META_ECHO_COEXISTENCE_ENABLED: source.META_ECHO_COEXISTENCE_ENABLED || 'false',
         ...bkashSection,
         ...telegramSection,
         OPENAI_API_KEY: source.OPENAI_API_KEY || '',
