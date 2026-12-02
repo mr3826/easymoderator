@@ -2843,11 +2843,24 @@ async function processMessageJob(job) {
                 if (!outcome.resolved && outcome.code === 'INTERACTION_CHOICES_DISABLED') {
                     return { skipped: true, reason: 'interactions_disabled', conversationId };
                 }
+                // Product continuity after a choice tap: a null reference set is
+                // an INTENTIONAL context clear (product-evidence.service
+                // contextProductIds — "a reply with no product references clears
+                // an older selection"), so persisting null here ungrounded the
+                // tapped product and broke follow-ups like "নীলটা"/"আগেরটা" right
+                // after a PRODUCT_SELECTION tap. Re-attach the kernel's OWN
+                // verified selection as a standard grounded product reference.
+                const tappedSelection = outcome.meta && outcome.meta.selection;
+                const tappedProductId = tappedSelection && tappedSelection.product_id
+                    ? String(tappedSelection.product_id)
+                    : null;
                 orderFlow = outcome.resolved ? {
                     handled: true,
                     response: outcome.response,
                     confidence: 1.0,
-                    sourceReferences: null,
+                    sourceReferences: tappedProductId
+                        ? [{ kind: 'product', id: tappedProductId, contextEligible: true }]
+                        : null,
                     meta: { order_session: 'interaction_resolved', ...(outcome.meta || {}) },
                 } : {
                     handled: true,

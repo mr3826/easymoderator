@@ -1521,6 +1521,39 @@ test('B6-3 read-back contract: a resolved selection lands in the assistant turn 
     }));
 });
 
+// Product continuity after a choice tap: sourceReferences:null is an INTENTIONAL
+// context clear downstream (product-evidence.service contextProductIds), so a
+// resolved selection tap must persist the kernel's verified product reference —
+// otherwise the very next follow-up ("নীলটা", "আগেরটা") loses the selection.
+test('P+ continuity: a resolved selection tap persists the tapped product as sourceReferences', async () => {
+    mockMessageFindByPk.mockResolvedValueOnce({ metadata: { quick_reply: { payload: TAP } } });
+    mockResolveInteraction.mockResolvedValueOnce({
+        resolved: true, response: 'আপনি “Classic Blue Denim Jeans” বেছেছেন ✅',
+        meta: { selection_recorded: true, selection: { product_id: 'p-77', variant_id: null, quantity: null, title: 'Jeans' } },
+    });
+
+    await processMessageJob(makeJob({ message: 'Jeans' }));
+
+    const storedOpts = mockStoreAIResponse.mock.calls[0][2];
+    expect(storedOpts.order_flow).toEqual(expect.objectContaining({ order_session: 'interaction_resolved' }));
+    expect(storedOpts.sourceReferences).toEqual([{ kind: 'product', id: 'p-77', contextEligible: true }]);
+});
+
+// The clear semantics stay intact: a REJECTED tap (expired/superseded) carries
+// no product claim, so it must keep persisting null references.
+test('P+ continuity: a rejected tap keeps clearing product context (null references)', async () => {
+    mockMessageFindByPk.mockResolvedValueOnce({ metadata: { quick_reply: { payload: TAP } } });
+    mockResolveInteraction.mockResolvedValueOnce({
+        resolved: false, code: 'INTERACTION_EXPIRED',
+    });
+
+    await processMessageJob(makeJob({ message: 'Jeans' }));
+
+    const storedOpts = mockStoreAIResponse.mock.calls[0][2];
+    expect(storedOpts.order_flow).toEqual(expect.objectContaining({ order_session: 'interaction_rejected' }));
+    expect(storedOpts.sourceReferences).toBeNull();
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Batch 3 (Lane B3) PART 3 — checkout CONTINUITY, receipt-label link.
 // A variant chosen by tap lands in the preorder cart (interactions.service →

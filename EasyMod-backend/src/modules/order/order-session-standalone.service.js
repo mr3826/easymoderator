@@ -106,6 +106,10 @@ const OrderSession = sequelize.define('OrderSession', {
         type: DataTypes.UUID,
         allowNull: true,
     },
+    conversation_id: {
+        type: DataTypes.UUID,
+        allowNull: true,
+    },
     customer_channel_id: {
         type: DataTypes.STRING,
         allowNull: false
@@ -479,6 +483,7 @@ class OrderSessionService {
             customer_id,
             customer_channel_id,
             meta_channel_id = null,
+            conversation_id = null,
             channel: inputChannel = null,
             platform = null,
             initial_message,
@@ -538,6 +543,7 @@ class OrderSessionService {
                 customer_id: resolvedCustomerId,
                 customer_channel_id,
                 meta_channel_id,
+                conversation_id: conversation_id || null,
                 channel,
                 current_step: 'SELECTING_PRODUCT',
                 step_data: { initial_message, entities, language, product_candidates },
@@ -587,6 +593,7 @@ class OrderSessionService {
             customer_id: resolvedCustomerId,
             customer_channel_id,
             meta_channel_id,
+            conversation_id: conversation_id || null,
             channel,
             // When we already know the product, jump straight to asking the quantity
             // ("koyta niben?") — the bot must verify pieces, not assume 1.

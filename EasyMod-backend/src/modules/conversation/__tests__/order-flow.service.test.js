@@ -299,6 +299,34 @@ describe('handleOrderFlow — start a session on purchase intent', () => {
         expect(arg.language).toBe('en');
     });
 
+    test('threads conversation_id into the new session so the Inbox queue links back to the thread', async () => {
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+        productSearch.searchForOrder.mockResolvedValue({
+            products: [{ id: 'prod-1', name: 'Red Saree', price: 1200, in_stock: true }],
+            wasFallback: false,
+        });
+        OrderSessionService.startOrderSession.mockResolvedValue({ session_id: 'sess-c', prompt: 'কয়টা নেবেন?' });
+
+        await handleOrderFlow(base({ message: 'ei red saree ta nibo', conversationId: 'conv-99' }));
+
+        const arg = OrderSessionService.startOrderSession.mock.calls[0][0];
+        expect(arg.conversation_id).toBe('conv-99');
+    });
+
+    test('omits conversation_id when the bridge has none (non-conversational starts unchanged)', async () => {
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+        productSearch.searchForOrder.mockResolvedValue({
+            products: [{ id: 'prod-1', name: 'Red Saree', price: 1200, in_stock: true }],
+            wasFallback: false,
+        });
+        OrderSessionService.startOrderSession.mockResolvedValue({ session_id: 'sess-c', prompt: 'কয়টা নেবেন?' });
+
+        await handleOrderFlow(base({ message: 'ei red saree ta nibo' }));
+
+        const arg = OrderSessionService.startOrderSession.mock.calls[0][0];
+        expect(arg).not.toHaveProperty('conversation_id');
+    });
+
     test('does not search or start a session for a negated purchase', async () => {
         OrderSessionService.getActiveSession.mockResolvedValue(null);
 

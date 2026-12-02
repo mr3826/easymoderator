@@ -30,11 +30,33 @@ const normalizeOptionText = value => String(value || '').normalize('NFKC').toLoc
     .replace(/[০-৯]/g, digit => String('০১২৩৪৫৬৭৮৯'.indexOf(digit)))
     .replace(/\bw\s*(\d{2})\b/gi, '$1');
 
+// Bengali case/determiner suffixes, mirroring the accepted list in
+// grounding/product-evidence.service.js ("নীলটা" inflects নীল). Applied to the
+// CUSTOMER message only: the option value still has to appear whole, so this
+// can only widen an exact match to an inflected mention of the same word.
+const BN_OPTION_SUFFIXES = ['গুলোর', 'গুলির', 'গুলো', 'গুলি', 'টার', 'টির', 'টা', 'টি', 'ের', 'কে', 'র', 'য়', 'ে'];
+
+const stemBengaliMessage = (normalizedMessage) => normalizedMessage
+    .split(/(\s+)/)
+    .map((token) => {
+        if (!token || /^\s+$/.test(token)) return token;
+        for (const suffix of BN_OPTION_SUFFIXES) {
+            if (token.endsWith(suffix) && token.length - suffix.length >= 2) {
+                return `${token} ${token.slice(0, -suffix.length)}`;
+            }
+        }
+        return token;
+    })
+    .join('');
+
 const optionValueAppears = (message, value) => {
     const normalized = normalizeOptionText(value).trim();
     if (!normalized) return false;
     const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, 'iu').test(normalizeOptionText(message));
+    const boundary = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, 'iu');
+    const normalizedMessage = normalizeOptionText(message);
+    if (boundary.test(normalizedMessage)) return true;
+    return boundary.test(stemBengaliMessage(normalizedMessage));
 };
 
 const OPTION_REQUEST_STOP_WORDS = new Set([

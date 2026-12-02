@@ -482,6 +482,9 @@ async function handleOrderFlow({
         customer_id: customerId,
         customer_channel_id: customerChannelId,
         ...(metaChannelId ? { meta_channel_id: metaChannelId } : {}),
+        // Persisted so the Inbox action queue can link a blocked checkout back
+        // to the conversation thread (order_sessions.conversation_id).
+        ...(conversationId ? { conversation_id: conversationId } : {}),
         channel,
         initial_message: message,
         entities,

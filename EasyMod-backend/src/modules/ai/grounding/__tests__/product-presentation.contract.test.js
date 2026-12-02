@@ -135,6 +135,50 @@ describe('channel-neutral product presentation', () => {
         expect(payload.text).toContain(`Size ${optionValue}`);
     });
 
+    // Bengali customer turns carry the option word inflected with its
+    // determiner ("নীলটা" = "the blue one"). The matcher must stem the MESSAGE
+    // token (same suffix list product-evidence accepted) — an exact-boundary
+    //-only match silently dropped every suffixed variant reference.
+    test.each([
+        ['নীলটা দাম কত?', 'নীল', 'v-blue'],
+        ['লালটা আছে?', 'লাল', 'v-red'],
+        ['সাদাটা কি স্টকে আছে?', 'সাদা', 'v-white'],
+    ])('selects the color named inflected in %s', (message, optionValue, variantId) => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP,
+            message,
+            contextProducts: [product({
+                variants: [
+                    { id: variantId, option_name: 'Color', option_value: optionValue, price: 1290, quantity: 3, is_active: true },
+                    { id: 'v-black', option_name: 'Color', option_value: 'কালো', price: 1350, quantity: 1, is_active: true },
+                ],
+            })],
+        });
+        const presentation = buildProductPresentation(evidence, { message, language: 'bn' });
+
+        expect(presentation.products[0].selectedVariant).toEqual(
+            expect.objectContaining({ id: variantId, value: optionValue }),
+        );
+    });
+
+    // Stemming may only ADD matches for inflections of the same word — a token
+    // that merely CONTAINS another value's stem must not create a selection.
+    test('does not stem a different word into a variant match', () => {
+        const message = 'চাদরটা আছে?';
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP,
+            message,
+            contextProducts: [product({
+                variants: [
+                    { id: 'v-white', option_name: 'Color', option_value: 'সাদা', price: 1290, quantity: 3, is_active: true },
+                ],
+            })],
+        });
+        const presentation = buildProductPresentation(evidence, { message, language: 'bn' });
+
+        expect(presentation.products[0].selectedVariant).toBeNull();
+    });
+
     test('does not select a waist size when multiple color variants share it', () => {
         const message = 'W32 hobe?';
         const evidence = grounding.resolveContextualAttributeEvidence({

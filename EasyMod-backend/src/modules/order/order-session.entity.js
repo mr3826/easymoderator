@@ -30,6 +30,11 @@ const OrderSession = sequelize.define('OrderSession', {
         allowNull: true,
         comment: 'Meta Page binding for page-scoped PSIDs'
     },
+    conversation_id: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        comment: 'Conversation this checkout started in; the Inbox action queue links through it'
+    },
     channel: {
         type: DataTypes.STRING(20),
         allowNull: false,
