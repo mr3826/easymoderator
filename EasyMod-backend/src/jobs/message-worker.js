@@ -2849,8 +2849,18 @@ async function processMessageJob(job) {
                 // an older selection"), so persisting null here ungrounded the
                 // tapped product and broke follow-ups like "নীলটা"/"আগেরটা" right
                 // after a PRODUCT_SELECTION tap. Re-attach the kernel's OWN
-                // verified selection as a standard grounded product reference.
-                const tappedSelection = outcome.meta && outcome.meta.selection;
+                // verified selection — but ONLY for PRODUCT_SELECTION taps whose
+                // outcome did NOT reject the product: a selection_unavailable /
+                // selection_unbound tap just told the customer that product is
+                // gone/unidentified, and persisting it as grounded context would
+                // write a fact the same turn contradicts.
+                const tappedMeta = outcome.meta;
+                const tappedSelection = tappedMeta
+                    && tappedMeta.interaction === 'PRODUCT_SELECTION'
+                    && !tappedMeta.selection_unbound
+                    && !tappedMeta.selection_unavailable
+                    ? tappedMeta.selection
+                    : null;
                 const tappedProductId = tappedSelection && tappedSelection.product_id
                     ? String(tappedSelection.product_id)
                     : null;

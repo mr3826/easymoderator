@@ -1529,7 +1529,10 @@ test('P+ continuity: a resolved selection tap persists the tapped product as sou
     mockMessageFindByPk.mockResolvedValueOnce({ metadata: { quick_reply: { payload: TAP } } });
     mockResolveInteraction.mockResolvedValueOnce({
         resolved: true, response: 'আপনি “Classic Blue Denim Jeans” বেছেছেন ✅',
-        meta: { selection_recorded: true, selection: { product_id: 'p-77', variant_id: null, quantity: null, title: 'Jeans' } },
+        meta: {
+            interaction: 'PRODUCT_SELECTION', selection_recorded: true,
+            selection: { product_id: 'p-77', variant_id: null, quantity: null, title: 'Jeans' },
+        },
     });
 
     await processMessageJob(makeJob({ message: 'Jeans' }));
@@ -1537,6 +1540,43 @@ test('P+ continuity: a resolved selection tap persists the tapped product as sou
     const storedOpts = mockStoreAIResponse.mock.calls[0][2];
     expect(storedOpts.order_flow).toEqual(expect.objectContaining({ order_session: 'interaction_resolved' }));
     expect(storedOpts.sourceReferences).toEqual([{ kind: 'product', id: 'p-77', contextEligible: true }]);
+});
+
+// A resolved-but-rejected tap just told the customer the product is gone — it
+// must NOT write that product as grounded context (the turn contradicts itself).
+test('P+ continuity: a selection_unavailable tap persists no product reference', async () => {
+    mockMessageFindByPk.mockResolvedValueOnce({ metadata: { quick_reply: { payload: TAP } } });
+    mockResolveInteraction.mockResolvedValueOnce({
+        resolved: true, response: 'দুঃখিত, এই পণ্যটি এখন আর অর্ডারে নেই।',
+        meta: {
+            interaction: 'PRODUCT_SELECTION', selection_unavailable: true,
+            selection: { product_id: 'p-88', variant_id: null, quantity: null, title: 'Gone' },
+        },
+    });
+
+    await processMessageJob(makeJob({ message: 'Gone' }));
+
+    const storedOpts = mockStoreAIResponse.mock.calls[0][2];
+    expect(storedOpts.order_flow).toEqual(expect.objectContaining({ order_session: 'interaction_resolved' }));
+    expect(storedOpts.sourceReferences).toBeNull();
+});
+
+// Non-PRODUCT_SELECTION resolved taps (checkout decisions, resume, support)
+// never gain product-context eligibility from this rule.
+test('P+ continuity: a resolved checkout-confirm tap persists no product reference', async () => {
+    mockMessageFindByPk.mockResolvedValueOnce({ metadata: { quick_reply: { payload: TAP } } });
+    mockResolveInteraction.mockResolvedValueOnce({
+        resolved: true, response: 'A team member will confirm this order.',
+        meta: {
+            interaction: 'CHECKOUT_DECISION',
+            selection: { product_id: 'p-99', variant_id: null, quantity: null, title: 'Nope' },
+        },
+    });
+
+    await processMessageJob(makeJob({ message: 'yes' }));
+
+    const storedOpts = mockStoreAIResponse.mock.calls[0][2];
+    expect(storedOpts.sourceReferences).toBeNull();
 });
 
 // The clear semantics stay intact: a REJECTED tap (expired/superseded) carries

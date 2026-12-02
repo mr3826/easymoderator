@@ -34,18 +34,38 @@ const normalizeOptionText = value => String(value || '').normalize('NFKC').toLoc
 // grounding/product-evidence.service.js ("নীলটা" inflects নীল). Applied to the
 // CUSTOMER message only: the option value still has to appear whole, so this
 // can only widen an exact match to an inflected mention of the same word.
+// Single-codepoint suffixes (র/ে/য়) demand a 3-codepoint stem so common words
+// ("কার") cannot open two-letter values ("কা"), while ordinary determiner
+// forms ("নীলটা") still pass. Punctuation glued to a token ("লালটা।") is
+// stripped before peeling, and suffixes peel twice ("লালটাকে" → লাল).
 const BN_OPTION_SUFFIXES = ['গুলোর', 'গুলির', 'গুলো', 'গুলি', 'টার', 'টির', 'টা', 'টি', 'ের', 'কে', 'র', 'য়', 'ে'];
+
+const stemOneBengaliToken = (token) => {
+    // \p{M} must stay: Bengali vowel signs (া/ি/ে…) are combining marks, not
+    // letters — trimming without them would eat the matra of "টা" itself.
+    let stem = token.replace(/^[^\p{L}\p{N}\p{M}]+/u, '').replace(/[^\p{L}\p{N}\p{M}]+$/u, '');
+    if (!stem) return null;
+    for (let pass = 0; pass < 2; pass += 1) {
+        let peeled = false;
+        for (const suffix of BN_OPTION_SUFFIXES) {
+            const minStem = suffix.length === 1 ? 3 : 2;
+            if (stem.endsWith(suffix) && stem.length - suffix.length >= minStem) {
+                stem = stem.slice(0, -suffix.length);
+                peeled = true;
+                break;
+            }
+        }
+        if (!peeled) break;
+    }
+    return stem;
+};
 
 const stemBengaliMessage = (normalizedMessage) => normalizedMessage
     .split(/(\s+)/)
     .map((token) => {
         if (!token || /^\s+$/.test(token)) return token;
-        for (const suffix of BN_OPTION_SUFFIXES) {
-            if (token.endsWith(suffix) && token.length - suffix.length >= 2) {
-                return `${token} ${token.slice(0, -suffix.length)}`;
-            }
-        }
-        return token;
+        const stem = stemOneBengaliToken(token);
+        return stem && stem !== token ? `${token} ${stem}` : token;
     })
     .join('');
 

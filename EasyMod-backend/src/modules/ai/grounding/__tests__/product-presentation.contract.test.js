@@ -143,6 +143,8 @@ describe('channel-neutral product presentation', () => {
         ['নীলটা দাম কত?', 'নীল', 'v-blue'],
         ['লালটা আছে?', 'লাল', 'v-red'],
         ['সাদাটা কি স্টকে আছে?', 'সাদা', 'v-white'],
+        ['নীলটা।', 'নীল', 'v-blue'],
+        ['লালটাকে দাও', 'লাল', 'v-red'],
     ])('selects the color named inflected in %s', (message, optionValue, variantId) => {
         const evidence = grounding.resolveContextualAttributeEvidence({
             shopId: SHOP,
@@ -171,6 +173,25 @@ describe('channel-neutral product presentation', () => {
             contextProducts: [product({
                 variants: [
                     { id: 'v-white', option_name: 'Color', option_value: 'সাদা', price: 1290, quantity: 3, is_active: true },
+                ],
+            })],
+        });
+        const presentation = buildProductPresentation(evidence, { message, language: 'bn' });
+
+        expect(presentation.products[0].selectedVariant).toBeNull();
+    });
+
+    // Hazard from review: single-suffix stems need a 3-codepoint floor, so the
+    // common word "কার" must never open a two-letter option value "কা".
+    test('does not let a one-letter suffix stem open a two-letter option value', () => {
+        const message = 'কার দেখাও';
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP,
+            message,
+            contextProducts: [product({
+                variants: [
+                    { id: 'v-ka', option_name: 'Size', option_value: 'কা', price: 1290, quantity: 3, is_active: true },
+                    { id: 'v-7', option_name: 'Size', option_value: '৭', price: 1350, quantity: 1, is_active: true },
                 ],
             })],
         });
