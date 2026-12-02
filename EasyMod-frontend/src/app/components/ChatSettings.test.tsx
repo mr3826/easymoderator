@@ -527,7 +527,8 @@ describe('ChatSettings', () => {
 
   it.each([
     ['NO_DISCOVERABLE_AUTHORIZED_PAGES', "We couldn’t see any Pages for that Facebook account"],
-    ['AUTHORIZED_PAGE_HYDRATION_FAILED', "Facebook didn’t share your Page details with us"],
+    ['AUTHORIZED_PAGE_HYDRATION_FAILED', "Couldn't connect your Facebook Page"],
+    ['GRANTED_PAGE_NOT_PERSONALLY_ACCESSIBLE', "Your Facebook account can't manage this Page yet"],
   ])('renders the %s state with its own copy and a support reference', async (reason, headline) => {
     mockListMetaChannels.mockResolvedValue([]);
     mockHandleMetaOAuthCallback.mockResolvedValue({
@@ -557,6 +558,12 @@ describe('ChatSettings', () => {
     expect(
       screen.queryByText(/usually a Meta Business access issue/i),
     ).not.toBeInTheDocument();
+    // Task H: unsupported provider attribution removed; the empty-picker
+    // state carries exactly ONE set of actions (no duplicate Cancel, no
+    // disabled "Connect (0)").
+    expect(screen.queryByText(/This is on Facebook/i)).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /\(0\)/ })).not.toBeInTheDocument();
   });
 
   // ── HealthRow grid ─────────────────────────────────────────────────────

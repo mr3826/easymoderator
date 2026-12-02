@@ -819,11 +819,24 @@ class MetaMessengerProvider extends ChannelProvider {
         // fire (result is a 1:1 map of visiblePages). Removed.
         const hydrationUnresolved = hydrationStats.attempted > 0 && hydrationStats.succeeded === 0
             && (hydrationStats.failed > 0 || hydrationStats.rejected > 0);
+        // A zero-row /me/accounts while the app was EXPLICITLY granted business
+        // Page targets is a person-task gap, not a hydration failure: Meta's
+        // Pages API states "the app User must own or be able to perform a Task
+        // on the Page" to obtain any Page token (manage-pages guide), and BISU
+        // asset selection does not create that personal assignment. The id-read
+        // will then always 400/#100 for a token whose person lacks the task —
+        // reporting HYDRATION_FAILED here would blame the retry instead of the
+        // missing assignment. Listed-Page hydration failures keep their reason.
+        const grantedButNotPersonallyAccessible = meAccountsRaw.length === 0
+            && pageGrant.mode === PAGE_GRANT_MODE.EXPLICIT
+            && pageGrant.pageIds.size > 0;
         const discoveryFailureReason = result.length > 0
             ? null
-            : hydrationUnresolved
-                ? 'AUTHORIZED_PAGE_HYDRATION_FAILED'
-                : meAccountsRaw.length === 0
+            : grantedButNotPersonallyAccessible
+                ? 'GRANTED_PAGE_NOT_PERSONALLY_ACCESSIBLE'
+                : hydrationUnresolved
+                    ? 'AUTHORIZED_PAGE_HYDRATION_FAILED'
+                    : meAccountsRaw.length === 0
                     ? (pageGrant.mode === PAGE_GRANT_MODE.ALL
                         ? 'ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES'
                         : 'NO_DISCOVERABLE_AUTHORIZED_PAGES')

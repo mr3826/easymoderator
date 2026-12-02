@@ -431,8 +431,8 @@
         "desc": "Facebook completed the sign-in, but one of the Page permissions EasyModerator needs was left off. Try again and keep the Page messaging and management permissions turned on."
       },
       "readRefused": {
-        "title": "Facebook didn’t share your Page details with us",
-        "desc": "Your sign-in included the Page, but Facebook didn’t give us the Page’s connection details. This is on Facebook’s side. Try once more; if it continues, contact support with the reference below."
+        "title": "Couldn't connect your Facebook Page",
+        "desc": "Facebook authorization was completed, but we couldn't establish your Page connection. Try once more. If the problem continues, contact support with the reference below so we can see exactly what happened."
       },
       "tokenInvalid": {
         "title": "The Facebook login link expired",
@@ -447,7 +447,14 @@
       },
       "support": "Support reference: {{ref}}",
       "openSettings": "Open Meta Business Settings",
-      "tryAgain": "Try again"
+      "tryAgain": "Try again",
+      "notAssigned": {
+        "title": "Your Facebook account can't manage this Page yet",
+        "desc": "Your approval went through, but the Page isn't directly linked to the Facebook account you signed in with. Fix that once, then connect again.",
+        "step1": "Check that the Facebook account you signed in with can manage this Page.",
+        "step2": "If the Page belongs to a business account, ask the business admin to give your Facebook account full control of the Page.",
+        "step3": "Then try the connection again from this screen."
+      }
     },
     "permissions": {
       "hide": "Hide permissions",
