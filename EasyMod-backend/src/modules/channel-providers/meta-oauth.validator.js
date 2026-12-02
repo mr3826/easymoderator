@@ -19,7 +19,7 @@ exports.initiate = {
     body: Joi.object({
         platform: PLATFORM.messages({
             'any.only': 'Only Facebook Pages can be connected here.',
-            'any.required': 'platform is required',
+            'any.required': 'Choose which service to connect.',
         }),
     }),
 };
@@ -36,7 +36,7 @@ exports.callback = {
         state: Joi.string().trim().min(40).max(128).required().messages({
             'string.min': 'The sign-in attempt is not valid. Please connect again.',
             'string.max': 'The sign-in attempt is not valid. Please connect again.',
-            'any.required': 'State token is required',
+            'any.required': 'The sign-in attempt is incomplete. Please connect again.',
         }),
     }),
 };
@@ -45,10 +45,10 @@ exports.connectAsset = {
     body: Joi.object({
         // FB page id.
         assetId: Joi.string().trim().max(64).required().messages({
-            'any.required': 'assetId is required',
+            'any.required': 'Select the Page you want to connect.',
         }),
         displayName: Joi.string().trim().max(255).required().messages({
-            'any.required': 'displayName is required',
+            'any.required': 'The Page name is missing. Refresh and try again.',
         }),
         // tempToken is an opaque callback token returned by /oauth/callback.
         // The raw Meta user token remains server-side in the callback cache.
@@ -56,12 +56,12 @@ exports.connectAsset = {
         // through service validation instead of Joi shape validation.
         tempToken: Joi.string().trim().min(40).max(512).required().messages({
             'string.min': 'This connection attempt has expired. Please connect again.',
-            'string.max': 'tempToken is too long',
-            'any.required': 'tempToken is required',
+            'string.max': 'This connection attempt looks malformed. Please reconnect.',
+            'any.required': 'This connection attempt has expired. Please connect again.',
         }),
         platform: PLATFORM.messages({
             'any.only': 'Only Facebook Pages can be connected here.',
-            'any.required': 'platform is required',
+            'any.required': 'Choose which service to connect.',
         }),
     }),
 };
@@ -69,8 +69,8 @@ exports.connectAsset = {
 exports.channelIdParam = {
     params: Joi.object({
         channelId: Joi.string().uuid().required().messages({
-            'string.uuid': 'This page reference is not valid. Refresh and try again.',
-            'any.required': 'channelId is required',
+            'string.uuid': 'This Page reference is not valid. Refresh and try again.',
+            'any.required': 'The page reference is missing. Refresh and try again.',
         }),
     }),
 };
@@ -80,8 +80,8 @@ exports.channelIdParam = {
 exports.updatePurposeLabel = {
     params: Joi.object({
         channelId: Joi.string().uuid().required().messages({
-            'string.uuid': 'This page reference is not valid. Refresh and try again.',
-            'any.required': 'channelId is required',
+            'string.uuid': 'This Page reference is not valid. Refresh and try again.',
+            'any.required': 'The page reference is missing. Refresh and try again.',
         }),
     }),
     body: Joi.object({
