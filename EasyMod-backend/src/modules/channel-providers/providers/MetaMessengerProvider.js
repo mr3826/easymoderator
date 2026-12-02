@@ -974,6 +974,53 @@ class MetaMessengerProvider extends ChannelProvider {
         return;
     }
 
+    /**
+     * FU-4 — provider-evidenced Page access token lifecycle.
+     *
+     * `GET /debug_token` on the stored Page token, authenticated with the app
+     * access token, is the ONLY supported way to learn a Page token's real
+     * expiry. Meta documents long-lived Page tokens as "do not have an
+     * expiration date"; this probe reports whatever the provider actually
+     * says, so the refresh job schedules re-evaluations from evidence instead
+     * of a fabricated expiry (see the explicit warning in
+     * meta-oauth.service.connectPage: do NOT reintroduce a substituted value).
+     *
+     * Read-only and non-throwing: a failure here must never affect connect,
+     * health, or send paths.
+     *
+     * @returns {Promise<{ ok: boolean, valid: boolean|null, expiresAt: Date|null, reason?: string, metaCode?: number|null }>}
+     */
+    async inspectPageTokenLifecycle({ channel }) {
+        const token = channel?.page_access_token_ct;  // entity getter decrypts
+        if (!token) return { ok: false, valid: null, expiresAt: null, reason: 'NO_TOKEN' };
+        const appToken = `${config.metaAppId}|${config.metaAppSecret}`;
+        try {
+            const resp = await axios.get(`${GRAPH_BASE}/debug_token`, {
+                params: {
+                    input_token: token,
+                    access_token: appToken,
+                    appsecret_proof: appsecretProof(appToken),
+                },
+            });
+            const data = resp?.data?.data || {};
+            const expiresAt = Number.isFinite(Number(data.expires_at)) && Number(data.expires_at) > 0
+                ? new Date(Number(data.expires_at) * 1000)
+                : null;
+            return {
+                ok: true,
+                valid: data.is_valid === true,
+                expiresAt,
+            };
+        } catch (err) {
+            const metaCode = err.response?.data?.error?.code ?? null;
+            logger.warn('inspectPageTokenLifecycle: debug_token unavailable (non-fatal)', {
+                metaChannelId: channel?.id || null,
+                metaCode,
+            });
+            return { ok: false, valid: null, expiresAt: null, reason: 'DEBUG_TOKEN_FAILED', metaCode };
+        }
+    }
+
     webhookFields() {
         return [...WEBHOOK_FIELDS];
     }

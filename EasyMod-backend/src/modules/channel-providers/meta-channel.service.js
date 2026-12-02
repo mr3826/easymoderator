@@ -599,6 +599,31 @@ class MetaChannelService {
     }
 
     /**
+     * FU-4 — lifecycle stamp WITHOUT touching the credential itself.
+     * Used (a) at connect/repair time to persist a provider-observed Page
+     * token expiry from debug_token (Meta-reported evidence only — never a
+     * fabricated value), and (b) by the refresh job to schedule a deferred
+     * re-check after a NON-auth failure, keeping the channel CONNECTED.
+     * Never clears the token, never asserts CONNECTED status here.
+     *
+     * @param {string} channelId
+     * @param {{ tokenExpiresAt?: Date|null, lastError?: string|null }} params
+     * @returns {Promise<MetaChannel>}
+     */
+    async stampTokenLifecycle(channelId, { tokenExpiresAt, lastError } = {}) {
+        const channel = await MetaChannel.findByPk(channelId);
+        if (!channel) throw new Error(`MetaChannelService.stampTokenLifecycle: channel ${channelId} not found`);
+        if (tokenExpiresAt !== undefined) channel.token_expires_at = tokenExpiresAt ?? null;
+        if (lastError !== undefined) channel.last_error = lastError;
+        await channel.save();
+        logger.info('MetaChannelService.stampTokenLifecycle', {
+            channelId,
+            tokenExpiresAt: channel.token_expires_at,
+        });
+        return channel;
+    }
+
+    /**
      * Disconnect a channel: set status to DISCONNECTED, clear the stored token,
      * and drain any pending message-processing queue jobs for this channel so
      * they don't keep retrying with a now-cleared token until they hit the DLQ.

@@ -71,9 +71,17 @@ async function exchangeForLongLivedToken(token) {
     } catch (err) {
         const metaMsg = err.response?.data?.error?.message || err.message;
         const metaCode = err.response?.data?.error?.code;
+        const metaSubcode = err.response?.data?.error?.error_subcode;
         logger.error('Token exchange failed', { metaCode, metaMsg });
-        // Re-throw so the caller (MetaTokenRefreshJob) can mark the channel TOKEN_EXPIRED
-        throw new Error(`Meta token exchange failed: ${metaMsg}`);
+        // Re-throw so the caller (MetaTokenRefreshJob) can classify the failure:
+        // ONLY authentication codes (190/463 family) may mark TOKEN_EXPIRED.
+        // metaCode/metaSubcode ride the error object so a network error or an
+        // unsupported grant type can never disconnect a merchant.
+        const wrapped = new Error(`Meta token exchange failed: ${metaMsg}`);
+        wrapped.metaCode = metaCode ?? null;
+        wrapped.metaSubcode = metaSubcode ?? null;
+        wrapped.httpStatus = err.response?.status ?? null;
+        throw wrapped;
     }
 }
 
