@@ -500,6 +500,20 @@ exports.testWebhook = async (req, res, next) => {
 
         if (subscriptionResult.ok) {
             await metaChannelService.confirmWebhookActive(channelId, subscriptionResult.fields);
+
+            // FU-4 lazy backfill: existing channels connected before the
+            // lifecycle stamp existed pick up their provider-evidenced expiry
+            // on the next health check. Read-only; never affects the result.
+            if (!channel.token_expires_at && typeof provider.inspectPageTokenLifecycle === 'function') {
+                try {
+                    const lifecycle = await provider.inspectPageTokenLifecycle({ channel });
+                    if (lifecycle.ok && lifecycle.expiresAt) {
+                        await metaChannelService.stampTokenLifecycle(channelId, {
+                            tokenExpiresAt: lifecycle.expiresAt,
+                        });
+                    }
+                } catch (_) { /* health result stands regardless */ }
+            }
         }
 
         const healthResult = {

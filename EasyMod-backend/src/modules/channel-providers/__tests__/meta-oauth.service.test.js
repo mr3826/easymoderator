@@ -27,6 +27,8 @@ const mockGetOAuthIdentity = jest.fn().mockResolvedValue({
 const PAGE_TOKEN_SENTINEL = 'PAGE_SECRET_SENTINEL_42';
 const PAGE_TOKEN_A = 'PAGE_SECRET_SENTINEL_A';
 const PAGE_TOKEN_B = 'PAGE_SECRET_SENTINEL_B';
+// FU-4 lifecycle probe stub: default = provider says non-expiring (no stamp).
+const mockInspectLifecycle = jest.fn().mockResolvedValue({ ok: true, valid: true, expiresAt: null });
 
 jest.mock('../provider.registry', () => ({
     getProvider: () => ({
@@ -37,6 +39,7 @@ jest.mock('../provider.registry', () => ({
         subscribeWebhook: mockSubscribeWebhook,
         verifyWebhookSubscription: mockVerifyWebhookSubscription,
         probeInteractionWebhookFields: mockProbeWebhookFields,
+        inspectPageTokenLifecycle: mockInspectLifecycle,
     }),
 }));
 
@@ -60,6 +63,7 @@ const mockUpdateStatus = jest.fn().mockResolvedValue({});
 const mockConfirmWebhookActive = jest.fn();
 const mockDisconnect = jest.fn().mockResolvedValue({});
 const mockFindByShopAndAsset = jest.fn();
+const mockStampTokenLifecycle = jest.fn().mockResolvedValue({});
 
 jest.mock('../meta-channel.service', () => ({
     upsertFromOAuth: mockUpsertFromOAuth,
@@ -67,6 +71,7 @@ jest.mock('../meta-channel.service', () => ({
     confirmWebhookActive: mockConfirmWebhookActive,
     disconnect: mockDisconnect,
     findByShopAndAsset: mockFindByShopAndAsset,
+    stampTokenLifecycle: mockStampTokenLifecycle,
 }));
 
 const stateStore = require('../oauth-state.store');
@@ -543,6 +548,70 @@ describe('connectPage() webhook verify wiring', () => {
         expect(mockUpsertFromOAuth).toHaveBeenCalledWith(expect.objectContaining({
             pageAccessToken: PAGE_TOKEN_SENTINEL,
         }));
+    });
+
+    test('FU-4: a provider-reported Page token expiry is stamped at connect', async () => {
+        stateStore.get.mockResolvedValueOnce({
+            userToken: 'stored-user-token',
+            platform: 'facebook',
+            pages: [{
+                id: ASSET_ID,
+                name: 'Stored Page Name',
+                tasks: ['messaging', 'create content'],
+                connectable: true,
+                reason: null,
+            }],
+            metaIdentity: {
+                appScopedUserId: 'app-user-1',
+                pageScopedIdentities: [{ pageId: ASSET_ID, pageScopedUserId: 'psid-1' }],
+            },
+            userId: USER_ID,
+            shopId: SHOP_ID,
+            pageCredentials: {
+                [ASSET_ID]: { pageId: ASSET_ID, token: PAGE_TOKEN_SENTINEL, expiresAt: null },
+            },
+        });
+        mockVerifyWebhookSubscription.mockResolvedValue({ ok: true, fields: ['messages'] });
+        const expiry = new Date(Date.now() + 55 * 24 * 3600 * 1000);
+        mockInspectLifecycle.mockResolvedValueOnce({ ok: true, valid: true, expiresAt: expiry });
+        mockStampTokenLifecycle.mockClear();
+
+        await oauthService.connectPage(ASSET_ID, 'My Page', 'user-tok', USER_ID, SHOP_ID, 'facebook');
+
+        expect(mockInspectLifecycle).toHaveBeenCalledTimes(1);
+        expect(mockStampTokenLifecycle).toHaveBeenCalledWith(expect.any(String), { tokenExpiresAt: expiry });
+    });
+
+    test('FU-4: non-expiring or failing lifecycle probe never stamps and never fails connect', async () => {
+        stateStore.get.mockResolvedValueOnce({
+            userToken: 'stored-user-token',
+            platform: 'facebook',
+            pages: [{
+                id: ASSET_ID,
+                name: 'Stored Page Name',
+                tasks: ['messaging', 'create content'],
+                connectable: true,
+                reason: null,
+            }],
+            metaIdentity: {
+                appScopedUserId: 'app-user-1',
+                pageScopedIdentities: [{ pageId: ASSET_ID, pageScopedUserId: 'psid-1' }],
+            },
+            userId: USER_ID,
+            shopId: SHOP_ID,
+            pageCredentials: {
+                [ASSET_ID]: { pageId: ASSET_ID, token: PAGE_TOKEN_SENTINEL, expiresAt: null },
+            },
+        });
+        mockVerifyWebhookSubscription.mockResolvedValue({ ok: true, fields: ['messages'] });
+        mockInspectLifecycle.mockRejectedValueOnce(new Error('debug_token exploded'));
+        mockStampTokenLifecycle.mockClear();
+
+        const result = await oauthService.connectPage(ASSET_ID, 'My Page', 'user-tok', USER_ID, SHOP_ID, 'facebook');
+
+        expect(result).toBeDefined();
+        expect(mockStampTokenLifecycle).not.toHaveBeenCalled();
+        expect(mockUpdateStatus).not.toHaveBeenCalledWith(expect.any(String), 'ERROR', 'webhook_subscription_failed');
     });
 
     test('accepts verified granular-permission provenance when task metadata is omitted', async () => {

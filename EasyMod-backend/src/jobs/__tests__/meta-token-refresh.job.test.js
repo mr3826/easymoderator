@@ -23,8 +23,10 @@ jest.mock('src/modules/channel-providers/meta-channel.entity', () => ({
     findAll: jest.fn(),
 }));
 
+const mockStampTokenLifecycle = jest.fn().mockResolvedValue({});
 jest.mock('src/modules/channel-providers/meta-channel.service', () => ({
     updateTokens: jest.fn(),
+    stampTokenLifecycle: (...args) => mockStampTokenLifecycle(...args),
 }));
 
 // Phase 5: mock the new util, NOT meta.service
@@ -241,7 +243,10 @@ describe('MetaTokenRefreshJob.run()', () => {
         MetaChannel.findAll.mockResolvedValue([ch1, ch2]);
 
         exchangeForLongLivedToken
-            .mockRejectedValueOnce(new Error('First failed'))
+            // Revocation-class failure (FU-4 classification): the isolation
+            // property under test is unchanged — one failure never blocks the
+            // next channel. Deferred semantics have their own tests below.
+            .mockRejectedValueOnce(new Error('Meta 190 invalid token'))
             .mockResolvedValueOnce({ access_token: 'tok2', expiresAt: new Date() });
         metaChannelService.updateTokens.mockResolvedValue(ch2);
 
@@ -252,5 +257,80 @@ describe('MetaTokenRefreshJob.run()', () => {
         expect(result.failed).toBe(1);
         expect(metaChannelService.updateTokens).toHaveBeenCalledTimes(1);
         expect(metaChannelService.updateTokens).toHaveBeenCalledWith('ch-2', expect.any(Object));
+    });
+
+    describe('FU-4 lifecycle classification', () => {
+        test('network failure DEFERS — channel stays CONNECTED, re-check scheduled, nothing marked expired', async () => {
+            const ch = makeChannel();
+            MetaChannel.findAll.mockResolvedValue([ch]);
+
+            const netErr = new Error('Meta token exchange failed: connect ETIMEDOUT');
+            netErr.metaCode = null;
+            netErr.httpStatus = null;
+            exchangeForLongLivedToken.mockRejectedValue(netErr);
+
+            const job = new MetaTokenRefreshJob();
+            const runDate = new Date('2026-12-03T00:00:00Z');
+            const result = await job.run({ dryRun: false, runDate });
+
+            expect(result.failed).toBe(0);
+            expect(result.deferred).toBe(1);
+            expect(ch.status).toBe('CONNECTED');
+            expect(ch.save).not.toHaveBeenCalled();
+            expect(mockStampTokenLifecycle).toHaveBeenCalledWith('ch-1', expect.objectContaining({
+                tokenExpiresAt: expect.any(Date),
+            }));
+            const stamp = mockStampTokenLifecycle.mock.calls[0][1];
+            expect(stamp.tokenExpiresAt.getTime()).toBeGreaterThan(runDate.getTime());
+            const sseStatuses = sse.emit.mock.calls.map((c) => c[2] && c[2].status);
+            expect(sseStatuses).not.toContain('TOKEN_EXPIRED');
+        });
+
+        test('rate-limit metaCode defers even without message keywords', async () => {
+            const ch = makeChannel();
+            MetaChannel.findAll.mockResolvedValue([ch]);
+            const err = new Error('Meta token exchange failed: calls limit reached');
+            err.metaCode = 32;
+            exchangeForLongLivedToken.mockRejectedValue(err);
+
+            const job = new MetaTokenRefreshJob();
+            const result = await job.run({ dryRun: false, runDate: new Date() });
+
+            expect(result.deferred).toBe(1);
+            expect(result.failed).toBe(0);
+            expect(ch.status).toBe('CONNECTED');
+        });
+
+        test('structured metaCode 190 (no message keyword) still revokes', async () => {
+            const ch = makeChannel();
+            MetaChannel.findAll.mockResolvedValue([ch]);
+            const err = new Error('Meta token exchange failed');
+            err.metaCode = 190;
+            exchangeForLongLivedToken.mockRejectedValue(err);
+
+            const job = new MetaTokenRefreshJob();
+            const result = await job.run({ dryRun: false, runDate: new Date() });
+
+            expect(result.failed).toBe(1);
+            expect(ch.status).toBe('TOKEN_EXPIRED');
+            expect(mockStampTokenLifecycle).not.toHaveBeenCalled();
+        });
+
+        test('successful exchange WITHOUT expires_in gets a re-evaluation tick, not a null expiry', async () => {
+            const ch = makeChannel();
+            MetaChannel.findAll.mockResolvedValue([ch]);
+            exchangeForLongLivedToken.mockResolvedValue({ access_token: 'tok-x', expiresAt: null });
+            metaChannelService.updateTokens.mockResolvedValue(ch);
+
+            const job = new MetaTokenRefreshJob();
+            const runDate = new Date('2026-12-03T00:00:00Z');
+            const result = await job.run({ dryRun: false, runDate });
+
+            expect(result.refreshed).toBe(1);
+            const params = metaChannelService.updateTokens.mock.calls[0][1];
+            expect(params.pageAccessToken).toBe('tok-x');
+            expect(params.tokenExpiresAt).toBeInstanceOf(Date);
+            expect(params.tokenExpiresAt.getTime()).toBeGreaterThan(runDate.getTime());
+        });
     });
 });

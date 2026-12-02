@@ -464,6 +464,30 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
                     });
                 }
             }
+
+            // FU-4: persist the PROVIDER-REPORTED Page token expiry from
+            // debug_token. Null/absent stays null (Meta documents long-lived
+            // Page tokens as non-expiring); the refresh job's selector only
+            // acts on real evidence. Read-only probe, never fails connect.
+            if (typeof provider.inspectPageTokenLifecycle === 'function') {
+                try {
+                    const lifecycle = await provider.inspectPageTokenLifecycle({ channel });
+                    if (lifecycle.ok && lifecycle.expiresAt) {
+                        await metaChannelService.stampTokenLifecycle(channel.id, {
+                            tokenExpiresAt: lifecycle.expiresAt,
+                        });
+                        logger.info('Page token lifecycle stamped from provider evidence', {
+                            channelId: channel.id,
+                            expiresAt: lifecycle.expiresAt.toISOString(),
+                        });
+                    }
+                } catch (lifecycleErr) {
+                    logger.warn('Page token lifecycle stamp skipped (non-fatal)', {
+                        channelId: channel.id,
+                        error: lifecycleErr.message,
+                    });
+                }
+            }
         } else {
             // Sentinel, not prose: frontend maps to localized copy.
             webhookWarning = 'webhook_subscription_unverified';

@@ -41,6 +41,26 @@ const sse = require('../utils/sse-manager');
 const REFRESH_WINDOW_DAYS = 14;
 const FAILURE_THRESHOLD = 3;
 const FAILURE_WINDOW_HOURS = 24;
+const DEFERRED_RECHECK_DAYS = 7;
+// FU-4: only these Graph codes mean the credential itself is dead. Anything
+// else (network, 5xx, rate limit, unsupported grant type on a Page token) is
+// a DEFERRED re-check, never a merchant disconnect.
+const REVOCATION_CODES = new Set([190, 463]);
+
+function isRevocationFailure(err) {
+    if (err?.revocation === true) return true;
+    const code = Number(err?.metaCode ?? -1);
+    if (REVOCATION_CODES.has(code)) return true;
+    const http = Number(err?.httpStatus ?? -1);
+    if (http === 401 || http === 403) return true;
+    // Message fallback keeps legacy classification (e.g. "Meta 190",
+    // "Meta 401") while a plain network/timeout/5xx text defers instead.
+    return /\b(?:190|463|401)\b|expired|invalid token|log out|revoked|session has been invalidated/i.test(String(err?.message || ''));
+}
+
+function deferredRecheckDate(now = new Date()) {
+    return new Date(now.getTime() + DEFERRED_RECHECK_DAYS * 24 * 3600 * 1000);
+}
 
 class MetaTokenRefreshJob extends BaseJob {
     constructor() {
@@ -68,6 +88,7 @@ class MetaTokenRefreshJob extends BaseJob {
             channelsChecked: channels.length,
             refreshed: 0,
             failed: 0,
+            deferred: 0,
             details: [],
         };
         this.metrics.recordsProcessed = channels.length;
@@ -84,7 +105,9 @@ class MetaTokenRefreshJob extends BaseJob {
                 // Entity getter decrypts; if the ciphertext is corrupt this throws
                 // and the channel is flagged TOKEN_EXPIRED below.
                 const currentToken = channel.page_access_token_ct;
-                if (!currentToken) throw new Error('Channel has no stored token');
+                // A locally absent credential is a revocation-class failure
+                // (there IS no token to keep alive), not a transient one.
+                if (!currentToken) throw Object.assign(new Error('Channel has no stored token'), { revocation: true });
 
                 if (dryRun) {
                     detail.dryRun = true;
@@ -95,15 +118,22 @@ class MetaTokenRefreshJob extends BaseJob {
                 const { access_token: newToken, expiresAt } =
                     await exchangeForLongLivedToken(currentToken);
 
-                if (!newToken) throw new Error('Token exchange returned empty token');
+                if (!newToken) throw Object.assign(new Error('Token exchange returned empty token'), { revocation: true });
 
+                // FU-4: Meta sometimes re-mints a Page token WITHOUT reporting
+                // expires_in. Never let the row fall out of the sweep queue
+                // forever (a null expiry is invisible to the selector); treat a
+                // successful exchange with unknown lifetime as a re-evaluation
+                // tick instead of a claimed lifetime.
+                const effectiveExpiry = expiresAt || deferredRecheckDate(now);
                 await metaChannelService.updateTokens(channel.id, {
                     pageAccessToken: newToken,
-                    tokenExpiresAt: expiresAt,
+                    tokenExpiresAt: effectiveExpiry,
                 });
 
                 detail.refreshed = true;
-                detail.newExpiresAt = expiresAt;
+                detail.newExpiresAt = effectiveExpiry;
+                detail.expiryFromExchange = Boolean(expiresAt);
                 results.refreshed += 1;
                 this.metrics.recordsSucceeded += 1;
 
@@ -119,22 +149,63 @@ class MetaTokenRefreshJob extends BaseJob {
                     this.logger.warn(`[${this.jobName}] SSE emit failed`, { err: sseErr.message });
                 }
             } catch (err) {
-                results.failed += 1;
-                this.metrics.recordsFailed += 1;
                 this.metrics.errors.push(`${channel.id}: ${err.message}`);
                 detail.error = err.message;
-                results.details.push(detail);
 
-                if (dryRun) continue;
-
-                try {
-                    await this._markFailure(channel, err.message);
-                } catch (markErr) {
-                    this.logger.error(
-                        `[${this.jobName}] Failed to mark channel failure`,
-                        { channelId: channel.id, err: markErr.message }
-                    );
+                if (dryRun) {
+                    // Dry runs never mutate: legacy accounting is kept (the
+                    // error occurred), classification semantics are not applied.
+                    results.failed += 1;
+                    this.metrics.recordsFailed += 1;
+                    results.details.push(detail);
+                    continue;
                 }
+
+                // FU-4 classification: a network failure, rate limit, or an
+                // unsupported grant type is a DEFERRED re-check, NOT a revoked
+                // token. Marking TOKEN_EXPIRED on those converted a transient
+                // Meta error into a delayed merchant disconnect.
+                if (isRevocationFailure(err) && !err.deferred) {
+                    results.failed += 1;
+                    this.metrics.recordsFailed += 1;
+                    try {
+                        await this._markFailure(channel, err.message);
+                    } catch (markErr) {
+                        this.logger.error(
+                            `[${this.jobName}] Failed to mark channel failure`,
+                            { channelId: channel.id, err: markErr.message }
+                        );
+                    }
+                    results.details.push(detail);
+                    continue;
+                }
+
+                results.deferred += 1;
+                detail.deferred = true;
+                detail.nextRecheckAt = deferredRecheckDate(now);
+                this.logger.warn(`[${this.jobName}] Token refresh deferred (non-auth failure)`, {
+                    channelId: channel.id,
+                    shopId: channel.shop_id,
+                    metaCode: err.metaCode ?? null,
+                    httpStatus: err.httpStatus ?? null,
+                    nextRecheckAt: detail.nextRecheckAt,
+                    error: err.message,
+                });
+                try {
+                    // Lifecycle stamp only — the credential is NOT replaced here.
+                    await metaChannelService.stampTokenLifecycle(channel.id, {
+                        tokenExpiresAt: deferredRecheckDate(now),
+                        lastError: `Refresh deferred (non-auth): ${err.message}`,
+                    });
+                } catch (deferErr) {
+                    this.logger.error(
+                        `[${this.jobName}] Failed to schedule deferred recheck`,
+                        { channelId: channel.id, err: deferErr.message }
+                    );
+                    // Never silently swallow: the channel keeps its old expiry,
+                    // so the next sweep re-attempts immediately (still CONNECTED).
+                }
+                results.details.push(detail);
                 continue;
             }
 
@@ -145,6 +216,7 @@ class MetaTokenRefreshJob extends BaseJob {
             checked: results.channelsChecked,
             refreshed: results.refreshed,
             failed: results.failed,
+            deferred: results.deferred,
         });
 
         return results;
