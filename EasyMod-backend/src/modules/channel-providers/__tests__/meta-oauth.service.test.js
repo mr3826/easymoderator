@@ -17,6 +17,7 @@ jest.mock('../oauth-state.store', () => ({
 const mockBuildAuthUrl = jest.fn().mockResolvedValue('https://www.facebook.com/v22.0/dialog/oauth?scope=stub');
 const mockSubscribeWebhook = jest.fn().mockResolvedValue(undefined);
 const mockVerifyWebhookSubscription = jest.fn();
+const mockProbeWebhookFields = jest.fn().mockResolvedValue({ ok: true, code: 'SUBSCRIBED', coreMessagesIntact: true, subscribedFields: ['messages', 'message_echoes'], addedFields: ['message_echoes'] });
 const mockExchangeCode = jest.fn().mockResolvedValue({ userToken: 'user-tok' });
 const mockListManagedAssets = jest.fn().mockResolvedValue([]);
 const mockGetOAuthIdentity = jest.fn().mockResolvedValue({
@@ -35,6 +36,7 @@ jest.mock('../provider.registry', () => ({
         getOAuthIdentity: mockGetOAuthIdentity,
         subscribeWebhook: mockSubscribeWebhook,
         verifyWebhookSubscription: mockVerifyWebhookSubscription,
+        probeInteractionWebhookFields: mockProbeWebhookFields,
     }),
 }));
 
@@ -438,6 +440,75 @@ describe('connectPage() webhook verify wiring', () => {
         });
 
         expect(mockUpsertFromOAuth).not.toHaveBeenCalled();
+    });
+
+    test('subscribes message_echoes additively when coexistence is enabled', async () => {
+        stateStore.get.mockResolvedValueOnce({
+            userToken: 'stored-user-token',
+            platform: 'facebook',
+            pages: [{
+                id: ASSET_ID,
+                name: 'Stored Page Name',
+                tasks: ['messaging', 'create content'],
+                connectable: true,
+                reason: null,
+            }],
+            metaIdentity: {
+                appScopedUserId: 'app-user-1',
+                pageScopedIdentities: [{ pageId: ASSET_ID, pageScopedUserId: 'psid-1' }],
+            },
+            userId: USER_ID,
+            shopId: SHOP_ID,
+            pageCredentials: {
+                [ASSET_ID]: { pageId: ASSET_ID, token: PAGE_TOKEN_SENTINEL, expiresAt: null },
+            },
+        });
+        mockVerifyWebhookSubscription.mockResolvedValue({ ok: true, fields: ['messages'] });
+        mockProbeWebhookFields.mockClear();
+        process.env.META_ECHO_COEXISTENCE_ENABLED = 'true';
+        try {
+            await oauthService.connectPage(ASSET_ID, 'My Page', 'user-tok', USER_ID, SHOP_ID, 'facebook');
+            expect(mockProbeWebhookFields).toHaveBeenCalledTimes(1);
+            expect(mockProbeWebhookFields).toHaveBeenCalledWith(expect.objectContaining({
+                fields: ['message_echoes'],
+            }));
+            expect(mockSubscribeWebhook).toHaveBeenCalledTimes(1);
+        } finally {
+            delete process.env.META_ECHO_COEXISTENCE_ENABLED;
+        }
+    });
+
+    test('a blocked or failing echo probe never fails connect', async () => {
+        stateStore.get.mockResolvedValueOnce({
+            userToken: 'stored-user-token',
+            platform: 'facebook',
+            pages: [{
+                id: ASSET_ID,
+                name: 'Stored Page Name',
+                tasks: ['messaging', 'create content'],
+                connectable: true,
+                reason: null,
+            }],
+            metaIdentity: {
+                appScopedUserId: 'app-user-1',
+                pageScopedIdentities: [{ pageId: ASSET_ID, pageScopedUserId: 'psid-1' }],
+            },
+            userId: USER_ID,
+            shopId: SHOP_ID,
+            pageCredentials: {
+                [ASSET_ID]: { pageId: ASSET_ID, token: PAGE_TOKEN_SENTINEL, expiresAt: null },
+            },
+        });
+        mockVerifyWebhookSubscription.mockResolvedValue({ ok: true, fields: ['messages'] });
+        mockProbeWebhookFields.mockRejectedValueOnce(new Error('Meta 5xx'));
+        process.env.META_ECHO_COEXISTENCE_ENABLED = 'true';
+        try {
+            const result = await oauthService.connectPage(ASSET_ID, 'My Page', 'user-tok', USER_ID, SHOP_ID, 'facebook');
+            expect(result).toBeDefined();
+            expect(mockUpdateStatus).not.toHaveBeenCalledWith(expect.anything(), 'ERROR', 'webhook_subscription_failed');
+        } finally {
+            delete process.env.META_ECHO_COEXISTENCE_ENABLED;
+        }
     });
 
     test('re-derives eligibility from normalized tasks held in the callback payload', async () => {

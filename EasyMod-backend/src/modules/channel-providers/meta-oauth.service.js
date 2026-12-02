@@ -437,6 +437,33 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
         if (verify.ok) {
             channel = await metaChannelService.confirmWebhookActive(channel.id, verify.fields);
             logger.info('Webhook subscribed + verified', { channelId: channel.id, platform });
+
+            // Coexistence (additive, fail-soft): subscribe `message_echoes` so
+            // human replies made OUTSIDE EasyModerator (Business Suite / Page
+            // inbox / other apps) become visible and pause the AI instead of
+            // colliding with it. Core `messages` subscription is never replaced
+            // and a blocked echo field must NEVER change channel status — the
+            // handler treats flag-off behavior exactly as before.
+            if (String(process.env.META_ECHO_COEXISTENCE_ENABLED ?? 'false') === 'true'
+                && typeof provider.probeInteractionWebhookFields === 'function') {
+                try {
+                    const echoProbe = await provider.probeInteractionWebhookFields({
+                        channel,
+                        fields: ['message_echoes'],
+                    });
+                    logger.info('message_echoes coexistence probe', {
+                        channelId: channel.id,
+                        code: echoProbe.code,
+                        coreMessagesIntact: echoProbe.coreMessagesIntact,
+                        blocked: echoProbe.ok !== true,
+                    });
+                } catch (echoProbeErr) {
+                    logger.warn('message_echoes coexistence probe failed (non-fatal)', {
+                        channelId: channel.id,
+                        error: echoProbeErr.message,
+                    });
+                }
+            }
         } else {
             // Sentinel, not prose: frontend maps to localized copy.
             webhookWarning = 'webhook_subscription_unverified';

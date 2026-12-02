@@ -29,9 +29,24 @@ const { createLogger } = require('../../utils/structured-logger');
 const { opsAlert } = require('../../utils/ops-alert');
 const { recordReceiptClaimConflict, recordInboundEventMetric } = require('./meta-webhook-metrics');
 const { cacheRedis } = require('../../config/redis');
+const config = require('../../config/config');
 const receiptService = require('./meta-webhook-receipt.service');
 
 const logger = createLogger('MetaWebhookEvents');
+
+/**
+ * Coexistence (P0): when META_ECHO_COEXISTENCE_ENABLED is 'true' the Page also
+ * subscribes `message_echoes`, and every echo is attributed by
+ * `message.app_id` (Meta >=v12.0 always carries it; the native Page inbox
+ * sends as app_id 26390203743090). Echoes from OUR app keep flowing through
+ * reconcileOutboundEcho and NEVER trigger a takeover. Echoes from any other
+ * app — Business Suite, the Page inbox, another connected app — or with no
+ * app_id at all are stored as human transcript rows and pause the AI, exactly
+ * like a manual reply made inside EasyModerator. With the flag off, behavior
+ * is byte-identical to before (reconcile-only for all echoes).
+ */
+const isEchoCoexistenceEnabled = () => String(process.env.META_ECHO_COEXISTENCE_ENABLED ?? 'false') === 'true';
+const EXTERNAL_ECHO_PAUSE_TTL_SECS = Number(process.env.AI_PAUSE_TTL_SECS || 1800);
 
 /**
  * Resolve a customer without allowing a Page-scoped identifier to create a
@@ -828,6 +843,155 @@ async function reconcileOutboundEcho({ messaging, channel }) {
     return { reconciled: true, retryable: false };
 }
 
+/**
+ * Coexistence P0-b: persist a human reply that was sent OUTSIDE EasyModerator
+ * (Business Suite / native Page inbox / another connected app) and apply the
+ * same merchant-first effects as an in-app manual reply: pause the AI, hold
+ * unsent AI candidates, notify open agent tabs. Deliberately does NOT touch
+ * the customer 24h messaging-window clock, consent state, or usage metering —
+ * a business-side echo is not a customer inbound (decision doc 00 §F).
+ */
+async function storeExternalPageEcho({ messaging, channel }) {
+    const providerMessageId = messaging.message?.mid;
+    const recipientId = messaging.recipient?.id;
+    if (!providerMessageId || !recipientId) {
+        return { stored: false, status: 'EXTERNAL_ECHO_UNMATCHED' };
+    }
+
+    const customer = await findOrAdoptCustomer({
+        shopId: channel.shop_id,
+        channelType: 'messenger',
+        channelUserId: recipientId,
+        metaChannelId: channel.id || null,
+        defaults: {},
+        createIfMissing: false,
+    });
+    if (!customer) return { stored: false, status: 'EXTERNAL_ECHO_UNMATCHED' };
+
+    const conversation = await Conversation.findOne({
+        where: {
+            shop_id: channel.shop_id,
+            channel: 'messenger',
+            meta_channel_id: channel.id,
+        },
+        include: [{
+            model: Customer,
+            as: 'customer',
+            required: true,
+            where: {
+                id: customer.id,
+                shop_id: channel.shop_id,
+                channel_type: 'messenger',
+                channel_user_id: String(recipientId),
+                meta_channel_id: channel.id || null,
+            },
+        }],
+        order: [['updated_at', 'DESC']],
+    });
+    if (!conversation) return { stored: false, status: 'EXTERNAL_ECHO_UNMATCHED' };
+
+    const existing = await Message.findOne({
+        where: { conversation_id: conversation.id, external_id: String(providerMessageId) },
+    });
+    if (existing) return { stored: true, duplicate: true, conversation_id: conversation.id };
+
+    const text = typeof messaging.message?.text === 'string' && messaging.message.text.trim()
+        ? messaging.message.text
+        : null;
+    const attachments = Array.isArray(messaging.message?.attachments) ? messaging.message.attachments : [];
+    if (!text && attachments.length === 0) return { stored: false, status: 'EXTERNAL_ECHO_EMPTY' };
+
+    const eventTime = normalizeMetaTimestamp(messaging.timestamp, Date.now());
+    let conversationMetadata = conversation.metadata;
+    if (typeof conversationMetadata === 'string') {
+        try { conversationMetadata = JSON.parse(conversationMetadata); } catch (_) { conversationMetadata = {}; }
+    }
+    conversationMetadata = conversationMetadata && typeof conversationMetadata === 'object' && !Array.isArray(conversationMetadata)
+        ? conversationMetadata : {};
+    const currentLastMessageAt = conversationMetadata.last_message_at
+        ? new Date(conversationMetadata.last_message_at)
+        : null;
+    const isFreshPreview = !currentLastMessageAt || !Number.isFinite(currentLastMessageAt.getTime())
+        || eventTime.getTime() >= currentLastMessageAt.getTime();
+
+    const metadata = {
+        source: 'EXTERNAL_PAGE_REPLY',
+        app_id: messaging.message?.app_id ?? null,
+        provider_message_id: String(providerMessageId),
+        message_type: text ? 'text' : (attachments[0]?.type || 'attachment'),
+        ...(attachments.length > 0 && {
+            attachments: attachments.slice(0, 3).map((a) => ({
+                type: a?.type || null,
+                url: a?.payload?.url || null,
+                name: a?.payload?.name || null,
+            })),
+        }),
+    };
+
+    let msgRecord = null;
+    try {
+        msgRecord = await Message.create({
+            conversation_id: conversation.id,
+            content: text || '[Attachment]',
+            sender: 'business',
+            external_id: String(providerMessageId),
+            delivery_state: 'SENT',
+            created_at: eventTime,
+            metadata,
+        });
+    } catch (createErr) {
+        if (/unique|duplicate|violates/i.test(String(createErr?.message || ''))) {
+            return { stored: true, duplicate: true, conversation_id: conversation.id };
+        }
+        throw createErr;
+    }
+
+    await mergeConversationMetadata(channel.shop_id, conversation.id, {
+        ...(isFreshPreview ? { last_message_at: eventTime.toISOString(), last_actual_message: text || '[Attachment]' } : {}),
+        external_reply_seen_at: new Date().toISOString(),
+    }, channel.id);
+
+    try {
+        if (cacheRedis && typeof cacheRedis.setex === 'function') {
+            await cacheRedis.setex(`ai:pause:${conversation.id}`, EXTERNAL_ECHO_PAUSE_TTL_SECS, '1');
+        }
+    } catch (_) { /* Redis is a safety hint; the transcript row still stands. */ }
+
+    try {
+        const conversationService = require('../conversation/conversation.service');
+        if (typeof conversationService.holdPendingAiCandidates === 'function') {
+            const heldCount = await conversationService
+                .holdPendingAiCandidates(conversation.id, channel.shop_id, 'human_active')
+                .catch(() => 0);
+            logger.info('external_page_echo_ai_candidates_held', {
+                shopId: channel.shop_id,
+                metaChannelId: channel.id,
+                conversationId: conversation.id,
+                heldCount,
+            });
+        }
+    } catch (holdErr) {
+        logger.warn('Unable to hold pending AI candidates after external page echo', {
+            shopId: channel.shop_id,
+            conversationId: conversation.id,
+            error: holdErr.message,
+        });
+    }
+
+    try {
+        sseManager.emit(channel.shop_id, 'new_message', { conversation_id: conversation.id, message: msgRecord });
+    } catch (_) { /* SSE is best-effort. */ }
+
+    logger.info('Stored external Page reply (coexistence)', {
+        shopId: channel.shop_id,
+        metaChannelId: channel.id,
+        conversationId: conversation.id,
+        messageId: msgRecord?.id,
+        sourceAppId: metadata.app_id,
+    });
+    return { stored: true, duplicate: false, conversation_id: conversation.id, message_id: msgRecord?.id };
+}
+
 function buildReplyMetadata(replyTo, resolvedReply) {
     if (!replyTo?.mid) return {};
     return {
@@ -1382,6 +1546,45 @@ async function processMessagingEvent({ messaging, channel, receipt, pageId, meta
             && senderId != null
             && String(senderId) === String(metaAssetId || pageId);
         if (isPageEcho) {
+            if (isEchoCoexistenceEnabled()) {
+                const echoAppIdRaw = messaging.message?.app_id;
+                const ourAppId = String(config.metaAppId ?? '').trim();
+                const isOwnAppEcho = echoAppIdRaw != null && ourAppId
+                    && String(echoAppIdRaw).trim() === ourAppId;
+                if (!isOwnAppEcho) {
+                    // Foreign or unattributed echo: human-first. Our own sends
+                    // never reach this branch, so takeover can never be
+                    // triggered by EasyModerator's own traffic.
+                    let outcome;
+                    try {
+                        outcome = await storeExternalPageEcho({ messaging, channel });
+                    } catch (storeErr) {
+                        logger.warn('External Page echo storage failed (retryable)', {
+                            shopId: channel.shop_id,
+                            metaChannelId: channel.id,
+                            error: storeErr.message,
+                        });
+                        const error = new Error('External Page echo storage is pending');
+                        error.code = 'EXTERNAL_ECHO_STORE_PENDING';
+                        error.retryable = true;
+                        throw error;
+                    }
+                    if (outcome.stored) {
+                        await receiptService.markProcessed(receipt, {
+                            shopId: channel.shop_id,
+                            metaChannelId: channel.id,
+                        });
+                        return 'processed';
+                    }
+                    logger.info('External Page echo unmatched', {
+                        shopId: channel.shop_id,
+                        metaChannelId: channel.id,
+                        status: outcome.status,
+                    });
+                    await receiptService.markSkipped(receipt, outcome.status || 'EXTERNAL_ECHO_UNMATCHED');
+                    return 'skipped';
+                }
+            }
             logger.debug('Skipped Meta outbound echo', { pageId: metaAssetId });
             const reconciliation = await reconcileOutboundEcho({ messaging, channel }).catch((err) => {
                 logger.warn('Unable to reconcile Meta outbound echo', {

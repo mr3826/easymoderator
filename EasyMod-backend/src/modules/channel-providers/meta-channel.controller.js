@@ -476,6 +476,26 @@ exports.testWebhook = async (req, res, next) => {
                 fields: [],
                 error: 'verification_failed',
             }));
+
+            // Persistence through channel repair: re-add `message_echoes` when
+            // coexistence is enabled (additive probe; core verified state above
+            // already decided ok, a blocked echo field never un-verifies).
+            if (subscriptionResult.ok
+                && String(process.env.META_ECHO_COEXISTENCE_ENABLED ?? 'false') === 'true'
+                && typeof provider.probeInteractionWebhookFields === 'function') {
+                try {
+                    const echoProbe = await provider.probeInteractionWebhookFields({
+                        channel,
+                        fields: ['message_echoes'],
+                    });
+                    if (echoProbe.ok && Array.isArray(echoProbe.subscribedFields)) {
+                        subscriptionResult = {
+                            ...subscriptionResult,
+                            fields: echoProbe.subscribedFields,
+                        };
+                    }
+                } catch (_) { /* non-fatal by design */ }
+            }
         }
 
         if (subscriptionResult.ok) {
