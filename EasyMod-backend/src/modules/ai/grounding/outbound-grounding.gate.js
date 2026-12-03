@@ -1249,7 +1249,20 @@ const evaluateCandidate = ({
     // image; a fully rejected set forfeits to null.
     const authorizeCardElement = (card) => {
         if (!card || typeof card !== 'object' || Array.isArray(card)) return null;
-        if (typeof card.image_url !== 'string' || !card.image_url) return null;
+        const hasImage = typeof card.image_url === 'string' && Boolean(card.image_url);
+        // Catalog-first (§3B/§4): an element WITHOUT an image is authorized
+        // strictly by verified product-row provenance — the id must belong to
+        // this shop's verified set; there is no url that could leak. An
+        // element WITH an image keeps the historical two-path bar: turn-media
+        // binding or exact row-url + tenant ownership.
+        if (!hasImage) {
+            const rowVerified = Boolean(card.product_id)
+                && (evidence.verifiedProducts || []).some(product => product
+                    && product.id
+                    && String(product.shopId) === String(evidence.shopId)
+                    && String(product.id) === String(card.product_id));
+            return rowVerified ? { ...card } : null;
+        }
         const turnMediaAuthorized = evidence.mediaStatus === MediaStatus.AVAILABLE
             && card.image_url === evidence.mediaUrl
             && (!card.product_id

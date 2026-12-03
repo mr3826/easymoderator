@@ -334,13 +334,50 @@ describe('Messenger generic product card (PE-06)', () => {
             product_id: 'p-1',
             title: 'Classic Blue Denim Jacket',
             subtitle: '৳3,200 · In stock',
-            image_url: CARD_IMAGE,
-        });
+            image_url: CARD_IMAGE,        });
         // PE-06 rule: the card carries the image inside the generic element —
         // the raw image attachment must not duplicate it.
         expect(payload.attachments).toEqual([]);
         // The grounded text line is unchanged (merchant inbox representation).
         expect(payload.text).toContain('Classic Blue Denim Jacket — ৳3,200');
+    });
+
+    // Founder mission §3A/§9(1): catalog-first — an ORDINARY price inquiry
+    // (no media-request semantics at all) must still produce the card.
+    test('ordinary price inquiry without any photo intent renders the single card', () => {
+        const message = 'Classic Blue Denim Jacket er dam koto?';
+        const { evidence, payload } = renderPhoto({}, { message });
+
+        expect(evidence.mediaStatus).toBe('NOT_REQUESTED');
+        expect(payload.productCard).toEqual({
+            product_id: 'p-1',
+            title: 'Classic Blue Denim Jacket',
+            subtitle: '৳3,200 · In stock',
+            image_url: CARD_IMAGE,
+        });
+        expect(payload.attachments).toEqual([]);
+    });
+
+    test('buildCatalogCardsFromRows renders the order-picker set through the identical bar', () => {
+        const { buildCatalogCardsFromRows } = require('src/modules/ai/product-experience/product-presentation');
+        const rows = [
+            { id: 'p-1', shop_id: 'shop-a', name: 'Denim Jeans', name_bn: null, price: 1290, track_quantity: true, quantity: 6, in_stock: true, image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/jeans.jpg' },
+            { id: 'p-2', shop_id: 'shop-a', name: 'Hoodie', name_bn: 'হুডি', price: null, track_quantity: false, in_stock: null, image_url: 'https://evil.example.com/x.jpg' },
+            { id: 'p-3', shop_id: 'shop-B', name: 'Other tenant', price: 10, image_url: null },
+        ];
+        const built = buildCatalogCardsFromRows(rows, 'shop-a', 'bn');
+
+        // Row p-3 is dropped (shop-scoped), never silently included.
+        expect(built.cards.map((c) => c.product_id)).toEqual(['p-1', 'p-2']);
+        expect(built.cards[0].subtitle).toContain('৳1,290');
+        expect(built.cards[0].image_url).toContain('jeans.jpg');
+        // Unknown price + unknown stock: truthful labels, no foreign image leak.
+        expect(built.cards[1].subtitle).toContain('দাম টিম নিশ্চিত করবে');
+        expect(built.cards[1].subtitle).toContain('স্টক যাচাই প্রয়োজন');
+        expect(built.cards[1].image_url).toBeUndefined();
+        expect(JSON.stringify(built.cards)).not.toContain('evil.example.com');
+        expect(built.verified).toHaveLength(2);
+        expect(built.allowedUrls).toEqual(['https://api.easymod.tech/uploads/product-images/shop-a/jeans.jpg']);
     });
 
     test('a selected variant card uses the variant price and its own availability', () => {
@@ -386,11 +423,14 @@ describe('Messenger generic product card (PE-06)', () => {
         expect(payload.productCard.subtitle).toBe('৳3,200 · স্টকে আছে');
     });
 
-    test('fallback when the image is not available: today\'s output, no card', () => {
+    test('catalog-first: missing image no longer drops the card — provider-safe image-less element', () => {
         const { evidence, payload } = renderPhoto({ image_url: null });
 
         expect(evidence.mediaStatus).toBe('UNAVAILABLE');
-        expect(payload.productCard).toBeNull();
+        expect(payload.productCard).not.toBeNull();
+        expect(payload.productCard.image_url).toBeUndefined();
+        expect(payload.productCard.subtitle).toContain('৳3,200');
+        // No raw photo attachment is invented for an unavailable image.
         expect(payload.attachments).toEqual([]);
         expect(payload.text).toContain('Classic Blue Denim Jacket');
     });
@@ -418,11 +458,15 @@ describe('Messenger generic product card (PE-06)', () => {
         expect(payload.attachments).toEqual([]);
     });
 
-    test('fallback when the price is not known: the raw image rule stays exactly as today', () => {
+    test('catalog-first: unknown price states "Price to confirm" — never a dropped card, never a number', () => {
         const { payload } = renderPhoto({ price: null });
 
-        expect(payload.productCard).toBeNull();
-        expect(payload.attachments).toEqual([{ type: 'image', url: CARD_IMAGE, productId: 'p-1' }]);
+        expect(payload.productCard).not.toBeNull();
+        expect(payload.productCard.subtitle).toContain('Price to confirm');
+        expect(payload.productCard.subtitle).not.toMatch(/৳\d/);
+        // Card embeds its own authorized image → no duplicate raw attachment.
+        expect(payload.productCard.image_url).toBe(CARD_IMAGE);
+        expect(payload.attachments).toEqual([]);
     });
 
     test('fallback when variant pricing makes the parent price ambiguous', () => {
@@ -437,17 +481,20 @@ describe('Messenger generic product card (PE-06)', () => {
         const payload = renderMessengerProductPresentation(presentation, 'en');
 
         expect(presentation.products[0].price.state).toBe('UNKNOWN');
-        expect(payload.productCard).toBeNull();
-        // Today's authorized-image behavior, unchanged.
-        expect(payload.attachments).toEqual([{ type: 'image', url: CARD_IMAGE, productId: 'p-1' }]);
+        // Verified variant prices form an authoritative RANGE on the card.
+        expect(payload.productCard).not.toBeNull();
+        expect(payload.productCard.subtitle).toContain('৳3,200–৳3,300');
+        expect(payload.attachments).toEqual([]);
     });
 
-    test('fallback when the stock state is unknown: no invented stock token', () => {
+    test('catalog-first: unknown stock states "Stock to confirm" — no invented token, no dropped card', () => {
         const { evidence, payload } = renderPhoto({ in_stock: null, quantity: 0 });
 
         expect(evidence.verifiedProducts[0].facts.stock.state).toBe('UNKNOWN');
-        expect(payload.productCard).toBeNull();
-        expect(payload.attachments).toEqual([{ type: 'image', url: CARD_IMAGE, productId: 'p-1' }]);
+        expect(payload.productCard).not.toBeNull();
+        expect(payload.productCard.subtitle).toContain('Stock to confirm');
+        expect(payload.productCard.subtitle).not.toMatch(/in stock|out of stock|স্টকে/i);
+        expect(payload.attachments).toEqual([]);
     });
 
     test('card title and subtitle stay inside the Meta 80-char generic-element budget', () => {
@@ -532,20 +579,23 @@ describe('Messenger bounded product carousel (Batch 1b, PE-06 ≤3)', () => {
         expect(payload.productCard.map(card => card.product_id)).toEqual(['p-1', 'p-2', 'p-3']);
     });
 
-    test('never pad: a product without its own authorized image earns no card', () => {
+    test('catalog-first: missing or foreign images lose the IMAGE, never the verified product', () => {
         const { payload } = renderDiscovery([
             discoveryProduct(1),
             discoveryProduct(2, { image_url: null }),
             discoveryProduct(3, { image_url: 'https://evil.example.com/stolen.jpg' }),
         ]);
-        expect(payload.productCard).toHaveLength(1);
-        expect(payload.productCard[0].product_id).toBe('p-1');
+        // All three verified products present; only p-1 carries an image.
+        expect(payload.productCard.map(card => card.product_id)).toEqual(['p-1', 'p-2', 'p-3']);
+        expect(payload.productCard[0].image_url).toBe(tenantImage('p-1'));
+        expect(payload.productCard[1].image_url).toBeUndefined();
+        expect(payload.productCard[2].image_url).toBeUndefined();
         // no leaked image from the missing/foreign rows
         expect(JSON.stringify(payload.productCard)).not.toContain('stolen.jpg');
         expect(payload.attachments).toEqual([]);
     });
 
-    test('never pad: an unknown price (variant-ambiguous parent) earns no card', () => {
+    test('catalog-first: variant-ambiguous price renders a verified RANGE, not a dropped card', () => {
         const { payload } = renderDiscovery([
             discoveryProduct(1),
             discoveryProduct(2, {
@@ -555,27 +605,34 @@ describe('Messenger bounded product carousel (Batch 1b, PE-06 ≤3)', () => {
                 ],
             }),
         ]);
-        expect(payload.productCard).toHaveLength(1);
-        expect(payload.productCard[0].product_id).toBe('p-1');
+        expect(payload.productCard).toHaveLength(2);
+        expect(payload.productCard[1].subtitle).toContain('৳2,100–৳2,300');
     });
 
-    test('zero eligible cards falls back to today\'s text-only discovery output', () => {
+    test('text-only discovery fallback survives for genuinely uncardable turns (empty verified set)', () => {
+        // Under catalog-first rules an image-less verified product still gets
+        // a provider-safe element; the honest text-only path is reserved for
+        // turns with NO verified product at all (the MULTIPLE branch with an
+        // empty eligible set can no longer occur from verified rows alone).
         const { payload } = renderDiscovery([
             discoveryProduct(1, { image_url: null }),
             discoveryProduct(2, { image_url: null }),
         ]);
-        expect(payload.productCard).toBeNull();
+        expect(payload.productCard).toHaveLength(2);
+        expect(payload.productCard.every(card => !card.image_url)).toBe(true);
         expect(payload.attachments).toEqual([]);
         expect(payload.text).toContain('Denim Jacket Model 1');
         expect(payload.text).toContain('Which one');
     });
 
-    test('an unknown stock state earns no invented card token', () => {
+    test('unknown stock renders a truthful to-confirm label instead of an invented token', () => {
         const { payload } = renderDiscovery([
             discoveryProduct(1),
             discoveryProduct(2, { in_stock: null, quantity: 0 }),
         ]);
-        expect(payload.productCard).toHaveLength(1);
+        expect(payload.productCard).toHaveLength(2);
+        expect(payload.productCard[1].subtitle).toContain('Stock to confirm');
+        expect(payload.productCard[1].subtitle).not.toMatch(/In stock|Out of stock/i);
     });
 
     test('carousel titles and subtitles stay inside the Meta 80-char element budget', () => {
