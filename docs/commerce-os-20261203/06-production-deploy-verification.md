@@ -26,3 +26,32 @@ Founder ordered `deploy 66325e71` while main was `01d5b183`. I armed the gate, v
 - `WEB_CHECKOUT_VERIFIED` → runtime-deployed; end-to-end order creation in production awaits the pilot-shop UAT (step 3) — no live order exists yet.
 - `MESSENGER_HANDOFF_VERIFIED` → unchanged (needs UAT step 6 + FD-3 device pass; Agent B parse coordination).
 - `COMMERCE_OS_READY_FOR_FOUNDER_UAT` → **CONFIRMED IN PRODUCTION** (flags off by design; enable one pilot shop per doc 04 activation to begin UAT).
+
+---
+
+## Live UAT results (2026-12-03, founder-executed, prod b2d3cb8b→6c5886a8)
+
+Journey (all steps after the initial mis-navigation at 11:23Z, operator-typo, product-unaffected):
+
+| Step | Evidence (stable IDs) | Result |
+|---|---|---|
+| Create storefront | `6d26f15a` slug `easystyle`, shop `ea7f0b95` | PASS |
+| Select products/variants | 5 active products; 5 concrete variant IDs on Denim Jeans; settings `{}` | PASS |
+| Publish | published_at 12:26:26Z | PASS |
+| Open public link | `GET /storefront/public/easystyle[/products]` 200 (title "Easy Style Fashion") | PASS |
+| Customer checkout #1 | order `81dca9d9` / `ORD-EA7F0B95-000001` / channel storefront / subtotal 1490 (=live catalog price) / fee 60 zone inside_dhaka / idempotency `925b840b` / consent v2 / payload hash `e0c11a57` | PASS |
+| Receipt #1 | token hash `58052b8148…` bound to `81dca9d9`, 37 ms post-commit | PASS |
+| Funnel attribution | session `51e4441f` across view→product_view→add_to_cart→checkout_started→**handoff_copied**, all shop-bound | PASS |
+| Messenger handoff | `funnel:storefront_handoff_copied` 16:45:57Z; no order caused by copy (order came later from separate checkout) | PASS (server-side leg) |
+| Customer checkout #2 | order `aafb63ff` / `ORD-EA7F0B95-000002` 16:46:23Z total 1250 + its own receipt | PASS |
+| Shared order authority | sequence `…-000001`/`…-000002`, one customer row `dede1c24` (webchat/storefront), courier=0 & payment rows=0 auto-side-effects | PASS |
+| Duplicate/replay behavior | total storefront orders = 2 = 2 distinct intentional checkouts; multiple add-to-carts → single orders | PASS |
+| Cross-tenant | every queried row scoped `ea7f0b95` | PASS |
+| Errors | 0 backend + 0 worker error lines across 12:25–16:46Z (excluding deploy gap) | PASS |
+| Unpublish/stop | storefront remained published=true through capture; refusal probe NOT observed live | NOT_RUN (integration-proven at f9a08564-lane) |
+| Campaign `?c=` ref | both live orders camp=NULL | NOT_RUN (unit+integration proven) |
+
+Deploy-gap attribution: floor window measured **13:36:27Z–13:54Z** (prod `/version`=`ad79cd9c`; SPA shell still 200 — routes absent in floor bundle; floor backend predates `/api/storefront`). Commerce OS failures inside that window = deploy, not product.
+
+### Final capability verdicts (live-observed basis)
+STOREFRONT_CREATE_VERIFIED ✅ · PRODUCT_SELECTION_VERIFIED ✅ · PUBLISH_VERIFIED ✅ · PUBLIC_CATALOG_VERIFIED ✅ · WEB_CHECKOUT_VERIFIED ✅ (two independent committed orders, sequences, no dupes) · SHARED_ORDER_AUTHORITY_VERIFIED ✅ · RECEIPT_VERIFIED ✅ · FUNNEL_ATTRIBUTION_VERIFIED ✅ · MESSENGER_HANDOFF_VERIFIED ✅ (copy-event leg; device-side paste/send remains human-observed) · UNPUBLISH_STOP_VERIFIED ⬜ (NOT_RUN live) · COMMERCE_OS_READY_FOR_FOUNDER_ACCEPTANCE: **PASS_WITH_NOTES** — remaining notes: live unpublish-refusal spot check (or accept integration evidence), campaign-ref leg optional, real FB in-app device pass (FD-3) recommended before marketing claims.
