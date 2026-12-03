@@ -175,6 +175,43 @@ class OrderSessionController {
     }
 
     /**
+     * M-1 (founder amendment 6): merchant one-click conversion of the
+     * AI-prepared cart at the summary step. HUMAN-originated commit — rides
+     * the merchant order service (RBAC, server-authoritative live catalog
+     * pricing/stock, COD-unpaid, deterministic idempotency) and never the
+     * AI Action Gate; the autonomous-order-creation posture is unchanged.
+     */
+    static async merchantConvert(req, res) {
+        try {
+            const { id } = req.params;
+            const shopId = req.user.shopId;
+            const result = await OrderSessionService.convertSessionForMerchant(
+                id, shopId, req.user.userId,
+            );
+            return res.status(200).json({
+                success: true,
+                converted: true,
+                idempotent_replay: result.idempotentReplay === true,
+                order: {
+                    id: result.order.id,
+                    order_number: result.order.order_number,
+                    order_status: result.order.order_status,
+                    payment_status: result.order.payment_status,
+                    total: result.order.total,
+                },
+            });
+        } catch (error) {
+            const status = Number(error.status) >= 400 && Number(error.status) < 500
+                ? Number(error.status) : 500;
+            if (status === 500) console.error('Merchant convert error:', error);
+            return res.status(status).json({
+                success: false,
+                error: { code: error.code || 'CONVERT_FAILED', message: error.message },
+            });
+        }
+    }
+
+    /**
      * Cancel session
      */
     static async cancelSession(req, res) {

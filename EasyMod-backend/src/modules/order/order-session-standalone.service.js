@@ -2264,8 +2264,16 @@ class OrderSessionService {
         conversationId,
         confirmedSummaryHash,
         evidenceSnapshotHash,
+        // M-1 (founder amendment 6): human-originated dashboard conversion.
+        // Per the standing doctrine, an authenticated merchant action with
+        // proper RBAC is a HUMAN decision — it rides the merchant order path
+        // (orderService.createOrder: verifyShopAccess + server-authoritative
+        // catalog pricing, stock, COD-unpaid, subscription/RTO guards,
+        // deterministic idempotency) and NEVER the AI Action Gate. The AI
+        // posture below is untouched.
+        merchantActorUserId = null,
     } = {}) {
-        const { createOrderInternal } = getOrderServiceImports();
+        const { createOrderInternal, createOrder } = getOrderServiceImports();
         const { deriveCreateOrderIdempotencyKey, confirmedSummaryHash: hashSummary } = require('../ai/contracts/action.contract');
         const { verifyAuthorization } = require('../ai/action-gate');
         const cart = OrderSessionService.getCartItems(session, stepData);
@@ -2291,7 +2299,11 @@ class OrderSessionService {
             orderSessionId: session.id,
             confirmedSummaryHash: summaryHash,
         });
-        if (!verifyAuthorization(authorization, {
+        // The AI gate bar applies ONLY to agent-originated commits; the human
+        // merchant path (M-1) shares the exact orderData below but rides
+        // orderService.createOrder with its own RBAC + server-authoritative
+        // pricing/stock guards instead.
+        if (!merchantActorUserId && !verifyAuthorization(authorization, {
             actionType: 'CREATE_ORDER',
             shopId: session.shop_id,
             idempotencyKey,
@@ -2344,10 +2356,94 @@ class OrderSessionService {
             idempotency_key: idempotencyKey,
         };
 
+        if (merchantActorUserId) {
+            // Same builder, same deterministic idempotency key, human auth.
+            return createOrder(merchantActorUserId, session.shop_id, orderData, idempotencyKey);
+        }
         return createOrderInternal(session.shop_id, orderData, idempotencyKey, {
             authorization,
             evidenceSnapshotHash,
         });
+    }
+
+    /**
+     * M-1 (founder amendment 6): one-click merchant conversion of an
+     * AI-prepared cart. Human-originated, RBAC via the merchant session;
+     * the customer-facing "team member will confirm" contract and the AI
+     * mutation posture are untouched — no agent authority is broadened.
+     *
+     * Strict preconditions (all 409/404 with codes, never a half-commit):
+     * session exists under THIS shop; ACTIVE and at ORDER_SUMMARY; cart
+     * non-empty; name/phone/address complete; conversation linked (the
+     * idempotency key and the inbox attribution both require it). Prices and
+     * stock are NOT taken from the cart snapshot: orderService.createOrder
+     * recomputes every line against the LIVE catalog inside
+     * _createOrderCore (server-authoritative pricing, per-variant stock,
+     * COD-never-paid, RTO/subscription guards), so stale or forged cart
+     * facts cannot be committed. Double-click replays hit the deterministic
+     * idempotency key (or the already-COMPLETED session shortcut) — one
+     * order, always.
+     */
+    static async convertSessionForMerchant(sessionId, shopId, actorUserId) {
+        const session = await OrderSession.findOne({ where: { id: sessionId, shop_id: shopId } });
+        if (!session) {
+            const err = new Error('Order session not found');
+            err.code = 'SESSION_NOT_FOUND';
+            err.status = 404;
+            throw err;
+        }
+        if (session.status === 'COMPLETED' && session.created_order_id) {
+            const Order = require('./order.entity');
+            const existing = await Order.findByPk(session.created_order_id).catch(() => null);
+            if (existing && String(existing.shop_id) === String(shopId)) {
+                return { order: existing, idempotentReplay: true };
+            }
+        }
+        const fail = (code, message, status = 409) => {
+            const err = new Error(message);
+            err.code = code;
+            err.status = status;
+            throw err;
+        };
+        if (session.status !== 'ACTIVE' || session.current_step !== 'ORDER_SUMMARY') {
+            fail('SESSION_NOT_CONVERTIBLE', 'Only an active checkout at the summary step can be converted');
+        }
+        if (!session.conversation_id) {
+            fail('CONVERSATION_LINK_REQUIRED', 'This checkout has no linked conversation to attribute the order to');
+        }
+        const stepData = { ...(session.step_data || {}) };
+        const cart = OrderSessionService.getCartItems(session, stepData);
+        if (!cart.length) fail('CART_EMPTY', 'There are no cart items to convert');
+        if (!stepData.name || !stepData.phone || !stepData.address) {
+            fail('CHECKOUT_INCOMPLETE', 'Name, phone and delivery address are required before conversion');
+        }
+
+        const order = await OrderSessionService.createOrderFromSession(session, stepData, {
+            merchantActorUserId: actorUserId,
+            conversationId: session.conversation_id,
+        });
+
+        const finalizedStepData = { ...stepData };
+        delete finalizedStepData.awaiting_resume;
+        await session.update({
+            status: 'COMPLETED',
+            step_data: finalizedStepData,
+            created_order_id: order.id,
+            final_summary: OrderSessionService.generateOrderSummary(session, stepData),
+        });
+        if (session.customer_id) {
+            await OrderSessionService.enrichCustomer(
+                session.customer_id, stepData.name, stepData.phone,
+                {
+                    shopId: session.shop_id,
+                    channel: session.channel,
+                    customerChannelId: session.customer_channel_id,
+                    metaChannelId: session.meta_channel_id,
+                },
+            ).catch(() => {});
+        }
+
+        return { order, session: await session.reload() };
     }
 
     // ─── Customer enrichment ──────────────────────────────────────────────────

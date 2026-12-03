@@ -49,6 +49,7 @@ export type InboxActionReasonCode =
   | 'SEND_FAILED_AFTER_MUTATION'
   | 'SEND_NEEDS_RECONCILIATION'
   | 'CHECKOUT_WAITING_CUSTOMER'
+  | 'CHECKOUT_AWAITING_MERCHANT'
   | 'DRAFT_AWAITING_REVIEW'
   | 'HELD_MESSAGE'
   | 'OPPORTUNITY_OPEN'
@@ -59,6 +60,7 @@ export type InboxActionNextType =
   | 'review_draft'
   | 'reconcile_send'
   | 'resume_checkout'
+  | 'convert_checkout'
   | 'review_opportunity'
   | 'review_knowledge_gap';
 
@@ -66,8 +68,20 @@ export type InboxActionNextType =
 export type InboxActionNextAction =
   | { type: 'open_conversation' | 'review_draft' | 'reconcile_send' }
   | { type: 'resume_checkout'; step?: string | null }
+  | { type: 'convert_checkout'; session_id?: string | null }
   | { type: 'review_opportunity'; strength?: OpportunityStrength | null }
   | { type: 'review_knowledge_gap'; owner_domain?: string | null };
+
+/** M-1: the server-authoritative cart preview for a convertible checkout. */
+export interface InboxCheckoutPreview {
+  lines: Array<{ name: string | null; variant_label?: string | null; quantity: number; unit_price: number }>;
+  items_total: number;
+  delivery_charge: number;
+  grand_total: number;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  delivery_address?: string | null;
+}
 
 export type InboxActionSourceType =
   | 'conversation'
@@ -90,6 +104,9 @@ export interface InboxActionItem {
   /** Assignee id when a human owns the item; the UI shows state, never names. */
   owner: string | null;
   next_action: InboxActionNextAction;
+  /** M-1: present on CHECKOUT_AWAITING_MERCHANT items so the merchant never
+   *  has to reconstruct the cart from the thread. */
+  checkout_preview?: InboxCheckoutPreview | null;
   /** Only non-null when a stored fact grounds a real deadline (checkout expiry). */
   grounded_deadline?: string | null;
   /** When the underlying fact became actionable (ISO string). */

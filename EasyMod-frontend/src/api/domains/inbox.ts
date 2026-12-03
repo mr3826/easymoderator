@@ -30,6 +30,15 @@ export function isFeatureDisabled(error: unknown): boolean {
   return (e?.code ?? e?.response?.data?.error?.code) === 'FEATURE_DISABLED';
 }
 
+/**
+ * M-1: merchant one-click conversion of an AI-prepared cart at the summary
+ * step. Human commit path (owner/admin RBAC server-side); 409 codes surface
+ * to the caller so the panel can keep the item and show a retry.
+ */
+export async function convertCheckoutSession(sessionId: string): Promise<void> {
+  await httpClient.post(`/api/order-session/${encodeURIComponent(sessionId)}/merchant-convert`, {});
+}
+
 export async function getInboxActions(view: InboxActionView = 'attention'): Promise<InboxActionsResult> {
   try {
     const response: AxiosResponse<ApiResponse<InboxActionsResponse>> = await httpClient.get(
