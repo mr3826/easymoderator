@@ -78,7 +78,9 @@ describe('AI runtime flags', () => {
     describe('b1 — AI_PREORDER_CART_EDITS_ENABLED resolution', () => {
         test('EDIT_PREORDER_CART is registered as a distinct flag mapping', () => {
             expect(MUTATING_ACTION_FLAGS.EDIT_PREORDER_CART).toBe('AI_PREORDER_CART_EDITS_ENABLED');
-            expect(MUTATING_ACTION_FLAGS.CANCEL_ORDER_SESSION).toBe('AI_ORDER_MUTATIONS_ENABLED');
+            // Founder 2026-12-03 (§10): uncommitted-session cancel is preorder
+            // teardown → rides the cart-edits flag, never CREATE_ORDER's flag.
+            expect(MUTATING_ACTION_FLAGS.CANCEL_ORDER_SESSION).toBe('AI_PREORDER_CART_EDITS_ENABLED');
             expect(MUTATING_ACTION_FLAGS.CREATE_ORDER).toBe('AI_ORDER_MUTATIONS_ENABLED');
         });
 
@@ -90,6 +92,7 @@ describe('AI runtime flags', () => {
                 AI_ORDER_MUTATIONS_ENABLED: 'false',
             }, () => {
                 expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
+                expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(false);
             });
             withEnv({
                 NODE_ENV: 'production',
@@ -98,6 +101,7 @@ describe('AI runtime flags', () => {
                 AI_ORDER_MUTATIONS_ENABLED: 'true',
             }, () => {
                 expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(true);
+                expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(true);
             });
         });
 
@@ -110,7 +114,9 @@ describe('AI runtime flags', () => {
             }, () => {
                 expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(true);
                 expect(isDomainAgentActionEnabled('CREATE_ORDER')).toBe(false);
-                expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(false);
+                // §10 remap: the customer may abandon an UNCOMMITTED checkout
+                // under cart-only posture; committed-order creation stays denied.
+                expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(true);
             });
         });
 
@@ -123,6 +129,9 @@ describe('AI runtime flags', () => {
             }, () => {
                 expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
                 expect(isDomainAgentActionEnabled('CREATE_ORDER')).toBe(true);
+                // Explicit cart-edits OFF also denies session cancel (§10 remap):
+                // the split is deliberate, the unset fallback is the compat path.
+                expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(false);
             });
         });
 
@@ -139,6 +148,7 @@ describe('AI runtime flags', () => {
                 AI_ORDER_MUTATIONS_ENABLED: 'true',
             }, () => {
                 expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
+                expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(false);
                 // the malformed cart value must not bleed into order creation
                 expect(isDomainAgentActionEnabled('CREATE_ORDER')).toBe(true);
             });

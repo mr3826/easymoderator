@@ -11,12 +11,19 @@
 // AI_PREORDER_CART_EDITS_ENABLED switch; the fallback table below preserves
 // the migration-of-meaning rule — an UNSET dedicated flag resolves to the
 // EFFECTIVE value of AI_ORDER_MUTATIONS_ENABLED, so every existing deployment
-// keeps exactly today's behavior with the new variable absent. Cancellation
-// intentionally stays with order mutations (it destroys an order session).
+// keeps exactly today's behavior with the new variable absent.
+//
+// Founder decision 2026-12-03 (contextual-commerce amendment §10): cancelling
+// an UNCOMMITTED order session is preorder teardown, not order mutation — it
+// destroys only the pending cart (order_sessions row), never a committed
+// Order. CANCEL_ORDER_SESSION therefore rides the SAME cart-edits flag as
+// add/remove/setqty/bindVariant. The unset fallback keeps legacy deployments
+// byte-identical; committed-order cancellation remains outside the AI action
+// set entirely (merchant-only), so no order-mutation authority is broadened.
 const MUTATING_ACTION_FLAGS = Object.freeze({
     CREATE_ORDER: 'AI_ORDER_MUTATIONS_ENABLED',
     EDIT_PREORDER_CART: 'AI_PREORDER_CART_EDITS_ENABLED',
-    CANCEL_ORDER_SESSION: 'AI_ORDER_MUTATIONS_ENABLED',
+    CANCEL_ORDER_SESSION: 'AI_PREORDER_CART_EDITS_ENABLED',
     BOOK_COURIER: 'AI_COURIER_BOOKING_ENABLED',
     ACCEPT_PAYMENT: 'AI_PAYMENT_ACCEPTANCE_ENABLED',
     CREATE_SUPPORT_CASE: 'AI_SUPPORT_CASE_ENABLED',

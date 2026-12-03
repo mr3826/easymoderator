@@ -859,7 +859,7 @@ describe('Commerce journey (Batch 3) — mid-journey variant deactivation + tena
 describe('Commerce journey (contextual-commerce) — J10 one coherent multilingual conversation, cart-only posture', () => {
     const J = {};
 
-    test('J10 Banglish start captures variant+quantity, Bangla interruption preserves cart, Continue tap advances, English checkout reaches a variant-honest summary, confirm/cancel stay honestly blocked with ZERO orders', async () => {
+    test('J10 Banglish start captures variant+quantity, Bangla interruption preserves cart, Continue tap advances, English checkout reaches a variant-honest summary, confirm stays honestly blocked with ZERO orders, cancel tears down the uncommitted session (§10 remap)', async () => {
         // Fixture: a product with a concrete numeric Size option (the "32" case).
         const product = await models.Product.create({
             shop_id: IDS.shopA, name: 'Denim Jeans', price: 1290,
@@ -953,7 +953,11 @@ describe('Commerce journey (contextual-commerce) — J10 one coherent multilingu
         // ── Turn 9: Confirm under the LIVE cart-only posture (mutations flag off):
         // honest merchant-review wording, ZERO orders attributable to this session.
         const authorizedCreatesBefore = (await gateAudits(IDS.shopA, 'authorized', 'CREATE_ORDER')).length;
+        // The EXACT live stage-ii posture: cart-edits explicitly true, order
+        // mutations explicitly false (an unset cart flag would fall back to the
+        // mutations flag and deny cancel — the migration-of-meaning contract).
         process.env.AI_ORDER_MUTATIONS_ENABLED = 'false';
+        process.env.AI_PREORDER_CART_EDITS_ENABLED = 'true';
         try {
             const beforeConfirm = await aiMessageIds(J.thread);
             await runInbound(J.thread, 'নিশ্চিত করুন', { quick_reply: { payload: confirmPayload } });
@@ -966,14 +970,25 @@ describe('Commerce journey (contextual-commerce) — J10 one coherent multilingu
             expect((await gateAudits(IDS.shopA, 'authorized', 'CREATE_ORDER')).length).toBe(authorizedCreatesBefore);
             expect((await gateAudits(IDS.shopA, 'denied', 'CREATE_ORDER')).length).toBeGreaterThanOrEqual(1);
 
-            // ── Turn 10 (Banglish cancel): CANCEL_ORDER_SESSION rides the same
-            // denied flag — honest copy, session preserved, no silent broadening.
+            // ── Turn 10 (Banglish cancel): §10 remap (founder 2026-12-03) —
+            // CANCEL_ORDER_SESSION rides the cart-edits flag, so abandoning an
+            // UNCOMMITTED checkout is authorized under cart-only posture. The
+            // session is torn down through the real gate; zero orders remain.
+            const beforeCancel = await aiMessageIds(J.thread);
             await runInbound(J.thread, 'cancel koren');
+            const cancelReply = await newAiMessage(J.thread, beforeCancel);
+            expect(cancelReply.content).toMatch(/বাতিল করা হলো|cancelled/i);
             session = await sessionFor();
-            expect(session).not.toBeNull(); // still ACTIVE — the denial is honest
-            expect((await gateAudits(IDS.shopA, 'denied', 'CANCEL_ORDER_SESSION')).length).toBeGreaterThanOrEqual(1);
+            expect(session).toBeNull(); // no ACTIVE session survives the cancel
+            const cancelledRow = await OrderSession.findOne({
+                where: { shop_id: IDS.shopA, customer_channel_id: J.thread.psid, status: 'CANCELLED' },
+            });
+            expect(cancelledRow).not.toBeNull();
+            expect(cancelledRow.created_order_id ?? null).toBeNull();
+            expect((await gateAudits(IDS.shopA, 'authorized', 'CANCEL_ORDER_SESSION')).length).toBeGreaterThanOrEqual(1);
         } finally {
             delete process.env.AI_ORDER_MUTATIONS_ENABLED;
+            delete process.env.AI_PREORDER_CART_EDITS_ENABLED;
         }
         // Amendment 5 (scoped, not global): zero orders for THIS customer.
         expect(await models.Order.count({ where: { shop_id: IDS.shopA, customer_id: J.thread.customer.id } })).toBe(0);
