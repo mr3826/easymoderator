@@ -536,7 +536,15 @@ async function handleOrderFlow({
         response: sessionResult.prompt,
         confidence: 1.0,
         sourceReferences: null,
-        meta: { order_session: sessionResult.session_id ? 'started' : 'not_started', out_of_stock: !!sessionResult.out_of_stock },
+        meta: {
+            order_session: sessionResult.session_id ? 'started' : 'not_started',
+            // UAT M-A (receipt #20): the START turn is itself a decision point
+            // (§7 combined capture can land straight on ADD_MORE); carry the id
+            // so the worker can author state-appropriate choices from the
+            // loaded session's step (start meta deliberately carries no step).
+            ...(sessionResult.session_id ? { session_id: sessionResult.session_id } : {}),
+            out_of_stock: !!sessionResult.out_of_stock,
+        },
     };
 }
 
