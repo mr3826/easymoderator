@@ -773,7 +773,15 @@ async function loadConversationHistory(conversationId, excludeIds) {
                 content: m.content,
                 message: m.content,
                 createdAt: m.created_at || m.createdAt || null,
-                sourceReferences: metadata.sourceReferences || metadata.source_references || null,
+                // REAL M-B root cause (third UAT proof, 07:22Z): storeAIResponse
+                // persists product references on the messages SOURCE_REFERENCES
+                // COLUMN, but history was built from the metadata bag, where
+                // that key never exists. contextProductIds therefore saw an
+                // empty transcript on every follow-up ("32 সাইজটা আছে?") no
+                // matter how correctly the write side populated it. Read the
+                // column first; keep the legacy metadata fallbacks.
+                sourceReferences: m.source_references || m.sourceReferences
+                    || metadata.sourceReferences || metadata.source_references || null,
                 productPresentation: metadata.product_presentation || metadata.productPresentation || null,
             };
         });
