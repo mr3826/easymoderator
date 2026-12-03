@@ -18,6 +18,10 @@ Commits: `5e54e1e4` (Stage A docs) → `d5d74960` (implementation) → `39abad0c
 | Browser e2e (mock-only) | playwright `commerce-os-storefront.spec.ts`, 390×844 | **4/4 passed**: full journey incl. reload-persisted cart, idempotency-key header asserted, campaign in payload, no price sent, receipt link renders + resolves; CHECKOUT_TOTAL_CHANGED reconfirm flow; handoff clipboard→m.me popup with no-send wording and zero checkout attempts; unpublished degradation |
 | Security suites | jest `src/security` | 11 suites / 143 green **unmodified** |
 
+## CI on final head `03aa9c19` (PR #360, run 47044119823) — ALL GREEN
+
+Quality fast (affected backend/frontend) · **Backend integration (PostgreSQL + Redis) — includes the new storefront-commerce integration suite on CI Node-20** · Meta-shaped E2E (AI trust boundary) · Frontend Playwright (mock-only) · Frontend build/unit (Quality) · Growth OS PR verification (build gate + image smoke + browser E2E) · Historical secret scan · Security Scan · Production dependency audit · Protected paths untouched · Isolation guard · Mobile CI · Deployment configuration dry run · Docker build validation · PR Merge Gate. Deploy/qualify jobs correctly skipped (not merged; founder-gated).
+
 ## What is NOT claimed (evidence boundary)
 
 - No production runtime executed: nothing deployed; pilot flags remain off; no real merchant/customer session yet.
