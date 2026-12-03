@@ -3160,24 +3160,11 @@ async function processMessageJob(job) {
         }
     }
 
-    // M-B fix (live UAT receipt #20): the deterministic grounding paths in
-    // intent-router return {response, confidence, source} WITHOUT
-    // sourceReferences, so a verified product answer (price/stock with variant
-    // chips) persisted a reference-less assistant turn — and the documented
-    // contextProductIds contract clears product context on exactly that. The
-    // next turn ("32 সাইজটা আছে?") then searched raw text and answered
-    // NOT_FOUND. Supplement references from the turn's own VERIFIED evidence
-    // (single site, no router change); nothing verified keeps today's
-    // intentional-clear semantics byte-identical.
-    if (!orderFlow.handled && !sourceReferences
-        && Array.isArray(groundingEvidence?.verifiedProducts)) {
-        const refs = groundingEvidence.verifiedProducts
-            .filter((p) => p && p.id)
-            .slice(0, 5)
-            .map((p) => ({ kind: 'product', id: String(p.id), contextEligible: true }));
-        if (refs.length) sourceReferences = refs;
-    }
-
+    // M-B fix v2 (UAT re-run proof): reference supplementation for the
+    // deterministic grounding replies is computed AT THE SINGLE STORE SITE
+    // (below) from the very evidence object the row records — the earlier
+    // mid-function attempt demonstrably did not survive to persistence on the
+    // live turn. Nothing else changes.
     const committedOrder = orderFlow.meta?.completed && orderFlow.meta?.order
         ? orderFlow.meta.order
         : null;
@@ -3488,6 +3475,23 @@ async function processMessageJob(job) {
         const contentWithResume = resumeHint && String(content || '').trim()
             ? `${content}${resumeHint}`
             : content;
+        // M-B fix v2: derive persisted context references HERE, from the same
+        // evidence object grounding_verified_product_ids records — computed at
+        // the single store site so it necessarily reflects the FINAL
+        // post-gate evidence (the earlier mid-function supplement was proven
+        // live-ineffective by the UAT re-run: price turn stored VERIFIED ids
+        // but no source_references). Handled (bridge-owned) turns keep their
+        // explicit refs (F1 tap grounding; committed turns null above).
+        // Nothing verified → null → intentional-clear semantics unchanged.
+        let storeSourceReferences = sourceReferences || null;
+        if (!storeSourceReferences && !orderFlow.handled
+            && Array.isArray(groundingEvidence?.verifiedProducts)) {
+            const refs = groundingEvidence.verifiedProducts
+                .filter((p) => p && p.id)
+                .slice(0, 5)
+                .map((p) => ({ kind: 'product', id: String(p.id), contextEligible: true }));
+            if (refs.length) storeSourceReferences = refs;
+        }
         return ConversationStateService.storeAIResponse(conversationId, contentWithResume, {
             platform,
             confidence,
@@ -3495,7 +3499,15 @@ async function processMessageJob(job) {
             ai_disclosure_applied: aiDisclosureApplied,
             order_flow: orderFlow.meta || null,
             interaction_id: turnInteractionId || null,
-            sourceReferences: sourceReferences || null,
+            // M-B fix v2: when the reply carried no references, persist the
+            // turn's VERIFIED product ids as context pointers from the same
+            // evidence object grounding_verified_product_ids records below —
+            // consistency guaranteed by construction, and the store site runs
+            // after every evidence revalidation the gate performs.
+            // Handled (bridge-owned) turns keep their explicit refs (F1 tap
+            // grounding; receipt turns null out above). Nothing verified →
+            // null → today's intentional-clear semantics byte-identical.
+            sourceReferences: storeSourceReferences,
             product_presentation: productPresentation || null,
             grounding_decision: groundingVerdict?.decision || null,
             grounding_reason: groundingVerdict?.reasonCode || null,
