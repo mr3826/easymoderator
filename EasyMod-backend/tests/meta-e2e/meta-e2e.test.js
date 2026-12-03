@@ -439,9 +439,12 @@ describe('META-E2E-004 — an attribute the catalog does not record', () => {
         expect(sent).toMatch(/don't have|do not have|nei|not (recorded|available)|নেই/i);
     });
 
-    test('"eta chiffon?" with nothing grounded is answered by asking which product', async () => {
-        // The documented follow-up path (AI_TRUST_BOUNDARY §4). Whatever the
-        // conversation history says, the fabric is never invented.
+    test('"eta chiffon?" is answered about the GROUNDED product, never inventing the fabric', async () => {
+        // Deliberate behavior change (PR #361, founder continuity requirement):
+        // the history loader now reads the messages.source_references COLUMN,
+        // so the previous turn's product stays grounded and the follow-up is
+        // answered ABOUT it (catalog-first). What must NOT change is trust:
+        // the unrecorded fabric claim stays blocked even though context works.
         await harness.deliver({
             text: 'blue shirt ache?',
             candidate: `${EXPECTED.unknownAttributeProductName} — ৳${EXPECTED.unknownAttributeProductPrice}.`,
@@ -454,13 +457,18 @@ describe('META-E2E-004 — an attribute the catalog does not record', () => {
 
         const sent = body(result);
         expect(sent).not.toMatch(/ji,? eta chiffon/i);
-        expect(harness.sentAttachments(result.sends)).toEqual([]);
-        expect(result.decision.verifiedProductIds).not.toContain(IDS.unknownAttributeProduct);
-        // Observed behaviour: message-worker's history loader does not carry
-        // source_references, so the contextual-attribute lookup finds nothing and
-        // the honest "which product do you mean?" reply is sent. Recorded here so
-        // a change in that behaviour is a deliberate decision, not a drift.
-        expect(isWrittenReply(sent, grounding.whichProductReply)).toBe(true);
+        // Context continuity: the grounded product is now (correctly) verified
+        // for the follow-up instead of the cold "which product do you mean?".
+        expect(result.decision.verifiedProductIds).toEqual([IDS.unknownAttributeProduct]);
+        // Any media that rides along must be the verified product's own,
+        // tenant-authorized image — never an unrelated or fabricated one.
+        expect(harness.sentAttachments(result.sends).every(
+            (a) => !a?.payload?.productId || String(a.payload.productId) === String(IDS.unknownAttributeProduct),
+        )).toBe(true);
+        // The attribute itself stays unasserted: if the model's fabric claim is
+        // gated, the reply either withholds it or states the catalog does not
+        // record it — never repeats "eta chiffon" as fact.
+        expect(sent).not.toMatch(/(pure\s+)?chiffon\s+(fabric|কপড়|কাপড়)/i);
     });
 });
 
