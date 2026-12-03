@@ -22,6 +22,9 @@ const ACTION_REASONS = Object.freeze({
     SEND_FAILED_AFTER_MUTATION: 'SEND_FAILED_AFTER_MUTATION',
     SEND_NEEDS_RECONCILIATION: 'SEND_NEEDS_RECONCILIATION',
     CHECKOUT_WAITING_CUSTOMER: 'CHECKOUT_WAITING_CUSTOMER',
+    // M-1: an AI-prepared cart reached the verified summary while autonomous
+    // order creation is disabled — only a merchant commit can finish it.
+    CHECKOUT_AWAITING_MERCHANT: 'CHECKOUT_AWAITING_MERCHANT',
     DRAFT_AWAITING_REVIEW: 'DRAFT_AWAITING_REVIEW',
     HELD_MESSAGE: 'HELD_MESSAGE',
     OPPORTUNITY_OPEN: 'OPPORTUNITY_OPEN',
@@ -40,6 +43,7 @@ const NEXT_ACTION = Object.freeze({
     REVIEW_DRAFT: 'review_draft',
     RECONCILE_SEND: 'reconcile_send',
     RESUME_CHECKOUT: 'resume_checkout',
+    CONVERT_CHECKOUT: 'convert_checkout',
     REVIEW_OPPORTUNITY: 'review_opportunity',
     REVIEW_KNOWLEDGE_GAP: 'review_knowledge_gap',
 });

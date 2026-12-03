@@ -1780,6 +1780,10 @@
     "clearCustomerFilter": "কাস্টমার ফিল্টার মুছুন",
     "actions": {
       "assigned": "দায়িত্ব দেওয়া",
+      "checkoutTotal": "মোট {{total}}",
+      "convert": {
+        "retry": "আবার চেষ্টা করুন"
+      },
       "bucket": {
         "COMMITTED_WITHOUT_ACK": "পাঠাতে সমস্যা",
         "CUSTOMER_BLOCKED": "গ্রাহক আটকে আছেন",
@@ -1793,12 +1797,14 @@
         "open_conversation": "চ্যাট খুলুন",
         "reconcile_send": "পাঠানো যাচাই করুন",
         "resume_checkout": "চেকআউট চালু করুন",
+        "convert_checkout": "অর্ডারে রূপান্তর করুন",
         "review_draft": "ড্রাফট দেখুন",
         "review_knowledge_gap": "প্রশ্নটি দেখুন",
         "review_opportunity": "সুযোগ দেখুন"
       },
       "partial": "কিছু অ্যাকশন উৎস লোড হয়নি — এই কিউ অসম্পূর্ণ হতে পারে।",
       "reason": {
+        "CHECKOUT_AWAITING_MERCHANT": "AI চেকআউট প্রস্তুত করেছে — নিশ্চিত করে অর্ডার তৈরি করুন",
         "CHECKOUT_WAITING_CUSTOMER": "গ্রাহক চেকআউটে আটকে আছেন",
         "DRAFT_AWAITING_REVIEW": "AI ড্রাফট আপনার অনুমতির অপেক্ষায়",
         "HANDOFF_SUSPENDED_CHECKOUT": "মানুষ দেখছেন — চেকআউট থেমে আছে",

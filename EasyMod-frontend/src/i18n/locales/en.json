@@ -1780,6 +1780,10 @@
     "clearCustomerFilter": "Clear customer filter",
     "actions": {
       "assigned": "Assigned",
+      "checkoutTotal": "Total {{total}}",
+      "convert": {
+        "retry": "Retry conversion"
+      },
       "bucket": {
         "COMMITTED_WITHOUT_ACK": "Delivery trouble",
         "CUSTOMER_BLOCKED": "Customer blocked",
@@ -1792,6 +1796,7 @@
       "next": {
         "open_conversation": "Open chat",
         "reconcile_send": "Check send",
+        "convert_checkout": "Convert to order",
         "resume_checkout": "Resume checkout",
         "review_draft": "Review draft",
         "review_knowledge_gap": "Review question",
@@ -1799,6 +1804,7 @@
       },
       "partial": "Some action sources could not load — this queue may be incomplete.",
       "reason": {
+        "CHECKOUT_AWAITING_MERCHANT": "Checkout prepared by the AI — confirm to create the order",
         "CHECKOUT_WAITING_CUSTOMER": "Customer stuck in checkout",
         "DRAFT_AWAITING_REVIEW": "AI draft waiting for your OK",
         "HANDOFF_SUSPENDED_CHECKOUT": "Checkout paused while a human steps in",

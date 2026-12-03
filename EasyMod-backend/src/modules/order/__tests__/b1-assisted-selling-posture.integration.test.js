@@ -900,3 +900,76 @@ describe('b1 posture P9 — end-state side-effect sweep (nothing but session car
         expect(shopBCreateJourneyAuthorized).toBe(0);
     }, 60000);
 });
+
+describe('M-1 merchant cart conversion — human commit under the SAME cart-only posture', () => {
+    const makeStaff = async (shopId) => {
+        const { User, UserShop } = models;
+        const user = await User.create({
+            email: `b1staff-${randomUUID().slice(0, 8)}@example.test`,
+            password: 'unused-test-hash', full_name: 'B1 Viewer', settings: {},
+        });
+        await UserShop.create({ user_id: user.id, shop_id: shopId, role: 'staff', is_active: true });
+        return { Authorization: `Bearer ${generateAccessToken({
+            userId: user.id, email: user.email, shopId,
+            tokenVersion: user.token_version || 0, mfaVerified: true,
+        })}` };
+    };
+
+    test('owner converts the AI-prepared cart; AI CREATE_ORDER remains never-authorized; replay is one order', async () => {
+        T.m1 = await makeThread({ shopId: IDS.shopA, metaChannelId: IDS.channelA, name: 'M1 Customer', psid: '7000000000000901' });
+        await runInbound(T.m1, 'I want to order B1 Posture Tunjur');
+        let session = await OrderSession.findOne({
+            where: { shop_id: IDS.shopA, customer_channel_id: T.m1.psid, status: 'ACTIVE' },
+        });
+        expect(session).not.toBeNull();
+        // Typed option value binds the variant through the same gated path
+        // (#355 free-text equivalence) — the cart the merchant converts must
+        // carry the variant the customer actually chose.
+        await runInbound(T.m1, 'Size M');
+        session = await OrderSession.findByPk(session.id);
+        expect(String(session.product_info.variant_id)).toBe(String(T.sizeM.id));
+        session = await walkToSummary(T.m1, session);
+        expect(session.current_step).toBe('ORDER_SUMMARY');
+        const sid = String(session.id);
+        const charge = Number(session.step_data.delivery_charge || 0);
+
+        const viewer = await makeStaff(IDS.shopA); // staff role — requireOwnerOrAdmin must reject
+        const denied = await request(app)
+            .post(`/api/order-session/${sid}/merchant-convert`)
+            .set(viewer);
+        expect(denied.status).toBe(403);
+
+        const res = await request(app)
+            .post(`/api/order-session/${sid}/merchant-convert`)
+            .set(T.authA);
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ success: true, converted: true });
+        const orderId = res.body.order.id;
+        expect(res.body.order.payment_status).toBe('unpaid');
+
+        session = await OrderSession.findByPk(sid);
+        expect(session.status).toBe('COMPLETED');
+        expect(String(session.created_order_id)).toBe(String(orderId));
+        expect(await orderCount(IDS.shopA)).toBe(1);
+
+        // The commit was HUMAN: the kill switch never authorized a CREATE_ORDER.
+        expect(await gateCount(IDS.shopA, 'authorized', 'CREATE_ORDER')).toBe(0);
+        expect(await gateCount(IDS.shopA, 'denied', 'CREATE_ORDER')).toBeGreaterThan(0); // A4's blocked confirm
+
+        const replay = await request(app)
+            .post(`/api/order-session/${sid}/merchant-convert`)
+            .set(T.authA);
+        expect(replay.status).toBe(200);
+        expect(replay.body.idempotent_replay).toBe(true);
+        expect(String(replay.body.order.id)).toBe(String(orderId));
+        expect(await orderCount(IDS.shopA)).toBe(1);
+
+        const order = await models.Order.findByPk(orderId);
+        const items = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
+        expect(items[0]).toMatchObject({ variant_id: String(T.sizeM.id), quantity: 1 });
+        expect(Number(items[0].price)).toBe(2500); // live catalog price, not a body-supplied value
+        expect(Number(order.total)).toBe(2500 + charge);
+        expect(order.customer_phone).toBe('01712345678');
+        expect(order.order_status).toBe('confirmed');
+    }, 150000);
+});

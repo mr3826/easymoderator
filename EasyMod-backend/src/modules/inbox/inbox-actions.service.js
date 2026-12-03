@@ -142,12 +142,54 @@ async function getInboxActions(shopId, { now = Date.now(), view = 'attention', a
         limit: CONVERSATION_SCAN_CAP,
     })).catch(() => { partial = true; return []; });
     const WAIT_MS = 15 * 60 * 1000;
+    // M-1 idle window for a verified-but-uncommittable summary (autonomous
+    // creation disabled): after 2 minutes of no customer activity the cart
+    // becomes an actionable merchant item with its full preview.
+    const MERCHANT_WAIT_MS = 2 * 60 * 1000;
     for (const s of blockedSessions) {
         const stepData = s.step_data || {};
         const suspended = s.status === 'SUSPENDED';
         const deferredStep = stepData.awaiting_resume || null;
         const lastActivity = s.last_activity_at ? new Date(s.last_activity_at).getTime() : now;
-        if (!suspended && !(deferredStep && now - lastActivity > WAIT_MS)) continue;
+        const awaitingMerchant = s.status === 'ACTIVE' && s.current_step === 'ORDER_SUMMARY'
+            && now - lastActivity > MERCHANT_WAIT_MS;
+        if (!suspended && !awaitingMerchant && !(deferredStep && now - lastActivity > WAIT_MS)) continue;
+        if (awaitingMerchant) {
+            const cartLines = (Array.isArray(stepData.cart) && stepData.cart.length)
+                ? stepData.cart
+                : (s.product_info && s.product_info.id ? [{
+                    name: s.product_info.name, quantity: s.product_info.quantity || 1, price: s.product_info.price,
+                }] : []);
+            const itemsTotal = cartLines.reduce((sum, l) => sum + (Number(l.price) || 0) * (Number(l.quantity) || 1), 0);
+            items.push({
+                bucket: ACTION_BUCKETS.CUSTOMER_BLOCKED,
+                item_key: `session:${s.id}`,
+                reason_code: ACTION_REASONS.CHECKOUT_AWAITING_MERCHANT,
+                source: { type: 'order_session', id: s.id },
+                conversation_id: s.conversation_id || null,
+                customer_id: s.customer_id || null,
+                status: 'awaiting_merchant_confirmation',
+                owner: null,
+                next_action: { type: NEXT_ACTION.CONVERT_CHECKOUT, session_id: s.id },
+                checkout_preview: {
+                    lines: cartLines.map((l) => ({
+                        name: l.name || null,
+                        variant_label: l.variant_label || null,
+                        quantity: Number(l.quantity) || 1,
+                        unit_price: Number(l.price) || 0,
+                    })),
+                    items_total: itemsTotal,
+                    delivery_charge: Number(stepData.delivery_charge || 0),
+                    grand_total: itemsTotal + Number(stepData.delivery_charge || 0),
+                    customer_name: stepData.name || null,
+                    customer_phone: stepData.phone || null,
+                    delivery_address: stepData.address || null,
+                },
+                grounded_deadline: s.expires_at || null,
+                since: s.last_activity_at || new Date(),
+            });
+            continue;
+        }
         items.push({
             bucket: ACTION_BUCKETS.CUSTOMER_BLOCKED,
             item_key: `session:${s.id}`,

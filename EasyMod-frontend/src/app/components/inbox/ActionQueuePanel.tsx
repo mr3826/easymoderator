@@ -13,7 +13,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, RefreshCw, TriangleAlert } from "lucide-react";
 import { motion } from "motion/react";
-import { getInboxActions, type InboxActionsResult } from "@/api/domains/inbox";
+import { convertCheckoutSession, getInboxActions, type InboxActionsResult } from "@/api/domains/inbox";
 import {
   INBOX_ACTION_BUCKET_NAME,
   INBOX_ACTION_BUCKET_ORDER,
@@ -64,6 +64,7 @@ const REASON_LABEL_KEYS: Record<InboxActionReasonCode, string> = {
   SEND_FAILED_AFTER_MUTATION: "inbox.actions.reason.SEND_FAILED_AFTER_MUTATION",
   SEND_NEEDS_RECONCILIATION: "inbox.actions.reason.SEND_NEEDS_RECONCILIATION",
   CHECKOUT_WAITING_CUSTOMER: "inbox.actions.reason.CHECKOUT_WAITING_CUSTOMER",
+  CHECKOUT_AWAITING_MERCHANT: "inbox.actions.reason.CHECKOUT_AWAITING_MERCHANT",
   DRAFT_AWAITING_REVIEW: "inbox.actions.reason.DRAFT_AWAITING_REVIEW",
   HELD_MESSAGE: "inbox.actions.reason.HELD_MESSAGE",
   OPPORTUNITY_OPEN: "inbox.actions.reason.OPPORTUNITY_OPEN",
@@ -75,6 +76,7 @@ const NEXT_ACTION_LABEL_KEYS: Record<InboxActionNextType, string> = {
   review_draft: "inbox.actions.next.review_draft",
   reconcile_send: "inbox.actions.next.reconcile_send",
   resume_checkout: "inbox.actions.next.resume_checkout",
+  convert_checkout: "inbox.actions.next.convert_checkout",
   review_opportunity: "inbox.actions.next.review_opportunity",
   review_knowledge_gap: "inbox.actions.next.review_knowledge_gap",
 };
@@ -109,6 +111,10 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
   const [view, setView] = useState<InboxActionView>('attention');
   const requestIdRef = useRef(0);
   const viewRef = useRef<InboxActionView>(view);
+  // M-1: per-session convert state ('busy' disables; 'failed' keeps the
+  // button for a retry — the server side is idempotent, so double-taps are
+  // safe by construction).
+  const [convertState, setConvertState] = useState<Record<string, 'busy' | 'failed'>>({});
 
   const refresh = useCallback(async (forView?: InboxActionView) => {
     const active = forView ?? viewRef.current;
@@ -124,6 +130,21 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
       if (requestId === requestIdRef.current) setRefreshing(false);
     }
   }, []);
+
+  const convertCheckout = useCallback(async (sessionId: string) => {
+    setConvertState((prev) => ({ ...prev, [sessionId]: 'busy' }));
+    try {
+      await convertCheckoutSession(sessionId);
+      await refresh();
+      setConvertState((prev) => {
+        const next = { ...prev };
+        delete next[sessionId];
+        return next;
+      });
+    } catch {
+      setConvertState((prev) => ({ ...prev, [sessionId]: 'failed' }));
+    }
+  }, [refresh]);
 
   const onSseRefreshRef = useRef(onSseRefresh);
   useEffect(() => { onSseRefreshRef.current = onSseRefresh; });
@@ -239,8 +260,19 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
             >
               {bucketItems.map((item) => {
                 const href = deepLinkFor(item);
+                const convertSessionId = item.next_action.type === "convert_checkout"
+                  ? item.next_action.session_id ?? item.source.id : null;
+                const preview = item.checkout_preview;
                 return (
                   <motion.li key={item.item_key} variants={fadeUp} data-testid="action-item">
+                    {preview && (
+                      <p data-testid="action-checkout-preview" className="pt-1 text-xs text-em-text-secondary">
+                        {preview.lines.map((line) => `${line.name}${line.variant_label ? ` · ${line.variant_label}` : ""} ×${line.quantity}`).join(", ")}
+                        {" · "}
+                        {t("inbox.actions.checkoutTotal", { total: preview.grand_total })}
+                        {preview.customer_name ? ` · ${preview.customer_name} (${preview.customer_phone ?? "-"})` : ""}
+                      </p>
+                    )}
                     <div className="flex items-center gap-2 py-1.5">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm text-em-text-primary">
@@ -261,6 +293,22 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
                           )}
                         </div>
                       </div>
+                      {convertSessionId && (
+                        <button
+                          type="button"
+                          disabled={convertState[convertSessionId] === 'busy'}
+                          onClick={() => convertCheckout(convertSessionId)}
+                          data-testid="action-convert-checkout"
+                          aria-label={t(convertState[convertSessionId] === 'failed'
+                            ? "inbox.actions.convert.retry"
+                            : "inbox.actions.next.convert_checkout")}
+                          className={`inline-flex min-h-11 shrink-0 items-center gap-1 px-2 py-2 text-sm font-semibold text-white bg-em-violet-700 rounded-md hover:opacity-90 disabled:opacity-50 ${FOCUS_RING}`}
+                        >
+                          {t(convertState[convertSessionId] === 'failed'
+                            ? "inbox.actions.convert.retry"
+                            : "inbox.actions.next.convert_checkout")}
+                        </button>
+                      )}
                       {href ? (
                         <button
                           type="button"

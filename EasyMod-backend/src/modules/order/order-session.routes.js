@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const OrderSessionController = require('./order-session.controller');
 const { authenticate } = require('../../middleware/auth.middleware');
 const { verifyShopAccess } = require('../../middleware/shop-access.middleware');
+const { requireOwnerOrAdmin } = require('../../middleware/shop-permission.middleware');
 
 const router = express.Router();
 
@@ -56,6 +57,13 @@ router.get('/:id/state', OrderSessionController.getSessionState);
  * Confirm order (equivalent to answering YES to summary)
  */
 router.post('/:id/confirm', OrderSessionController.confirmOrder);
+
+/**
+ * POST /api/order-session/:id/merchant-convert
+ * M-1: merchant (owner/admin) one-click conversion of an AI-prepared cart
+ * at the summary step. Human commit path; never an AI mutation.
+ */
+router.post('/:id/merchant-convert', requireOwnerOrAdmin, OrderSessionController.merchantConvert);
 
 /**
  * POST /api/order-session/:id/cancel
