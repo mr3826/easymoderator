@@ -38,6 +38,15 @@ const ALLOWED_FUNNEL_EVENTS = new Set([
     'renewal_failed',
     'partner_applied',
     'partner_approved',
+    // Commerce OS storefront journey (Agent C). Recorded ONLY through the
+    // storefront's own server-bound public route, which resolves shop_id from
+    // the published storefront row — never from client claims. Metadata carries
+    // slug/product_id/variant_id/position/session_id/campaign_ref only.
+    'storefront_view',
+    'storefront_product_view',
+    'storefront_add_to_cart',
+    'storefront_checkout_started',
+    'storefront_handoff_copied',
 ]);
 const PUBLIC_FUNNEL_EVENTS = new Set([
     'landing_view',

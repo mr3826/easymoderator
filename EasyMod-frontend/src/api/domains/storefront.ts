@@ -31,9 +31,72 @@ export interface StorefrontDetails {
   description: string | null;
   logo_url: string | null;
   settings: {
-    delivery_fee: number;
+    delivery_fee: number | null;
+    delivery_fee_mode?: "merchant_zones" | "flat";
     delivery_note: string | null;
   };
+}
+
+export interface StorefrontQuoteLine {
+  product_id: string;
+  variant_id: string | null;
+  name: string | null;
+  name_bn: string | null;
+  option_name: string | null;
+  option_value: string | null;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  available: boolean | null;
+}
+
+export interface StorefrontQuote {
+  items: StorefrontQuoteLine[];
+  subtotal: number;
+  delivery_fee: number;
+  delivery_zone: string | null;
+  delivery_source: string;
+  total: number;
+  currency: "BDT";
+}
+
+export interface StorefrontMessagingHandoff {
+  available: boolean;
+  mme_url?: string;
+  page_name?: string;
+}
+
+export interface StorefrontReceiptSummary {
+  items: Array<{
+    name: string | null;
+    name_bn?: string | null;
+    option_name: string | null;
+    option_value: string | null;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
+  }>;
+  subtotal: number;
+  delivery_fee: number;
+  delivery_zone: string | null;
+  total: number;
+  currency: string;
+}
+
+export interface StorefrontReceiptView {
+  order_number: string;
+  placed_at: string;
+  order_status: string;
+  payment_status: string;
+  payment_method: "COD";
+  fulfillment_status: string;
+  store_title: string | null;
+  items: StorefrontReceiptSummary["items"];
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  currency: string;
+  assistance: StorefrontMessagingHandoff;
 }
 
 export interface StorefrontVariant {
@@ -41,6 +104,8 @@ export interface StorefrontVariant {
   option_name: string;
   option_value: string;
   price: number | string;
+  /** Per-row stock truth: true/false when the shop tracks quantity, null = unknown. */
+  available?: boolean | null;
 }
 
 export interface StorefrontPublicProduct {
@@ -57,6 +122,7 @@ export interface StorefrontPublicProduct {
   image_url?: string | null;
   images?: string[];
   variants?: StorefrontVariant[];
+  available?: boolean | null;
   option_name?: string;
   option_value?: string;
   status?: string;
@@ -84,6 +150,10 @@ export interface StorefrontCheckoutPayload {
   delivery_address: StorefrontCheckoutAddress;
   consent: true;
   items: StorefrontCheckoutItem[];
+  campaign_ref?: string;
+  ctx?: string;
+  /** Last server-quoted total the buyer explicitly confirmed (COS-06 drift). */
+  expected_total?: number;
 }
 
 export interface StorefrontCheckoutResult {
@@ -92,6 +162,10 @@ export interface StorefrontCheckoutResult {
   total: number;
   payment_status: "unpaid";
   order_status: "confirmed";
+  payment_method: "COD";
+  receipt_token: string | null;
+  receipt_path: string | null;
+  summary: StorefrontReceiptSummary;
 }
 
 function unwrap<T>(body: ApiResponse<T> | T): T {
@@ -175,5 +249,88 @@ export async function createStorefrontCheckout(
     payload,
     httpClient.skipShopIdConfig({ headers: { "Idempotency-Key": idempotencyKey } }),
   );
+  return unwrap(response.data);
+}
+
+export async function createStorefrontQuote(
+  slug: string,
+  payload: { items: StorefrontCheckoutItem[]; delivery_address?: Partial<StorefrontCheckoutAddress> },
+): Promise<StorefrontQuote> {
+  const response = await httpClient.post<ApiResponse<StorefrontQuote> | StorefrontQuote>(
+    `/api/storefront/public/${encodeURIComponent(slug)}/quote`,
+    payload,
+    httpClient.skipShopIdConfig(),
+  );
+  return unwrap(response.data);
+}
+
+export async function getStorefrontMessagingHandoff(slug: string): Promise<StorefrontMessagingHandoff> {
+  const response = await httpClient.get<ApiResponse<StorefrontMessagingHandoff> | StorefrontMessagingHandoff>(
+    `/api/storefront/public/${encodeURIComponent(slug)}/handoff`,
+    httpClient.skipShopIdConfig(),
+  );
+  return unwrap(response.data);
+}
+
+export async function resolveStorefrontHandoffContext(
+  slug: string,
+  code: string,
+): Promise<{ restored: boolean }> {
+  const response = await httpClient.get<
+    ApiResponse<{ restored: boolean }> | { restored: boolean }
+  >(
+    `/api/storefront/public/${encodeURIComponent(slug)}/handoff/${encodeURIComponent(code)}`,
+    httpClient.skipShopIdConfig(),
+  );
+  return unwrap(response.data);
+}
+
+export async function getStorefrontReceipt(token: string): Promise<StorefrontReceiptView> {
+  const response = await httpClient.get<ApiResponse<StorefrontReceiptView> | StorefrontReceiptView>(
+    `/api/storefront/public/receipt/${encodeURIComponent(token)}`,
+    httpClient.skipShopIdConfig(),
+  );
+  return unwrap(response.data);
+}
+
+export async function recordStorefrontJourneyEvents(
+  slug: string,
+  payload: {
+    session_id: string;
+    campaign_ref?: string;
+    events: Array<{ name: string; product_id?: string; variant_id?: string; position?: number }>;
+  },
+): Promise<void> {
+  await httpClient.post(
+    `/api/storefront/public/${encodeURIComponent(slug)}/events`,
+    payload,
+    httpClient.skipShopIdConfig(),
+  );
+}
+
+export interface StorefrontMerchantStats {
+  days: number;
+  since: string;
+  visits: number;
+  add_to_carts: number;
+  handoff_copies: number;
+  orders: number;
+  unique_customers: number;
+  delivered_orders: number;
+  delivered_revenue_bdt: number;
+  campaign_refs: string[];
+}
+
+export async function getStorefrontStats(): Promise<StorefrontMerchantStats> {
+  const response = await httpClient.get<ApiResponse<StorefrontMerchantStats> | StorefrontMerchantStats>(
+    "/api/storefront/manage/stats",
+  );
+  return unwrap(response.data);
+}
+
+export async function createStorefrontHandoffRef(conversationId: string): Promise<{ code: string; expires_at: string }> {
+  const response = await httpClient.post<
+    ApiResponse<{ code: string; expires_at: string }> | { code: string; expires_at: string }
+  >("/api/storefront/manage/handoff-refs", { conversation_id: conversationId });
   return unwrap(response.data);
 }

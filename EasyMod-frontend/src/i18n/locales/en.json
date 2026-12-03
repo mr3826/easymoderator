@@ -3254,7 +3254,11 @@
         "name": "Subscription"
       },
       "subtitle": "Manage your shop configuration",
-      "title": "Settings"
+      "title": "Settings",
+      "storefront": {
+        "desc": "Publish your catalog and copy the live shopping link",
+        "name": "Shopping page"
+      }
     },
     "notifications": {
       "browser": {
@@ -3819,7 +3823,9 @@
       "total": "Total",
       "updateStatus": "Update Status",
       "viewOnMap": "View on Map",
-      "zoneLabel": "Zone"
+      "zoneLabel": "Zone",
+      "createdByCustomerWeb": "Customer (web order)",
+      "methodCustomerWebCheckout": "Shopping link checkout"
     },
     "emptyShop": "No orders are available yet.",
     "emptyState": "No orders found.",
@@ -3962,7 +3968,8 @@
     "statusProcessing": "Processing",
     "subtitle": "Manage customer orders and fulfillment",
     "title": "Orders",
-    "toolbarLabel": "Order worklist filters"
+    "toolbarLabel": "Order worklist filters",
+    "channelStorefront": "Shopping link"
   },
   "payment": {
     "provider": {
@@ -4557,5 +4564,80 @@
     "viewBillingLines": "Billing lines",
     "viewInvoiceTitle": "View / Print invoice",
     "zeroRatedNote": "Returned or cancelled orders are billed at {{amount}}."
+  },
+  "storefrontPage": {
+    "title": "Shopping page",
+    "loading": "Loading…",
+    "saving": "Saving…",
+    "loadFailed": "The shopping page could not be loaded.",
+    "link": {
+      "title": "Shopping link",
+      "createFirst": "Create your page below to get a link.",
+      "copy": "Copy link",
+      "copied": "Copied",
+      "open": "Open",
+      "campaignLabel": "Live session reference (optional)",
+      "campaignPlaceholder": "e.g. night-sale-1203",
+      "messengerReady": "Customers can message you on Messenger from the shopping page.",
+      "messengerMissing": "Connect your Facebook Page so buyers can reach you from the shopping page."
+    },
+    "profile": {
+      "title": "Store profile",
+      "name": "Store name",
+      "slug": "Link name (slug)",
+      "slugHelp": "Lowercase letters, numbers and hyphens. Changing it breaks old links.",
+      "logo": "Logo URL",
+      "description": "Description",
+      "save": "Save profile",
+      "create": "Create shopping page",
+      "createFirst": "Create your page first.",
+      "saved": "Store profile saved.",
+      "saveFailed": "Store profile could not be saved.",
+      "titleRequired": "Store name is required."
+    },
+    "delivery": {
+      "title": "Delivery charges",
+      "mode": "Charge mode",
+      "modeAuto": "My delivery settings",
+      "modeAutoHint": "Uses your saved area pricing (inside / near / outside Dhaka), same as chat orders",
+      "modeFlat": "One flat fee",
+      "fee": "Flat delivery fee (BDT)",
+      "feeInvalid": "Enter a delivery fee between 0 and 50,000 BDT.",
+      "note": "Delivery note shown to buyers",
+      "save": "Save delivery",
+      "saved": "Delivery settings saved.",
+      "saveFailed": "Delivery settings could not be saved."
+    },
+    "products": {
+      "title": "Products on the page",
+      "hint": "Only active catalog products appear. Prices and stock always come from your catalog.",
+      "loadFailed": "Catalog products could not be loaded.",
+      "loading": "Loading catalog…",
+      "retry": "Retry",
+      "none": "No active catalog products to add.",
+      "unsupported": "These variants lack variant IDs and cannot be listed.",
+      "save": "Save selected products",
+      "saved": "Products saved.",
+      "saveFailed": "Products could not be saved."
+    },
+    "publish": {
+      "publishedState": "Published",
+      "draftState": "Not published",
+      "publish": "Publish page",
+      "unpublish": "Stop accepting orders",
+      "published": "Shopping page published.",
+      "unpublished": "Shopping page unpublished — new orders are stopped.",
+      "failed": "Publication state could not be changed.",
+      "noUrl": "Save your store profile first.",
+      "codNote": "Buyers pay cash on delivery. Orders arrive in Orders as “Shopping link”. Online payment and courier booking are not automatic."
+    },
+    "blocked": {
+      "title": "Shopping page is not enabled for this shop",
+      "body": "The backend did not allow storefront management for this shop.",
+      "pilotNote": "Pilot access is enabled per shop by EasyModerator. This page does not change billing."
+    },
+    "stats": {
+      "summary": "In the last 7 days: {{visits}} visits, {{carts}} add-to-carts, {{orders}} orders from {{customers}} customers; {{delivered}} delivered for ৳{{revenue}}. Messenger clicks are not counted as sent messages."
+    }
   }
 }

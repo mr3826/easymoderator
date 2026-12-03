@@ -2,15 +2,36 @@
 
 const crypto = require('crypto');
 const { Op } = require('sequelize');
+const config = require('../../config/config');
 const { AppError } = require('../../utils/AppError');
 const { sequelize } = require('../../utils/database/database-setup');
-const { Storefront, StorefrontProduct } = require('./storefront.entity');
-const { Shop, Product, ProductVariant } = require('../entities');
+const {
+    Storefront,
+    StorefrontProduct,
+    StorefrontReceipt,
+    StorefrontHandoffRef,
+} = require('./storefront.entity');
+const { Shop, Product, ProductVariant, Conversation, MetaChannel, Customer, Order } = require('../entities');
 const orderService = require('../order/order.service');
+const deliveryZones = require('../delivery/delivery-zones.service');
+const funnelEvents = require('../analytics/funnel-events.service');
 
-const BUYER_CONSENT_POLICY_VERSION = 'storefront-order-processing-v1';
-const PUBLIC_PRODUCT_ATTRIBUTES = ['id', 'name', 'name_bn', 'description', 'description_bn', 'price', 'image_url'];
-const PUBLIC_VARIANT_ATTRIBUTES = ['id', 'product_id', 'option_name', 'option_value', 'price', 'is_active'];
+const BUYER_CONSENT_POLICY_VERSION = 'storefront-order-processing-v2';
+const HANDOFF_REF_TTL_MS = 48 * 60 * 60 * 1000;
+const HANDOFF_REF_MAX_USES = 10;
+const PUBLIC_PRODUCT_ATTRIBUTES = ['id', 'name', 'name_bn', 'description', 'description_bn', 'price', 'image_url', 'images'];
+const PUBLIC_VARIANT_ATTRIBUTES = ['id', 'product_id', 'option_name', 'option_value', 'price', 'quantity', 'is_active'];
+
+// Server-bound public journey events (Stage J). Metadata never carries PII:
+// ids, positions, and a random session id only; the funnel scrubber is the
+// backstop, but the producer controls the field set anyway.
+const PUBLIC_STOREFRONT_EVENTS = Object.freeze([
+    'storefront_view',
+    'storefront_product_view',
+    'storefront_add_to_cart',
+    'storefront_checkout_started',
+    'storefront_handoff_copied',
+]);
 
 const plain = (record) => record?.toJSON ? record.toJSON() : record;
 const listValue = (value) => {
@@ -93,7 +114,11 @@ const createMerchantStorefront = async (shopId, payload) => {
             title: payload.title,
             description: payload.description || null,
             logo_url: payload.logo_url || null,
-            settings: { delivery_fee: 0 },
+            // Empty by design: with no explicit flat fee the shop's own
+            // delivery settings (area_pricing zones) price checkout — the
+            // shared authority (Commerce OS Stage B). A numeric
+            // settings.delivery_fee is an explicit per-store override.
+            settings: {},
         });
         return serializeMerchantStorefront(storefront);
     } catch (error) {
@@ -222,19 +247,55 @@ const setPublished = async (shopId, isPublished) => sequelize.transaction(async 
     return serializeMerchantStorefront(storefront, transaction);
 });
 
+const flatFeeOrNull = (settings = {}) => (
+    settings.delivery_fee === null || settings.delivery_fee === undefined
+    || !Number.isFinite(Number(settings.delivery_fee))
+        ? null
+        : Number(settings.delivery_fee)
+);
+
 const publicStorefrontDetails = (storefront) => {
     const data = plain(storefront);
     const settings = data.settings || {};
+    const flatFee = flatFeeOrNull(settings);
     return {
         slug: data.slug,
         title: data.title,
         description: data.description,
         logo_url: data.logo_url,
         settings: {
-            delivery_fee: Number.isFinite(Number(settings.delivery_fee)) ? Number(settings.delivery_fee) : 0,
+            delivery_fee: flatFee,
+            delivery_fee_mode: flatFee === null ? 'merchant_zones' : 'flat',
             delivery_note: typeof settings.delivery_note === 'string' ? settings.delivery_note : null,
         },
     };
+};
+
+// Customer-facing media: http(s) image strings only, capped, from either the
+// single image_url or the legacy JSON blob — never merchant-private metadata.
+const publicImages = (product) => {
+    const source = [product.image_url, ...listValue(product.images)]
+        .filter((value) => typeof value === 'string' && value.trim())
+        .map((value) => value.trim())
+        .filter((value) => /^https?:\/\//i.test(value) && value.length <= 2048);
+    return [...new Set(source)].slice(0, 6);
+};
+
+// Stage E honesty: availability is a per-row FACT only when the shop tracks
+// stock for the product (variant row quantity is the inventory atom); otherwise
+// it is UNKNOWN (null) and the UI must not claim stock. Never a Cartesian
+// product, never the parent rollup pretending to be variant truth.
+const variantAvailability = (product, variant) => {
+    if (product.track_quantity !== true) return null;
+    const quantity = Number(variant.quantity);
+    if (!Number.isFinite(quantity)) return null;
+    return quantity > 0;
+};
+
+const productAvailability = (publicVariants) => {
+    if (publicVariants.some((variant) => variant.available === true)) return true;
+    if (publicVariants.length > 0 && publicVariants.every((variant) => variant.available === false)) return false;
+    return null;
 };
 
 const listPublicProducts = async (storefront) => {
@@ -247,7 +308,7 @@ const listPublicProducts = async (storefront) => {
     const [products, variants] = await Promise.all([
         Product.findAll({
             where: { id: { [Op.in]: productIds }, shop_id: storefront.shop_id, is_active: true },
-            attributes: PUBLIC_PRODUCT_ATTRIBUTES,
+            attributes: [...PUBLIC_PRODUCT_ATTRIBUTES, 'track_quantity'],
         }),
         ProductVariant.findAll({
             where: { product_id: { [Op.in]: productIds }, is_active: true },
@@ -281,6 +342,7 @@ const listPublicProducts = async (storefront) => {
                         option_name: variant.option_name,
                         option_value: variant.option_value,
                         price: safePrice(rawPrice),
+                        available: variantAvailability(product, variant),
                     };
                 })
                 .filter((variant) => variant.price !== null);
@@ -292,6 +354,8 @@ const listPublicProducts = async (storefront) => {
                 description: product.description || null,
                 description_bn: product.description_bn || null,
                 image_url: product.image_url || null,
+                images: publicImages(product),
+                available: productAvailability(publicVariants),
                 variants: publicVariants,
             });
             continue;
@@ -306,7 +370,11 @@ const listPublicProducts = async (storefront) => {
             description: product.description || null,
             description_bn: product.description_bn || null,
             image_url: product.image_url || null,
+            images: publicImages(product),
             price,
+            available: product.track_quantity === true && Number.isFinite(Number(product.quantity))
+                ? Number(product.quantity) > 0
+                : null,
         });
     }
     return result;
@@ -344,6 +412,193 @@ const validateIdempotencyKey = (key) => {
     }
 };
 
+const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+
+// Authoritative shopping summary from the published catalog + merchant delivery
+// settings. The server resolves every price; client values are never authority.
+// This is the same resolution checkout performs, so a quote match means the
+// buyer sees the truth they will be charged (Stage F, COS-06/08).
+const quote = async (storefront, payload) => {
+    const catalog = await listPublicProducts(storefront);
+    const byId = new Map(catalog.map((product) => [product.id, product]));
+    const lines = [];
+    let subtotal = 0;
+    for (const item of payload.items) {
+        const product = byId.get(item.product_id);
+        if (!product) {
+            throw new AppError('A product in this order is not listed in the storefront', 400, 'STOREFRONT_PRODUCT_NOT_SELECTED');
+        }
+        const variants = Array.isArray(product.variants) ? product.variants : [];
+        let unitPrice = null;
+        let variantId = null;
+        let available = null;
+        if (variants.length > 0) {
+            const variant = item.variant_id ? variants.find((entry) => entry.id === item.variant_id) : null;
+            if (!variant) {
+                throw new AppError(item.variant_id
+                    ? 'Choose a listed product variant before checkout'
+                    : 'Select a product variant before checkout',
+                item.variant_id ? 400 : 400,
+                item.variant_id ? 'STOREFRONT_VARIANT_NOT_SELECTED' : 'PRODUCT_VARIANT_REQUIRED');
+            }
+            unitPrice = variant.price;
+            variantId = variant.id;
+            available = variant.available;
+        } else {
+            if (item.variant_id) {
+                throw new AppError('Selected product variant is not available', 400, 'INVALID_PRODUCT_VARIANT');
+            }
+            unitPrice = product.price;
+            available = product.available;
+        }
+        if (unitPrice === null || unitPrice === undefined) {
+            throw new AppError('Catalog price is unavailable for a listed product', 409, 'CATALOG_PRICE_INVALID');
+        }
+        const lineTotal = roundMoney(Number(unitPrice) * item.quantity);
+        subtotal = roundMoney(subtotal + lineTotal);
+        const chosenVariant = variantId ? variants.find((entry) => entry.id === variantId) : null;
+        lines.push({
+            product_id: product.id,
+            variant_id: variantId,
+            name: product.name || null,
+            name_bn: product.name_bn || null,
+            option_name: chosenVariant?.option_name || null,
+            option_value: chosenVariant?.option_value || null,
+            quantity: item.quantity,
+            unit_price: Number(unitPrice),
+            line_total: lineTotal,
+            available,
+        });
+    }
+    const zones = await deliveryZones.getShopZoneCharges(storefront.shop_id);
+    const flatFee = flatFeeOrNull(plain(storefront).settings || {});
+    const resolved = deliveryZones.resolveDeliveryCharge(payload?.delivery_address || null, zones, flatFee);
+    return {
+        items: lines,
+        subtotal,
+        delivery_fee: resolved.charge,
+        delivery_zone: resolved.zone,
+        delivery_source: resolved.source,
+        total: roundMoney(subtotal + resolved.charge),
+        currency: 'BDT',
+    };
+};
+
+// Merchant-minted, opaque, bounded handoff context (Stage G Journey B). The
+// plaintext code exists only in the shared link; the row stores a hash. It is
+// NOT authentication and carries no Messenger identifier in any public surface.
+const createMerchantHandoffRef = async (shopId, { conversation_id: conversationId }) => {
+    const conversation = await Conversation.findByPk(conversationId, {
+        attributes: ['id', 'shop_id', 'customer_id'],
+    });
+    if (!conversation || conversation.shop_id !== shopId) {
+        throw new AppError('Conversation not found for this shop', 404, 'CONVERSATION_NOT_FOUND');
+    }
+    const code = crypto.randomBytes(18).toString('base64url');
+    const expiresAt = new Date(Date.now() + HANDOFF_REF_TTL_MS);
+    await StorefrontHandoffRef.create({
+        code_hash: crypto.createHash('sha256').update(`handoff:${code}`).digest('hex'),
+        shop_id: shopId,
+        conversation_id: conversation.id,
+        customer_id: conversation.customer_id || null,
+        expires_at: expiresAt,
+    });
+    return { code, expires_at: expiresAt.toISOString() };
+};
+
+const findUsableHandoffRef = async (storefront, code) => {
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(code)) return null;
+    const ref = await StorefrontHandoffRef.findOne({
+        where: { code_hash: crypto.createHash('sha256').update(`handoff:${code}`).digest('hex') },
+    });
+    if (!ref) return null;
+    if (ref.shop_id !== storefront.shop_id) return null;
+    if (ref.expires_at && new Date(ref.expires_at).getTime() < Date.now()) return null;
+    if (Number(ref.uses || 0) >= HANDOFF_REF_MAX_USES) return null;
+    return ref;
+};
+
+const resolveHandoffContext = async (storefront, code) => {
+    const ref = await findUsableHandoffRef(storefront, code);
+    return { restored: Boolean(ref && ref.customer_id) };
+};
+
+// Receipt capability (Stage I). The token is a domain-separated HMAC of the
+// checkout payload identity under a server secret: unguessable without the
+// secret, and STABLE across idempotent replays so a buyer who retries after a
+// dropped connection receives the same receipt link. Only SHA-256(token) is
+// stored; the row cascades away with the order.
+const deriveReceiptToken = (storefrontId, payloadHash) => {
+    const secret = config.sessionSecret;
+    if (!secret) return null; // receipt views degrade to the in-page summary
+    return crypto
+        .createHmac('sha256', secret)
+        .update(`storefront-receipt:${storefrontId}:${payloadHash}`)
+        .digest('base64url')
+        .slice(0, 43);
+};
+
+const issueReceipt = async (order, shopId, token) => {
+    if (!token) return null;
+    const tokenHash = crypto.createHash('sha256').update(`receipt:${token}`).digest('hex');
+    try {
+        const existing = await StorefrontReceipt.findOne({
+            where: { order_id: order.id },
+            attributes: ['id', 'token_hash'],
+        });
+        if (existing) return token;
+        await StorefrontReceipt.create({ token_hash: tokenHash, order_id: order.id, shop_id: shopId });
+        return token;
+    } catch (error) {
+        // A lost receipt write must never undo a committed order; a racing
+        // replay wrote the equivalent row — the deterministic token is valid.
+        return token;
+    }
+};
+
+const getMessagingHandoff = async (storefront) => {
+    try {
+        const channel = await MetaChannel.findOne({
+            where: { shop_id: storefront.shop_id, platform: 'facebook', status: 'CONNECTED' },
+            attributes: ['meta_asset_id', 'display_name'],
+            order: [['created_at', 'ASC']],
+        });
+        if (!channel || !channel.meta_asset_id) return { available: false };
+        return {
+            available: true,
+            mme_url: `https://m.me/${encodeURIComponent(String(channel.meta_asset_id))}`,
+            page_name: channel.display_name || storefront.title,
+        };
+    } catch (error) {
+        // Handoff is an assist path, not order truth: degrade to unavailable.
+        return { available: false };
+    }
+};
+
+const recordPublicEvents = async (storefront, body, req) => {
+    const sessionId = String(body?.session_id || '').slice(0, 80) || null;
+    const events = Array.isArray(body?.events) ? body.events.slice(0, 10) : [];
+    const allowed = new Set(PUBLIC_STOREFRONT_EVENTS);
+    // funnel-events reads the durable session_id column from req.body.sessionId.
+    const reqLike = { ip: req?.ip, headers: req?.headers, body: { ...(req?.body || {}), sessionId } };
+    await Promise.allSettled(events
+        .filter((event) => event && allowed.has(event.name))
+        .map((event) => funnelEvents.recordInternalFunnelEvent({
+            event: event.name,
+            shopId: storefront.shop_id,
+            req: reqLike,
+            metadata: {
+                slug: storefront.slug,
+                product_id: typeof event.product_id === 'string' ? event.product_id.slice(0, 64) : null,
+                variant_id: typeof event.variant_id === 'string' ? event.variant_id.slice(0, 64) : null,
+                position: Number.isInteger(event.position) ? event.position : null,
+                campaign_ref: typeof body.campaign_ref === 'string' ? body.campaign_ref.slice(0, 64) : null,
+                session_id: sessionId,
+            },
+        })));
+    return { recorded: true };
+};
+
 const checkout = async (storefront, payload, idempotencyKey, assertEnabled) => {
     validateIdempotencyKey(idempotencyKey);
     if (typeof assertEnabled === 'function') await assertEnabled(storefront.shop_id);
@@ -352,6 +607,44 @@ const checkout = async (storefront, payload, idempotencyKey, assertEnabled) => {
         variant_id: item.variant_id || null,
         quantity: item.quantity,
     }));
+    const settings = plain(storefront).settings || {};
+    const campaignRef = typeof payload.campaign_ref === 'string' && payload.campaign_ref
+        ? payload.campaign_ref.slice(0, 64)
+        : null;
+    const ctxCode = typeof payload.ctx === 'string' && payload.ctx ? payload.ctx : null;
+
+    // Server resolves shop, published state (in-transaction below), catalog
+    // membership, live prices and the merchant-configured delivery charge.
+    const quoted = await quote(storefront, { items: safeItems, delivery_address: payload.delivery_address });
+    const deliveryFee = quoted.delivery_fee;
+    if (!Number.isFinite(deliveryFee) || deliveryFee < 0 || deliveryFee > 50000) {
+        throw new AppError('Delivery charge could not be resolved from the shop settings', 409, 'STOREFRONT_SETTINGS_INVALID');
+    }
+    if (payload.expected_total !== undefined && payload.expected_total !== null) {
+        const expected = Number(payload.expected_total);
+        if (Number.isFinite(expected) && Math.abs(expected - quoted.total) > 0.005) {
+            // Price/stock/fee moved after the buyer's last quote: the client
+            // re-fetches the quote and requires an explicit re-confirmation
+            // instead of silently charging a different total (COS-06).
+            throw new AppError('Product price, stock or delivery charge changed. Review the updated total and confirm again.', 409, 'CHECKOUT_TOTAL_CHANGED');
+        }
+    }
+
+    // Verified handoff linkage (Journey B): only when the arriving buyer proves
+    // they are the conversation customer by entering the SAME phone at checkout.
+    // This preserves the relationship without merging identities by name and
+    // without treating the link code as authentication.
+    let handoffVerified = false;
+    if (ctxCode) {
+        const ref = await findUsableHandoffRef(storefront, ctxCode);
+        if (ref?.customer_id) {
+            const linkedCustomer = await Customer.findByPk(ref.customer_id, { attributes: ['id', 'shop_id', 'phone'] });
+            handoffVerified = Boolean(linkedCustomer
+                && linkedCustomer.shop_id === storefront.shop_id
+                && String(linkedCustomer.phone || '').trim() === String(payload.customer_phone).trim());
+        }
+    }
+
     const hashPayload = {
         storefront_id: storefront.id,
         items: safeItems,
@@ -359,19 +652,18 @@ const checkout = async (storefront, payload, idempotencyKey, assertEnabled) => {
         customer_phone: payload.customer_phone,
         delivery_address: payload.delivery_address,
         consent: payload.consent,
+        expected_total: roundMoney(Number(payload.expected_total ?? quoted.total)),
+        campaign_ref: campaignRef,
+        ctx: ctxCode ? crypto.createHash('sha256').update(`handoff:${ctxCode}`).digest('hex') : null,
     };
     const payloadHash = crypto.createHash('sha256').update(stableStringify(hashPayload)).digest('hex');
-    const settings = plain(storefront).settings || {};
-    const deliveryFee = Number(settings.delivery_fee ?? 0);
-    if (!Number.isFinite(deliveryFee) || deliveryFee < 0 || deliveryFee > 50000) {
-        throw new AppError('Storefront delivery fee is not configured correctly', 409, 'STOREFRONT_SETTINGS_INVALID');
-    }
     const order = await orderService.createStorefrontCodOrder(storefront.shop_id, {
         items: safeItems,
         customer_name: payload.customer_name,
         customer_phone: payload.customer_phone,
         delivery_address: payload.delivery_address,
         delivery_area: payload.delivery_address.area || payload.delivery_address.upazila || null,
+        delivery_zone: quoted.delivery_zone,
         delivery_fee: deliveryFee,
         discount: 0,
         tax: 0,
@@ -383,7 +675,12 @@ const checkout = async (storefront, payload, idempotencyKey, assertEnabled) => {
         metadata: {
             storefront: {
                 slug: storefront.slug,
+                storefront_id: storefront.id,
                 idempotency_payload_hash: payloadHash,
+                fee_source: quoted.delivery_source,
+                delivery_zone: quoted.delivery_zone,
+                ...(campaignRef ? { campaign_ref: campaignRef } : {}),
+                ...(handoffVerified ? { handoff: 'verified_conversation_ref' } : {}),
                 buyer_consent: {
                     accepted: true,
                     policy_version: BUYER_CONSENT_POLICY_VERSION,
@@ -392,20 +689,158 @@ const checkout = async (storefront, payload, idempotencyKey, assertEnabled) => {
             },
         },
     }, idempotencyKey, {
+        // No shared-order-service change needed for the verified handoff:
+        // findOrCreateStorefrontCustomer is keyed on (shop_id, phone) and we
+        // only mark handoff when the ref's customer phone matches the checkout
+        // phone, so the order adopts that exact customer row (unique
+        // shop+phone index). The link is preserved as provenance in metadata.
         payloadHash,
         validateSelection: validateSelectionWithinOrder(storefront.id),
     });
+    if (handoffVerified) {
+        StorefrontHandoffRef.update(
+            { uses: sequelize.literal('uses + 1') },
+            { where: { code_hash: hashPayload.ctx } },
+        ).catch(() => {});
+    }
+    const receiptToken = await issueReceipt(order, storefront.shop_id, deriveReceiptToken(storefront.id, payloadHash));
     return {
         order_id: order.id,
         order_number: order.order_number,
         total: Number(order.total),
         payment_status: order.payment_status,
         order_status: order.order_status,
+        payment_method: 'COD',
+        receipt_token: receiptToken,
+        receipt_path: receiptToken ? `/store/${storefront.slug}/receipt/${receiptToken}` : null,
+        summary: {
+            items: quoted.items.map((line) => ({
+                name: line.name,
+                name_bn: line.name_bn,
+                option_name: line.option_name,
+                option_value: line.option_value,
+                quantity: line.quantity,
+                unit_price: line.unit_price,
+                line_total: line.line_total,
+            })),
+            subtotal: quoted.subtotal,
+            delivery_fee: quoted.delivery_fee,
+            delivery_zone: quoted.delivery_zone,
+            total: quoted.total,
+            currency: 'BDT',
+        },
+    };
+};
+
+// Customer receipt view (Stage I). Unguessable token → order; projection is
+// strictly customer-facing. The order number alone (sequential per shop) is
+// deliberately never a lookup key.
+const getReceipt = async (token) => {
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{32,64}$/.test(token)) {
+        throw new AppError('This receipt link is not valid', 404, 'RECEIPT_NOT_FOUND');
+    }
+    const receipt = await StorefrontReceipt.findOne({
+        where: { token_hash: crypto.createHash('sha256').update(`receipt:${token}`).digest('hex') },
+        include: [{
+            model: Order,
+            as: 'order',
+            attributes: ['id', 'order_number', 'order_status', 'payment_status', 'fulfillment_status',
+                'items', 'subtotal', 'delivery_fee', 'total', 'channel', 'created_at', 'shop_id', 'metadata'],
+        }],
+    });
+    if (!receipt || !receipt.order || receipt.order.channel !== 'storefront') {
+        throw new AppError('This receipt link is not valid', 404, 'RECEIPT_NOT_FOUND');
+    }
+    const order = plain(receipt.order);
+    const storefront = await Storefront.findOne({
+        where: { id: order.metadata?.storefront?.storefront_id || null },
+        attributes: ['id', 'slug', 'title'],
+    }).catch(() => null);
+    const fallbackStore = storefront || await Storefront.findOne({
+        where: { shop_id: order.shop_id },
+        attributes: ['id', 'slug', 'title'],
+    });
+    const assistance = fallbackStore ? await getMessagingHandoff(fallbackStore) : { available: false };
+    return {
+        order_number: order.order_number,
+        placed_at: order.created_at,
+        order_status: order.order_status,
+        payment_status: order.payment_status,
+        payment_method: 'COD',
+        fulfillment_status: order.fulfillment_status,
+        store_title: fallbackStore?.title || null,
+        items: listValue(order.items).map((item) => ({
+            name: item.productName || item.product_name || item.name || null,
+            variant_name: item.variant_name || null,
+            quantity: item.quantity,
+            unit_price: item.price,
+            line_total: item.total,
+        })),
+        subtotal: Number(order.subtotal),
+        delivery_fee: Number(order.delivery_fee || 0),
+        total: Number(order.total),
+        currency: 'BDT',
+        assistance,
+    };
+};
+
+// Stage J first-party measurement for the merchant: events vs visits vs unique
+// customers vs real orders vs delivered revenue — from the shop's own rows.
+// Window-scoped scan (pilot scale); semantics stay honest: a handoff copy is
+// NOT a sent message, and created orders are NOT completed revenue.
+const getMerchantStats = async (shopId, days = 7) => {
+    const since = new Date(Date.now() - Math.min(Math.max(Number(days) || 7, 1), 90) * 86400000);
+    const { AuditLog } = require('../audit/audit-log.entity');
+    const funnelActions = [
+        'funnel:storefront_view',
+        'funnel:storefront_product_view',
+        'funnel:storefront_add_to_cart',
+        'funnel:storefront_checkout_started',
+        'funnel:storefront_handoff_copied',
+    ];
+    const [eventRows, orders] = await Promise.all([
+        AuditLog.findAll({
+            where: {
+                shop_id: shopId,
+                resource_type: 'funnel_event',
+                action: { [Op.in]: funnelActions },
+                created_at: { [Op.gte]: since },
+            },
+            attributes: ['action', 'metadata'],
+        }),
+        Order.findAll({
+            where: { shop_id: shopId, channel: 'storefront', created_at: { [Op.gte]: since } },
+            attributes: ['id', 'customer_id', 'order_status', 'total', 'metadata'],
+        }),
+    ]);
+    const byAction = {};
+    const visitSessions = new Set();
+    for (const row of eventRows) {
+        const data = plain(row);
+        byAction[data.action] = (byAction[data.action] || 0) + 1;
+        const session = data.metadata?.session_id;
+        if (data.action === 'funnel:storefront_view' && session) visitSessions.add(session);
+    }
+    const delivered = orders.filter((order) => plain(order).order_status === 'delivered');
+    return {
+        days: 7,
+        since: since.toISOString(),
+        visits: visitSessions.size,
+        add_to_carts: byAction['funnel:storefront_add_to_cart'] || 0,
+        handoff_copies: byAction['funnel:storefront_handoff_copied'] || 0,
+        orders: orders.length,
+        unique_customers: new Set(orders.map((order) => plain(order).customer_id).filter(Boolean)).size,
+        delivered_orders: delivered.length,
+        delivered_revenue_bdt: roundMoney(delivered.reduce((sum, order) => sum + Number(plain(order).total || 0), 0)),
+        campaign_refs: [...new Set(orders
+            .map((order) => plain(order).metadata?.storefront?.campaign_ref)
+            .filter(Boolean))].slice(0, 10),
     };
 };
 
 module.exports = {
     BUYER_CONSENT_POLICY_VERSION,
+    PUBLIC_STOREFRONT_EVENTS,
     getPublicStorefrontRecord,
     getMerchantStorefront,
     createMerchantStorefront,
@@ -415,5 +850,12 @@ module.exports = {
     setPublished,
     publicStorefrontDetails,
     listPublicProducts,
+    quote,
     checkout,
+    getReceipt,
+    getMessagingHandoff,
+    createMerchantHandoffRef,
+    resolveHandoffContext,
+    recordPublicEvents,
+    getMerchantStats,
 };

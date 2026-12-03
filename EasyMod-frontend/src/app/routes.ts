@@ -47,7 +47,12 @@ const Subscription = lazy(() => import("./components/Subscription"));
 // feature is hidden from the merchant app (founder decision 2026-11-17). The
 // components and their tests stay in the repo so it can be re-exposed later.
 // StorefrontBuyer is the PUBLIC buyer surface and stays routed at /store/:slug.
+// StorefrontReceiptPage is the token-authorized public receipt view (Commerce OS
+// Stage I); StorefrontManager is the merchant management workspace, surfaced
+// under Settings after the add-ons hub retirement (Commerce OS Stage C).
 const StorefrontBuyer = lazy(() => import("./components/storefront/StorefrontBuyer"));
+const StorefrontReceiptPage = lazy(() => import("./components/storefront/StorefrontReceiptPage"));
+const StorefrontManager = lazy(() => import("./components/storefront/StorefrontManager"));
 const PrivacyPolicy = lazy(() => import("./components/PrivacyPolicy"));
 const TermsOfService = lazy(() => import("./components/TermsOfService"));
 const DataDeletion = lazy(() => import("./components/DataDeletion"));
@@ -175,6 +180,13 @@ export const router = createBrowserRouter([
 		errorElement: createElement(RouteError),
 	},
 	{
+		// Customer receipt/tracking: the unguessable checkout token is the
+		// capability; sequential order numbers alone never resolve.
+		path: "/store/:slug/receipt/:token",
+		Component: withSuspense(StorefrontReceiptPage),
+		errorElement: createElement(RouteError),
+	},
+	{
 		path: "/",
 		Component: withSuspense(LandingPage),
 		loader: rootLoader,
@@ -214,6 +226,7 @@ export const router = createBrowserRouter([
 					{ path: "payment-settings", Component: withSuspense(PaymentWorkspace) },
 					{ path: "notifications", Component: withSuspense(NotificationSettings) },
 					{ path: "faqs", Component: withSuspense(BusinessFaqWorkspace) },
+					{ path: "storefront", Component: withSuspense(StorefrontManager) },
 				],
 			},
 			{ path: "/products", Component: withSuspense(Products) },

@@ -11,6 +11,7 @@ import bdGeography from '../../data/bd-geography.json';
 import CourierBookingModal from './CourierBookingModal';
 import { BDPhoneInput } from '@/shared/components/BDPhoneInput';
 import { OrderRow, OrderTableRow } from './orders/OrderRow';
+import { orderChannelLabel } from './orders/orderChannelLabel';
 import OrderConfidencePanel from './orders/OrderConfidencePanel';
 import ContextualEntityLink from './merchant-workspace/ContextualEntityLink';
 import { ShopRole, UserRole } from '@/shared/lib/rbac/types';
@@ -1443,7 +1444,7 @@ export default function Orders() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-em-text-secondary">{t('orders.detailModal.channel')}:</span>
-                  <span className="text-em-text-primary font-medium capitalize">{selectedOrder.channel}</span>
+                  <span className="text-em-text-primary font-medium capitalize">{orderChannelLabel(selectedOrder.channel, t)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-em-text-secondary">{t('orders.detailModal.created')}:</span>
@@ -1597,18 +1598,26 @@ export default function Orders() {
               <div className="space-y-2">
                 <div className="flex justify-between">
                   <span className="text-em-text-secondary">{t('orders.detailModal.orderSource')}:</span>
-                  <span className="text-em-text-primary font-medium capitalize">{selectedOrder.channel}</span>
+                  <span className="text-em-text-primary font-medium capitalize">{orderChannelLabel(selectedOrder.channel, t)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-em-text-secondary">{t('orders.detailModal.createdBy')}:</span>
                   <span className="text-em-text-primary font-medium">
-                    {selectedOrder.channel === 'manual' ? t('orders.detailModal.createdByManual') : t('orders.detailModal.createdByAI')}
+                    {selectedOrder.channel === 'storefront'
+                      ? t('orders.detailModal.createdByCustomerWeb')
+                      : selectedOrder.channel === 'manual'
+                        ? t('orders.detailModal.createdByManual')
+                        : t('orders.detailModal.createdByAI')}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-em-text-secondary">{t('orders.detailModal.creationMethod')}:</span>
                   <span className="text-em-text-primary font-medium">
-                    {selectedOrder.channel === 'manual' ? t('orders.detailModal.methodManual') : t('orders.detailModal.methodAutomated')}
+                    {selectedOrder.channel === 'storefront'
+                      ? t('orders.detailModal.methodCustomerWebCheckout')
+                      : selectedOrder.channel === 'manual'
+                        ? t('orders.detailModal.methodManual')
+                        : t('orders.detailModal.methodAutomated')}
                   </span>
                 </div>
               </div>

@@ -20,8 +20,15 @@ describe('Storefront route contract', () => {
             'PUT /manage/products',
             'POST /manage/publish',
             'POST /manage/unpublish',
+            'POST /manage/handoff-refs',
+            'GET /manage/stats',
+            'GET /public/receipt/:token',
             'GET /public/:slug',
             'GET /public/:slug/products',
+            'POST /public/:slug/quote',
+            'POST /public/:slug/events',
+            'GET /public/:slug/handoff',
+            'GET /public/:slug/handoff/:code',
             'POST /public/:slug/checkout',
         ]);
     });
@@ -46,6 +53,26 @@ describe('Storefront route contract', () => {
             const res = await request(app).get('/api/storefront/public/nonexistent-r0-probe');
             expect(res.status).toBe(404);
             expect(res.body.code).toBe('STOREFRONT_NOT_FOUND');
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test('receipt lookup resolves by token before the slug family and never leaks other errors as 200', async () => {
+        const spy = jest.spyOn(service, 'getReceipt').mockRejectedValueOnce(
+            Object.assign(new Error('nope'), { status: 404, code: 'RECEIPT_NOT_FOUND' }),
+        );
+        const app = express();
+        app.use('/api/storefront', routes);
+        app.use((err, _req, res, _next) => {
+            res.status(err.status || err.statusCode || 500).json({ success: false, code: err.code || 'INTERNAL_ERROR', message: err.message });
+        });
+
+        try {
+            const res = await request(app).get('/api/storefront/public/receipt/abcdefghijklmnop-qrstuvwxyz0123456789');
+            expect(res.status).toBe(404);
+            expect(res.body.code).toBe('RECEIPT_NOT_FOUND');
+            expect(spy).toHaveBeenCalledWith('abcdefghijklmnop-qrstuvwxyz0123456789');
         } finally {
             spy.mockRestore();
         }

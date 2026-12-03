@@ -24,8 +24,15 @@ const ROUTE_CONTRACT = Object.freeze([
     'PUT /manage/products',
     'POST /manage/publish',
     'POST /manage/unpublish',
+    'POST /manage/handoff-refs',
+    'GET /manage/stats',
+    'GET /public/receipt/:token',
     'GET /public/:slug',
     'GET /public/:slug/products',
+    'POST /public/:slug/quote',
+    'POST /public/:slug/events',
+    'GET /public/:slug/handoff',
+    'GET /public/:slug/handoff/:code',
     'POST /public/:slug/checkout',
 ]);
 
@@ -102,6 +109,32 @@ const publicCheckoutLimiter = rateLimit({
     store: buildRateLimitStore('rl:storefront-checkout:'),
     passOnStoreError: false,
 });
+const publicQuoteLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    keyGenerator: (req) => `${String(req.params?.slug || 'invalid').toLowerCase().slice(0, 80)}:${normalizeRateLimitIp(req.ip, 56)}`,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: buildRateLimitStore('rl:storefront-quote:'),
+    passOnStoreError: false,
+});
+const publicEventsLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 240,
+    keyGenerator: (req) => `${String(req.params?.slug || 'invalid').toLowerCase().slice(0, 80)}:${normalizeRateLimitIp(req.ip, 56)}`,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: buildRateLimitStore('rl:storefront-events:'),
+    passOnStoreError: false,
+});
+const receiptLookupLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: buildRateLimitStore('rl:storefront-receipt:'),
+    passOnStoreError: false,
+});
 
 function createStorefrontRouter(gateDependencies = {}) {
     const router = express.Router();
@@ -136,9 +169,18 @@ function createStorefrontRouter(gateDependencies = {}) {
     router.put('/manage/products', validate(validator.products), controller.updateProducts);
     router.post('/manage/publish', controller.publish);
     router.post('/manage/unpublish', controller.unpublish);
+    router.post('/manage/handoff-refs', validate(validator.handoffRefCreate), controller.createHandoffRef);
+    router.get('/manage/stats', controller.getStats);
+
+    // Receipt lookup precedes the slug family: its token is the capability.
+    router.get('/public/receipt/:token', publicIpLimiter, receiptLookupLimiter, validate(validator.receipt), controller.getReceipt);
 
     router.get('/public/:slug', publicIpLimiter, publicBrowseLimiter, validate(validator.slug), resolvePublishedStorefront, controller.getPublic);
     router.get('/public/:slug/products', publicIpLimiter, publicBrowseLimiter, validate(validator.slug), resolvePublishedStorefront, controller.listPublicProducts);
+    router.post('/public/:slug/quote', publicIpLimiter, publicQuoteLimiter, validate(validator.quote), resolvePublishedStorefront, controller.getQuote);
+    router.post('/public/:slug/events', publicIpLimiter, publicEventsLimiter, validate(validator.events), resolvePublishedStorefront, controller.recordEvents);
+    router.get('/public/:slug/handoff', publicIpLimiter, publicBrowseLimiter, validate(validator.slug), resolvePublishedStorefront, controller.getMessagingHandoff);
+    router.get('/public/:slug/handoff/:code', publicIpLimiter, publicBrowseLimiter, validate(validator.handoffContext), resolvePublishedStorefront, controller.getHandoffContext);
     router.post('/public/:slug/checkout', publicIpLimiter, publicCheckoutLimiter, validate(validator.checkout), resolvePublishedStorefront, controller.checkout);
     return router;
 }

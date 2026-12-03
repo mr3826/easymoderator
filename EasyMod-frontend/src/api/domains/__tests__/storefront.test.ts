@@ -83,4 +83,43 @@ describe("storefront API domain", () => {
       { headers: { "Idempotency-Key": "key-1" }, __skipShopId: true },
     );
   });
+
+  it("uses the Commerce OS quote, receipt, handoff and events paths", async () => {
+    const storefront = await import("../storefront");
+
+    get.mockResolvedValueOnce({ data: { success: true, data: { order_number: "ORD-1" } } });
+    await expect(storefront.getStorefrontReceipt("tok en/../x")).resolves.toEqual({ order_number: "ORD-1" });
+    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/receipt/tok%20en%2F..%2Fx", { __skipShopId: true });
+
+    get.mockResolvedValueOnce({ data: { success: true, data: { available: true, mme_url: "https://m.me/1" } } });
+    await storefront.getStorefrontMessagingHandoff("blue-market");
+    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/blue-market/handoff", { __skipShopId: true });
+
+    get.mockResolvedValueOnce({ data: { success: true, data: { restored: true } } });
+    await storefront.resolveStorefrontHandoffContext("blue-market", "ctx-code");
+    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/blue-market/handoff/ctx-code", { __skipShopId: true });
+
+    post.mockResolvedValueOnce({ data: { success: true, data: { items: [], subtotal: 0, delivery_fee: 0, total: 0 } } });
+    await storefront.createStorefrontQuote("blue-market", { items: [{ product_id: "p-1", quantity: 1 }] });
+    expect(post).toHaveBeenLastCalledWith(
+      "/api/storefront/public/blue-market/quote",
+      { items: [{ product_id: "p-1", quantity: 1 }] },
+      { __skipShopId: true },
+    );
+
+    post.mockResolvedValueOnce({ data: { success: true } });
+    await storefront.recordStorefrontJourneyEvents("blue-market", {
+      session_id: "s-1",
+      events: [{ name: "storefront_view" }],
+    });
+    expect(post).toHaveBeenLastCalledWith(
+      "/api/storefront/public/blue-market/events",
+      { session_id: "s-1", events: [{ name: "storefront_view" }] },
+      { __skipShopId: true },
+    );
+
+    post.mockResolvedValueOnce({ data: { success: true, data: { code: "abc", expires_at: "x" } } });
+    await storefront.createStorefrontHandoffRef("conv-1");
+    expect(post).toHaveBeenLastCalledWith("/api/storefront/manage/handoff-refs", { conversation_id: "conv-1" });
+  });
 });

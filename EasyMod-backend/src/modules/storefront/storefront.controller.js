@@ -46,6 +46,41 @@ module.exports = {
         const data = await storefrontService.setPublished(merchantShopId(req), false);
         res.json({ success: true, data });
     }),
+    createHandoffRef: wrap(async (req, res) => {
+        const data = await storefrontService.createMerchantHandoffRef(merchantShopId(req), req.body);
+        res.status(201).json({ success: true, data });
+    }),
+    getStats: wrap(async (req, res) => {
+        const data = await storefrontService.getMerchantStats(merchantShopId(req), Number(req.query?.days) || 7);
+        res.json({ success: true, data });
+    }),
+    getQuote: wrap(async (req, res) => {
+        const storefront = req.storefront;
+        await req.assertStorefrontEnabled(storefront.shop_id);
+        res.json({ success: true, data: await storefrontService.quote(storefront, req.body) });
+    }),
+    getMessagingHandoff: wrap(async (req, res) => {
+        const storefront = req.storefront;
+        await req.assertStorefrontEnabled(storefront.shop_id);
+        res.json({ success: true, data: await storefrontService.getMessagingHandoff(storefront) });
+    }),
+    getHandoffContext: wrap(async (req, res) => {
+        const storefront = req.storefront;
+        await req.assertStorefrontEnabled(storefront.shop_id);
+        res.json({ success: true, data: await storefrontService.resolveHandoffContext(storefront, req.params.code) });
+    }),
+    getReceipt: wrap(async (req, res) => {
+        res.json({ success: true, data: await storefrontService.getReceipt(req.params.token) });
+    }),
+    recordEvents: wrap(async (req, res) => {
+        const storefront = req.storefront;
+        await req.assertStorefrontEnabled(storefront.shop_id);
+        // Per-event failures are settled inside the service; the buyer journey
+        // is never failed by telemetry (recordPublicEvents only rejects on a
+        // gate/validation error above it).
+        await storefrontService.recordPublicEvents(storefront, req.body, req);
+        res.status(202).json({ success: true, data: { recorded: true } });
+    }),
     getPublic: wrap(async (req, res) => {
         const storefront = req.storefront;
         await req.assertStorefrontEnabled(storefront.shop_id);

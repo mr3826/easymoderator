@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Building2, MessagesSquare, Bot, Truck, CreditCard, ChevronRight, Bell, BookOpen } from "lucide-react";
+import { Building2, MessagesSquare, Bot, Truck, CreditCard, ChevronRight, Bell, BookOpen, ShoppingBag } from "lucide-react";
 import { PageHeader } from "./dashboard/PageHeader";
 
 const FOCUS_RING =
@@ -36,6 +36,12 @@ const items = [
     descKey: 'manageShop.hub.paymentSettings.desc',
     path: '/manage-shop/payment-settings',
     icon: CreditCard,
+  },
+  {
+    nameKey: 'manageShop.hub.storefront.name',
+    descKey: 'manageShop.hub.storefront.desc',
+    path: '/manage-shop/storefront',
+    icon: ShoppingBag,
   },
   {
     nameKey: 'manageShop.hub.notifications.name',

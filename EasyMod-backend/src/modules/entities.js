@@ -61,7 +61,7 @@ const ShopPilotFeatures = require('./pilot-features/shop-pilot-features.entity')
 const ShopAddon = require('./shop-addons/shop-addon.entity');
 const { AiReplyShadowLedger } = require('./subscription/ai-reply-shadow-ledger.entity');
 const { AdsStudioReport, AdsStudioCampaignMetric, AdsStudioDraft } = require('./ads-studio/ads-studio.entity');
-const { Storefront, StorefrontProduct } = require('./storefront/storefront.entity');
+const { Storefront, StorefrontProduct, StorefrontReceipt, StorefrontHandoffRef } = require('./storefront/storefront.entity');
 const CustomerOpportunity = require('./customer-intelligence/customer-opportunity.entity');
 const OrderConfidence = require('./order-confidence/order-confidence.entity');
 
@@ -535,6 +535,13 @@ Storefront.belongsTo(Shop, { foreignKey: 'shop_id', as: 'shop' });
 Storefront.hasMany(StorefrontProduct, { foreignKey: 'storefront_id', as: 'selectedProducts', onDelete: 'CASCADE' });
 StorefrontProduct.belongsTo(Storefront, { foreignKey: 'storefront_id', as: 'storefront' });
 StorefrontProduct.belongsTo(Product, { foreignKey: 'product_id', as: 'product' });
+// Commerce OS: receipt capability + bounded handoff refs (no commercial state).
+StorefrontReceipt.belongsTo(Order, { foreignKey: 'order_id', as: 'order', onDelete: 'CASCADE' });
+Order.hasOne(StorefrontReceipt, { foreignKey: 'order_id', as: 'storefrontReceipt' });
+StorefrontReceipt.belongsTo(Shop, { foreignKey: 'shop_id', as: 'shop', onDelete: 'CASCADE' });
+StorefrontHandoffRef.belongsTo(Shop, { foreignKey: 'shop_id', as: 'shop', onDelete: 'CASCADE' });
+StorefrontHandoffRef.belongsTo(Conversation, { foreignKey: 'conversation_id', as: 'conversation', onDelete: 'CASCADE' });
+StorefrontHandoffRef.belongsTo(Customer, { foreignKey: 'customer_id', as: 'customer', onDelete: 'CASCADE' });
 CustomerOpportunity.belongsTo(Customer, { foreignKey: 'customer_id', as: 'customer' });
 Customer.hasMany(CustomerOpportunity, { foreignKey: 'customer_id', as: 'opportunities' });
 OrderConfidence.belongsTo(Order, { foreignKey: 'order_id', as: 'order' });
@@ -703,6 +710,8 @@ module.exports = {
     AdsStudioDraft,
     Storefront,
     StorefrontProduct,
+    StorefrontReceipt,
+    StorefrontHandoffRef,
     CustomerOpportunity,
     OrderConfidence,
     // Phase 1 — Meta Integration Redesign

@@ -1,9 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildHandoffSummary,
+  clearStoredCart,
+  copyTextToClipboard,
   getStorefrontErrorMessage,
   hashCheckoutPayload,
+  loadStoredCart,
   localizedProductText,
   normalizePublicProductRows,
+  productHasSoldOutVariants,
+  readCampaignRef,
+  readHandoffCode,
+  saveStoredCart,
 } from "./storefrontUtils";
 
 describe("storefront buyer helpers", () => {
@@ -40,8 +48,11 @@ describe("storefront buyer helpers", () => {
 
     expect(products).toHaveLength(1);
     expect(products[0].variants).toEqual([
-      { id: "v-1", option_name: "Size", option_value: "M", price: 550 },
+      { id: "v-1", option_name: "Size", option_value: "M", price: 550, available: null },
     ]);
+    // Unknown stock must stay unknown, never silently "in stock".
+    expect(products[0].available).toBeNull();
+    expect(productHasSoldOutVariants(products[0])).toBe(false);
     expect(localizedProductText(products[0], "en")).toEqual({ name: "Cotton shirt", description: "Soft cotton" });
     expect(localizedProductText(products[0], "bn")).toEqual({ name: "সুতি জামা", description: "নরম সুতি কাপড়" });
   });
@@ -52,5 +63,62 @@ describe("storefront buyer helpers", () => {
     expect(await hashCheckoutPayload(original)).not.toBe(
       await hashCheckoutPayload({ ...original, customer_name: "B" }),
     );
+  });
+
+  it("builds the Messenger handoff summary from real selection rows only", () => {
+    const text = buildHandoffSummary("Market One", [{
+      productName: "Polo T-shirt",
+      optionLines: ["Color: Black", "Size: L"],
+      quantity: 2,
+      priceLine: "Price: ৳1,400",
+    }], false);
+    expect(text).toContain("Polo T-shirt");
+    expect(text).toContain("Color: Black");
+    expect(text).toContain("Size: L");
+    expect(text).toContain("Quantity: 2");
+    const bn = buildHandoffSummary("মার্কেট", [{ productName: "জামা", optionLines: [], quantity: 1 }], true);
+    expect(bn).toContain("পরিমাণ: 1");
+    expect(bn).toContain("মার্কেট");
+  });
+
+  it("persists and expires the per-store cart", () => {
+    const items = [{ productId: "p-1", variantId: "v-1", quantity: 2 }];
+    saveStoredCart("shop-a", items);
+    expect(loadStoredCart("shop-a")).toEqual(items);
+    expect(loadStoredCart("shop-b")).toEqual([]);
+
+    window.localStorage.setItem("em-storefront-cart:old", JSON.stringify({ savedAt: Date.now() - 8 * 24 * 3600 * 1000, items }));
+    expect(loadStoredCart("old")).toEqual([]);
+
+    window.localStorage.setItem("em-storefront-cart:broken", "{not json");
+    expect(loadStoredCart("broken")).toEqual([]);
+    clearStoredCart("shop-a");
+    expect(loadStoredCart("shop-a")).toEqual([]);
+  });
+
+  it("accepts only link-safe campaign refs and shaped handoff codes", () => {
+    expect(readCampaignRef("c=night-1203")).toBe("night-1203");
+    expect(readCampaignRef("campaign=live.one_x")).toBe("live.one_x");
+    expect(readCampaignRef("c=unsafe/../../x")).toBeUndefined();
+    expect(readCampaignRef("")).toBeUndefined();
+    expect(readHandoffCode("ctx=Abc123_-def4567890")).toBe("Abc123_-def4567890");
+    expect(readHandoffCode("ctx=short")).toBeUndefined();
+  });
+
+  it("falls back to manual copy when the clipboard API is unavailable", async () => {
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: undefined });
+    const exec = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: exec });
+    await expect(copyTextToClipboard("hello")).resolves.toBe(true);
+    expect(exec).toHaveBeenCalledWith("copy");
+  });
+
+  it("reports failure honestly when even the fallback throws", async () => {
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: undefined });
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: () => { throw new Error("blocked"); },
+    });
+    await expect(copyTextToClipboard("hello")).resolves.toBe(false);
   });
 });
