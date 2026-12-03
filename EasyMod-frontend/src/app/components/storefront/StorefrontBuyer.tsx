@@ -457,7 +457,13 @@ export default function StorefrontBuyer() {
                   return (
                     <li key={product.id}>
                       <Card className="h-full overflow-hidden">
-                        {image && <img src={image} alt="" className="aspect-[4/3] w-full bg-gray-100 object-cover" loading="lazy" />}
+                        {image && (
+                          <div className={product.images.length > 1 ? "flex snap-x snap-mandatory overflow-x-auto" : ""}>
+                            {(product.images.length > 1 ? product.images.slice(0, 3) : [image]).map((src, i) => (
+                              <img key={`${src}-${i}`} src={src} alt={i === 0 ? "" : `${localized.name} ${i + 1}`} className={`aspect-[4/3] bg-gray-100 object-cover ${product.images.length > 1 ? "w-full shrink-0 snap-center" : "w-full"}`} loading="lazy" />
+                            ))}
+                          </div>
+                        )}
                         <CardHeader className="gap-2">
                           <CardTitle className="text-base font-semibold text-gray-900">{localized.name}</CardTitle>
                           {localized.description && <p className="text-sm leading-5 text-gray-600">{localized.description}</p>}
