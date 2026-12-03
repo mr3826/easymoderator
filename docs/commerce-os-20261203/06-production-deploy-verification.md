@@ -55,3 +55,18 @@ Deploy-gap attribution: floor window measured **13:36:27Z–13:54Z** (prod `/ver
 
 ### Final capability verdicts (live-observed basis)
 STOREFRONT_CREATE_VERIFIED ✅ · PRODUCT_SELECTION_VERIFIED ✅ · PUBLISH_VERIFIED ✅ · PUBLIC_CATALOG_VERIFIED ✅ · WEB_CHECKOUT_VERIFIED ✅ (two independent committed orders, sequences, no dupes) · SHARED_ORDER_AUTHORITY_VERIFIED ✅ · RECEIPT_VERIFIED ✅ · FUNNEL_ATTRIBUTION_VERIFIED ✅ · MESSENGER_HANDOFF_VERIFIED ✅ (copy-event leg; device-side paste/send remains human-observed) · UNPUBLISH_STOP_VERIFIED ✅ (live spot-check 2026-12-03 18:11Z) · COMMERCE_OS_READY_FOR_FOUNDER_ACCEPTANCE: **PASS** (live unpublish spot-check complete; remaining optional: campaign-ref leg, FD-3 real FB in-app device pass recommended before marketing claims). Bonus: the spot-check also live-proved anonymous CSRF handshake + publication-gate ordering in production.
+
+---
+
+## Campaign-ref leg — live production execution (2026-12-04 19:17Z, founder-ordered)
+
+Executed server-side against prod 6c5886a8 with a proper anonymous CSRF handshake (no browser):
+
+- Checkout POST with campaign_ref="live-night-1203" (Uttara address) → 201: order 7a9111f5 / ORD-EA7F0B95-000003, total 1650 (subtotal 1590 = live hoodie price), fee 60 zone/inside_dhaka (merchant-zone fallback default; fee_source=zone stored), receipt issued (41pMfYtN…)
+- Live double-submit replay (same Idempotency-Key + payload) → SAME order id returned, order count unchanged — duplicate protection proven in production, not just integration
+- Events POST → 202; storefront_view + storefront_add_to_cart landed at 19:17:37Z tagged campaign_ref=live-night-1203, session-bound and shop-bound server-side
+- Zero backend error lines
+- Campaign verdict: CAMPAIGN_ATTRIBUTION_VERIFIED (live) — closes the last optional evidence leg; only FD-3 (real FB in-app browser device pass) remains recommended
+- Housekeeping: ORD-…-000003 is a synthetic test order ("Campaign Probe", 01799999997) in the Review Store workspace — cancel via the normal merchant flow or keep as the attribution demo row
+
+Final: COMMERCE_OS_READY_FOR_FOUNDER_ACCEPTANCE: PASS (all legs live-observed)
