@@ -1812,3 +1812,33 @@ test('M-B: nothing verified keeps the intentional context-clear (null refs)', as
 
     expect(mockStoreAIResponse.mock.calls[0][2]).toMatchObject({ sourceReferences: null });
 });
+
+// Third UAT proof (07:22Z): the WRITE side was always correct — refs live on
+// the messages source_references COLUMN — but history was built from the
+// metadata bag only, so contextProductIds saw nothing. Reader-side regression.
+test('M-B reader fix: history maps the source_references COLUMN into sourceReferences', async () => {
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    mockMessageFindAll.mockResolvedValue([
+        {
+            id: 'm-price', conversation_id: 'conv-1', sender: 'ai',
+            content: 'Classic Blue Denim Jeans — ৳1,290',
+            created_at: new Date('2026-12-03T07:22:02Z'),
+            delivery_state: 'SENT',
+            provider_message_id: 'pm-1',
+            metadata: { delivery_state: 'SENT', provider_message_ids: ['pm-1'], suggestion_visibility: 'VISIBLE' },
+            source_references: [
+                { kind: 'product', id: '6b82dd4f-510e-5d46-a2e3-e310b3a01c96', title: 'Classic Blue Denim Jeans', contextEligible: true },
+            ],
+        },
+    ]);
+
+    await processMessageJob(makeJob({ message: '32 সাইজটা আছে?' }));
+
+    const historyArg = mockProcessNewIntent.mock.calls.at(-1)[1];
+    expect(historyArg).toHaveLength(1);
+    expect(historyArg[0]).toMatchObject({
+        role: 'assistant',
+        sourceReferences: [expect.objectContaining({ kind: 'product', id: '6b82dd4f-510e-5d46-a2e3-e310b3a01c96', contextEligible: true })],
+    });
+    mockMessageFindAll.mockResolvedValue([]);
+});
