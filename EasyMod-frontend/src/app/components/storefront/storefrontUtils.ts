@@ -11,6 +11,12 @@ export interface DisplayStorefrontProduct extends StorefrontPublicProduct {
   name: string;
   variants: StorefrontVariant[];
   hasUnsupportedVariants: boolean;
+  available?: boolean | null;
+}
+
+export function productHasSoldOutVariants(product: DisplayStorefrontProduct): boolean {
+  return product.variants.length > 0
+    && product.variants.every((variant) => variant.available === false);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -61,6 +67,7 @@ export function normalizePublicProductRows(rows: StorefrontPublicProduct[]): Dis
         option_name: typeof value.option_name === "string" ? value.option_name : "Option",
         option_value: typeof value.option_value === "string" ? value.option_value : "",
         price: typeof value.price === "number" || typeof value.price === "string" ? value.price : row.price ?? 0,
+        available: value.available === true || value.available === false ? value.available : null,
       }];
     });
     const hasUnsupportedVariants = rawVariants.length > 0 && variants.length !== rawVariants.length;
@@ -70,6 +77,7 @@ export function normalizePublicProductRows(rows: StorefrontPublicProduct[]): Dis
       id,
       name: row.name || row.name_en || row.name_bn || "",
       variants,
+      available: row.available === true || row.available === false ? row.available : null,
       hasUnsupportedVariants,
     });
   }
@@ -82,6 +90,7 @@ export function normalizePublicProductRows(rows: StorefrontPublicProduct[]): Dis
       option_name: row.option_name!,
       option_value: row.option_value!,
       price: row.price ?? 0,
+      available: row.available === true || row.available === false ? row.available : null,
     };
 
     if (existing) {
@@ -167,6 +176,135 @@ export function getStorefrontErrorMessage(error: unknown, fallback: string): str
     return message || "The request could not be accepted. Check the highlighted details and try again.";
   }
   return message;
+}
+
+// ── Live-shopping buyer helpers (Commerce OS) ────────────────────────────────
+// Browser storage is a convenience only: every reader/writer degrades silently
+// so a blocked-storage Facebook in-app browser still gets a working page.
+
+const CART_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface StoredCartItem {
+  productId: string;
+  variantId?: string;
+  quantity: number;
+}
+
+export function loadStoredCart(slug: string): StoredCartItem[] {
+  try {
+    const raw = window.localStorage.getItem(`em-storefront-cart:${slug}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { savedAt?: number; items?: unknown };
+    if (!parsed || typeof parsed.savedAt !== "number" || Date.now() - parsed.savedAt > CART_TTL_MS) return [];
+    if (!Array.isArray(parsed.items)) return [];
+    return parsed.items.filter((item): item is StoredCartItem => (
+      item !== null && typeof item === "object"
+      && typeof (item as StoredCartItem).productId === "string"
+      && typeof (item as StoredCartItem).quantity === "number"
+    )).slice(0, 50);
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredCart(slug: string, items: StoredCartItem[]): void {
+  try {
+    window.localStorage.setItem(`em-storefront-cart:${slug}`, JSON.stringify({ savedAt: Date.now(), items }));
+  } catch {
+    /* private mode / blocked storage: cart simply lives in memory */
+  }
+}
+
+export function clearStoredCart(slug: string): void {
+  try {
+    window.localStorage.removeItem(`em-storefront-cart:${slug}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function getOrCreateVisitorId(): string {
+  try {
+    const existing = window.localStorage.getItem("em-storefront-visitor");
+    if (existing && existing.length <= 80) return existing;
+    const fresh = (globalThis.crypto?.randomUUID?.() ?? `v-${Date.now()}-${Math.random().toString(36).slice(2)}`).slice(0, 80);
+    window.localStorage.setItem("em-storefront-visitor", fresh);
+    return fresh;
+  } catch {
+    return `v-${Date.now()}-${Math.random().toString(36).slice(2)}`.slice(0, 80);
+  }
+}
+
+export function readCampaignRef(search: string): string | undefined {
+  const params = new URLSearchParams(search);
+  const value = (params.get("c") || params.get("campaign") || "").trim();
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value) ? value : undefined;
+}
+
+export function readHandoffCode(search: string): string | undefined {
+  const params = new URLSearchParams(search);
+  const value = (params.get("ctx") || "").trim();
+  return /^[A-Za-z0-9_-]{16,64}$/.test(value) ? value : undefined;
+}
+
+export interface HandoffSummaryInput {
+  productName: string;
+  optionLines: string[];
+  quantity: number;
+  priceLine?: string;
+}
+
+/**
+ * Copy-paste Messenger handoff text (Journey A). Built from the ACTUAL cart
+ * rows the server priced — never invented options; prices are shown as listed
+ * and the summary itself tells the buyer the shop confirms the final amount.
+ */
+export function buildHandoffSummary(store: string, lines: HandoffSummaryInput[], bangla: boolean): string {
+  if (bangla) {
+    const body = lines.map((line) => [
+      line.productName,
+      ...line.optionLines,
+      `পরিমাণ: ${line.quantity}`,
+      ...(line.priceLine ? [line.priceLine] : []),
+    ].join("\n")).join("\n\n");
+    return `${store} — অর্ডার করতে চাই:\n\n${body}\n\n(ঠিকানা ও ফোন নম্বর চ্যাটে জানাবো)`;
+  }
+  const body = lines.map((line) => [
+    line.productName,
+    ...line.optionLines,
+    `Quantity: ${line.quantity}`,
+    ...(line.priceLine ? [line.priceLine] : []),
+  ].join("\n")).join("\n\n");
+  return `${store} — I would like to order:\n\n${body}\n\n(I will share address and phone in the chat)`;
+}
+
+/** Clipboard with the FB-in-app-browser reality: try the API, fall back to
+ * a temporary textarea + execCommand, and report honestly on failure. */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    // The browser itself enforces secure-context policy here: on insecure
+    // origins writeText throws and the manual fallback below takes over.
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to the manual path */
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("aria-hidden", "true");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function hashCheckoutPayload(payload: unknown): Promise<string> {

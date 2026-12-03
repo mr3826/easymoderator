@@ -91,4 +91,86 @@ const StorefrontProduct = sequelize.define('StorefrontProduct', {
     ],
 });
 
-module.exports = { Storefront, StorefrontProduct };
+// Customer receipt access capability (Commerce OS Stage I). Holds NO order
+// data — it maps a checkout-issued unguessable token (hash only) to a
+// committed order so the buyer can reopen their receipt. Revocable by delete.
+const StorefrontReceipt = sequelize.define('StorefrontReceipt', {
+    id: {
+        type: DataTypes.UUID,
+        defaultValue: DataTypes.UUIDV4,
+        primaryKey: true,
+    },
+    token_hash: {
+        type: DataTypes.CHAR(64),
+        allowNull: false,
+        unique: true,
+    },
+    order_id: {
+        type: DataTypes.UUID,
+        allowNull: false,
+        unique: true,
+        references: { model: 'orders', key: 'id' },
+        onDelete: 'CASCADE',
+    },
+    shop_id: {
+        type: DataTypes.UUID,
+        allowNull: false,
+        references: { model: 'shops', key: 'id' },
+        onDelete: 'CASCADE',
+    },
+}, {
+    tableName: 'storefront_receipts',
+    underscored: true,
+    timestamps: true,
+    updatedAt: false,
+});
+
+// Opaque bounded-lifetime handoff reference (Commerce OS Stage G, Journey B).
+// NOT authentication: it only says "this buyer arrived from a conversation this
+// merchant minted a link for". No raw Messenger identifiers are stored here.
+const StorefrontHandoffRef = sequelize.define('StorefrontHandoffRef', {
+    id: {
+        type: DataTypes.UUID,
+        defaultValue: DataTypes.UUIDV4,
+        primaryKey: true,
+    },
+    code_hash: {
+        type: DataTypes.CHAR(64),
+        allowNull: false,
+        unique: true,
+    },
+    shop_id: {
+        type: DataTypes.UUID,
+        allowNull: false,
+        references: { model: 'shops', key: 'id' },
+        onDelete: 'CASCADE',
+    },
+    conversation_id: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        references: { model: 'conversations', key: 'id' },
+        onDelete: 'CASCADE',
+    },
+    customer_id: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        references: { model: 'customers', key: 'id' },
+        onDelete: 'CASCADE',
+    },
+    expires_at: {
+        type: DataTypes.DATE,
+        allowNull: false,
+    },
+    uses: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+    },
+}, {
+    tableName: 'storefront_handoff_refs',
+    underscored: true,
+    timestamps: true,
+    updatedAt: false,
+});
+
+module.exports = { Storefront, StorefrontProduct, StorefrontReceipt, StorefrontHandoffRef };

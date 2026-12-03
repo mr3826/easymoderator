@@ -3,6 +3,7 @@ import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Order } from "@/api/types/order";
 import { canBookCourierForOrder, getExpectedCourierCollection } from "./orderRules";
+import { orderChannelLabel } from "./orderChannelLabel";
 
 // em-token status pill classes (guardrails §8 semantic tones)
 const STATUS_CLASSES: Record<string, string> = {

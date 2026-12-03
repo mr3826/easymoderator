@@ -34,7 +34,8 @@ module.exports = {
     },
     settings: {
         body: Joi.object({
-            delivery_fee: Joi.number().min(0).max(50000),
+            // null = price checkout from the shop's delivery settings (zones).
+            delivery_fee: Joi.number().min(0).max(50000).allow(null),
             delivery_note: Joi.string().trim().max(250).allow('', null),
         }).min(1).unknown(false),
     },
@@ -67,8 +68,62 @@ module.exports = {
             }).or('area', 'upazila').unknown(false).required(),
             consent: Joi.boolean().valid(true).required(),
             items: Joi.array().min(1).max(50).items(checkoutItem).required(),
+            // First-party live-sale attribution; opaque handoff context code;
+            // the last server-quoted total the buyer explicitly confirmed.
+            // None of these are commercial authority — the server recomputes.
+            campaign_ref: Joi.string().trim().pattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).optional(),
+            ctx: Joi.string().pattern(/^[A-Za-z0-9_-]{16,64}$/).optional(),
+            expected_total: Joi.number().min(0).max(1000000).optional(),
             shop_id: Joi.any().forbidden(),
             customer_id: Joi.any().forbidden(),
+        }).unknown(false),
+    },
+    quote: {
+        params: Joi.object({ slug: Joi.string().trim().lowercase().min(2).max(80).pattern(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/).required() }),
+        body: Joi.object({
+            items: Joi.array().min(1).max(50).items(Joi.object({
+                product_id: UUID.required(),
+                variant_id: UUID.optional(),
+                quantity: Joi.number().integer().min(1).max(99).required(),
+                price: Joi.any().strip(),
+                total: Joi.any().strip(),
+            }).unknown(false)).required(),
+            delivery_address: Joi.object({
+                division: Joi.string().trim().max(100).allow('').optional(),
+                district: Joi.string().trim().max(100).allow('').optional(),
+                upazila: Joi.string().trim().max(100).allow('').optional(),
+                area: Joi.string().trim().max(100).allow('').optional(),
+                street_address: Joi.string().trim().max(500).allow('').optional(),
+                zone: Joi.string().trim().max(50).allow('').optional(),
+            }).unknown(false).optional(),
+        }).unknown(false),
+    },
+    events: {
+        params: Joi.object({ slug: Joi.string().trim().lowercase().min(2).max(80).pattern(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/).required() }),
+        body: Joi.object({
+            session_id: Joi.string().trim().max(80).required(),
+            campaign_ref: Joi.string().trim().pattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).optional(),
+            events: Joi.array().min(1).max(10).items(Joi.object({
+                name: Joi.string().valid('storefront_view', 'storefront_product_view', 'storefront_add_to_cart', 'storefront_checkout_started', 'storefront_handoff_copied').required(),
+                product_id: UUID.optional(),
+                variant_id: UUID.optional(),
+                position: Joi.number().integer().min(0).max(999).optional(),
+            }).unknown(false)).required(),
+            shop_id: Joi.any().forbidden(),
+        }).unknown(false),
+    },
+    receipt: {
+        params: Joi.object({ token: Joi.string().pattern(/^[A-Za-z0-9_-]{32,64}$/).required() }),
+    },
+    handoffContext: {
+        params: Joi.object({
+            slug: Joi.string().trim().lowercase().min(2).max(80).pattern(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/).required(),
+            code: Joi.string().pattern(/^[A-Za-z0-9_-]{16,64}$/).required(),
+        }),
+    },
+    handoffRefCreate: {
+        body: Joi.object({
+            conversation_id: UUID.required(),
         }).unknown(false),
     },
 };
