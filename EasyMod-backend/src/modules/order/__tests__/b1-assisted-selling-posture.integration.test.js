@@ -425,7 +425,9 @@ describe('b1 posture P0-P2 — merchant authoring + production-shaped flag resol
             expect(isDomainAgentActionEnabled('READ_PRODUCT')).toBe(true);
             expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(true);   // b1 cart flag ON
             expect(isDomainAgentActionEnabled('CREATE_ORDER')).toBe(false);        // order mutations OFF
-            expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(false);
+            // Founder §10 remap (2026-12-03): uncommitted-session cancel rides
+            // the cart-edits flag — allowed under b1, CREATE_ORDER still denied.
+            expect(isDomainAgentActionEnabled('CANCEL_ORDER_SESSION')).toBe(true);
             // Parent kill switch off ⇒ no mutating action passes, cart included.
             applyFlags({ ...BASE_FLAGS, DOMAIN_AGENT_RUNTIME_ENABLED: 'false' });
             expect(isDomainAgentActionEnabled('EDIT_PREORDER_CART')).toBe(false);
