@@ -3009,14 +3009,21 @@ async function processMessageJob(job) {
         // discovery lane offers (handleSelectionTap already owns the
         // SELECTING_PRODUCT continuation — only the authoring was missing).
         let confirmEligible = true;
-        if (ofMeta.order_session === 'continue' && ofMeta.session_id) {
-            if (ofMeta.step === 'ORDER_SUMMARY') {
+        // UAT M-A fix: a session-START turn ("Jeans টা 32 সাইজ, ২টা নিবো" →
+        // straight to ADD_MORE, or 2+ matches → SELECTING_PRODUCT) is a decision
+        // point too. Its meta carries no step, so the kind is finalized from the
+        // LOADED session below (PENDING_STEP).
+        if ((ofMeta.order_session === 'continue' || ofMeta.order_session === 'started') && ofMeta.session_id) {
+            const step = ofMeta.order_session === 'started' ? 'PENDING_STEP' : ofMeta.step;
+            if (step === 'ORDER_SUMMARY') {
                 proposalKind = 'CHECKOUT_DECISION';
-            } else if (ofMeta.step === 'ADD_MORE') {
+            } else if (step === 'ADD_MORE') {
                 proposalKind = 'CHECKOUT_DECISION';
                 confirmEligible = false;
-            } else if (ofMeta.step === 'SELECTING_PRODUCT') {
+            } else if (step === 'SELECTING_PRODUCT') {
                 proposalKind = 'PRODUCT_SELECTION';
+            } else if (step === 'PENDING_STEP') {
+                proposalKind = 'PENDING_STEP';
             }
         }
         if (ofMeta.order_session === 'question_deferred' && ofMeta.session_id) {
@@ -3033,10 +3040,20 @@ async function processMessageJob(job) {
                     const boundSession = await OrderSessionService
                         .getSessionForInteraction(ofMeta.session_id, shopId)
                         .catch(() => null);
+                    // M-A: finalize a START turn's kind from the loaded
+                    // session's REAL step (the meta deliberately carries none);
+                    // other steps own no bounded decision → no proposal.
+                    if (proposalKind === 'PENDING_STEP') {
+                        const startStep = boundSession && boundSession.current_step;
+                        proposalKind = startStep === 'ORDER_SUMMARY' || startStep === 'ADD_MORE'
+                            ? 'CHECKOUT_DECISION'
+                            : startStep === 'SELECTING_PRODUCT' ? 'PRODUCT_SELECTION' : null;
+                        if (startStep === 'ADD_MORE') confirmEligible = false;
+                    }
                     // Without a reloadable bound session there is no honest
                     // context version — do NOT create a proposal whose confirm
                     // could fire against repriced state.
-                    const proposal = boundSession
+                    const proposal = (boundSession && proposalKind)
                         ? await interactions.createProposal({
                             shopId,
                             customerId: conversation.customer_id || null,
@@ -3141,6 +3158,24 @@ async function processMessageJob(job) {
             knowledgeObservation = { knowledgeFailed: false, knowledgeOutcome: 'UNKNOWN' };
             fallbackKnowledgeGapSource = 'ai_pipeline_error';
         }
+    }
+
+    // M-B fix (live UAT receipt #20): the deterministic grounding paths in
+    // intent-router return {response, confidence, source} WITHOUT
+    // sourceReferences, so a verified product answer (price/stock with variant
+    // chips) persisted a reference-less assistant turn — and the documented
+    // contextProductIds contract clears product context on exactly that. The
+    // next turn ("32 সাইজটা আছে?") then searched raw text and answered
+    // NOT_FOUND. Supplement references from the turn's own VERIFIED evidence
+    // (single site, no router change); nothing verified keeps today's
+    // intentional-clear semantics byte-identical.
+    if (!orderFlow.handled && !sourceReferences
+        && Array.isArray(groundingEvidence?.verifiedProducts)) {
+        const refs = groundingEvidence.verifiedProducts
+            .filter((p) => p && p.id)
+            .slice(0, 5)
+            .map((p) => ({ kind: 'product', id: String(p.id), contextEligible: true }));
+        if (refs.length) sourceReferences = refs;
     }
 
     const committedOrder = orderFlow.meta?.completed && orderFlow.meta?.order

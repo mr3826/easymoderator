@@ -1706,3 +1706,109 @@ test('§9: the ORDER_SUMMARY proposal keeps confirmEligible true (legacy four un
         confirmEligible: true,
     }));
 });
+
+// UAT receipt #20 M-A: session-START turns are decision points too — the kind
+// is finalized from the LOADED session's real step (meta carries no step).
+test('M-A: a started turn whose session is at ADD_MORE authors Continue/Edit/Cancel', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true,
+        response: 'কার্টে যোগ হয়েছে ✅',
+        confidence: 1.0,
+        meta: { order_session: 'started', session_id: 'sess-9', out_of_stock: false },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ADD_MORE', status: 'ACTIVE', step_data: { cart: [] },
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-ma1', options: [] });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'CHECKOUT_DECISION', confirmEligible: false,
+    }));
+});
+
+test('M-A: a started turn at SELECTING_PRODUCT authors PRODUCT_SELECTION over the seeded candidates', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true,
+        response: 'কোনটি? নম্বর লিখুন',
+        confidence: 1.0,
+        meta: { order_session: 'started', session_id: 'sess-9', out_of_stock: false },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'SELECTING_PRODUCT', status: 'ACTIVE',
+        step_data: { product_candidates: [{ id: 'p-1', name: 'Jeans' }, { id: 'p-2', name: 'Hoodie' }] },
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-ma2', options: [] });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'PRODUCT_SELECTION',
+        options: [
+            { product_id: 'p-1', title: 'Jeans' },
+            { product_id: 'p-2', title: 'Hoodie' },
+        ],
+    }));
+});
+
+test('M-A: a started turn at COLLECTING_QUANTITY authors NO proposal (open numeric input)', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true,
+        response: 'কয়টা নিবেন?',
+        confidence: 1.0,
+        meta: { order_session: 'started', session_id: 'sess-9', out_of_stock: false },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'COLLECTING_QUANTITY', status: 'ACTIVE', step_data: {},
+    });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).not.toHaveBeenCalled();
+});
+
+// UAT receipt #20 M-B: deterministic router replies persist without
+// sourceReferences; the worker supplements them from the turn's VERIFIED
+// evidence so product context survives to the next turn ("32 সাইজটা আছে?").
+test('M-B: a pipeline reply with verified evidence persists product sourceReferences', async () => {
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'Classic Blue Denim Jeans — ৳1,290',
+        confidence: 1.0,
+        source: 'grounding_product_presentation',
+        grounding: {
+            productStatus: 'VERIFIED',
+            mediaStatus: 'NOT_REQUESTED',
+            mediaProductId: null,
+            verifiedProducts: [{ id: 'p-jeans-77', shopId: 'shop-1' }],
+            allowedUrls: [],
+        },
+    });
+
+    await processMessageJob(makeJob({ message: 'Classic Blue Denim Jeans এর দাম কত?' }));
+
+    expect(mockStoreAIResponse.mock.calls[0][2]).toMatchObject({
+        sourceReferences: [{ kind: 'product', id: 'p-jeans-77', contextEligible: true }],
+    });
+});
+
+test('M-B: nothing verified keeps the intentional context-clear (null refs)', async () => {
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    mockProcessNewIntent.mockResolvedValueOnce({
+        response: 'দুঃখিত, পণ্যটি খুঁজে পাচ্ছি না',
+        confidence: 1.0,
+        source: 'grounding_not_found',
+        grounding: {
+            productStatus: 'NOT_FOUND',
+            mediaStatus: 'NOT_REQUESTED',
+            mediaProductId: null,
+            verifiedProducts: [],
+            allowedUrls: [],
+        },
+    });
+
+    await processMessageJob(makeJob({ message: '32 সাইজটা আছে?' }));
+
+    expect(mockStoreAIResponse.mock.calls[0][2]).toMatchObject({ sourceReferences: null });
+});

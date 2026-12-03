@@ -701,3 +701,27 @@ describe('handleOrderFlow — contextual-commerce §8 informational deferral at 
         expect(OrderSessionService.processStep).toHaveBeenCalled();
     });
 });
+
+describe('handleOrderFlow — UAT M-A: start turn carries session_id for choice authoring', () => {
+    test('a started session exposes its id in meta so the worker can author step-appropriate proposals', async () => {
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+        productSearch.searchForOrder.mockResolvedValue({
+            products: [{ id: 'prod-jeans', name: 'Denim Jeans', price: 1290, in_stock: true }],
+            wasFallback: false,
+        });
+        OrderSessionService.startOrderSession.mockResolvedValue({ session_id: 'sess-9', prompt: 'কার্টে যোগ হয়েছে' });
+        const r = await handleOrderFlow(base({ message: 'Denim Jeans 2 ta nibo', language: 'bn' }));
+        expect(r.meta).toEqual(expect.objectContaining({ order_session: 'started', session_id: 'sess-9' }));
+    });
+    test('a session that did not start carries no session_id', async () => {
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+        productSearch.searchForOrder.mockResolvedValue({
+            products: [{ id: 'prod-jeans', name: 'Denim Jeans', price: 1290, in_stock: true }],
+            wasFallback: false,
+        });
+        OrderSessionService.startOrderSession.mockResolvedValue({ session_id: null, prompt: 'out' });
+        const r = await handleOrderFlow(base({ message: 'Denim Jeans nibo', language: 'bn' }));
+        expect(r.meta.order_session).toBe('not_started');
+        expect(r.meta.session_id).toBeUndefined();
+    });
+});
