@@ -3349,6 +3349,48 @@ async function processMessageJob(job) {
         }
     }
 
+    // ── Catalog-first §3E (founder mission 2026-12-03): the order machine's
+    // SELECTING_PRODUCT picker is a verified-product presentation point.
+    // Cards are built deterministically from LIVE catalog rows scoped to this
+    // shop, through the shared productCardEntry bar — never LLM-authored, and
+    // NEVER attached to address/zone/payment/notes/summary/receipt turns.
+    if (orderFlow.handled && !proposedProductCard
+        && ['started', 'continue'].includes(orderFlow.meta?.order_session)
+        && orderFlow.meta?.step === 'SELECTING_PRODUCT' && orderFlow.meta?.session_id) {
+        try {
+            const OrderSessionService = require('../modules/order/order-session-standalone.service');
+            const pickerSession = await OrderSessionService
+                .getSessionForInteraction(orderFlow.meta.session_id, shopId).catch(() => null);
+            const candidateIds = ((pickerSession && pickerSession.step_data && pickerSession.step_data.product_candidates) || [])
+                .map((c) => c && c.id).filter(Boolean).slice(0, 3);
+            if (candidateIds.length) {
+                const Product = require('../modules/product/product.entity');
+                const pickerRows = await Product.findAll({
+                    where: { id: candidateIds, shop_id: shopId, is_active: true },
+                });
+                const byId = new Map((pickerRows || []).map((row) => [String(row.id), row]));
+                const ordered = candidateIds.map((id) => byId.get(String(id))).filter(Boolean);
+                if (ordered.length) {
+                    const { buildCatalogCardsFromRows } = require('../modules/ai/product-experience/product-presentation');
+                    const built = buildCatalogCardsFromRows(ordered, shopId, detectedLanguage === 'en' ? 'en' : 'bn');
+                    if (built.cards.length) {
+                        proposedProductCard = built.cards.length === 1 ? built.cards[0] : built.cards;
+                        groundingEvidence = {
+                            ...grounding.emptyEvidence(shopId),
+                            productStatus: grounding.ProductEvidenceStatus
+                                ? grounding.ProductEvidenceStatus.VERIFIED : 'VERIFIED',
+                            verifiedProducts: built.verified,
+                            allowedUrls: built.allowedUrls,
+                        };
+                    }
+                }
+            }
+        } catch (pickerCardErr) {
+            // Presentation is best-effort: a failure degrades to today's text.
+            console.error(`[worker] picker catalog card skipped conv ${conversationId}: ${pickerCardErr.message}`);
+        }
+    }
+
     // ── Grounding gate: EasyModerator owns the SEND decision ────────────────
     // The last point at which merchant facts can still be withdrawn. Runs on
     // every reply regardless of which provider (or cache tier) produced it, so
@@ -3386,6 +3428,36 @@ async function processMessageJob(job) {
     });
 
     let outboundAttachments = groundingVerdict.attachments || [];
+    // Catalog-first §7 observability: one structured event per product-intent
+    // turn making each stage's count distinguishable. A text-only fallback
+    // caused by a technical failure reports its reason and NEVER counts as
+    // catalog delivery. providerAccepted is finalized post-send via
+    // ai_provider_send_success; here: proposed vs authorized.
+    {
+        const proposedCount = !proposedProductCard ? 0
+            : Array.isArray(proposedProductCard) ? proposedProductCard.length : 1;
+        const authorizedCount = !groundingVerdict.productCard ? 0
+            : Array.isArray(groundingVerdict.productCard) ? groundingVerdict.productCard.length : 1;
+        const isProductIntent = Boolean(proposedProductCard) || (groundingEvidence
+            && groundingEvidence.productStatus && groundingEvidence.productStatus !== 'NONE')
+            || (productPresentation && (productPresentation.products || []).length);
+        if (isProductIntent) {
+            lifecycleLogger.info('CATALOG_PRESENTATION', {
+                shopId, conversationId, turnId,
+                retrievalAttempted: !orderFlow.handled,
+                candidateCount: (groundingEvidence?.verifiedProducts || []).length
+                    + (groundingEvidence?.relatedProducts || []).length,
+                verifiedCount: (groundingEvidence?.verifiedProducts || []).length,
+                eligibleCards: proposedCount,
+                proposedCards: proposedCount,
+                authorizedCards: authorizedCount,
+                fallbackReason: proposedCount && !authorizedCount
+                    ? (groundingVerdict.violations || []).join('|') || groundingVerdict.reasonCode || 'card_unauthorized'
+                    : (!proposedCount && groundingEvidence?.productStatus === 'NOT_FOUND' ? 'no_verified_product'
+                        : (!proposedCount ? 'presentation_ineligible' : null)),
+            });
+        }
+    }
     // PE-06: only a card the gate re-authorized survives; a rejected card
     // forfeits silently and the turn degrades to today's text (+/- the raw
     // image the attachment rule already governed).

@@ -325,6 +325,44 @@ describe('META-E2E-003 — a product this shop really sells', () => {
         );
     });
 
+    // Founder catalog-first mission §9(1) integration proof: the SAME card
+    // must reach Meta for an ORDINARY price question — no photo-request
+    // vocabulary anywhere in the turn. This is the exact shape of the founder
+    // incident turn ("Classic Blue Denim Jeans এর দাম কত?" answered text-only).
+    test('an ordinary price question without any photo intent delivers the same catalog card', async () => {
+        const result = await harness.deliver({ text: 'black panjabi er dam koto?' });
+
+        const decision = result.decision;
+        expect(decision.decision).toBe(GroundingDecision.SEND);
+        expect(decision.productStatus).toBe(ProductEvidenceStatus.VERIFIED);
+        expect(decision.verifiedProductIds).toEqual([IDS.knownProduct]);
+        // Media semantics untouched: no photo was requested, so no raw-photo
+        // state — yet the card ships anyway.
+        expect(decision.mediaStatus).toBe(MediaStatus.NOT_REQUESTED);
+        expect(transport.llmProvidersCalled()).toEqual([]);
+
+        const sent = body(result);
+        expect(sent).toContain('৳1,847');
+        const attachments = harness.sentAttachments(result.sends);
+        expect(attachments.filter((a) => a.type === 'template')).toHaveLength(1);
+        const elements = attachments.find((a) => a.type === 'template').payload.elements;
+        expect(elements).toHaveLength(1);
+        expect(elements[0].title).toBe(EXPECTED.knownProductName);
+        expect(elements[0].image_url).toBe(EXPECTED.knownProductImage);
+        // Stock token follows the turn's detected language (Banglish may
+        // resolve either way); the price is the invariant.
+        expect(elements[0].subtitle).toMatch(/^৳1,847 · (In stock|স্টকে আছে)$/);
+        // No duplicate raw image body.
+        expect(attachments.filter((a) => a.type === 'image')).toEqual([]);
+
+        const stored = await harness.lastStoredAiMessage(IDS.shopA);
+        expect(stored.metadata.grounding_media_status).toBe(MediaStatus.NOT_REQUESTED);
+        expect(stored.metadata.product_card).toMatchObject({
+            product_id: IDS.knownProduct,
+            image_url: EXPECTED.knownProductImage,
+        });
+    });
+
     test('AI-derived material remains uncertain in the customer reply', async () => {
         const result = await harness.deliver({
             text: 'black panjabi material?',
@@ -486,7 +524,17 @@ describe('META-E2E-005 — a verified product with no stored photo', () => {
         expect(result.decision.verifiedProductIds).toEqual([IDS.noImageProduct]);
         expect(result.decision.mediaStatus).toBe(MediaStatus.UNAVAILABLE);
         expect(result.decision.mediaProductId).toBeNull();
-        expect(harness.sentAttachments(result.sends)).toEqual([]);
+        // No substitute media ever: no raw image body, no invented URL.
+        const attachments = harness.sentAttachments(result.sends);
+        expect(attachments.filter((a) => a.type === 'image')).toEqual([]);
+        expect(JSON.stringify(attachments)).not.toContain('http');
+        // Catalog-first: the verified product still ships as an image-less
+        // card element (provider-safe generic without image_url).
+        const cards = attachments.filter((a) => a.type === 'template');
+        expect(cards).toHaveLength(1);
+        expect(cards[0].payload.elements).toHaveLength(1);
+        expect(cards[0].payload.elements[0].image_url).toBeUndefined();
+        expect(cards[0].payload.elements[0].subtitle).toContain('৳1,250');
         expect(body(result)).toContain('৳1,250');
         expect(transport.llmProvidersCalled()).toEqual([]);
     });
@@ -505,7 +553,11 @@ describe('META-E2E-005 — a verified product with no stored photo', () => {
         expect(transport.llmProvidersCalled()).toEqual([]);
         expect(sent).not.toContain(EXPECTED.knownProductImage);
         expect(sent).not.toContain('http');
-        expect(harness.sentAttachments(result.sends)).toEqual([]);
+        // Image-less catalog card ships (verified provenance), but the
+        // injected foreign URL never reaches any wire element.
+        const attachments = harness.sentAttachments(result.sends);
+        expect(attachments.filter((a) => a.type === 'image')).toEqual([]);
+        expect(JSON.stringify(attachments)).not.toContain('http');
     });
 });
 
@@ -715,7 +767,9 @@ describe('META-E2E-REPLY-MODE — one business mode controls every automatic sen
         });
 
         expect(result.jobResults[0]).toEqual(expect.objectContaining({ sent: true }));
-        expect(result.sends).toHaveLength(1);
+        // Catalog-first: one grounded TEXT reply plus its native card body.
+        expect(harness.sentTexts(result.sends)).toHaveLength(1);
+        expect(result.sends).toHaveLength(2);
     });
 
     test('mode changes are isolated by shop', async () => {
@@ -735,7 +789,9 @@ describe('META-E2E-REPLY-MODE — one business mode controls every automatic sen
 
         expect(manualShop.sends).toHaveLength(0);
         expect(manualShop.jobResults[0]).toEqual(expect.objectContaining({ reason: 'manual_mode' }));
-        expect(automaticShop.sends).toHaveLength(1);
+        expect(harness.sentTexts(automaticShop.sends)).toHaveLength(1);
+        expect(automaticShop.sends.length).toBeGreaterThanOrEqual(1);
+        expect(automaticShop.sends.length).toBeLessThanOrEqual(2);
         expect(harness.sentBody(automaticShop.sends)).toContain(EXPECTED.shopBProductName);
     });
 
@@ -787,8 +843,8 @@ describe('META-E2E-REPLY-MODE — one business mode controls every automatic sen
             psid: CUSTOMER_PSID_PAGE_A2,
             candidate: `${EXPECTED.knownProductName} — ৳${EXPECTED.knownProductPrice}.`,
         });
-        expect(autoPage1.sends).toHaveLength(1);
-        expect(autoPage2.sends).toHaveLength(1);
+        expect(harness.sentTexts(autoPage1.sends)).toHaveLength(1);
+        expect(harness.sentTexts(autoPage2.sends)).toHaveLength(1);
         expect(autoPage1.jobResults[0]).toEqual(expect.objectContaining({ sent: true }));
         expect(autoPage2.jobResults[0]).toEqual(expect.objectContaining({ sent: true }));
     });
@@ -824,7 +880,7 @@ describe('META-E2E-CHANNEL-OVERRIDE — two Pages can diverge within the busines
             candidate: `${EXPECTED.knownProductName} — ৳${EXPECTED.knownProductPrice}.`,
         });
 
-        expect(page1.sends).toHaveLength(1);
+        expect(harness.sentTexts(page1.sends)).toHaveLength(1);
         expect(page1.jobResults[0]).toEqual(expect.objectContaining({ sent: true }));
         expect(page2.sends).toHaveLength(0);
         expect(page2.jobResults[0]).toEqual(expect.objectContaining({
@@ -858,7 +914,7 @@ describe('META-E2E-CHANNEL-OVERRIDE — two Pages can diverge within the busines
             psid: CUSTOMER_PSID_PAGE_A2,
             candidate: `${EXPECTED.knownProductName} — ৳${EXPECTED.knownProductPrice}.`,
         });
-        expect(converged.sends).toHaveLength(1);
+        expect(harness.sentTexts(converged.sends)).toHaveLength(1);
         expect(converged.jobResults[0]).toEqual(expect.objectContaining({ sent: true }));
     });
 

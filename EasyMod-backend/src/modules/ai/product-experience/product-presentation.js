@@ -286,45 +286,77 @@ const stockCardToken = (fact, normalizedLanguage) => {
     return null;
 };
 
+// Catalog-first subtitle (founder mission §3B): compose ONLY from verified
+// facts; unknowns become truthful "needs confirmation" wording, never a
+// suppressed card and never a fabricated value.
+const priceCardPart = (product) => {
+    if (product.price?.state === 'KNOWN') return formatPrice(product.price);
+    const known = (product.variants || [])
+        .map((variant) => variant.price)
+        .filter((price) => price?.state === 'KNOWN')
+        .map((price) => Number(price.amount))
+        .filter((amount) => Number.isFinite(amount));
+    if (!known.length) return null;
+    const min = Math.min(...known);
+    const max = Math.max(...known);
+    const fmt = (n) => `৳${new Intl.NumberFormat('en-BD', { maximumFractionDigits: 2 }).format(n)}`;
+    return min === max ? fmt(min) : `${fmt(min)}–${fmt(max)}`;
+};
+
 /**
- * The ONE card shape for a single product, or null. Shared by the Batch 1a
- * single-card path and the Batch 1b carousel so both enforce the identical
- * authorization bar. Fail-closed rules (03 §11 "specific product", 07
- * Batch-1a C2): title present + price KNOWN + stock fact KNOWN
- * (IN_STOCK/OUT_OF_STOCK only) + a tenant-owned https image re-checked
- * against the validator's own rule. Any miss returns null — never a half-card.
+ * The ONE card shape — the single product path and the bounded carousel share
+ * this entry verbatim (mission §4: identical grounding/ownership/pricing/
+ * availability rules). Catalog-first eligibility: a verified product renders
+ * whenever it has a title; price and stock appear as exact verified facts, a
+ * verified range, or truthful to-confirm wording; the image rides only when
+ * tenant-owned https, and its absence no longer kills the card (the provider
+ * serializes image-optional generic elements, and the outbound gate
+ * authorizes an image-less element strictly by verified product-row
+ * provenance). Nothing unknown is ever invented.
  */
 const productCardEntry = (presentation, product, imageUrl, normalizedLanguage) => {
-    if (!product || !imageUrl) return null;
-    if (!isTenantOwnedMediaUrl(imageUrl, presentation.shopId)) return null;
-    const priceLabel = formatPrice(product.price);
-    if (!priceLabel) return null;
+    if (!product) return null;
+    const title = safeLabel(normalizedLanguage === 'bn' ? product.titleBn || product.title : product.title)
+        .slice(0, CARD_TEXT_MAX);
+    if (!title) return null;
+    const safeImageUrl = typeof imageUrl === 'string' && imageUrl
+        && isTenantOwnedMediaUrl(imageUrl, presentation.shopId) ? imageUrl : null;
+    const pricePart = priceCardPart(product);
     const stockSource = product.selectedVariant
         ? (product.variants || []).find(variant => String(variant.id) === String(product.selectedVariant.id))?.availability
         : product.attributes?.stock;
     const stockToken = stockCardToken(stockSource, normalizedLanguage);
-    if (!stockToken) return null;
-    const title = safeLabel(normalizedLanguage === 'bn' ? product.titleBn || product.title : product.title)
-        .slice(0, CARD_TEXT_MAX);
-    if (!title) return null;
-    // Mirrors the merchant sendProductCard subtitle shape: `price · stock`,
-    // capped at the Meta 80-char subtitle limit.
-    const subtitle = `${priceLabel} · ${stockToken}`.slice(0, CARD_TEXT_MAX);
+    const parts = [];
+    parts.push(pricePart
+        || (normalizedLanguage === 'bn' ? 'দাম টিম নিশ্চিত করবে' : 'Price to confirm'));
+    if (stockToken) parts.push(stockToken);
+    else if (stockSource?.state === 'UNKNOWN') {
+        parts.push(normalizedLanguage === 'bn' ? 'স্টক যাচাই প্রয়োজন' : 'Stock to confirm');
+    }
     return {
         product_id: product.id,
         title,
-        subtitle,
-        image_url: imageUrl,
+        subtitle: parts.join(' · ').slice(0, CARD_TEXT_MAX),
+        ...(safeImageUrl ? { image_url: safeImageUrl } : {}),
     };
 };
 
 /**
- * Build the ONE product card, or null to fall back to today's output
- * (Batch 1a behavior, unchanged): the image must be the single media URL the
- * evidence authorized for THIS turn, bound to this product.
+ * Catalog-first single card (mission §3A): card eligibility is DECOUPLED
+ * from explicit photo-request intent. The embedded image is the verified
+ * product's OWN tenant-owned row image — the identical authorization the
+ * carousel and the gate's productRowAuthorized branch already apply.
+ * mediaStatus keeps its exclusive meaning for the RAW photo attachment
+ * ("photo dekhao" semantics unchanged); an ordinary product inquiry now
+ * produces a card without an explicit media request.
  */
-const buildMessengerProductCard = (presentation, only, authorizedMediaUrl, normalizedLanguage) =>
-    productCardEntry(presentation, only, authorizedMediaUrl, normalizedLanguage);
+const buildMessengerProductCard = (presentation, only, normalizedLanguage) => {
+    if (!only) return null;
+    const cardImage = only.image?.state === 'AVAILABLE'
+        && isTenantOwnedMediaUrl(only.image.url, presentation.shopId)
+        ? only.image.url : null;
+    return productCardEntry(presentation, only, cardImage, normalizedLanguage);
+};
 
 /**
  * Batch 1b — bounded discovery carousel (03 §1.3, 02 PE-06/PE-10): when
@@ -333,12 +365,14 @@ const buildMessengerProductCard = (presentation, only, authorizedMediaUrl, norma
  * plain text list. Rules, all fail-closed:
  *   - products stay in the existing retrieval/relevance order — nothing is
  *     re-ranked by a signal the app cannot justify;
- *   - a product only earns a card when its OWN evidence passes the same bar
- *     the 1a single card required: KNOWN price, KNOWN IN/OUT stock, a
- *     non-empty title, and an image that is tenant-owned https derived from
- *     this product's authorized DTO image — never an invented or cross-product
- *     URL. No authorized image means no card (mirrors 1a's missing-media
- *     fallback); the raw-image path for that product is untouched;
+ *   - every element goes through the SAME productCardEntry as the single
+ *     card (mission §4: identical grounding/ownership/pricing/availability):
+ *     non-empty verified title required; exact verified price or verified
+ *     range or truthful to-confirm wording; KNOWN stock shown, UNKNOWN stated
+ *     as needing confirmation; image included only when tenant-owned https
+ *     derived from this product's own DTO — never invented or cross-product.
+ *     A missing image no longer drops the element (provider-safe image-
+ *     optional generic elements; the gate authorizes them by row provenance);
  *   - the cap is a ceiling, not a quota — never pad to 3 with unverified or
  *     irrelevant rows (mission §11 line 498), and zero eligible products means
  *     text only.
@@ -432,22 +466,85 @@ const renderMessengerProductPresentation = (presentation, language = 'mixed', {
         : [];
     const productCard = presentation.selection === 'MULTIPLE'
         ? (carousel.length ? carousel : null)
-        : buildMessengerProductCard(presentation, only, authorizedMediaUrl, normalizedLanguage);
-    // PE-06: when a native card carries the image inside the generic template,
-    // the raw image attachment must NOT also go out — it would duplicate the
-    // photo in the thread. A Batch 1b carousel embeds every card's own image
-    // inside the template the same way, so no raw image accompanies it either.
-    // Without a card the output is exactly today's.
-    const attachments = productCard || !authorizedMediaUrl
+        : buildMessengerProductCard(presentation, only, normalizedLanguage);
+    // PE-06 (catalog-first update): the raw image attachment is suppressed
+    // only when the card itself already embeds the image (a single card or
+    // every carousel element). A card without an image, or an explicit photo
+    // request whose card omitted it, still delivers the authorized raw photo —
+    // the media-request semantics keep serving "photo dekhao" untouched.
+    const cardCarriesImage = Boolean(productCard)
+        && !Array.isArray(productCard) && Boolean(productCard.image_url);
+    const attachments = cardCarriesImage || !authorizedMediaUrl
         ? []
         : [{ type: 'image', url: authorizedMediaUrl, productId: only.id }];
     return { text, attachments, productCard };
+};
+
+/**
+ * Catalog-first §3E/§4: build cards for the ORDER-MACHINE's own verified
+ * candidate list (SELECTING_PRODUCT picker) deterministically from LIVE
+ * database rows, through the IDENTICAL productCardEntry bar. The LLM never
+ * authors these; ids come from the session's candidates and every row is
+ * re-read scoped to the shop. Returns elements plus the verified-product
+ * descriptors the outbound gate's productRowAuthorized branch consumes.
+ */
+const buildCatalogCardsFromRows = (rows, shopId, language = 'mixed') => {
+    const normalizedLanguage = normalizeLanguage(language);
+    const verified = (Array.isArray(rows) ? rows : [])
+        .filter(row => row && row.id && String(row.shop_id) === String(shopId))
+        .slice(0, MAX_PRODUCT_CARDS)
+        .map(row => {
+            const imageUrl = typeof row.image_url === 'string' && row.image_url
+                && isTenantOwnedMediaUrl(row.image_url, shopId) ? row.image_url : null;
+            const priceKnown = row.price != null && Number.isFinite(Number(row.price));
+            const stockKnown = row.track_quantity === true
+                ? 'KNOWN'
+                : (row.in_stock === true || row.in_stock === false) ? 'KNOWN' : 'UNKNOWN';
+            return {
+                id: String(row.id),
+                shopId: String(shopId),
+                name: String(row.name || ''),
+                nameBn: row.name_bn || null,
+                imageUrl,
+                dto: {
+                    id: String(row.id),
+                    shopId: String(shopId),
+                    title: String(row.name || ''),
+                    titleBn: row.name_bn || null,
+                    price: priceKnown
+                        ? { state: 'KNOWN', amount: Number(row.price), currency: DEFAULT_CURRENCY }
+                        : { state: 'UNKNOWN', amount: null, currency: DEFAULT_CURRENCY },
+                    attributes: {
+                        stock: stockKnown === 'KNOWN'
+                            ? {
+                                state: 'KNOWN',
+                                value: row.track_quantity === true
+                                    ? (Number(row.quantity) > 0 ? 'IN_STOCK' : 'OUT_OF_STOCK')
+                                    : (row.in_stock === false ? 'OUT_OF_STOCK' : 'IN_STOCK'),
+                            }
+                            : { state: 'UNKNOWN', value: null },
+                    },
+                    variants: [],
+                    image: { state: imageUrl ? 'AVAILABLE' : 'UNKNOWN', url: imageUrl },
+                },
+            };
+        });
+    const cards = verified
+        .map(entry => productCardEntry({ shopId: String(shopId) }, entry.dto,
+            entry.imageUrl, normalizedLanguage))
+        .filter(Boolean);
+    return {
+        cards,
+        verified: verified.map(({ id, shopId: s, name, imageUrl }) => ({ id, shopId: s, name, imageUrl })),
+        allowedUrls: verified.map(entry => entry.imageUrl).filter(Boolean),
+    };
 };
 
 module.exports = {
     SCHEMA_VERSION,
     DEFAULT_CURRENCY,
     MAX_PRODUCT_CARDS,
+    buildCatalogCardsFromRows,
     // Contextual-commerce §6: the SAME inflection-aware option-value matcher the
     // presentation lane uses, exported so the order step machine can resolve a
     // typed variant answer ("32", "32 size", "নীলটা") to the exact catalog row a

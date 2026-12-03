@@ -93,7 +93,11 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
 
         // Exactly ONE provider call, carrying the text the merchant approved.
         const sends = transport.capturedSends();
-        expect(sends).toHaveLength(1);
+        // Catalog-first: exactly ONE approved text body plus its native card
+        // element — never a duplicate text. The approved TEXT is what shipped.
+        const textSends = sends.filter((x) => x.message.text);
+        expect(textSends).toHaveLength(1);
+        expect(sends.length).toBeLessThanOrEqual(2);
         expect(harness.sentBody(sends)).toContain(EXPECTED.knownProductName);
 
         // Evidence: SENT + a provider message id + approval provenance.
@@ -109,9 +113,13 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
         expect(await outboxOf(draft.id)).toMatchObject({ status: 'COMPLETED' });
 
         // A second approval replays idempotently: 200, no second provider send.
+        // Catalog-first: the FIRST approval legitimately emitted text + card
+        // bodies; the replay invariant is "no NEW sends", not "one body".
+        const sendsBeforeReplay = transport.capturedSends().length;
+        expect(sendsBeforeReplay).toBe(sends.length);
         const replay = await harness.approveDraft({ shopId: IDS.shopA, messageId: draft.id });
         expect(replay.status).toBe(200);
-        expect(transport.capturedSends()).toHaveLength(1);
+        expect(transport.capturedSends()).toHaveLength(sendsBeforeReplay);
 
         // The merchant can still continue the conversation over HTTP.
         const continuation = await harness.merchantAgentReply({
@@ -119,8 +127,10 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
             content: 'Anything else I can help with?',
         });
         expect([200, 201]).toContain(continuation.status);
-        expect(transport.capturedSends()).toHaveLength(2);
-        expect(harness.sentBody(transport.capturedSends().slice(1)))
+        // Approval emitted text + card (sendsBeforeReplay), then EXACTLY one
+        // continuation body from the merchant path — no hidden AI resend.
+        expect(transport.capturedSends()).toHaveLength(sendsBeforeReplay + 1);
+        expect(harness.sentBody(transport.capturedSends().slice(sendsBeforeReplay)))
             .toContain('Anything else I can help with?');
     });
 
@@ -250,12 +260,16 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
         expect(approval.status).toBe(200);
 
         const sends = transport.capturedSends();
+        // Catalog-first: the same gate-authorized image now rides inside the
+        // generic-template card element instead of a duplicate raw attachment.
         expect(sends).toHaveLength(2);
         expect(sends[0].message.text).toBeTruthy();
         expect(sends[1].message.attachment).toMatchObject({
-            type: 'image',
-            payload: { url: EXPECTED.knownProductImage },
+            type: 'template',
+            payload: { template_type: 'generic' },
         });
+        expect(sends[1].message.attachment.payload.elements[0].image_url)
+            .toBe(EXPECTED.knownProductImage);
     });
 
     test('B3: a live interaction on the draft carries quick replies on the approve leg and is bookkept to SENT — never executed', async () => {
@@ -283,8 +297,10 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
         expect(approval.status).toBe(200);
 
         const sends = transport.capturedSends();
-        expect(sends).toHaveLength(1);
-        const chips = sends[0].message.quick_replies;
+        const textSend = sends.find((x) => x.message.text);
+        expect(textSend).toBeTruthy();
+        expect(sends.length).toBeLessThanOrEqual(2);
+        const chips = textSend.message.quick_replies;
         expect(Array.isArray(chips)).toBe(true);
         expect(chips.length).toBeGreaterThan(0);
         chips.forEach((chip) => {
@@ -327,8 +343,10 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
         expect(approval.status).toBe(200);
 
         const sends = transport.capturedSends();
-        expect(sends).toHaveLength(1);
-        expect(sends[0].message.quick_replies).toBeUndefined();
+        const textSend = sends.find((x) => x.message.text);
+        expect(textSend).toBeTruthy();
+        expect(textSend.message.quick_replies).toBeUndefined();
+        expect(sends.length).toBeLessThanOrEqual(2);
 
         // An expired row keeps its pre-approval state (no SENT bookkeeping).
         const interactionRow = await CustomerInteraction.findByPk(proposal.interactionId);

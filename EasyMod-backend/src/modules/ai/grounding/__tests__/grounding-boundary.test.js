@@ -567,11 +567,25 @@ describe('product image provenance', () => {
         expect(verdict.violations).toContain('product_card_provenance_rejected');
     });
 
-    test('a card element with no image_url forfeits like a rejected single card', async () => {
+    test('catalog-first: an image-less element is authorized by verified row provenance alone', async () => {
         const result = await discoveryResult();
         const cards = [
             cardFor(BLACK_SAREE_WITH_PHOTO),
+            // Same verified product, provider-safe image-less element.
             { product_id: 'p-cotton-photo', title: 'Premium Cotton Saree', subtitle: '৳990 · In stock' },
+        ];
+
+        const verdict = gate(result, { productCard: cards });
+
+        expect(verdict.productCard).toEqual(cards);
+        expect(verdict.violations).not.toContain('product_card_provenance_rejected');
+    });
+
+    test('catalog-first: an image-less element for an UNVERIFIED product still forfeits', async () => {
+        const result = await discoveryResult();
+        const cards = [
+            cardFor(BLACK_SAREE_WITH_PHOTO),
+            { product_id: 'p-not-in-catalog', title: 'Imaginary Product', subtitle: '৳1 · In stock' },
         ];
 
         const verdict = gate(result, { productCard: cards });
