@@ -1986,3 +1986,84 @@ describe('W3 FIX 3 — verbatim product-name quoting resolves to VERIFIED', () =
         expect(evidence.productStatus).toBe(grounding.ProductEvidenceStatus.VERIFIED);
     });
 });
+
+/**
+ * WS-A3 (2026-12-08) — hyphenated Bangla inflection at the hyphen boundary.
+ * "হুডি-র XL" (hoodie + connective "-র" + Latin size) must verify the same
+ * row that "হুডি XL" verifies. Before the fix, termVariants() only stripped
+ * the bare suffix, leaving "হুডি-" — a dangling hyphen that matched no catalog
+ * field — so the conjunctive rule reported NOT_FOUND for a product the shop
+ * plainly sells. The controls pin what must keep working (un-hyphenated forms,
+ * English name, Banglish alias, joined genitive) and the negatives pin that
+ * nothing unrelated may newly match: generosity is bounded by the product's
+ * own structured fields, never by similarity thresholds.
+ */
+describe('WS-A3 — hyphenated Bangla connective ("হুডি-র XL")', () => {
+    const hoodieRow = (over = {}) => catalogProduct({
+        id: 'p-hoodie',
+        name: 'Everyday Pullover Hoodie',
+        name_bn: 'হুডি',
+        category: 'Hoodie',
+        price: 1590,
+        quantity: 20,
+        track_quantity: true,
+        aliases: ['hoodi', 'হুডি', 'সাদা হুডি'],
+        variants: [
+            { id: 'v-m', option_name: 'Size', option_value: 'M', quantity: 6, is_active: true },
+            { id: 'v-xl', option_name: 'Size', option_value: 'XL', quantity: 4, is_active: true },
+        ],
+        ...over,
+    });
+
+    test.each([
+        'হুডি-র XL',
+        'হুডি-র',
+        'হুডি-এর XL',
+        'হুডি XL',
+        'হুডি',
+        'hoodie',
+        'hoodi',
+        'হুডির XL',
+    ])('verifies the aliased hoodie for %s', (message) => {
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP, message, candidates: [hoodieRow()],
+        });
+        expect(evidence.productStatus).toBe(grounding.ProductEvidenceStatus.VERIFIED);
+        expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-hoodie']);
+        expect(evidence.unmatchedTerms).toEqual([]);
+    });
+
+    test('the Latin size token survives the hyphen boundary: facts list XL', () => {
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP, message: 'হুডি-র XL', candidates: [hoodieRow()],
+        });
+        expect(evidence.verifiedProducts[0].facts.size.value).toContain('XL');
+    });
+
+    test('hyphenated inflection of an UNRELATED noun stays NOT_FOUND', () => {
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP, message: 'জুতা-র XL', candidates: [hoodieRow()],
+        });
+        expect(evidence.productStatus).toBe(grounding.ProductEvidenceStatus.NOT_FOUND);
+        expect(evidence.verifiedProducts).toHaveLength(0);
+    });
+
+    test('an absent product named with a hyphenated connective stays NOT_FOUND', () => {
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP, message: 'মোবাইল ফোন-এর কভার লাগবে', candidates: [hoodieRow()],
+        });
+        expect(evidence.productStatus).toBe(grounding.ProductEvidenceStatus.NOT_FOUND);
+    });
+
+    test('mixed candidates: only the named row verifies, the rest cannot leak in', () => {
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP,
+            message: 'হুডি-র XL',
+            candidates: [
+                hoodieRow(),
+                catalogProduct({ id: 'p-shoes', name: 'Running Shoes', name_bn: 'জুতা', category: 'shoes', variants: [] }),
+            ],
+        });
+        expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-hoodie']);
+    });
+});
