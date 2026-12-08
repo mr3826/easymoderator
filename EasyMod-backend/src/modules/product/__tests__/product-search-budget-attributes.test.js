@@ -152,3 +152,48 @@ describe('searchForOrder keeps its no-fallback contract with constraints', () =>
         expect(result).toEqual({ products: [], wasFallback: false });
     });
 });
+
+/**
+ * WS-A3 (2026-12-08) — retrieval-side tokenization of the hyphenated Bangla
+ * connective. "হুডি-র XL" must reach Postgres as an OR tsquery whose noun word
+ * is the bare stem "হুডি", not the fused "হুডির". buildSearchQuery used to DELETE
+ * the hyphen ("[^...]" → ''), turning "হুডি-র" into "হুডির" — a lexeme no catalog
+ * row indexes — so searchForOrder found nothing for a product the shop sells.
+ * The fix replaces punctuation with a space so the connective splits off and
+ * sanitizeTsQuery's length gate drops the lone "র", leaving "হুডি | xl".
+ *
+ * These assert the SHIPPED replacement values (tsQuerySafe is what the SQL binds
+ * for to_tsquery), reusing the file's database-setup mock — no Postgres needed.
+ */
+describe('WS-A3 — hyphenated Bangla connective tokenizes to the bare stem', () => {
+    const tsSafe = async (query) => {
+        sequelize.query.mockResolvedValueOnce([]);
+        await searchByAttributes({ shopId: 'shop-a', query });
+        const [, options] = lastQuery();
+        return options.replacements.tsQuerySafe;
+    };
+
+    test('"হুডি-র XL" becomes "হুডি | xl", never the fused "হুডির"', async () => {
+        const safe = await tsSafe('হুডি-র XL');
+        expect(safe).toBe('হুডি | xl');
+        expect(safe).not.toContain('হুডির');
+    });
+
+    test('controls: the un-hyphenated forms still tokenize identically', async () => {
+        expect(await tsSafe('হুডি XL')).toBe('হুডি | xl');
+        expect(await tsSafe('হুডি')).toBe('হুডি');
+    });
+
+    test('English/Banglish aliases are untouched by the boundary change', async () => {
+        expect(await tsSafe('hoodie')).toBe('hoodie');
+        expect(await tsSafe('hoodi')).toBe('hoodi');
+    });
+
+    test('the joined genitive "হুডির দাম" keeps its stem word intact for the SQL layer', async () => {
+        // Retrieval keeps the raw token; grounding's termVariants stems it. The
+        // hyphen fix must not have started splitting joined words.
+        const safe = await tsSafe('হুডির দাম');
+        expect(safe).toContain('হুডির');
+        expect(safe).not.toContain('হুডি | র');
+    });
+});

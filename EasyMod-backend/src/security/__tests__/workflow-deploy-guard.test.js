@@ -928,16 +928,18 @@ describe('production workflow branch safety', () => {
         expect(backupWorkflow).toContain('DEST_PREFIX" = "uploads"');
         expect(backupWorkflow).toContain('tar -tzf "/backup/$(basename "$DECRYPTED")"');
         // Both backup and restore-drill open SSH into production; both must sit
-        // behind the production environment gate. A future edit that adds a
-        // concurrency block but forgets one env gate must fail closed here.
+        // behind ONE environment gate each. Since 2026-12-08 (PR #368) that gate
+        // is the dedicated `backup-ops` environment (protected-branch policy, no
+        // reviewer) — the old `production` reviewer gate let a single unapproved
+        // drill job freeze the backup concurrency group for six days. The pin is
+        // bidirectional: re-introducing `environment: production` here (which
+        // would re-arm the stall) must fail closed, and any job that loses its
+        // env line entirely must fail closed too.
         const backup = backupWorkflow.replace(/\r\n/g, '\n');
-        expect(backup).toMatch(/^ {4}environment: production$/m);
-        // Assert that BOTH jobs have their own environment: production line,
-        // not just one. The backup job appears before restore-drill in the
-        // file; the count must be at least 2 to close the previous gap where
-        // only backup had it.
-        const environmentMatches = backup.match(/^ {4}environment: production$/gm) || [];
-        expect(environmentMatches.length).toBeGreaterThanOrEqual(2);
+        const backupOpsMatches = backup.match(/^ {4}environment: backup-ops$/gm) || [];
+        expect(backupOpsMatches.length).toBeGreaterThanOrEqual(2);
+        const productionMatches = backup.match(/^ {4}environment: production$/gm) || [];
+        expect(productionMatches.length).toBe(0);
     });
 
     test('pins the PostgreSQL helper image inside the isolated restore job', () => {

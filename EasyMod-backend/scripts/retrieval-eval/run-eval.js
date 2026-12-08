@@ -123,8 +123,8 @@ const setupDb = async (products) => {
                 `INSERT INTO products (id, shop_id, name, name_bn, category, price,
                      compare_at_price, quantity, in_stock, is_active, variants, tags,
                      brand, description, sku, ai_description, ai_tags, ai_category,
-                     ai_color_primary, ai_material, ai_attributes, ai_search_text)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+                     ai_color_primary, ai_material, ai_attributes, ai_search_text, aliases)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
                 [
                     p.id, p.shop_id, p.name, p.name_bn, p.category, p.price,
                     p.compare_at_price, p.quantity, p.in_stock, p.is_active,
@@ -133,6 +133,7 @@ const setupDb = async (products) => {
                     JSON.stringify(p.ai_tags || []), p.ai_category,
                     p.ai_color_primary, p.ai_material,
                     JSON.stringify(p.ai_attributes || {}), p.ai_search_text,
+                    JSON.stringify(p.aliases || []),
                 ],
             );
         }

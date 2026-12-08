@@ -34,7 +34,13 @@ const PRODUCT_VARIANT_LATERAL_JOIN = `
 const buildSearchQuery = ({ query, category, color, material, tags = [] }) => {
     const searchTerms = [query, category, color, material, ...(tags || [])].filter(Boolean);
     return searchTerms
-        .map(t => t.toLowerCase().replace(/[^a-z0-9\u0980-\u09FF\s]/g, '').trim())
+        // WS-A3 (2026-12-08): punctuation is a word BOUNDARY, not glue. The old
+        // rule DELETED every non-alphanumeric char, so "হুডি-র" fused into
+        // "হুডির" — a tsquery lexeme no catalog row stores — and "hi,saree"
+        // would fuse across the comma too. Replacing with a space keeps each
+        // real word intact for the OR tsquery; sanitizeTsQuery then drops the
+        // 1-char connective fragment ("র") on its length filter.
+        .map(t => t.toLowerCase().replace(/[^a-z0-9\u0980-\u09FF\s]/g, ' ').trim())
         .filter(Boolean)
         .join(' | ');  // OR semantics — match any term
 };
