@@ -168,11 +168,31 @@ const isMediaRequest = (message) =>
  */
 const BENGALI_SUFFIXES = ['গুলোর', 'গুলির', 'গুলো', 'গুলি', 'টার', 'টির', 'টা', 'টি', 'ের', 'কে', 'র', 'য়', 'ে'];
 
+/**
+ * WS-A3 (2026-12-08): merchants type the connective joined to the noun with a
+ * HYPHEN instead of a space — "হুডি-র XL" (হুডি + "-র"). tokenization keeps
+ * internal hyphens, so the bare-suffix loop below stems "হুডির"→"হুডি" but on
+ * the hyphenated token it only leaves a dangling "হুডি-", which matches no
+ * catalog field. Stripping the hyphen together with the suffix makes the
+ * hyphenated form resolve to exactly the same stem as the joined form. The
+ * extra "এর" member applies to the HYPHENED form only ("হুডি-এর"); joined
+ * "…এর" already stems through "ের"/"র", and un-hyphenated behaviour is
+ * untouched. Generosity stays bounded: the stem must still appear in the
+ * product's own structured fields, so an unrelated product cannot verify.
+ */
+const HYPHEN_SUFFIXES = ['এর', ...BENGALI_SUFFIXES];
+
 const termVariants = (term) => {
     const variants = new Set([term]);
     for (const suffix of BENGALI_SUFFIXES) {
         if (term.endsWith(suffix) && term.length - suffix.length >= 2) {
             variants.add(term.slice(0, -suffix.length));
+        }
+    }
+    for (const suffix of HYPHEN_SUFFIXES) {
+        const tail = `-${suffix}`;
+        if (term.endsWith(tail) && term.length - tail.length >= 2) {
+            variants.add(term.slice(0, -tail.length));
         }
     }
     if (term.endsWith('s') && term.length >= 5) variants.add(term.slice(0, -1));

@@ -75,7 +75,23 @@ const EXTRA = [
         description: 'Mehedi green three piece with printed kameez, solid salwar and a chiffon orna.',
         tags: ['three-piece', 'eid-collection', 'green'],
     },
-].map(({ i, name, name_bn, category, price, material, color, description, tags }) => ({
+    // WS-A3 (2026-12-08): a real BD catalogue row shaped like the meta-review
+    // seed's META-HOODIE-005 — Bengali name, merchant aliases (English +
+    // Banglish + two-word Bengali), and an XL size variant — so hyphenated
+    // inflected queries ("হুডি-র XL") can be graded against it.
+    {
+        i: 36, name: 'Everyday Pullover Hoodie', name_bn: 'হুডি',
+        category: 'Hoodie', price: 1590, material: 'Cotton Blend', color: 'White',
+        description: 'Comfortable pullover hoodie for casual everyday wear, with hood and relaxed styling.',
+        tags: ['hoodie', 'winter', 'unisex'],
+        aliases: ['hoodi', 'হুডি', 'সাদা হুডি'],
+        variants: [
+            { size: 'M', option: 'Size', value: 'M' },
+            { size: 'L', option: 'Size', value: 'L' },
+            { size: 'XL', option: 'Size', value: 'XL' },
+        ],
+    },
+].map(({ i, name, name_bn, category, price, material, color, description, tags, aliases = [], variants = null }) => ({
     id: pid(i),
     name,
     name_bn,
@@ -88,7 +104,8 @@ const EXTRA = [
     brand: 'Rongdhonu',
     sku: `RD-${1000 + i}`,
     tags,
-    variants: [
+    aliases,
+    variants: variants || [
         { size: 'M', option: 'Size', value: 'M' },
         { size: 'L', option: 'Size', value: 'L' },
         { option: 'Color', value: color },
@@ -118,6 +135,10 @@ const deriveSearchText = (p) => [
     p.brand,
     p.sku,
     (p.tags || []).join(' '),
+    // WS-A3: the shipped product-ai deriveAttributesFromText indexes merchant
+    // aliases into ai_search_text; the fixture must mirror that or an
+    // aliases-only row silently differs from production.
+    (p.aliases || []).join(' '),
     p.description,
 ].filter(Boolean).join(' ').toLowerCase();
 
@@ -169,6 +190,19 @@ const queries = [
     Q('bn-06', 'জুট টোট ব্যাগ লাগবে', 'product', [26], 'bn', 'direct'),
     Q('bn-07', 'মেহেদি সবুজ থ্রি পিস আছে নাকি', 'product', [35], 'bn', 'direct'),
     Q('bn-08', 'ডেনিম শার্ট এর দাম জানতে চাই', 'product', [23], 'bn', 'price'),
+
+    // ── WS-A3 (2026-12-08): hyphenated Bangla inflection at the hyphen boundary ──
+    // Defect: "হুডি-র XL" — noun + inflective connective "-র" + Latin size token.
+    // Retrieval-side hyphen STRIPPING fused the query into "হুডির", a tsquery
+    // lexeme no catalog row stores; controls show the un-hyphenated forms work.
+    Q('hy-01', 'হুডি-র XL', 'product', [36], 'bn', 'size'),
+    Q('hy-02', 'হুডি-র দাম কত?', 'product', [36], 'bn', 'price'),
+    Q('hy-03', 'হুডি XL', 'product', [36], 'bn', 'size'),
+    Q('hy-04', 'hoodie', 'product', [36], 'en', 'direct'),
+    Q('hy-05', 'hoodi', 'product', [36], 'banglish', 'phonetic_category'),
+    // Negative controls — hyphen handling must not loosen retrieval onto absent items.
+    Q('hy-06', 'বেবি ডায়াপার-এর দাম কত?', 'none', [], 'bn', 'absent'),
+    Q('hy-07', 'ফুটবল-এর জুতা', 'none', [], 'bn', 'absent'),
 
     // ── English, direct product ──────────────────────────────────────────────
     Q('en-01', 'do you have the cotton jamdani saree', 'product', [0], 'en', 'direct'),
