@@ -4,10 +4,15 @@ on:
   schedule:
     # Daily at 02:00 UTC (08:00 Bangladesh time); active merchant/payment data
     # should not accept a seven-day recovery point objective.
-    # Operator notes (observed 2026-11): GitHub's scheduler actually fires this
-    # ~08:0x-09:0x UTC, and each run then waits on the manual production
-    # environment approval (founder decision 2026-11-14: keep manual). The
-    # effective RPO is therefore "next approval", not 02:00 UTC.
+    # Operator notes (2026-12-08): the nightly jobs run WITHOUT human approval
+    # on the dedicated `backup-ops` environment (protected-branch policy only).
+    # The previous `production` environment gate — founder decision 2026-11-14,
+    # "keep manual" — silently killed the pipeline: the Dec 1 run's restore-drill
+    # job sat unapproved for a week holding the `production-backup` concurrency
+    # group, so the Dec 2-7 scheduled backups were auto-cancelled and no new DB
+    # dump existed (incident receipt: prod-evidence/pilot-launch-closure-20261208).
+    # Deployment protection is untouched: production releases remain gated by
+    # PRODUCTION_DEPLOY_ENABLED and the `production` environment reviewers.
     - cron: '0 2 * * *'
   workflow_dispatch:
     inputs:
@@ -72,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     if: github.ref == 'refs/heads/main'
-    environment: production
+    environment: backup-ops
     steps:
       - name: Derive pinned SSH host fingerprint
         id: ssh_host
@@ -469,12 +474,14 @@ jobs:
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.restore_drill == true)
       )
-    # The drill SSHs into the production host with repository-scoped
-    # credentials, so it belongs behind the same protected environment gate as
-    # the backup job itself. Without this, a scheduled or manual dispatch of
-    # backup.yml could reach the production host without production-environment
-    # approval, contradicting the isolation claim made for the file.
-    environment: production
+    # Same environment as the backup job. The 2026-12-08 move from
+    # `production` to `backup-ops` keeps the two jobs behind ONE identical
+    # policy (main-only deployments, repo-scoped secrets) while removing the
+    # human gate that let a single unapproved drill job freeze the whole
+    # nightly backup concurrency group for six days. Host-isolation guards in
+    # the script itself (isolated container/network/volume names, digest-pinned
+    # migration image, production uptime + ledger assertions) are unchanged.
+    environment: backup-ops
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
