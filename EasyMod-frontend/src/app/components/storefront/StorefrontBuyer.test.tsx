@@ -246,4 +246,58 @@ describe("StorefrontBuyer", () => {
       expect.objectContaining({ campaign_ref: "night-1203" }),
     ));
   });
+
+  // Card-UX §3: Messenger "View details" arrives as /store/<slug>?p=<uuid>.
+  const deepLinkRows = [{
+    id: "aaaaaaaa-1111-2222-3333-444444444444",
+    name: "Cotton shirt", name_bn: "সুতি জামা", description: "Soft cotton", description_bn: "নরম সুতি কাপড়",
+    price: 700, available: true, variants: [],
+  }, {
+    id: "bbbbbbbb-1111-2222-3333-444444444444",
+    name: "Denim jeans", name_bn: "ডেনিম জিন্স", description: "", description_bn: "",
+    price: 1290, available: true, variants: [],
+  }];
+
+  it("deep-links to the exact product: scroll + one-shot highlight on the matched card only", async () => {
+    const scrollMock = vi.fn();
+    Element.prototype.scrollIntoView = scrollMock;
+    mocks.getProducts.mockResolvedValue(deepLinkRows);
+    mocks.useSearchParams.mockReturnValue([new URLSearchParams(`p=${deepLinkRows[1].id}`), vi.fn()] as never);
+    render(<StorefrontBuyer />);
+    await screen.findByText("ডেনিম জিন্স");
+
+    await waitFor(() => expect(scrollMock).toHaveBeenCalled());
+    const hit = document.getElementById(`product-${deepLinkRows[1].id}`);
+    const other = document.getElementById(`product-${deepLinkRows[0].id}`);
+    expect(hit?.className).toContain("ring-blue-600");
+    expect(other?.className).not.toContain("ring-blue-600");
+    await waitFor(() => expect(mocks.recordEvents).toHaveBeenCalledWith(
+      "market-one",
+      expect.objectContaining({
+        events: [expect.objectContaining({ name: "storefront_product_view", product_id: deepLinkRows[1].id })],
+      }),
+    ));
+  });
+
+  it("an unknown deep-link product id leaves the grid untouched (no scroll, no highlight, no error)", async () => {
+    const scrollMock = vi.fn();
+    Element.prototype.scrollIntoView = scrollMock;
+    mocks.getProducts.mockResolvedValue(deepLinkRows);
+    mocks.useSearchParams.mockReturnValue([new URLSearchParams("p=ffffffff-9999-8888-7777-666666666666"), vi.fn()] as never);
+    render(<StorefrontBuyer />);
+    await screen.findByText("ডেনিম জিন্স");
+
+    expect(document.getElementById(`product-${deepLinkRows[0].id}`)?.className).not.toContain("ring-blue-600");
+    expect(document.getElementById(`product-${deepLinkRows[1].id}`)?.className).not.toContain("ring-blue-600");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(scrollMock).not.toHaveBeenCalled();
+  });
+
+  it("a malformed p value is ignored entirely", async () => {
+    mocks.getProducts.mockResolvedValue(deepLinkRows);
+    mocks.useSearchParams.mockReturnValue([new URLSearchParams("p=%3Cscript%3E"), vi.fn()] as never);
+    render(<StorefrontBuyer />);
+    await screen.findByText("ডেনিম জিন্স");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

@@ -1291,6 +1291,12 @@ class ConversationService {
                 approved_at: new Date().toISOString(),
                 approved_by_user_id: actorId || null,
                 send_idempotency_key: sendIdempotencyKey,
+                // Card-UX §1: records whether the merchant replaced the AI text.
+                // The approve rehydration restores the full product echo ONLY on
+                // an unedited approval — a merchant edit is authoritative and
+                // is never overwritten.
+                draft_content_edited: content !== undefined && content !== null
+                    && String(content).trim() !== candidate.content,
             };
 
             await candidate.update({

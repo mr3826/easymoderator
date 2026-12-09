@@ -1474,6 +1474,7 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     if (deterministic) {
         return {
             response: deterministic.response,
+            responseCondensed: deterministic.responseCondensed,
             confidence: deterministic.confidence,
             source: deterministic.source,
             grounding: evidence,
@@ -1670,6 +1671,12 @@ const _deterministicProductReply = (evidence, language, {
         const rendered = renderMessengerProductPresentation(presentation, language);
         return {
             response: rendered.text || grounding.whichProductReply(language),
+            // Card-UX §1: `response` is the authoritative full echo (so every
+            // text-only consumer keeps getting complete grounded facts); the
+            // worker swaps in `responseCondensed` ONLY if the gate confirms the
+            // carousel actually ships.
+            responseCondensed: rendered.condensed
+                || undefined,
             confidence: 1.0,
             source: 'grounding_ambiguous_products',
         };
@@ -1728,25 +1735,34 @@ const _deterministicProductReply = (evidence, language, {
         };
         const presentation = buildProductPresentation(evidence, { message, language, selectedVariants });
         const selectedVariant = presentation.products[0]?.selectedVariant;
+        const presentationResponse = (rendered, build) => {
+            const response = build(rendered.text);
+            const result = {
+                response,
+                confidence: 1.0,
+                source: 'grounding_product_presentation',
+            };
+            // §1: `response` stays the authoritative full echo + notes. The
+            // worker may swap in `responseCondensed` (short echo + the SAME
+            // notes) ONLY once the gate confirms this card actually ships;
+            // if the card is forfeited the full echo is delivered unchanged.
+            if (rendered.condensed) {
+                result.responseCondensed = build(rendered.condensed);
+            }
+            return result;
+        };
+        const wrapNotes = value => addReturnPolicyHandoff(addDeliveryUncertainty(value));
         if (asksPrice) {
             const rendered = renderMessengerProductPresentation(presentation, language);
             if (rendered.text) {
-                return {
-                    response: addReturnPolicyHandoff(addDeliveryUncertainty(rendered.text)),
-                    confidence: 1.0,
-                    source: 'grounding_product_presentation',
-                };
+                return presentationResponse(rendered, wrapNotes);
             }
         }
 
         if (selectedVariant && (asksAvailability || attributeFollowUp || contextProductFollowUp)) {
             const rendered = renderMessengerProductPresentation(presentation, language);
             if (rendered.text) {
-                return {
-                    response: addReturnPolicyHandoff(addDeliveryUncertainty(rendered.text)),
-                    confidence: 1.0,
-                    source: 'grounding_product_presentation',
-                };
+                return presentationResponse(rendered, wrapNotes);
             }
         }
 
@@ -1759,11 +1775,7 @@ const _deterministicProductReply = (evidence, language, {
                     : (responseLanguage === 'bn' ? 'স্টকে নেই।' : responseLanguage === 'en' ? 'Out of stock.' : 'Stock-e nei.');
                 const rendered = renderMessengerProductPresentation(presentation, language);
                 if (rendered.text) {
-                    return {
-                        response: addReturnPolicyHandoff(addDeliveryUncertainty(`${rendered.text}\n${status}`)),
-                        confidence: 1.0,
-                        source: 'grounding_product_presentation',
-                    };
+                    return presentationResponse(rendered, value => wrapNotes(`${value}\n${status}`));
                 }
             }
         }
@@ -1772,8 +1784,16 @@ const _deterministicProductReply = (evidence, language, {
             if (evidence.mediaStatus === MediaStatus.UNAVAILABLE) {
                 const rendered = renderMessengerProductPresentation(presentation, language);
                 const photoUnavailable = grounding.productImageUnavailableReply(language);
+                const combined = [rendered.text, photoUnavailable].filter(Boolean).join('\n');
+                // The photo-unavailable statement is essential context the card
+                // does NOT carry, so it is kept verbatim in BOTH the full echo
+                // and the condensed variant (§1: preserve what the card can't).
+                const responseCondensed = rendered.condensed
+                    ? addReturnPolicyHandoff([rendered.condensed, photoUnavailable].filter(Boolean).join('\n'))
+                    : undefined;
                 return {
-                    response: addReturnPolicyHandoff([rendered.text, photoUnavailable].filter(Boolean).join('\n')),
+                    response: addReturnPolicyHandoff(combined),
+                    responseCondensed,
                     confidence: 1.0,
                     source: 'grounding_media_unavailable',
                 };
@@ -1782,11 +1802,7 @@ const _deterministicProductReply = (evidence, language, {
                 const presentation = buildProductPresentation(evidence, { message, language, selectedVariants });
                 const rendered = renderMessengerProductPresentation(presentation, language);
                 if (rendered.text) {
-                    return {
-                        response: addReturnPolicyHandoff(rendered.text),
-                        confidence: 1.0,
-                        source: 'grounding_product_presentation',
-                    };
+                    return presentationResponse(rendered, value => addReturnPolicyHandoff(value));
                 }
             }
         }
@@ -1800,11 +1816,7 @@ const _deterministicProductReply = (evidence, language, {
             && !grounding.isMediaRequest(message)) {
             const rendered = renderMessengerProductPresentation(presentation, language);
             if (rendered.text) {
-                return {
-                    response: addReturnPolicyHandoff(rendered.text),
-                    confidence: 1.0,
-                    source: 'grounding_product_presentation',
-                };
+                return presentationResponse(rendered, value => addReturnPolicyHandoff(value));
             }
         }
     }

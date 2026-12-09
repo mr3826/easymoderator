@@ -27,6 +27,7 @@ const { createLogger } = require('../../../utils/structured-logger');
 const { reserveSendSlot, releaseSendSlot } = require('../../policy/rules/rateLimit.rule');
 const { isAllowedMessageTag } = require('../../policy/rules/templateRequired.rule');
 const { evaluatePageEligibility } = require('../meta-page-eligibility');
+const { getOrigins } = require('../../../config/origins');
 const {
     recordGraphError,
     sanitizeTasks,
@@ -1303,6 +1304,35 @@ class MetaMessengerProvider extends ChannelProvider {
                             cardElement.image_url = parsedUrl.toString();
                         }
                     } catch (_) { /* ignore malformed image URL */ }
+                }
+                // Card UX refinement (founder mission 2026-12-09 §3): View
+                // details rides ONLY on a link the presentation layer proved
+                // against the storefront authorities, re-verified HERE at the
+                // wire: https, exactly the configured app origin, /store/<slug>
+                // shape, and a product param. default_action makes the card
+                // itself tappable; the web_url button is the labeled affordance.
+                // Anything else is dropped silently — a card never ships a
+                // link the app cannot vouch for.
+                const detailUrl = typeof rawCard.detail_url === 'string' ? rawCard.detail_url.trim() : '';
+                // Graph requires image_url on any generic element that carries
+                // buttons or default_action ("image_url required for elements
+                // with buttons") — an image-less catalog card that shipped a
+                // button would fail the whole send. No image ⇒ no View details;
+                // the conversational lanes already answer that product without
+                // a link, so the fact the button carried stays reachable.
+                if (detailUrl && cardElement.image_url) {
+                    try {
+                        const parsedDetail = new URL(detailUrl);
+                        const appOrigin = getOrigins().app;
+                        if (parsedDetail.protocol === 'https:'
+                            && parsedDetail.origin === appOrigin
+                            && /^\/store\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(parsedDetail.pathname)
+                            && parsedDetail.searchParams.get('p')) {
+                            const link = parsedDetail.toString();
+                            cardElement.default_action = { type: 'web_url', url: link };
+                            cardElement.buttons = [{ type: 'web_url', title: 'View details', url: link }];
+                        }
+                    } catch (_) { /* malformed link: ship the card without it */ }
                 }
                 return cardElement;
             });

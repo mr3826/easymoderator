@@ -237,7 +237,7 @@ const validateProductPresentation = (presentation) => {
         if (!product.image || !['AVAILABLE', 'UNKNOWN'].includes(product.image.state)) issues.push('product_image_state_invalid');
         if (product.image.state === 'AVAILABLE' && !isTenantOwnedMediaUrl(product.image.url, product.shopId)) issues.push('product_image_invalid');
         if (product.image.state === 'UNKNOWN' && product.image.url !== null) issues.push('product_image_unknown_has_url');
-        if (!product.detailLink || product.detailLink.state !== 'UNKNOWN' || product.detailLink.url !== null) issues.push('detail_link_unverified');
+        issues.push(...detailLinkIssues(product.detailLink, product.id));
     }
     if (!presentation?.media || !['AVAILABLE', 'NOT_REQUESTED', 'UNAVAILABLE', 'AMBIGUOUS', 'NO_PRODUCT'].includes(presentation.media.state)) {
         issues.push('media_state_invalid');
@@ -246,7 +246,14 @@ const validateProductPresentation = (presentation) => {
         const owner = products.find(product => String(product.id) === String(presentation.media.productId));
         if (!owner || owner.image.state !== 'AVAILABLE' || owner.image.url !== presentation.media.url) issues.push('media_owner_mismatch');
     }
-    if (!presentation?.detailLink || presentation.detailLink.state !== 'UNKNOWN' || presentation.detailLink.url !== null) issues.push('detail_link_unverified');
+    if ((products.length === 1 ? products[0].detailLink?.state : 'UNKNOWN') === 'STOREFRONT_VERIFIED') {
+        if (products.length !== 1) issues.push('detail_link_unverified');
+        else issues.push(...detailLinkIssues(presentation.detailLink, products[0].id));
+    } else if (!presentation?.detailLink
+        || presentation.detailLink.state !== 'UNKNOWN'
+        || presentation.detailLink.url !== null) {
+        issues.push('detail_link_unverified');
+    }
     return [...new Set(issues)];
 };
 
@@ -286,6 +293,46 @@ const stockCardToken = (fact, normalizedLanguage) => {
     return null;
 };
 
+// Card UX refinement (founder mission 2026-12-09 §2): the stock source is the
+// SELECTED variant's availability when one is bound, else the parent stock
+// fact — extracted so the subtitle builder and the text-suppression check
+// read the identical truth.
+const stockSourceFor = (product) => (product.selectedVariant
+    ? (product.variants || []).find(variant =>
+        String(variant.id) === String(product.selectedVariant.id))?.availability
+    : product.attributes?.stock);
+
+// Compact, authoritative variant summary for the shared card subtitle
+// (mission §2): ONLY active IN-STOCK variant values; one dimension lists its
+// values; several dimensions state counts per dimension so a customer can
+// never read "every combination exists". `full` is used only when it fits the
+// 80-char subtitle budget WITHOUT truncation — when it cannot fit, `compact`
+// (an exact count) replaces it, or the summary is omitted entirely; a
+// half-listed variant set would misrepresent availability, so it never ships.
+const variantSummaryPart = (product) => {
+    const inStock = (product.variants || []).filter(variant =>
+        variant.availability?.state === 'KNOWN' && variant.availability.value === 'IN_STOCK' && variant.value);
+    if (inStock.length < 2) return null;
+    const byOption = new Map();
+    for (const variant of inStock) {
+        const label = safeLabel(variant.option) || 'Variant';
+        if (!byOption.has(label)) byOption.set(label, new Set());
+        byOption.get(label).add(safeLabel(variant.value));
+    }
+    const labels = [...byOption.keys()];
+    if (labels.length === 1) {
+        const values = [...byOption.get(labels[0])];
+        return {
+            full: `${labels[0]}: ${values.join(', ')}`,
+            compact: `${labels[0]}: ${values.length} options`,
+        };
+    }
+    const counts = labels.slice(0, 2)
+        .map(label => `${safeLabel(label)} ${byOption.get(label).size}`)
+        .join(' · ');
+    return { full: counts, compact: counts };
+};
+
 // Catalog-first subtitle (founder mission §3B): compose ONLY from verified
 // facts; unknowns become truthful "needs confirmation" wording, never a
 // suppressed card and never a fabricated value.
@@ -322,9 +369,7 @@ const productCardEntry = (presentation, product, imageUrl, normalizedLanguage) =
     const safeImageUrl = typeof imageUrl === 'string' && imageUrl
         && isTenantOwnedMediaUrl(imageUrl, presentation.shopId) ? imageUrl : null;
     const pricePart = priceCardPart(product);
-    const stockSource = product.selectedVariant
-        ? (product.variants || []).find(variant => String(variant.id) === String(product.selectedVariant.id))?.availability
-        : product.attributes?.stock;
+    const stockSource = stockSourceFor(product);
     const stockToken = stockCardToken(stockSource, normalizedLanguage);
     const parts = [];
     parts.push(pricePart
@@ -333,12 +378,72 @@ const productCardEntry = (presentation, product, imageUrl, normalizedLanguage) =
     else if (stockSource?.state === 'UNKNOWN') {
         parts.push(normalizedLanguage === 'bn' ? 'স্টক যাচাই প্রয়োজন' : 'Stock to confirm');
     }
+    let subtitle = parts.join(' · ');
+    const summary = variantSummaryPart(product);
+    if (summary) {
+        const withFull = `${subtitle} · ${summary.full}`;
+        const withCompact = `${subtitle} · ${summary.compact}`;
+        if (withFull.length <= CARD_TEXT_MAX) subtitle = withFull;
+        else if (withCompact.length <= CARD_TEXT_MAX) subtitle = withCompact;
+        // else: no room — the complete options ride on View details; the
+        // subtitle is never cut mid-list.
+    }
+    // View details rides ONLY an element that HAS an image: Graph requires
+    // image_url whenever a generic element carries buttons/default_action, and
+    // an image-less card that ships a link fails the whole send at the wire.
+    const verifiedUrl = safeImageUrl
+        && product.detailLink?.state === 'STOREFRONT_VERIFIED'
+        && typeof product.detailLink.url === 'string' && product.detailLink.url
+        ? product.detailLink.url : null;
     return {
         product_id: product.id,
         title,
-        subtitle: parts.join(' · ').slice(0, CARD_TEXT_MAX),
+        subtitle,
         ...(safeImageUrl ? { image_url: safeImageUrl } : {}),
+        ...(verifiedUrl ? { detail_url: verifiedUrl } : {}),
     };
+};
+
+// Suppression precondition (mission §1): text echoes may be dropped ONLY when
+// the card actually carries the facts for that exact product:
+//  1. a SINGLE unambiguous price — a RANGE means variants differ and the card
+//     cannot say which size is which price, so the enumeration answers a
+//     question the card does not answer;
+//  2. a stock statement (token or truthful to-confirm wording);
+//  3. for multi-variant products: either the complete in-stock option list
+//     literally fits the subtitle, or a working View details link exposes it
+//     (§2's summarize-then-deep-link rule). A compressed "N options" summary
+//     with no link would HIDE values the old text listed — that text stays.
+// "Never suppress essential product information solely because a card was
+// initially proposed" is enforced here, at composition time, before any send.
+const cardCarriesFacts = (product, normalizedLanguage, card) => {
+    if (!product || !card) return false;
+    const priceText = priceCardPart(product);
+    const singlePrice = priceText !== null && !priceText.includes('–');
+    const stockSource = stockSourceFor(product);
+    const stockShown = Boolean(stockCardToken(stockSource, normalizedLanguage))
+        || stockSource?.state === 'UNKNOWN';
+    if (!singlePrice || !stockShown) return false;
+    const summary = variantSummaryPart(product);
+    if (summary && !String(card.subtitle || '').includes(summary.full) && !card.detail_url) return false;
+    return true;
+};
+
+const detailLinkIssues = (link, productId) => {
+    if (!link) return ['detail_link_unverified'];
+    if (link.state === 'UNKNOWN') return link.url === null ? [] : ['detail_link_unverified'];
+    if (link.state !== 'STOREFRONT_VERIFIED' || typeof link.url !== 'string' || !link.url) {
+        return ['detail_link_unverified'];
+    }
+    try {
+        const parsed = new URL(link.url);
+        if (parsed.protocol !== 'https:') return ['detail_link_unverified'];
+        if (!/^\/store\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(parsed.pathname)) return ['detail_link_unverified'];
+        if (parsed.searchParams.get('p') !== String(productId)) return ['detail_link_unverified'];
+        return [];
+    } catch (_) {
+        return ['detail_link_unverified'];
+    }
 };
 
 /**
@@ -401,6 +506,67 @@ const buildMessengerProductCardList = (presentation, normalizedLanguage, { inter
     return cards;
 };
 
+// Module-scope conversational pieces, shared by the authoritative full echo
+// (renderMessengerProductPresentation) and the post-gate condenser below, so
+// the two can never drift in wording.
+const selectionPromptFor = (normalizedLanguage) => (normalizedLanguage === 'bn'
+    ? 'কোন পণ্যটি চান একটু জানাবেন?'
+    : normalizedLanguage === 'en'
+        ? 'Which one do you mean?'
+        : 'Kon product ta bujhiye bolben?');
+const cardPointerFor = (normalizedLanguage) => (normalizedLanguage === 'bn'
+    ? 'তথ্যগুলো কার্ডে দেখে নিন।'
+    : normalizedLanguage === 'en'
+        ? 'The details are on the card.'
+        : 'Tothyo gulo card-e dekhe nin.');
+const availableVariantsFor = (product) => {
+    const variants = product.selectedVariant
+        ? (product.variants || []).filter(variant => String(variant.id) === String(product.selectedVariant.id))
+        : (product.variants || []);
+    const availableVariants = variants
+        .filter(variant => variant.availability.state === 'KNOWN' && variant.availability.value === 'IN_STOCK')
+        .map(variant => {
+            const option = safeLabel(variant.option);
+            const value = safeLabel(variant.value);
+            const variantPrice = variant.price.state === 'KNOWN' ? formatPrice(variant.price) : null;
+            return `${option} ${value}${variantPrice ? ` (${variantPrice})` : ''}`.trim();
+        })
+        .filter(Boolean);
+    return { availableVariants, variants };
+};
+// A selected variant is the one product fact a product-level card CANNOT show
+// — which option the customer is standing on. Naming it is §1's "preserve text
+// that directly answers the question"; a generic phrasing strands a reader who
+// scrolls back later.
+const selectedAvailabilitySentence = (product, normalizedLanguage) => {
+    if (!product || !product.selectedVariant) return null;
+    const { variants } = availableVariantsFor(product);
+    const label = `${safeLabel(product.selectedVariant.option)} ${safeLabel(product.selectedVariant.value)}`.trim();
+    const selectedUnavailable = variants.some(variant =>
+        variant.availability.state === 'KNOWN' && variant.availability.value === 'OUT_OF_STOCK');
+    const selectedAvailable = variants.some(variant =>
+        variant.availability.state === 'KNOWN' && variant.availability.value === 'IN_STOCK');
+    if (selectedAvailable) {
+        return normalizedLanguage === 'bn' ? `${label} স্টকে আছে।` : `${label} is in stock.`;
+    }
+    if (selectedUnavailable) {
+        return normalizedLanguage === 'bn' ? `${label} এখন স্টকে নেই।` : `${label} is currently out of stock.`;
+    }
+    return null;
+};
+const productEchoLines = (presentation, normalizedLanguage) => presentation.products.map(product => {
+    const title = safeLabel(normalizedLanguage === 'bn' ? product.titleBn || product.title : product.title);
+    const price = formatPrice(product.price);
+    const { availableVariants } = availableVariantsFor(product);
+    const optionsLabel = normalizedLanguage === 'bn' ? 'উপলভ্য অপশন:' : 'Available options:';
+    const sentence = selectedAvailabilitySentence(product, normalizedLanguage);
+    return [
+        `${title}${product.selectedVariant ? ` — ${safeLabel(product.selectedVariant.option)} ${safeLabel(product.selectedVariant.value)}` : ''}${price ? ` — ${price}` : ''}`,
+        ...(sentence ? [sentence] : []),
+        ...(!product.selectedVariant && availableVariants.length ? [`${optionsLabel} ${availableVariants.join(', ')}`] : []),
+    ].join('\n');
+});
+
 const renderMessengerProductPresentation = (presentation, language = 'mixed', {
     // Clearly-named passthrough for the interactions lane's per-card selection
     // options (see buildMessengerProductCardList). Nothing here defines or
@@ -411,41 +577,17 @@ const renderMessengerProductPresentation = (presentation, language = 'mixed', {
         return { text: null, attachments: [], productCard: null };
     }
     const normalizedLanguage = normalizeLanguage(language);
-    const lines = presentation.products.map(product => {
-        const title = safeLabel(normalizedLanguage === 'bn' ? product.titleBn || product.title : product.title);
-        const price = formatPrice(product.price);
-        const variants = product.selectedVariant
-            ? product.variants.filter(variant => String(variant.id) === String(product.selectedVariant.id))
-            : product.variants;
-        const availableVariants = variants
-            .filter(variant => variant.availability.state === 'KNOWN' && variant.availability.value === 'IN_STOCK')
-            .map(variant => {
-                const option = safeLabel(variant.option);
-                const value = safeLabel(variant.value);
-                const variantPrice = variant.price.state === 'KNOWN' ? formatPrice(variant.price) : null;
-                return `${option} ${value}${variantPrice ? ` (${variantPrice})` : ''}`.trim();
-            })
-            .filter(Boolean);
-        const selectedUnavailable = product.selectedVariant && variants.some(variant =>
-            variant.availability.state === 'KNOWN' && variant.availability.value === 'OUT_OF_STOCK');
-        const selectedAvailable = product.selectedVariant && variants.some(variant =>
-            variant.availability.state === 'KNOWN' && variant.availability.value === 'IN_STOCK');
-        const optionsLabel = normalizedLanguage === 'bn' ? 'উপলভ্য অপশন:' : 'Available options:';
-        const unavailable = normalizedLanguage === 'bn' ? 'এই অপশনটি এখন স্টকে নেই।' : 'This option is currently out of stock.';
-        const available = normalizedLanguage === 'bn' ? 'এই অপশনটি স্টকে আছে।' : 'This option is in stock.';
-        return [
-            `${title}${product.selectedVariant ? ` — ${safeLabel(product.selectedVariant.option)} ${safeLabel(product.selectedVariant.value)}` : ''}${price ? ` — ${price}` : ''}`,
-            ...(selectedAvailable ? [available] : []),
-            ...(selectedUnavailable ? [unavailable] : []),
-            ...(!product.selectedVariant && availableVariants.length ? [`${optionsLabel} ${availableVariants.join(', ')}`] : []),
-        ].join('\n');
-    });
-    const prompt = normalizedLanguage === 'bn'
-        ? 'কোন পণ্যটি চান একটু জানাবেন?'
-        : normalizedLanguage === 'en'
-            ? 'Which one do you mean?'
-            : 'Kon product ta bujhiye bolben?';
-    const text = presentation.selection === 'MULTIPLE'
+    // Card UX refinement (founder mission 2026-12-09 §1): this layer produces
+    // the AUTHORITATIVE full echo — the complete grounded facts stay in every
+    // consumer's hands (merchant inbox, safety gate, router unit tests, and any
+    // lane that does not ship a card). Redundancy suppression is decided LATER,
+    // only once a card that actually carries those facts has been gate-
+    // AUTHORIZED and is being delivered, via condenseMessengerProductReply.
+    // §1 is explicit: never suppress "solely because a card was initially
+    // proposed" — so no suppression happens here.
+    const lines = productEchoLines(presentation, normalizedLanguage);
+    const prompt = selectionPromptFor(normalizedLanguage);
+    const fullText = presentation.selection === 'MULTIPLE'
         ? `${lines.join('\n\n')}\n\n${prompt}`
         : lines[0];
     const only = presentation.products.length === 1 ? presentation.products[0] : null;
@@ -477,7 +619,51 @@ const renderMessengerProductPresentation = (presentation, language = 'mixed', {
     const attachments = cardCarriesImage || !authorizedMediaUrl
         ? []
         : [{ type: 'image', url: authorizedMediaUrl, productId: only.id }];
-    return { text, attachments, productCard };
+    // `condensed` is the SHORT form that becomes the customer reply ONLY once
+    // the gate confirms this exact card is delivered (§1). null here means the
+    // text is never suppressible. Computed against THIS card (the proposed one)
+    // as a conservative pre-check; the worker re-checks against the authorized
+    // card before it can suppress.
+    const condensed = condenseMessengerProductReply(presentation, normalizedLanguage, productCard);
+    return { text: fullText, fullText, condensed, attachments, productCard };
+};
+
+/**
+ * Card UX refinement (founder mission 2026-12-09 §1) — the DELIVERED-text
+ * condenser. Call this ONLY after the outbound gate has AUTHORIZED the card(s)
+ * for this turn, passing exactly those authorized cards. It returns the short
+ * customer-facing text (the facts now live on the delivered card) or null to
+ * mean "keep the full authoritative echo".
+ *
+ * Suppresses ONLY when every verified product of the turn has an authorized
+ * card that itself carries a single unambiguous price + a stock statement (and,
+ * for multi-variant products, shows its full option list or a working View
+ * details link). Any missing/forfeited card ⇒ null ⇒ the complete grounded text
+ * still goes out. This is what honors §1's "never suppress essential product
+ * information solely because a card was initially PROPOSED" — condensation is
+ * keyed on DELIVERY, never on proposal.
+ */
+const condenseMessengerProductReply = (presentation, language, authorizedCard) => {
+    if (!presentation || presentation.status !== 'READY') return null;
+    if (validateProductPresentation(presentation).length) return null;
+    const products = presentation.products || [];
+    if (!products.length) return null;
+    const cards = !authorizedCard ? []
+        : Array.isArray(authorizedCard) ? authorizedCard : [authorizedCard];
+    const cardById = new Map();
+    for (const card of cards) {
+        if (card && card.product_id) cardById.set(String(card.product_id), card);
+    }
+    const normalizedLanguage = normalizeLanguage(language);
+    const deliveredFacts = products.every(product => {
+        const card = cardById.get(String(product.id));
+        return Boolean(card) && cardCarriesFacts(product, normalizedLanguage, card);
+    });
+    if (!deliveredFacts) return null;
+    if (presentation.selection === 'MULTIPLE') return selectionPromptFor(normalizedLanguage);
+    const sentence = selectedAvailabilitySentence(products[0], normalizedLanguage);
+    const pointer = cardPointerFor(normalizedLanguage);
+    return sentence ? `${sentence}\n${pointer}` : pointer;
 };
 
 /**
@@ -488,7 +674,7 @@ const renderMessengerProductPresentation = (presentation, language = 'mixed', {
  * re-read scoped to the shop. Returns elements plus the verified-product
  * descriptors the outbound gate's productRowAuthorized branch consumes.
  */
-const buildCatalogCardsFromRows = (rows, shopId, language = 'mixed') => {
+const buildCatalogCardsFromRows = (rows, shopId, language = 'mixed', detailUrlById = {}) => {
     const normalizedLanguage = normalizeLanguage(language);
     const verified = (Array.isArray(rows) ? rows : [])
         .filter(row => row && row.id && String(row.shop_id) === String(shopId))
@@ -500,6 +686,8 @@ const buildCatalogCardsFromRows = (rows, shopId, language = 'mixed') => {
             const stockKnown = row.track_quantity === true
                 ? 'KNOWN'
                 : (row.in_stock === true || row.in_stock === false) ? 'KNOWN' : 'UNKNOWN';
+            const pickerDetailUrl = detailUrlById && typeof detailUrlById[String(row.id)] === 'string'
+                ? detailUrlById[String(row.id)] : null;
             return {
                 id: String(row.id),
                 shopId: String(shopId),
@@ -526,6 +714,9 @@ const buildCatalogCardsFromRows = (rows, shopId, language = 'mixed') => {
                     },
                     variants: [],
                     image: { state: imageUrl ? 'AVAILABLE' : 'UNKNOWN', url: imageUrl },
+                    detailLink: pickerDetailUrl
+                        ? { state: 'STOREFRONT_VERIFIED', url: pickerDetailUrl }
+                        : { state: 'UNKNOWN', url: null },
                 },
             };
         });
@@ -554,5 +745,10 @@ module.exports = {
     buildMessengerProductCard,
     buildMessengerProductCardList,
     renderMessengerProductPresentation,
+    condenseMessengerProductReply,
     validateProductPresentation,
+    // Exported for the draft-approve rehydration (conversation.controller): the
+    // SAME link authorization predicate the presentation bar applies — one rule,
+    // both lanes, no parallel policy.
+    detailLinkIssues,
 };

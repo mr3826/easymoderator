@@ -864,6 +864,100 @@ describe('MetaMessengerProvider', () => {
             expect(axios.post).not.toHaveBeenCalled();
         });
 
+        // Card UX refinement (founder mission 2026-12-09 §3): View details is
+        // serialized ONLY from a link the wire can vouch for — configured app
+        // origin, https, /store/<slug>, a product param — and only on an element
+        // WITH an image (Graph requires image_url for elements with buttons).
+        describe('product_card View details serialization', () => {
+            const APP = 'https://app.easymod.test';
+            const IMG = 'https://api.easymod.tech/uploads/product-images/shop-a/jeans.jpg';
+            const okUrl = `${APP}/store/easystyle?p=p-9`;
+
+            beforeEach(() => { process.env.APP_URL = APP; });
+            afterEach(() => { delete process.env.APP_URL; });
+
+            test('an authorized detail link becomes default_action + a web_url button', async () => {
+                await provider.sendMessage({
+                    channel, recipientId: 'PSID_VD_OK',
+                    normalizedMessage: {
+                        text: '',
+                        product_card: {
+                            product_id: 'p-9', title: 'Classic Blue Denim Jeans',
+                            subtitle: '৳1,290 · In stock', image_url: IMG, detail_url: okUrl,
+                        },
+                    },
+                    decision,
+                });
+                const el = axios.post.mock.calls[0][1].message.attachment.payload.elements[0];
+                expect(el.default_action).toEqual({ type: 'web_url', url: okUrl });
+                expect(el.buttons).toEqual([{ type: 'web_url', title: 'View details', url: okUrl }]);
+            });
+
+            test('an image-less element never carries buttons even with a stored link (Graph shape rule)', async () => {
+                await provider.sendMessage({
+                    channel, recipientId: 'PSID_VD_NOIMG',
+                    normalizedMessage: {
+                        text: '',
+                        product_card: {
+                            product_id: 'p-9', title: 'No Image Product', detail_url: okUrl,
+                        },
+                    },
+                    decision,
+                });
+                const el = axios.post.mock.calls[0][1].message.attachment.payload.elements[0];
+                expect(el.default_action).toBeUndefined();
+                expect(el.buttons).toBeUndefined();
+            });
+
+            test('off-origin, http, foreign-path and product-less links all ship nothing', async () => {
+                // Carousel cap is 3; test the distinct rejection reasons here,
+                // the 4th (product-less) shape is covered in the next case.
+                const cards = [
+                    { product_id: 'p-1', title: 'Foreign Origin', image_url: IMG, detail_url: 'https://evil.test/store/easystyle?p=p-1' },
+                    { product_id: 'p-2', title: 'Plain HTTP', image_url: IMG, detail_url: `http://app.easymod.test/store/easystyle?p=p-2` },
+                    { product_id: 'p-3', title: 'Wrong Path', image_url: IMG, detail_url: `${APP}/products/p-3` },
+                ];
+                await provider.sendMessage({
+                    channel, recipientId: 'PSID_VD_BAD',
+                    normalizedMessage: { text: '', product_card: cards },
+                    decision,
+                });
+                const elements = axios.post.mock.calls[0][1].message.attachment.payload.elements;
+                expect(elements).toHaveLength(3);
+                for (const el of elements) {
+                    expect(el.default_action).toBeUndefined();
+                    expect(el.buttons).toBeUndefined();
+                }
+            });
+
+            test('a store link with no product param ships without an action', async () => {
+                await provider.sendMessage({
+                    channel, recipientId: 'PSID_VD_NOP',
+                    normalizedMessage: {
+                        text: '',
+                        product_card: { product_id: 'p-4', title: 'No Product Param', image_url: IMG, detail_url: `${APP}/store/easystyle` },
+                    },
+                    decision,
+                });
+                const el = axios.post.mock.calls[0][1].message.attachment.payload.elements[0];
+                expect(el.default_action).toBeUndefined();
+                expect(el.buttons).toBeUndefined();
+            });
+
+            test('a card without detail_url serializes byte-identically to the pre-refinement shape', async () => {
+                await provider.sendMessage({
+                    channel, recipientId: 'PSID_VD_ABSENT',
+                    normalizedMessage: {
+                        text: '',
+                        product_card: { product_id: 'p-9', title: 'Plain Card', subtitle: '৳1,290', image_url: IMG },
+                    },
+                    decision,
+                });
+                const el = axios.post.mock.calls[0][1].message.attachment.payload.elements[0];
+                expect(el).toEqual({ title: 'Plain Card', subtitle: '৳1,290', image_url: IMG });
+            });
+        });
+
         test('preserves acknowledged text when a later attachment call fails', async () => {
             axios.post
                 .mockResolvedValueOnce({ data: { message_id: 'mid_text_partial' } })

@@ -60,8 +60,11 @@ describe('channel-neutral product presentation', () => {
 
         expect(presentation.products[0].attributes.stock).toEqual({ state: 'KNOWN', value: 'OUT_OF_STOCK' });
         expect(presentation.products[0].variants[0].availability).toEqual({ state: 'KNOWN', value: 'OUT_OF_STOCK' });
-        expect(payload.text).toContain('This option is currently out of stock.');
-        expect(payload.text).not.toContain('This option is in stock.');
+        // Card-UX: the sentence now NAMES the requested option (the one fact a
+        // product-level card cannot show); no-card-suppression applies because
+        // the price is unknown here, so the full echo still carries it.
+        expect(payload.text).toContain('Size XL is currently out of stock.');
+        expect(payload.text).not.toContain('Size XL is in stock.');
     });
 
     test('multi-product Messenger rendering asks the customer to choose and sends no arbitrary image', () => {
@@ -73,6 +76,9 @@ describe('channel-neutral product presentation', () => {
         const payload = renderMessengerProductPresentation(presentation, 'en');
 
         expect(presentation.selection).toBe('MULTIPLE');
+        // The render layer is the AUTHORITATIVE full echo (grounded facts are
+        // always present here); condensation to the prompt-only short text is a
+        // SEPARATE post-gate decision (condenseMessengerProductReply).
         expect(payload.text).toContain('Classic Blue Denim Jacket');
         expect(payload.text).toContain('Premium Black Denim Jacket');
         expect(payload.text).toContain('Which one');
@@ -109,7 +115,11 @@ describe('channel-neutral product presentation', () => {
 
         expect(presentation.products[0].price).toEqual({ state: 'KNOWN', amount: 3300, currency: 'BDT' });
         expect(presentation.products[0].selectedVariant).toEqual({ id: 'v-xl', option: 'Size', value: 'XL' });
+        // Authoritative echo carries the XL price and names the selected option.
+        // The card (built for delivery) shows the same single price.
+        expect(payload.productCard.subtitle).toContain('৳3,300');
         expect(payload.text).toContain('XL — ৳3,300');
+        expect(payload.text).toContain('Size XL is in stock.');
         expect(payload.text).not.toContain('৳3,200');
     });
 
@@ -237,8 +247,12 @@ describe('channel-neutral product presentation', () => {
         const payload = renderMessengerProductPresentation(presentation, 'english');
 
         expect(presentation.products[0].selectedVariant).toEqual({ id: 'v-xl', option: 'Size', value: 'XL' });
-        expect(payload.text).toContain('XL — ৳3,300');
-        expect(payload.text).toContain('This option is in stock.');
+        // Card-UX: the selected option is named in the surviving sentence; the
+        // price rides the card. The complete echo (title — Size XL — ৳3,300)
+        // stays available as fullText for the forfeit/draft lanes.
+        expect(payload.text).toContain('Size XL is in stock.');
+        expect(payload.productCard.subtitle).toContain('৳3,300');
+        expect(payload.fullText).toContain('XL — ৳3,300');
         expect(payload.text).not.toContain('৳3,200');
     });
 
@@ -288,6 +302,10 @@ describe('channel-neutral product presentation', () => {
         const payload = renderMessengerProductPresentation(presentation, 'bangla');
 
         expect(presentation.language).toBe('bn');
+        // Render layer = authoritative full echo, so the Bangla title and the
+        // normalized Bangla option label are both present in the text (and the
+        // card carries the Bangla title too).
+        expect(payload.productCard.title).toContain('ক্লাসিক নীল ডেনিম জ্যাকেট');
         expect(payload.text).toContain('ক্লাসিক নীল ডেনিম জ্যাকেট');
         expect(payload.text).toContain('উপলভ্য অপশন:');
     });
@@ -336,9 +354,9 @@ describe('Messenger generic product card (PE-06)', () => {
             subtitle: '৳3,200 · In stock',
             image_url: CARD_IMAGE,        });
         // PE-06 rule: the card carries the image inside the generic element —
-        // the raw image attachment must not duplicate it.
+        // the raw image attachment must not duplicate it. Render keeps the
+        // authoritative echo (condensation is post-gate, see the §1 suite).
         expect(payload.attachments).toEqual([]);
-        // The grounded text line is unchanged (merchant inbox representation).
         expect(payload.text).toContain('Classic Blue Denim Jacket — ৳3,200');
     });
 
@@ -688,5 +706,112 @@ describe('Messenger bounded product carousel (Batch 1b, PE-06 ≤3)', () => {
         );
         expect(payload.productCard[0].options).toBeUndefined();
         expect(payload.productCard[1].options).toEqual([{ option_id: 'select:2', title: 'Product 2' }]);
+    });
+});
+
+// Card UX refinement (founder mission 2026-12-09 §1/§2/§3). Separate describe so
+// the shipped Batch 1a/1b pins above stay untouched.
+describe('Card UX refinement — variant summary, View details, post-gate condense', () => {
+    const { condenseMessengerProductReply } = require('src/modules/ai/product-experience/product-presentation');
+
+    test('§2: a compact in-stock variant summary is added to the card subtitle', () => {
+        const message = 'Classic Blue Denim Jacket';
+        const evidence = evidenceFor([product({
+            variants: [
+                { id: 'v-28', option_name: 'Size', option_value: '28', price: 3200, quantity: 2, is_active: true },
+                { id: 'v-30', option_name: 'Size', option_value: '30', price: 3200, quantity: 2, is_active: true },
+                { id: 'v-32', option_name: 'Size', option_value: '32', price: 3200, quantity: 0, is_active: true },
+            ],
+        })], message);
+        const presentation = buildProductPresentation(evidence, { message, language: 'en' });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+        // Only IN-STOCK option values (28, 30) appear; the sold-out 32 never does
+        // (§2: distinguish available from out-of-stock; never imply it exists).
+        expect(payload.productCard.subtitle).toContain('Size: 28, 30');
+        expect(payload.productCard.subtitle).not.toContain('32');
+        expect(payload.productCard.subtitle.length).toBeLessThanOrEqual(80);
+    });
+
+    test('§3: a STOREFRONT_VERIFIED detail link rides the imaged card as detail_url', () => {
+        const message = 'Classic Blue Denim Jacket';
+        const evidence = evidenceFor([product()], message);
+        const presentation = buildProductPresentation(evidence, { message, language: 'en' });
+        presentation.products[0].detailLink = {
+            state: 'STOREFRONT_VERIFIED',
+            url: 'https://app.easymod.test/store/easystyle?p=p-1',
+        };
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+        expect(payload.productCard.detail_url).toBe('https://app.easymod.test/store/easystyle?p=p-1');
+    });
+
+    test('§3/§4: a card without an image never carries a detail_url (Graph element rule)', () => {
+        const message = 'Classic Blue Denim Jacket';
+        const evidence = evidenceFor([product({ image_url: null })], message);
+        const presentation = buildProductPresentation(evidence, { message, language: 'en' });
+        presentation.products[0].detailLink = {
+            state: 'STOREFRONT_VERIFIED',
+            url: 'https://app.easymod.test/store/easystyle?p=p-1',
+        };
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+        expect(payload.productCard.image_url).toBeUndefined();
+        expect(payload.productCard.detail_url).toBeUndefined();
+    });
+
+    test('§1: condense collapses a SINGLE facts-carrying card to pointer + the selected-option sentence', () => {
+        const message = 'Classic Blue Denim Jacket XL size price?';
+        const evidence = evidenceFor([product({
+            variants: [{ id: 'v-xl', option_name: 'Size', option_value: 'XL', price: 3300, quantity: 1, is_active: true }],
+        })], message);
+        const presentation = buildProductPresentation(evidence, { message, language: 'en' });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+        const condensed = condenseMessengerProductReply(presentation, 'en', payload.productCard);
+        expect(condensed).toContain('Size XL is in stock.');
+        expect(condensed).toContain('The details are on the card.');
+        expect(condensed).not.toContain('৳3,300');
+    });
+
+    test('§1: condense returns null (keep full echo) when the gate did NOT authorize a card', () => {
+        const evidence = evidenceFor([product()], 'Classic Blue Denim Jacket price?');
+        const presentation = buildProductPresentation(evidence, { language: 'en' });
+        expect(condenseMessengerProductReply(presentation, 'en', null)).toBeNull();
+    });
+
+    test('§1: condense returns null when a product lacks a single unambiguous price (range)', () => {
+        const message = 'Classic Blue Denim Jacket';
+        const evidence = evidenceFor([product({
+            variants: [
+                { id: 'v-m', option_name: 'Size', option_value: 'M', price: 3200, quantity: 2, is_active: true },
+                { id: 'v-xl', option_name: 'Size', option_value: 'XL', price: 3300, quantity: 1, is_active: true },
+            ],
+        })], message);
+        const presentation = buildProductPresentation(evidence, { message, language: 'en' });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+        // The card shows a RANGE — the text must NOT be suppressed (a reader
+        // cannot tell which size costs what from the card alone).
+        expect(payload.productCard.subtitle).toContain('–');
+        expect(condenseMessengerProductReply(presentation, 'en', payload.productCard)).toBeNull();
+    });
+
+    test('§1: a partial forfeit (authorized card misses a product) keeps the full echo', () => {
+        const message = 'denim jacket price?';
+        const presentation = buildProductPresentation(evidenceFor([
+            product({ id: 'p-1', name: 'Classic Blue Denim Jacket' }),
+            product({ id: 'p-2', name: 'Premium Black Denim Jacket', price: 2400, variants: [], image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/panjabi.jpg' }),
+        ], message), { message });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+        const onlyFirst = Array.isArray(payload.productCard) ? [payload.productCard[0]] : payload.productCard;
+        expect(condenseMessengerProductReply(presentation, 'en', onlyFirst)).toBeNull();
+    });
+
+    test('§1: MULTIPLE fully-authorized cards condense to the choose-prompt only', () => {
+        const message = 'denim jacket price?';
+        const presentation = buildProductPresentation(evidenceFor([
+            product({ id: 'p-1', name: 'Classic Blue Denim Jacket' }),
+            product({ id: 'p-2', name: 'Premium Black Denim Jacket', price: 2400, variants: [], image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/panjabi.jpg' }),
+        ], message), { message });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+        expect(Array.isArray(payload.productCard)).toBe(true);
+        const condensed = condenseMessengerProductReply(presentation, 'en', payload.productCard);
+        expect(condensed).toBe('Which one do you mean?');
     });
 });
