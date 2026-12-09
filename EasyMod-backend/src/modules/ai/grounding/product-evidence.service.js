@@ -633,6 +633,20 @@ const satisfiesAttributeTerms = (product, terms, attributes) =>
     });
 
 /**
+ * Exclusion phrasing: "হুডি ছাড়া আর কী আছে?" names a product precisely to
+ * EXCLUDE it. The whole-word identity rule would converge the conversation
+ * set onto that very product — answering about the one item the customer
+ * ruled out — which is WORSE than enumerating the set (pre-fix behavior).
+ * Any exclusion cue anywhere in the message therefore disables convergence
+ * for the turn and keeps the full conversation set. Deliberately inclusive:
+ * "ছাড়াও" ("besides/in addition to", e.g. "হুডি ছাড়াও আর কী আছে?") references
+ * the product as a comparison point, not its facts, and is blocked by the
+ * same substring. Failing open costs only today's enumeration, never a
+ * mis-grounded single-product answer.
+ */
+const EXCLUSION_CUE_RE = /ছাড়া|বাদ|ব্যতীত|(?<![a-z])(?:without|except|instead of|other than)(?![a-z])/i;
+
+/**
  * Evidence for an attribute follow-up, grounded in the products this
  * conversation has already verified (carried on the previous AI message's
  * source_references — EasyModerator only ever writes real catalog IDs there).
@@ -667,7 +681,7 @@ const resolveContextualAttributeEvidence = ({ shopId, message, contextProducts =
         !(evidence.askedAttributes || []).some(attribute =>
             (ATTRIBUTE_VOCABULARY[attribute] || []).includes(term)));
     let scopedContextProducts = contextProducts;
-    if (identityTerms.length) {
+    if (identityTerms.length && !EXCLUSION_CUE_RE.test(message)) {
         const messageHaystack = ` ${normalisePhraseText(message)} `;
         // W3 FIX 3 parity: conversational noise ("এর", "ta", "eku") survives
         // identifyingTerms and breaks the conjunctive full-coverage rule even
