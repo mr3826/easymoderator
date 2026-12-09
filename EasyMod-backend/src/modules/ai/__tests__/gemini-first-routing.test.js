@@ -327,7 +327,10 @@ describe('E — Gemini context cache targets the serving model', () => {
             return { ok: true, json: async () => ({ name: 'cachedContents/abc' }) };
         });
 
-        await cache.getOrCreate('shop-1', 'x'.repeat(1200));
+        // WS-C M6 (2026-12-09): the cache floor is now Gemini's REAL minimum
+        // (~4096 tokens ≈ 16384 chars), so the model-targeting assertion runs
+        // on a prompt that would actually be cached.
+        await cache.getOrCreate('shop-1', 'x'.repeat(20000));
 
         // A cache created against a different model is silently unusable by the
         // generateContent call, which is how caching can look wired up and never hit.
