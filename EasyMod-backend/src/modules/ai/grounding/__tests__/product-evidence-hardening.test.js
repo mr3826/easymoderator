@@ -2067,3 +2067,92 @@ describe('WS-A3 — hyphenated Bangla connective ("হুডি-র XL")', () =>
         expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-hoodie']);
     });
 });
+
+// Pilot UAT defect 2026-12-09 (production 08:07Z, ESF thread): a re-ask that
+// fully names one catalog product while the conversation context holds several
+// must resolve to the NAMED product, not re-verify the whole context set.
+describe('Context-lane named-product convergence (founder re-ask 2026-12-09)', () => {
+    const jeansRow = () => catalogProduct({
+        id: 'p-jeans', name: 'Classic Blue Denim Jeans', name_bn: 'ক্লাসিক নীল ডেনিম জিন্স',
+        category: 'jeans', price: 1290, in_stock: true,
+        variants: [
+            { id: 'v-28', option_name: 'Size', option_value: '28', quantity: 2, is_active: true },
+            { id: 'v-32', option_name: 'Size', option_value: '32', quantity: 3, is_active: true },
+        ],
+    });
+    const tshirtRow = () => catalogProduct({ id: 'p-tee', name: 'Premium Cotton T-Shirt – White', name_bn: null, category: 't-shirt', price: 690 });
+    const shirtRow = () => catalogProduct({ id: 'p-shirt', name: 'Essential Casual Shirt – White', name_bn: null, category: 'shirt', price: 1190 });
+    const kurtiRow = () => catalogProduct({ id: 'p-kurti', name: "Women's Floral Cotton Kurti – Pink", name_bn: null, category: 'kurti', price: 1490 });
+    const hoodieRow = () => catalogProduct({ id: 'p-hoodie', name: 'Everyday Pullover Hoodie – White', name_bn: 'হুডি', category: 'hoodie', price: 1590, aliases: ['হুডি'] });
+    const fullCatalog = () => [shirtRow(), tshirtRow(), jeansRow(), kurtiRow(), hoodieRow()];
+
+    test('a fully named price re-ask converges to the named product only', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: 'Classic Blue Denim Jeans এর দাম কত?', contextProducts: fullCatalog(),
+        });
+        expect(evidence.productStatus).toBe(grounding.ProductEvidenceStatus.VERIFIED);
+        expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-jeans']);
+    });
+
+    test('a fully named Bengali alias re-ask converges too', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: 'হুডি এর দাম কত?', contextProducts: fullCatalog(),
+        });
+        expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-hoodie']);
+    });
+
+    test('an unnamed availability follow-up keeps the full conversation set (continuity unchanged)', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: '32 সাইজটা আছে?', contextProducts: [jeansRow(), tshirtRow()],
+        });
+        expect(evidence.askedAttributes).toContain('size');
+        expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-jeans', 'p-tee']);
+    });
+
+    test('a named product NOT in context fails open — no invented convergence', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: 'Classic Blue Denim Jeans এর দাম কত?', contextProducts: [tshirtRow(), hoodieRow()],
+        });
+        expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-tee', 'p-hoodie']);
+    });
+
+    test('foreign-tenant context rows are still excluded from convergence', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: 'Classic Blue Denim Jeans এর দাম কত?',
+            contextProducts: [jeansRow(), catalogProduct({ shop_id: OTHER_SHOP, id: 'p-x', name: 'Classic Blue Denim Jeans X' })],
+        });
+        expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-jeans']);
+    });
+
+    // Adversarial review 2026-12-09: naming a product to EXCLUDE it must never
+    // converge onto it — the full conversation set is kept instead.
+    test('an exclusion phrasing never converges onto the excluded product', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: 'হুডি ছাড়া আর কী আছে?', contextProducts: fullCatalog(),
+        });
+        expect(evidence.verifiedProducts.map(p => p.id).sort())
+            .toEqual(['p-hoodie', 'p-jeans', 'p-kurti', 'p-shirt', 'p-tee']);
+    });
+
+    test('the বাদ exclusion phrasing fails open to the full set too', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: 'হুডি বাদ দিয়ে আর কী আছে?', contextProducts: fullCatalog(),
+        });
+        expect(evidence.verifiedProducts.length).toBe(5);
+    });
+
+    test('the inclusive ছাড়াও phrasing also keeps the full set', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: 'হুডি ছাড়াও আর কী আছে?', contextProducts: fullCatalog(),
+        });
+        expect(evidence.verifiedProducts.length).toBe(5);
+    });
+
+    test('an English exclusion cue blocks even a fully quoted-name convergence', () => {
+        const evidence = grounding.resolveContextualAttributeEvidence({
+            shopId: SHOP, message: 'Anything other than Classic Blue Denim Jeans?', contextProducts: fullCatalog(),
+        });
+        expect(evidence.verifiedProducts.length).toBe(5);
+        expect(evidence.verifiedProducts.map(p => p.id)).toContain('p-hoodie');
+    });
+});

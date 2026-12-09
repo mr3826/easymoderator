@@ -633,6 +633,20 @@ const satisfiesAttributeTerms = (product, terms, attributes) =>
     });
 
 /**
+ * Exclusion phrasing: "হুডি ছাড়া আর কী আছে?" names a product precisely to
+ * EXCLUDE it. The whole-word identity rule would converge the conversation
+ * set onto that very product — answering about the one item the customer
+ * ruled out — which is WORSE than enumerating the set (pre-fix behavior).
+ * Any exclusion cue anywhere in the message therefore disables convergence
+ * for the turn and keeps the full conversation set. Deliberately inclusive:
+ * "ছাড়াও" ("besides/in addition to", e.g. "হুডি ছাড়াও আর কী আছে?") references
+ * the product as a comparison point, not its facts, and is blocked by the
+ * same substring. Failing open costs only today's enumeration, never a
+ * mis-grounded single-product answer.
+ */
+const EXCLUSION_CUE_RE = /ছাড়া|বাদ|ব্যতীত|(?<![a-z])(?:without|except|instead of|other than)(?![a-z])/i;
+
+/**
  * Evidence for an attribute follow-up, grounded in the products this
  * conversation has already verified (carried on the previous AI message's
  * source_references — EasyModerator only ever writes real catalog IDs there).
@@ -652,7 +666,50 @@ const resolveContextualAttributeEvidence = ({ shopId, message, contextProducts =
     }
     if (!contextProducts.length) return withEvidenceSnapshot(evidence); // NONE — ask which product
 
-    evidence.verifiedProducts = contextProducts
+    // Pilot UAT defect (founder re-ask, production 2026-12-09 08:07Z): naming
+    // a specific product inside a broader thread must CONVERGE the conversation
+    // set to the named product, using the exact identity authority the search
+    // tier already applies (full term coverage, or the row's multi-word name
+    // quoted verbatim). Without this, "Classic Blue Denim Jeans এর দাম কত?"
+    // in a thread that had discussed the whole catalog verified all five
+    // context products and answered a single-product question with a discovery
+    // list. Fail-open in every other case — an unnamed follow-up ("32 সাইজটা
+    // আছে?"), an attribute-only query, or a name that matches NONE of the
+    // context rows keeps today's full conversation set, so #361 continuity
+    // semantics are unchanged.
+    const identityTerms = terms.filter(term =>
+        !(evidence.askedAttributes || []).some(attribute =>
+            (ATTRIBUTE_VOCABULARY[attribute] || []).includes(term)));
+    let scopedContextProducts = contextProducts;
+    if (identityTerms.length && !EXCLUSION_CUE_RE.test(message)) {
+        const messageHaystack = ` ${normalisePhraseText(message)} `;
+        // W3 FIX 3 parity: conversational noise ("এর", "ta", "eku") survives
+        // identifyingTerms and breaks the conjunctive full-coverage rule even
+        // for a cleanly quoted product. The search lane already promotes a row
+        // whose multi-word name/alias is quoted verbatim; a single-word full
+        // alias or name_bn appearing as a WHOLE word in the message is equally
+        // direct proof of what the customer means. No match → fail open to
+        // today's full-set behavior.
+        const named = contextProducts.filter(candidate => {
+            if (!candidate || !candidate.id || !candidate.name) return false;
+            const candidateShopId = candidate.shop_id || candidate.shopId;
+            if (!candidateShopId || String(candidateShopId) !== String(shopId)) return false;
+            if (matchTerms(candidate, identityTerms).length === identityTerms.length) return true;
+            if (quotesRowName(candidate, messageHaystack)) return true;
+            const identityNames = [
+                candidate.name,
+                candidate.name_bn,
+                ...(Array.isArray(candidate.aliases) ? candidate.aliases : []),
+            ].filter(Boolean);
+            return identityNames.some((name) => {
+                const normalised = normalisePhraseText(name);
+                return Boolean(normalised) && messageHaystack.includes(` ${normalised} `);
+            });
+        });
+        if (named.length && named.length < contextProducts.length) scopedContextProducts = named;
+    }
+
+    evidence.verifiedProducts = scopedContextProducts
         .filter(p => p && p.id && p.name && (p.shop_id || p.shopId)
             && String(p.shop_id || p.shopId) === String(shopId))
         .map(p => toVerifiedProduct(p, shopId, terms));
