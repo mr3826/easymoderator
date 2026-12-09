@@ -1284,7 +1284,7 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     // price cannot be certified inside a budget, so they drop while a bound
     // is present; dropping to NOT_FOUND/NONE is legitimate here and never
     // fabricates one (NONE/VERIFIED/NOT_FOUND/RETRIEVAL_FAILED unchanged).
-    const candidates = discoveryConstraints.minPrice === null && discoveryConstraints.maxPrice === null
+    const budgetScoped = discoveryConstraints.minPrice === null && discoveryConstraints.maxPrice === null
         ? candidateResult.products
         : candidateResult.products.filter((product) => {
             const rawPrice = product ? product.price : null;
@@ -1294,6 +1294,14 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
             return (discoveryConstraints.minPrice === null || price >= discoveryConstraints.minPrice)
                 && (discoveryConstraints.maxPrice === null || price <= discoveryConstraints.maxPrice);
         });
+    // M7 (2026-12-10 live leg): on a search-turn exclusion the ruled-out row
+    // must leave the candidate pool BEFORE the explicit-name promotion below —
+    // that promotion alone re-verified "Classic Blue Denim Jeans" for
+    // "…ছাড়া আর কী আছে?" and shipped its card. The context lane keeps its own
+    // M4 removal (cue-aware, fail-open when everything is excluded).
+    const candidates = useContextProductsTurn
+        ? budgetScoped
+        : grounding.filterExcludedCandidates({ shopId, message, candidates: budgetScoped });
     const retrievalFailed = Boolean(searchOutcome.failed || candidateResult.failed);
     productReadAttempted = productReadAttempted || knowledge.productIds.length > 0;
 

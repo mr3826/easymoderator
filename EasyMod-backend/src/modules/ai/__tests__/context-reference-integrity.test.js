@@ -271,6 +271,45 @@ describe('M4 — exclusion removes the ruled-out product', () => {
     });
 });
 
+describe('M7 — exclusion also applies to the search lane (live-leg gap 23:35:45Z)', () => {
+    test('the excluded noun phrase is attributed correctly', () => {
+        expect(grounding.extractExcludedNoun('হুডি ছাড়া আর কী আছে?')).toBe('হুডি');
+        expect(grounding.extractExcludedNoun('Classic Blue Denim Jeans বাদ দিয়ে আর কী আছে?'))
+            .toBe('Classic Blue Denim Jeans');
+        expect(grounding.extractExcludedNoun('anything other than the premium hoodie?')).toBeTruthy();
+        expect(grounding.extractExcludedNoun('বাদ দিন')).toBeNull();
+    });
+    test('a fully named exclusion never verifies the ruled-out row', () => {
+        const jeans = mockCatalog.find(p => p.id === 'p-jeans');
+        const kurti = mockCatalog.find(p => p.id === 'p-kurti');
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP, message: 'Classic Blue Denim Jeans ছাড়া আর কী আছে?',
+            candidates: [jeans, kurti],
+        });
+        expect(evidence.verifiedProducts.map(p => p.id)).not.toContain('p-jeans');
+        expect(evidence.relatedProducts.map(p => p.id)).not.toContain('p-jeans');
+    });
+    test('no attributable noun keeps today\'s resolution byte-identical', () => {
+        const jeans = mockCatalog.find(p => p.id === 'p-jeans');
+        const kurti = mockCatalog.find(p => p.id === 'p-kurti');
+        // 'বাদ দিন' names nothing to exclude: the filter must be a no-op and
+        // resolution must equal the pre-M7 outcome (jeans row does not match
+        // the bare cue word — NOT_FOUND, exactly as before the change).
+        expect(grounding.filterExcludedCandidates({ shopId: SHOP, message: 'বাদ দিন', candidates: [jeans, kurti] }))
+            .toEqual([jeans, kurti]);
+        const evidence = grounding.resolveProductEvidence({
+            shopId: SHOP, message: 'বাদ দিন', candidates: [jeans, kurti],
+        });
+        expect(evidence.verifiedProducts).toHaveLength(0);
+    });
+    test('router end-to-end: fresh thread exclusion never ships the excluded card', async () => {
+        const r = await callRoute('Classic Blue Denim Jeans ছাড়া আর কী আছে?', []);
+        expect(r.verifiedIds).not.toContain('p-jeans');
+        expect(r.clarifyReferents).toBe(false);
+        expect(r.llmCalls).toBe(0);
+    });
+});
+
 describe('M5 — FAQ/cache tiers never preempt a live referent', () => {
     const colorFaq = {
         id: 'faq-color', shop_id: SHOP, is_active: true, status: 'published',
