@@ -803,10 +803,52 @@ describe('Card UX refinement — variant summary, View details, post-gate conden
         expect(condenseMessengerProductReply(presentation, 'en', onlyFirst)).toBeNull();
     });
 
+    // A9-review P1: the card must SHOW the option values (or link to them)
+    // before the enumeration may be silenced.
+    test('§1: a lone in-stock variant with no card enumeration and no link keeps the full echo', () => {
+        const message = 'Classic Blue Denim Jacket price?';
+        const evidence = evidenceFor([product()], message); // one Size XL variant, unselected
+        const presentation = buildProductPresentation(evidence, { message, language: 'en' });
+        const payload = renderMessengerProductPresentation(presentation, 'en');
+        // The subtitle shows price+stock but never the value "XL", and there is
+        // no View details link — so the option enumeration must survive.
+        expect(payload.productCard.subtitle).not.toContain('XL');
+        expect(payload.productCard.detail_url).toBeUndefined();
+        expect(condenseMessengerProductReply(presentation, 'en', payload.productCard)).toBeNull();
+    });
+
+    test('§1: a counts-only multi-dimension summary condenses ONLY with a working link', () => {
+        const message = 'Classic Cotton Shirt';
+        const mk = () => buildProductPresentation(evidenceFor([product({
+            name: 'Classic Cotton Shirt', name_bn: null,
+            variants: [
+                { id: 'v-m', option_name: 'Size', option_value: 'M', price: 3200, quantity: 2, is_active: true },
+                { id: 'v-xl', option_name: 'Size', option_value: 'XL', price: 3200, quantity: 1, is_active: true },
+                { id: 'v-red', option_name: 'Color', option_value: 'Red', price: 3200, quantity: 1, is_active: true },
+                { id: 'v-black', option_name: 'Color', option_value: 'Black', price: 3200, quantity: 1, is_active: true },
+            ],
+        })], message), { message, language: 'en' });
+        const noLinkPresentation = mk();
+        const noLink = renderMessengerProductPresentation(noLinkPresentation, 'en');
+        // Card proves the COUNTS exist ("Size 2 · Color 2") but never WHICH.
+        expect(noLink.productCard.subtitle).toContain('Size 2');
+        expect(noLink.productCard.subtitle).not.toContain('M,');
+        expect(condenseMessengerProductReply(noLinkPresentation, 'en', noLink.productCard)).toBeNull();
+
+        const withLink = mk();
+        withLink.products[0].detailLink = {
+            state: 'STOREFRONT_VERIFIED',
+            url: 'https://app.easymod.test/store/easystyle?p=p-1',
+        };
+        const linked = renderMessengerProductPresentation(withLink, 'en');
+        expect(condenseMessengerProductReply(withLink, 'en', linked.productCard))
+            .toBe('The details are on the card.');
+    });
+
     test('§1: MULTIPLE fully-authorized cards condense to the choose-prompt only', () => {
         const message = 'denim jacket price?';
         const presentation = buildProductPresentation(evidenceFor([
-            product({ id: 'p-1', name: 'Classic Blue Denim Jacket' }),
+            product({ id: 'p-1', name: 'Classic Blue Denim Jacket', variants: [] }),
             product({ id: 'p-2', name: 'Premium Black Denim Jacket', price: 2400, variants: [], image_url: 'https://api.easymod.tech/uploads/product-images/shop-a/panjabi.jpg' }),
         ], message), { message });
         const payload = renderMessengerProductPresentation(presentation, 'en');

@@ -510,14 +510,16 @@ async function rehydrateApprovedDraftSurface(message, conversationId, shopId) {
             // way the merchant sendProductCard path blanks its content summary.
             options.productCard = Array.isArray(metadata.product_card) ? cards : cards[0];
             options.keepTextWithCard = true;
-        } else if (metadata.draft_content_edited !== true
+        }
+        // Card-UX §1 safety net: the reply text was condensed against the
+        // HOLD-TIME card set. If ANY stored element failed revalidation —
+        // fully or partially — the surviving delivery no longer matches what
+        // the condense assumed, so restore the full authoritative echo
+        // (grounded DB facts, not model text) on an UNEDITED approval.
+        if (cards.length < rawCards.length
+            && metadata.draft_content_edited !== true
             && typeof metadata.presentation_text_fallback === 'string'
             && metadata.presentation_text_fallback.trim()) {
-            // Card-UX §1 safety net: the reply was condensed to a pointer
-            // because a facts-carrying card was shipping, but EVERY stored
-            // element just failed re-validation. Without the card the pointer
-            // would strand the customer, so restore the full authoritative echo
-            // (grounded DB facts, not model text) as the delivered message.
             options.text = metadata.presentation_text_fallback;
         }
     }

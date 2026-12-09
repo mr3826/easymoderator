@@ -422,6 +422,42 @@ describe('Card UX refinement — approve-leg detail_url + fallback restore', () 
         expect(normalized.text).toBe('Classic Blue Denim Jeans — ৳1,290\nSize: 28, 30, 32');
     });
 
+    it('restores the full echo on PARTIAL card loss, keeping the surviving card', async () => {
+        mockApproveAiDraft.mockResolvedValue({
+            message: draftWith({
+                product_card: [
+                    { product_id: 'p1', title: 'One', image_url: TENANT_IMAGE },
+                    { product_id: 'p2', title: 'Two', image_url: FOREIGN_IMAGE },
+                ],
+                presentation_text_fallback: 'One — ৳1,200\nTwo — ৳1,300\nWhich one do you mean?',
+            }, 'Which one do you mean?'),
+            alreadySent: false,
+        });
+        await approve();
+        const normalized = sentNormalizedMessage();
+        expect(normalized.product_card.map((c) => c.title)).toEqual(['One']);
+        // The condense was keyed on the hold-time PAIR; one element failed, so
+        // the dropped product's facts must come back with the full echo.
+        expect(normalized.text).toBe('One — ৳1,200\nTwo — ৳1,300\nWhich one do you mean?');
+    });
+
+    it('an intact approve-time card set keeps the condensed pointer untouched', async () => {
+        mockApproveAiDraft.mockResolvedValue({
+            message: draftWith({
+                product_card: [
+                    { product_id: 'p1', title: 'One', image_url: TENANT_IMAGE },
+                    { product_id: 'p3', title: 'Three', image_url: `https://assets.easymod.test/uploads/product-images/${SHOP}/three.jpg` },
+                ],
+                presentation_text_fallback: 'Full echo that should NOT ship',
+            }, 'Which one do you mean?'),
+            alreadySent: false,
+        });
+        await approve();
+        const normalized = sentNormalizedMessage();
+        expect(normalized.product_card).toHaveLength(2);
+        expect(normalized.text).toBe('Which one do you mean?');
+    });
+
     it('never overrides a merchant-edited approval with the fallback echo', async () => {
         mockApproveAiDraft.mockResolvedValue({
             message: draftWith({

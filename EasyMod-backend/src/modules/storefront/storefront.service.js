@@ -87,21 +87,28 @@ const getPublicStorefrontContext = async (shopId) => {
         if (!storefront) return null;
         const shop = await Shop.findByPk(shopId, { attributes: ['id', 'is_active'] });
         if (!shop || shop.is_active === false) return null;
-        return { id: storefront.id, slug: storefront.slug };
+        return { id: storefront.id, slug: storefront.slug, shopId: String(storefront.shop_id) };
     } catch (_) {
         return null;
     }
 };
 
 // Product-level inclusion is real data, not assumed: only rows in
-// storefront_products may be deep-linked publicly (mirrors listPublicProducts).
+// storefront_products may be deep-linked publicly — and, mirroring
+// listPublicProducts exactly, only ACTIVE products of this shop. A deactivated
+// row is public-visible nowhere, so it must never get a chat link either.
 const isProductPubliclyIncluded = async (context, productId) => {
     try {
         if (!context?.id || !productId) return false;
         const selection = await StorefrontProduct.findOne({
             where: { storefront_id: context.id, product_id: productId },
         });
-        return Boolean(selection);
+        if (!selection) return false;
+        const product = await Product.findOne({
+            where: { id: productId, shop_id: context.shopId, is_active: true },
+            attributes: ['id'],
+        });
+        return Boolean(product);
     } catch (_) {
         return false;
     }

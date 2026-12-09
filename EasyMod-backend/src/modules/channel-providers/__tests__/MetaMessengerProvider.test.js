@@ -944,6 +944,20 @@ describe('MetaMessengerProvider', () => {
                 expect(el.buttons).toBeUndefined();
             });
 
+            test('a link whose product param targets ANOTHER product ships no action', async () => {
+                await provider.sendMessage({
+                    channel, recipientId: 'PSID_VD_MISMATCH',
+                    normalizedMessage: {
+                        text: '',
+                        product_card: { product_id: 'p-9', title: 'Mismatch', image_url: IMG, detail_url: `${APP}/store/easystyle?p=OTHER` },
+                    },
+                    decision,
+                });
+                const el = axios.post.mock.calls[0][1].message.attachment.payload.elements[0];
+                expect(el.default_action).toBeUndefined();
+                expect(el.buttons).toBeUndefined();
+            });
+
             test('a card without detail_url serializes byte-identically to the pre-refinement shape', async () => {
                 await provider.sendMessage({
                     channel, recipientId: 'PSID_VD_ABSENT',

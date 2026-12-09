@@ -325,12 +325,14 @@ const variantSummaryPart = (product) => {
         return {
             full: `${labels[0]}: ${values.join(', ')}`,
             compact: `${labels[0]}: ${values.length} options`,
+            values: true,
         };
     }
     const counts = labels.slice(0, 2)
         .map(label => `${safeLabel(label)} ${byOption.get(label).size}`)
         .join(' · ');
-    return { full: counts, compact: counts };
+    // A counts-only summary never shows WHICH options exist — `values:false`.
+    return { full: counts, compact: counts, values: false };
 };
 
 // Catalog-first subtitle (founder mission §3B): compose ONLY from verified
@@ -410,10 +412,11 @@ const productCardEntry = (presentation, product, imageUrl, normalizedLanguage) =
 //     cannot say which size is which price, so the enumeration answers a
 //     question the card does not answer;
 //  2. a stock statement (token or truthful to-confirm wording);
-//  3. for multi-variant products: either the complete in-stock option list
-//     literally fits the subtitle, or a working View details link exposes it
-//     (§2's summarize-then-deep-link rule). A compressed "N options" summary
-//     with no link would HIDE values the old text listed — that text stays.
+//  3. option values: an unselected product whose in-stock options the old text
+//     listed may only be silenced when the card SHOWS those values (a single
+//     dimension's full list inside the subtitle) or a working View details
+//     link exposes them. A counts-only summary ("Size 2 · Color 2") or no
+//     summary at all hides WHICH options exist — that text stays.
 // "Never suppress essential product information solely because a card was
 // initially proposed" is enforced here, at composition time, before any send.
 const cardCarriesFacts = (product, normalizedLanguage, card) => {
@@ -424,8 +427,15 @@ const cardCarriesFacts = (product, normalizedLanguage, card) => {
     const stockShown = Boolean(stockCardToken(stockSource, normalizedLanguage))
         || stockSource?.state === 'UNKNOWN';
     if (!singlePrice || !stockShown) return false;
-    const summary = variantSummaryPart(product);
-    if (summary && !String(card.subtitle || '').includes(summary.full) && !card.detail_url) return false;
+    if (!product.selectedVariant) {
+        const { availableVariants } = availableVariantsFor(product);
+        if (availableVariants.length) {
+            const summary = variantSummaryPart(product);
+            const showsValues = Boolean(summary && summary.values
+                && String(card.subtitle || '').includes(summary.full));
+            if (!showsValues && !card.detail_url) return false;
+        }
+    }
     return true;
 };
 

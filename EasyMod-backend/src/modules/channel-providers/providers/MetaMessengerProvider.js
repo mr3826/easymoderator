@@ -1327,7 +1327,11 @@ class MetaMessengerProvider extends ChannelProvider {
                         if (parsedDetail.protocol === 'https:'
                             && parsedDetail.origin === appOrigin
                             && /^\/store\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(parsedDetail.pathname)
-                            && parsedDetail.searchParams.get('p')) {
+                            // The link must address THIS element's product —
+                            // the wire guard is a full re-derivation of the
+                            // presentation authority, not a weaker subset.
+                            && rawCard.product_id
+                            && parsedDetail.searchParams.get('p') === String(rawCard.product_id)) {
                             const link = parsedDetail.toString();
                             cardElement.default_action = { type: 'web_url', url: link };
                             cardElement.buttons = [{ type: 'web_url', title: 'View details', url: link }];
