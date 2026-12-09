@@ -539,6 +539,59 @@ const toVerifiedProduct = (product, shopId, matched) => ({
 });
 
 /**
+ * M7 (2026-12-10 founder live leg): the excluded product is the noun the
+ * customer places AGAINST the request — Bangla puts it BEFORE the cue
+ * ("হুডি ছাড়া", "Classic Blue Denim Jeans বাদ দিয়ে"), English AFTER it
+ * ("other than the hoodie"). Returns the identifying terms of that noun
+ * (plus the raw phrase for verbatim name matching), or null when no noun is
+ * attributable (bare "বাদ দিন" → fail-open, today's behavior).
+ */
+const EXCLUDED_NOUN_BN_RE = /([\p{L}\p{M}\d '-]{2,60}?)\s*(?:ছাড়াও|ছাড়া|বাদ|ব্যতীত)/u;
+const EXCLUDED_NOUN_EN_RE = /(?:without|except|instead of|other than)\s+([\p{L}\p{M}\d '-]{2,60}?)(?=$|[,.!?]|\s+(?:is|are|anything|what|which|else|আর|কী|ki)\b)/iu;
+const extractExcludedNoun = (message) => {
+    const text = String(message || '').trim();
+    const bn = text.match(EXCLUDED_NOUN_BN_RE);
+    if (bn && bn[1].trim()) return bn[1].trim();
+    const en = text.match(EXCLUDED_NOUN_EN_RE);
+    if (en && en[1].trim()) return en[1].trim();
+    return null;
+};
+
+/**
+ * M7 shared narrowing: drop candidates that ARE the product the customer
+ * ruled out. Same identity authority the lanes already trust (conjunctive
+ * term coverage, verbatim multi-word name quote, whole-word name/alias).
+ * Exported so the router can apply it BEFORE the explicit-name promotion —
+ * otherwise that promotion would re-verify exactly the row exclusion asked
+ * us to remove (2026-12-10 live leg, 23:35:45Z).
+ */
+const filterExcludedCandidates = ({ shopId, message, candidates = [] }) => {
+    if (!EXCLUSION_CUE_RE.test(String(message || ''))) return candidates;
+    const excludedNoun = extractExcludedNoun(message);
+    if (!excludedNoun) return candidates;
+    const excludedTerms = identifyingTerms(excludedNoun);
+    if (!excludedTerms.length) return candidates;
+    const messageHaystack = ` ${normalisePhraseText(message)} `;
+    const excludedHaystack = ` ${normalisePhraseText(excludedNoun)} `;
+    return candidates.filter(candidate => {
+        if (!candidate || !candidate.id || !candidate.name) return true;
+        const candidateShopId = candidate.shop_id || candidate.shopId;
+        if (!candidateShopId || String(candidateShopId) !== String(shopId)) return true;
+        if (matchTerms(candidate, excludedTerms).length === excludedTerms.length) return false;
+        if (quotesRowName(candidate, messageHaystack)) return false;
+        const identityNames = [
+            candidate.name,
+            candidate.name_bn,
+            ...(Array.isArray(candidate.aliases) ? candidate.aliases : []),
+        ].filter(Boolean);
+        return !identityNames.some((name) => {
+            const normalised = normalisePhraseText(name);
+            return Boolean(normalised) && excludedHaystack.includes(normalised);
+        });
+    });
+};
+
+/**
  * Resolve authoritative product evidence for one customer turn.
  *
  * `candidates` are rows already fetched under this shop's scope. This function
@@ -577,6 +630,9 @@ const resolveProductEvidence = ({ shopId, message, candidates = [], retrievalFai
     }
 
     const messageHaystack = ` ${normalisePhraseText(message)} `;
+    // M7 (2026-12-10 founder live leg): candidates that ARE the ruled-out
+    // product drop out before verification; no attributable noun fails open.
+    candidates = filterExcludedCandidates({ shopId, message, candidates });
     const verified = [];
     const related = [];
     for (const candidate of candidates) {
@@ -907,6 +963,8 @@ module.exports = {
     resolveProductEvidence,
     resolveContextualAttributeEvidence,
     isAttributeOnlyQuery,
+    extractExcludedNoun,
+    filterExcludedCandidates,
     contextProductIds,
     contextSelectedVariants,
     satisfiesAttributeTerms,
