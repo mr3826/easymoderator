@@ -255,6 +255,20 @@ describe('M4 — exclusion removes the ruled-out product', () => {
         });
         expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-jeans']);
     });
+    // G-1 production proof (f835f3f6 @ 11:10:12Z): the bare 'ছাড়' substring in
+    // PRICE_NEGOTIATION matched inside 'ছাড়া' and answered the exclusion turn
+    // with the discount handoff. Now excluded-word-safe end to end.
+    test('the exclusion particle no longer hijacks the price-negotiation tier', async () => {
+        const r = await callRoute('হুডি ছাড়া আর কী আছে?',
+            injectContext(['p-jeans', 'p-kurti', 'p-panjabi', 'p-hoodie']));
+        expect(r.source).not.toBe('grounding_price_negotiation');
+        expect(r.verifiedIds).not.toContain('p-hoodie');
+        expect(r.verifiedIds.sort()).toEqual(['p-jeans', 'p-kurti', 'p-panjabi']);
+    });
+    test('genuine negotiation wording still answers as negotiation', async () => {
+        const r = await callRoute('এটাতে কোনো ছাড় চলবে?', []);
+        expect(r.source).toBe('grounding_price_negotiation');
+    });
 });
 
 describe('M5 — FAQ/cache tiers never preempt a live referent', () => {
