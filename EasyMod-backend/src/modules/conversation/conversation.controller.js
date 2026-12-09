@@ -480,6 +480,27 @@ async function rehydrateApprovedDraftSurface(message, conversationId, shopId) {
             if (typeof rawCard.product_id === 'string' && rawCard.product_id) {
                 normalized.product_id = rawCard.product_id;
             }
+            // Card-UX §6: the stored View-details link rides on approval only
+            // under the identical structural authority the presentation bar
+            // applies (https + /store/<slug> + p === this card's product) and
+            // only on an element that re-verified its image — Graph requires
+            // image_url whenever an element carries buttons. A stale or
+            // mismatched link is dropped; the card and text still send.
+            if (normalized.product_id && normalized.image_url) {
+                try {
+                    const { detailLinkIssues } = require('../ai/product-experience/product-presentation');
+                    const { getOrigins } = require('../../config/origins');
+                    const candidate = typeof rawCard.detail_url === 'string' ? rawCard.detail_url.trim() : '';
+                    // Origin pinning matches the wire-level provider check: a
+                    // stored link must address THIS deployment's app origin —
+                    // never a foreign host that merely has the right path shape.
+                    if (candidate
+                        && new URL(candidate).origin === getOrigins().app
+                        && detailLinkIssues({ state: 'STOREFRONT_VERIFIED', url: candidate }, normalized.product_id).length === 0) {
+                        normalized.detail_url = candidate;
+                    }
+                } catch (_) { /* module unavailable or malformed URL: ship the card without the link */ }
+            }
             cards.push(normalized);
         }
         if (cards.length > 0) {
@@ -489,6 +510,17 @@ async function rehydrateApprovedDraftSurface(message, conversationId, shopId) {
             // way the merchant sendProductCard path blanks its content summary.
             options.productCard = Array.isArray(metadata.product_card) ? cards : cards[0];
             options.keepTextWithCard = true;
+        }
+        // Card-UX §1 safety net: the reply text was condensed against the
+        // HOLD-TIME card set. If ANY stored element failed revalidation —
+        // fully or partially — the surviving delivery no longer matches what
+        // the condense assumed, so restore the full authoritative echo
+        // (grounded DB facts, not model text) on an UNEDITED approval.
+        if (cards.length < rawCards.length
+            && metadata.draft_content_edited !== true
+            && typeof metadata.presentation_text_fallback === 'string'
+            && metadata.presentation_text_fallback.trim()) {
+            options.text = metadata.presentation_text_fallback;
         }
     }
 
@@ -772,7 +804,13 @@ async function deliverViaMetaIfApplicable(
     let returnedResult = null;
     let deliveryLock = options.deliveryLock || null;
     let ownsDeliveryLock = false;
-    const content = typeof outboundMessage === 'string' ? outboundMessage : outboundMessage?.content || '';
+    // Card-UX §1: the draft-approve rehydration may restore the full product
+    // echo when the stored card failed revalidation; that override wins over the
+    // (condensed) stored content for THIS delivery. Every other caller passes
+    // no options.text, so content stays exactly as before.
+    const content = typeof options.text === 'string' && options.text
+        ? options.text
+        : (typeof outboundMessage === 'string' ? outboundMessage : outboundMessage?.content || '');
     let attachments = [];
     try {
         attachments = typeof outboundMessage === 'string' ? [] : buildOutboundAttachments(outboundMessage, shopId);

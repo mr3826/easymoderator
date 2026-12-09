@@ -70,6 +70,50 @@ const getPublicStorefrontRecord = async (storeSlug) => {
     return storefront;
 };
 
+// Card UX refinement (founder mission 2026-12-09 §4): the SAME authority the
+// public routes enforce — pilot feature strict, STOREFRONT addon, publication,
+// active shop — but NON-THROWING: chat links are an enhancement, and a gate
+// that cannot answer must yield no link rather than 503 a conversation.
+const getPublicStorefrontContext = async (shopId) => {
+    try {
+        if (!shopId) return null;
+        // Reuse the ONE storefront entitlement+addon gate the public routes
+        // use (storefront.gates) so chat links can never be authorized by a
+        // looser parallel policy; the gate THROWS when unavailable/denied, so
+        // every outcome here (throw included) collapses to "no context".
+        const { createStorefrontGate } = require('./storefront.gates');
+        await createStorefrontGate()(shopId);
+        const storefront = await Storefront.findOne({ where: { shop_id: shopId, is_published: true } });
+        if (!storefront) return null;
+        const shop = await Shop.findByPk(shopId, { attributes: ['id', 'is_active'] });
+        if (!shop || shop.is_active === false) return null;
+        return { id: storefront.id, slug: storefront.slug, shopId: String(storefront.shop_id) };
+    } catch (_) {
+        return null;
+    }
+};
+
+// Product-level inclusion is real data, not assumed: only rows in
+// storefront_products may be deep-linked publicly — and, mirroring
+// listPublicProducts exactly, only ACTIVE products of this shop. A deactivated
+// row is public-visible nowhere, so it must never get a chat link either.
+const isProductPubliclyIncluded = async (context, productId) => {
+    try {
+        if (!context?.id || !productId) return false;
+        const selection = await StorefrontProduct.findOne({
+            where: { storefront_id: context.id, product_id: productId },
+        });
+        if (!selection) return false;
+        const product = await Product.findOne({
+            where: { id: productId, shop_id: context.shopId, is_active: true },
+            attributes: ['id'],
+        });
+        return Boolean(product);
+    } catch (_) {
+        return false;
+    }
+};
+
 const serializeMerchantStorefront = async (storefront, transaction = null) => {
     const data = plain(storefront);
     const selected = await StorefrontProduct.findAll({
@@ -842,6 +886,8 @@ module.exports = {
     BUYER_CONSENT_POLICY_VERSION,
     PUBLIC_STOREFRONT_EVENTS,
     getPublicStorefrontRecord,
+    getPublicStorefrontContext,
+    isProductPubliclyIncluded,
     getMerchantStorefront,
     createMerchantStorefront,
     updateMerchantStorefront,

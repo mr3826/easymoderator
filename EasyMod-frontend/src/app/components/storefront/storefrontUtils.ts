@@ -247,6 +247,16 @@ export function readHandoffCode(search: string): string | undefined {
   return /^[A-Za-z0-9_-]{16,64}$/.test(value) ? value : undefined;
 }
 
+// Card-UX §3: ?p=<productId> deep link from a Messenger product card. The id
+// is only ever used to locate an ALREADY-loaded, already-publicly-included
+// product row on this page — an unknown or foreign id simply matches nothing,
+// so it cannot leak or select data the storefront API has not exposed.
+export function readProductDeepLink(search: string): string | undefined {
+  const params = new URLSearchParams(search);
+  const value = (params.get("p") || "").trim();
+  return /^[0-9a-fA-F][0-9a-fA-F-]{7,63}$/.test(value) ? value : undefined;
+}
+
 export interface HandoffSummaryInput {
   productName: string;
   optionLines: string[];

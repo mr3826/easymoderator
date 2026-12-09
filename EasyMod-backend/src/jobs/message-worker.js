@@ -2770,6 +2770,12 @@ async function processMessageJob(job) {
     // (Without this, the bot collects name/phone/address as chat but never makes
     // an order — see order-flow.service.js.)
     let rawResponse, confidence, sourceReferences, productPresentation = null;
+    // Card UX refinement (founder mission 2026-12-09 §1): the router offers a
+    // SHORT form (echo suppressed because the card carries the facts). It is
+    // applied ONLY after the gate confirms that card actually ships; otherwise
+    // the full authoritative echo goes out. So suppression never outruns
+    // delivery.
+    let proposedResponseCondensed = null;
     let groundingEvidence = grounding.emptyEvidence(shopId);
     let replySource = null;
     let replyProvider = null;
@@ -3121,7 +3127,7 @@ async function processMessageJob(job) {
                 effImageUrls,
                 replyContext,
             );
-            ({ response: rawResponse, confidence, sourceReferences, humanRequired = false, productPresentation = null } = intentResult);
+            ({ response: rawResponse, responseCondensed: proposedResponseCondensed = null, confidence, sourceReferences, humanRequired = false, productPresentation = null } = intentResult);
             groundingEvidence = intentResult.grounding || groundingEvidence;
             replySource = intentResult.source || null;
             replyProvider = intentResult.provider || null;
@@ -3196,6 +3202,9 @@ async function processMessageJob(job) {
         // The created-order truth is carried entirely by the receipt TEXT above.
         proposedAttachments = [];
         proposedProductCard = null;
+        // Card-UX §1: the condensed echo belongs to the pre-receipt reply; a
+        // committed-order receipt must never be re-condensed to a card pointer.
+        proposedResponseCondensed = null;
         groundingEvidence = grounding.withSourceText(grounding.emptyEvidence(shopId), rawResponse);
     }
 
@@ -3372,7 +3381,14 @@ async function processMessageJob(job) {
                 const ordered = candidateIds.map((id) => byId.get(String(id))).filter(Boolean);
                 if (ordered.length) {
                     const { buildCatalogCardsFromRows } = require('../modules/ai/product-experience/product-presentation');
-                    const built = buildCatalogCardsFromRows(ordered, shopId, detectedLanguage === 'en' ? 'en' : 'bn');
+                    // Card-UX §6 consistency: the picker cards get View details
+                    // under the EXACT same storefront authorities (published +
+                    // entitled + per-product inclusion) as the discovery lane.
+                    const { buildStorefrontDetailUrlMap } = require('../modules/ai/product-experience/product-detail-links');
+                    const detailUrlById = await buildStorefrontDetailUrlMap(shopId, ordered.map((row) => row.id));
+                    const built = buildCatalogCardsFromRows(
+                        ordered, shopId, detectedLanguage === 'en' ? 'en' : 'bn', detailUrlById,
+                    );
                     if (built.cards.length) {
                         proposedProductCard = built.cards.length === 1 ? built.cards[0] : built.cards;
                         groundingEvidence = {
@@ -3462,6 +3478,25 @@ async function processMessageJob(job) {
     // forfeits silently and the turn degrades to today's text (+/- the raw
     // image the attachment rule already governed).
     let outboundProductCard = groundingVerdict.productCard || null;
+    // Card UX §1 (founder 2026-12-09): apply the condensed echo ONLY now that
+    // the gate has DECIDED which cards ship. The router's short form is used
+    // only if (a) it offered one, AND (b) re-checking against the AUTHORIZED
+    // card still condenses (a partial forfeit → authorizedCore null → keep the
+    // full echo). The full echo is remembered so the draft-approve rehydration
+    // can restore it if the stored card later fails to revalidate — suppression
+    // is keyed on delivery, never on proposal.
+    let deliveredCardFullEcho = null;
+    if (outboundProductCard && typeof proposedResponseCondensed === 'string'
+        && proposedResponseCondensed && proposedResponseCondensed !== rawResponse) {
+        const { condenseMessengerProductReply } = require('../modules/ai/product-experience/product-presentation');
+        const authorizedCore = condenseMessengerProductReply(
+            productPresentation, detectedLanguage, outboundProductCard,
+        );
+        if (authorizedCore) {
+            deliveredCardFullEcho = rawResponse;
+            rawResponse = proposedResponseCondensed;
+        }
+    }
 
     const observeConfidence = (text, scope) => {
         const start = process.hrtime.bigint();
@@ -3552,6 +3587,10 @@ async function processMessageJob(job) {
             && typeof orderFlow.meta.resume_hint === 'string'
             ? orderFlow.meta.resume_hint
             : null;
+        // `content` is the final delivered text: the condensed echo when a card
+        // ships (rawResponse was set above only after the gate confirmed it), or
+        // the full authoritative echo otherwise. The full echo is preserved
+        // separately in presentation_text_fallback for the approve rehydration.
         const contentWithResume = resumeHint && String(content || '').trim()
             ? `${content}${resumeHint}`
             : content;
@@ -3608,6 +3647,10 @@ async function processMessageJob(job) {
             // stores under this SAME key as an ordered array of the same
             // allowlisted card shape — no new metadata keys.
             ...(outboundProductCard ? { product_card: outboundProductCard } : {}),
+            // §1: the FULL echo, remembered ONLY because the delivered text was
+            // condensed, so the merchant-approved draft leg can restore it if
+            // the stored card later fails rehydration (image dropped, etc.).
+            ...(deliveredCardFullEcho ? { presentation_text_fallback: deliveredCardFullEcho } : {}),
             ...observeConfidence(contentWithResume, 'suggestion'),
             human_required: humanRequired,
             logical_turn_id: logicalTurnId,

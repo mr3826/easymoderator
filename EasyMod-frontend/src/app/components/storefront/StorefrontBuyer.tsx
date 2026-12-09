@@ -30,6 +30,7 @@ import {
   productHasSoldOutVariants,
   readCampaignRef,
   readHandoffCode,
+  readProductDeepLink,
   saveStoredCart,
   type DisplayStorefrontProduct,
   type StoredCartItem,
@@ -112,6 +113,10 @@ export default function StorefrontBuyer() {
   const requestIdentity = useRef<{ payloadHash: string; key: string } | null>(null);
   const campaignRef = useMemo(() => readCampaignRef(searchParams.toString()), [searchParams]);
   const ctxCode = useMemo(() => readHandoffCode(searchParams.toString()), [searchParams]);
+  // Card-UX §3: Messenger "View details" arrives as /store/<slug>?p=<id>.
+  const deepLinkId = useMemo(() => readProductDeepLink(searchParams.toString()), [searchParams]);
+  const [highlightedProduct, setHighlightedProduct] = useState<string | null>(null);
+  const deepLinkHandled = useRef(false);
   const visitorId = useMemo(() => getOrCreateVisitorId(), []);
 
   const track = useCallback((name: string, extra: { product_id?: string; variant_id?: string } = {}) => {
@@ -176,6 +181,25 @@ export default function StorefrontBuyer() {
       return `${localized.name} ${localized.description}`.toLowerCase().includes(needle);
     });
   }, [products, query, language]);
+
+  // Card-UX §3: land the Messenger "View details" visitor on the EXACT product
+  // they tapped. One-shot: only a product already present in this storefront's
+  // server-curated rows can match — an unknown/stale id is silently ignored
+  // (the shop grid is today's correct fallback), and the highlight is cosmetic
+  // emphasis, never an authorization.
+  useEffect(() => {
+    if (!deepLinkId || deepLinkHandled.current || products.length === 0) return undefined;
+    const match = products.find((product) => product.id.toLowerCase() === deepLinkId.toLowerCase());
+    deepLinkHandled.current = true;
+    if (!match) return undefined;
+    setHighlightedProduct(match.id);
+    const timer = setTimeout(() => {
+      document.getElementById(`product-${match.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      track("storefront_product_view", { product_id: match.id });
+    }, 80);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLinkId, products]);
 
   const subtotal = useMemo(() => cart.reduce((sum, item) => {
     const product = productsById.get(item.productId);
@@ -455,7 +479,8 @@ export default function StorefrontBuyer() {
                   const image = product.image_url || product.images?.[0];
                   const allSoldOut = productHasSoldOutVariants(product);
                   return (
-                    <li key={product.id}>
+                    <li key={product.id} id={`product-${product.id}`}
+                      className={`scroll-mt-4 rounded-2xl transition-shadow duration-300 ${highlightedProduct === product.id ? "ring-2 ring-blue-600 ring-offset-2" : ""}`}>
                       <Card className="h-full overflow-hidden">
                         {image && (
                           <div className={product.images.length > 1 ? "flex snap-x snap-mandatory overflow-x-auto" : ""}>

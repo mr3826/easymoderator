@@ -162,9 +162,13 @@ describe('P03 CROSS-SYSTEM — save through the merchant API → retrieve → re
 
         expect(result.decision.productStatus).toBe(ProductEvidenceStatus.VERIFIED);
         expect(result.decision.verifiedProductIds.map(String)).toContain(productId);
-        const sent = harness.sentBody(result.sends);
-        expect(sent).toContain('650');          // the NEW saved price reached the customer
-        expect(sent).not.toMatch(/do not have that/i); // and the model's denial was overridden
+        // Card-UX §1: the saved product's NEW price reaches the customer on the
+        // delivered card subtitle (the model's denial was overridden — the card
+        // exists). Text is condensed; assert the card carries it.
+        const cards = harness.sentAttachments(result.sends).filter((a) => a.type === 'template');
+        expect(cards.length).toBeGreaterThan(0);
+        expect(cards[0].payload.elements[0].subtitle).toContain('650');
+        expect(harness.sentBody(result.sends)).not.toMatch(/do not have that/i); // denial overridden
     });
 
     test('data that does not exist is never fabricated into a business fact', async () => {

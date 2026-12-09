@@ -98,7 +98,12 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
         const textSends = sends.filter((x) => x.message.text);
         expect(textSends).toHaveLength(1);
         expect(sends.length).toBeLessThanOrEqual(2);
-        expect(harness.sentBody(sends)).toContain(EXPECTED.knownProductName);
+        // Card-UX §1/§7: the merchant-approved draft ships the product on its
+        // card (title/subtitle/image); the text is the short pointer. The
+        // product identity still reaches the customer — on the card.
+        const cards = harness.sentAttachments(sends).filter((a) => a.type === 'template');
+        expect(cards).toHaveLength(1);
+        expect(cards[0].payload.elements[0].title).toBe(EXPECTED.knownProductName);
 
         // Evidence: SENT + a provider message id + approval provenance.
         const stored = await rowOf(draft.id);
@@ -227,7 +232,11 @@ describe('P05 PIPELINE — draft → approve → send → evidence', () => {
         // Two bodies: the approved text AND the generic card (AUTO-leg parity —
         // the merchant-approved reply is NOT blanked by the card).
         expect(sends).toHaveLength(2);
-        expect(sends[0].message.text).toContain(EXPECTED.knownProductName);
+        // Card-UX §1/§7: the stored DRAFT text is the condensed pointer (the
+        // card carries the facts); product identity reaches the customer via the
+        // card title asserted below — AUTO-parity, no redundant text.
+        expect(sends[0].message.text).toMatch(/কার্ডে|the details are on the card|Tothyo gulo/i);
+        expect(sends[0].message.text).not.toContain(EXPECTED.knownProductName);
         expect(sends[1].message.attachment).toMatchObject({
             type: 'template',
             payload: {

@@ -412,14 +412,23 @@ class AIChatbotController {
             });
 
             const evidence = routerResult.grounding || grounding.emptyEvidence(shop_id);
-            const productPresentation = buildProductPresentation(evidence, {
+            let productPresentation = buildProductPresentation(evidence, {
                 message,
                 language,
                 selectedVariants: grounding.contextSelectedVariants(conversationHistory, { shopId: shop_id }),
             });
+            // Card UX refinement (founder mission 2026-12-09 §3/§4): attach
+            // View-details links only where the storefront authorities verify
+            // (entitled + published + included + tenant-scoped). Purely
+            // additive; a shop without a published storefront is untouched.
+            try {
+                const { attachStorefrontDetailLinks } = require('../ai/product-experience/product-detail-links');
+                productPresentation = await attachStorefrontDetailLinks(productPresentation);
+            } catch (_) { /* links are enhancement; presentation stays as built */ }
             const messengerPayload = renderMessengerProductPresentation(productPresentation, language);
             return {
                 response: routerResult.response,
+                responseCondensed: routerResult.responseCondensed || null,
                 confidence: routerResult.confidence,
                 sourceReferences: routerResult.sourceReferences || null,
                 grounding: evidence,

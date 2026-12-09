@@ -28,6 +28,9 @@
 // isTenantOwnedMediaUrl (real module) only trusts configured https origins.
 process.env.PUBLIC_ASSET_URL = 'https://assets.easymod.test';
 process.env.API_URL = 'https://api.easymod.test';
+// Card-UX §3: the View-details origin-pinning and /store path check both use
+// getOrigins().app; a stored link must address exactly this origin.
+process.env.APP_URL = 'https://app.easymod.test';
 
 const mockApproveAiDraft = jest.fn();
 const mockMapMessage = jest.fn((message) => message);
@@ -360,6 +363,112 @@ describe('B3 — gate-authorized card survives approval (cards supersede raw ima
         // original presentation order survives (the app never re-ranks).
         expect(normalized.product_card.map((c) => c.title)).toEqual(['One', 'Three']);
         expect(normalized.attachments).toEqual([]);
+    });
+});
+
+// Card UX refinement (founder mission 2026-12-09 §3/§4/§6). The approve leg must
+// carry the SAME View-details link the AUTO leg shipped — but only under the
+// presentation bar's own structural authority — and must never strand a customer
+// with a condensed pointer when the card fails to rehydrate.
+describe('Card UX refinement — approve-leg detail_url + fallback restore', () => {
+    const APP_LINK = 'https://app.easymod.test/store/easystyle?p=product-1';
+    const card = (over = {}) => ({
+        product_id: 'product-1',
+        title: 'Classic Blue Denim Jeans',
+        subtitle: '৳1,290 · In stock',
+        image_url: TENANT_IMAGE,
+        ...over,
+    });
+
+    it('carries a verified, origin-pinned, product-matched detail_url to the provider', async () => {
+        mockApproveAiDraft.mockResolvedValue({ message: draftWith({ product_card: card({ detail_url: APP_LINK }) }), alreadySent: false });
+        await approve();
+        expect(sentNormalizedMessage().product_card.detail_url).toBe(APP_LINK);
+    });
+
+    it('drops a foreign-origin detail_url but still ships the card', async () => {
+        mockApproveAiDraft.mockResolvedValue({
+            message: draftWith({ product_card: card({ detail_url: 'https://evil.test/store/easystyle?p=product-1' }) }),
+            alreadySent: false,
+        });
+        await approve();
+        const normalized = sentNormalizedMessage();
+        expect(normalized.product_card.title).toBe('Classic Blue Denim Jeans');
+        expect(normalized.product_card.detail_url).toBeUndefined();
+    });
+
+    it('drops a detail_url whose product param does not match the card', async () => {
+        mockApproveAiDraft.mockResolvedValue({
+            message: draftWith({ product_card: card({ detail_url: 'https://app.easymod.test/store/easystyle?p=OTHER' }) }),
+            alreadySent: false,
+        });
+        await approve();
+        expect(sentNormalizedMessage().product_card.detail_url).toBeUndefined();
+    });
+
+    it('restores the full echo when the stored card fails revalidation and the draft was NOT edited', async () => {
+        mockApproveAiDraft.mockResolvedValue({
+            message: draftWith({
+                product_card: card({ image_url: FOREIGN_IMAGE, detail_url: APP_LINK }),
+                presentation_text_fallback: 'Classic Blue Denim Jeans — ৳1,290\nSize: 28, 30, 32',
+            }, 'তথ্যগুলো কার্ডে দেখে নিন।'),
+            alreadySent: false,
+        });
+        await approve();
+        const normalized = sentNormalizedMessage();
+        expect(normalized).not.toHaveProperty('product_card');
+        // The condensed pointer alone would strand the customer; the grounded
+        // full echo (DB facts, not model text) is delivered instead.
+        expect(normalized.text).toBe('Classic Blue Denim Jeans — ৳1,290\nSize: 28, 30, 32');
+    });
+
+    it('restores the full echo on PARTIAL card loss, keeping the surviving card', async () => {
+        mockApproveAiDraft.mockResolvedValue({
+            message: draftWith({
+                product_card: [
+                    { product_id: 'p1', title: 'One', image_url: TENANT_IMAGE },
+                    { product_id: 'p2', title: 'Two', image_url: FOREIGN_IMAGE },
+                ],
+                presentation_text_fallback: 'One — ৳1,200\nTwo — ৳1,300\nWhich one do you mean?',
+            }, 'Which one do you mean?'),
+            alreadySent: false,
+        });
+        await approve();
+        const normalized = sentNormalizedMessage();
+        expect(normalized.product_card.map((c) => c.title)).toEqual(['One']);
+        // The condense was keyed on the hold-time PAIR; one element failed, so
+        // the dropped product's facts must come back with the full echo.
+        expect(normalized.text).toBe('One — ৳1,200\nTwo — ৳1,300\nWhich one do you mean?');
+    });
+
+    it('an intact approve-time card set keeps the condensed pointer untouched', async () => {
+        mockApproveAiDraft.mockResolvedValue({
+            message: draftWith({
+                product_card: [
+                    { product_id: 'p1', title: 'One', image_url: TENANT_IMAGE },
+                    { product_id: 'p3', title: 'Three', image_url: `https://assets.easymod.test/uploads/product-images/${SHOP}/three.jpg` },
+                ],
+                presentation_text_fallback: 'Full echo that should NOT ship',
+            }, 'Which one do you mean?'),
+            alreadySent: false,
+        });
+        await approve();
+        const normalized = sentNormalizedMessage();
+        expect(normalized.product_card).toHaveLength(2);
+        expect(normalized.text).toBe('Which one do you mean?');
+    });
+
+    it('never overrides a merchant-edited approval with the fallback echo', async () => {
+        mockApproveAiDraft.mockResolvedValue({
+            message: draftWith({
+                product_card: card({ image_url: FOREIGN_IMAGE }),
+                presentation_text_fallback: 'Full auto echo',
+                draft_content_edited: true,
+            }, 'Merchant rewrote this themselves'),
+            alreadySent: false,
+        });
+        await approve();
+        expect(sentNormalizedMessage().text).toBe('Merchant rewrote this themselves');
     });
 });
 

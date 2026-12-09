@@ -258,7 +258,11 @@ describe('META-E2E-003 — a product this shop really sells', () => {
         expect(transport.llmProvidersCalled()).toEqual([]);
 
         const sent = body(result);
-        expect(sent).toContain('৳1,847');
+        // Card-UX §1/§7 (founder 2026-12-09): the verified price reaches the
+        // customer ON the delivered card; the text must not restate it. The
+        // full facts still reach Meta — asserted on the card element below.
+        expect(sent).not.toContain('৳1,847');
+        expect(sent).toMatch(/the details are on the card|কার্ডে|Tothyo gulo/i);
         expect(sent).not.toContain(EXPECTED.aiSuggestedProductMaterial);
 
         // PE-06: the verified product's photo reaches Meta as ONE native
@@ -281,8 +285,11 @@ describe('META-E2E-003 — a product this shop really sells', () => {
         // The card carries the image inside the element: no duplicate raw image
         // attachment may ride along next to it.
         expect(attachments.filter(a => a.type === 'image')).toEqual([]);
-        // The grounded text body is still sent, before the card.
-        expect(harness.sentTexts(result.sends)[0]).toContain('৳1,847');
+        // Card-UX §1: the price reached the customer as the card subtitle (the
+        // invariant above, `৳1,847 · In stock`); the text body is now the short
+        // pointer, NOT a restatement of the price.
+        expect(harness.sentTexts(result.sends)[0]).toMatch(/the details are on the card|কার্ডে|Tothyo gulo/i);
+        expect(harness.sentTexts(result.sends)[0]).not.toContain('৳1,847');
 
         const stored = await harness.lastStoredAiMessage(IDS.shopA);
         expect(stored.metadata.grounding_decision).toBe(GroundingDecision.SEND);
@@ -341,8 +348,12 @@ describe('META-E2E-003 — a product this shop really sells', () => {
         expect(decision.mediaStatus).toBe(MediaStatus.NOT_REQUESTED);
         expect(transport.llmProvidersCalled()).toEqual([]);
 
+        // Card-UX §1: same delivered card as the photo turn; the text is the
+        // short pointer and does not restate the price (the subtitle below the
+        // divider carries ৳1,847 — the founder's exact UAT turn shape).
         const sent = body(result);
-        expect(sent).toContain('৳1,847');
+        expect(sent).not.toContain('৳1,847');
+        expect(sent).toMatch(/the details are on the card|কার্ডে|Tothyo gulo/i);
         const attachments = harness.sentAttachments(result.sends);
         expect(attachments.filter((a) => a.type === 'template')).toHaveLength(1);
         const elements = attachments.find((a) => a.type === 'template').payload.elements;
@@ -425,8 +436,11 @@ describe('META-E2E-003 — a product this shop really sells', () => {
 
             expect(receipt?.status).toBe('PROCESSED');
             expect(transport.capturedSends()).toHaveLength(2);
-            expect(harness.sentBody(transport.capturedSends())).toContain('1,975');
-            expect(harness.sentBody(transport.capturedSends())).not.toContain('1,847');
+            // Card-UX §1: the CURRENT price reaches the customer on the card
+            // subtitle; the stale pre-update price must be nowhere on the wire
+            // (text or card), which is the actual freshness invariant.
+            expect(JSON.stringify(transport.capturedSends())).toContain('1,975');
+            expect(JSON.stringify(transport.capturedSends())).not.toContain('1,847');
             // PE-06: the fresh-price turn reaches the customer as the native
             // generic card element — its subtitle carries the CURRENT price.
             expect(harness.sentAttachments(transport.capturedSends())).toEqual([
@@ -534,8 +548,12 @@ describe('META-E2E-005 — a verified product with no stored photo', () => {
         expect(cards).toHaveLength(1);
         expect(cards[0].payload.elements).toHaveLength(1);
         expect(cards[0].payload.elements[0].image_url).toBeUndefined();
+        // Card-UX §1: the image-less card still carries the price, so the text
+        // is condensed to the pointer + the truthful photo-unavailable note.
+        // The price reaches the customer ON the card (subtitle), not the text.
         expect(cards[0].payload.elements[0].subtitle).toContain('৳1,250');
-        expect(body(result)).toContain('৳1,250');
+        expect(body(result)).not.toContain('৳1,250');
+        expect(body(result)).toMatch(/the details are on the card|কার্ডে|Tothyo gulo/i);
         expect(transport.llmProvidersCalled()).toEqual([]);
     });
 
@@ -597,7 +615,12 @@ describe('META-E2E-006 — a Page that does not own the product', () => {
 
         expect(result.decision.productStatus).toBe(ProductEvidenceStatus.VERIFIED);
         expect(result.decision.verifiedProductIds).toEqual([IDS.shopBProduct]);
-        expect(body(result)).toContain(EXPECTED.shopBProductName);
+        // Card-UX §1: Shop B's own product name reaches the customer on ITS card
+        // title (text condensed to the pointer). Isolation intent preserved: the
+        // reply is about shopB's product, never shop A's.
+        const shopBCards = harness.sentAttachments(result.sends).filter((a) => a.type === 'template');
+        expect(shopBCards[0].payload.elements[0].title).toBe(EXPECTED.shopBProductName);
+        expect(body(result)).not.toContain(EXPECTED.knownProductName);
     });
 });
 
@@ -792,7 +815,12 @@ describe('META-E2E-REPLY-MODE — one business mode controls every automatic sen
         expect(harness.sentTexts(automaticShop.sends)).toHaveLength(1);
         expect(automaticShop.sends.length).toBeGreaterThanOrEqual(1);
         expect(automaticShop.sends.length).toBeLessThanOrEqual(2);
-        expect(harness.sentBody(automaticShop.sends)).toContain(EXPECTED.shopBProductName);
+        // Card-UX §1: the AUTO shop's reply ships the product on its card (name
+        // in the title, facts in the subtitle); the text is the short pointer.
+        // The MANUAL shop still sent nothing — the isolation invariant.
+        const autoCards = harness.sentAttachments(automaticShop.sends).filter((a) => a.type === 'template');
+        expect(autoCards).toHaveLength(1);
+        expect(autoCards[0].payload.elements[0].title).toBe(EXPECTED.shopBProductName);
     });
 
     test('one business mode converges across both connected Pages', async () => {
