@@ -96,7 +96,12 @@ describe("StorefrontManager", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "storefrontPage.link.copy" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${origin}/store/market-one`));
-    expect(screen.getByText("storefrontPage.link.copied")).toBeInTheDocument();
+    // The label flip happens when copyTextToClipboard's promise chain settles —
+    // a microtask AFTER writeText() is observed above. A synchronous getByText
+    // raced that flush (three CI lanes failed on it 2026-12-09 under load);
+    // findByText polls with act() flushing. The 4s copied-state timer leaves
+    // ample window.
+    expect(await screen.findByText("storefrontPage.link.copied")).toBeInTheDocument();
     expect(screen.getByTestId("storefront-stats-row")).toBeInTheDocument();
   });
 
