@@ -151,6 +151,12 @@ const CONTEXT_PRODUCT_QUESTION = /\b(?:price|cost|dam|daam|koto|stock|available|
 const PRICE_NEGOTIATION = /\b(?:discount|offer|coupon|bargain|negotiable|fixed price|price negotiation|ekdam|ek\s+dam)\b|দাম\s*(?:কম|রাখলে|দিলে|করলে)|এক\s*দাম|একদাম|ডিসকাউন্ট|ছাড়|ছাড়|অফার|ফিক্সড\s*দাম|দাম\s*নেগোশিয়েবল/i;
 const CONTEXT_PRESERVING_POLICY_QUESTION = /\b(?:delivery|shipping|courier|return|exchange|refund|cash\s+on\s+delivery|cod|payment|paid|transaction|advance|discount|offer|coupon|bargain|negotiable|delivery\s+charge|delivery\s+fee|open\s+(?:the\s+)?parcel|arrive\s+together|separately|order|cancel|cancellation|booking|tracking|dispatch|ekdam|ek\s+dam)\b|ডেলিভারি|কুরিয়ার|কুরিয়ার|পার্সেল|রিটার্ন|এক্সচেঞ্জ|রিফান্ড|পেমেন্ট|পেইড|লেনদেন|অগ্রিম|অর্ডার|বাতিল|ট্র্যাকিং|ডিসপ্যাচ|দাম\s*(?:কম|রাখলে|দিলে|করলে)|এক\s*দাম|একদাম|ডিসকাউন্ট|ছাড়|ছাড়|অফার/i;
 const EXPLICIT_PRODUCT_REFERENCE = /\b(?:cargo|panjabi|punjabi|kurta|kamiz|kamij|kameez|kurti|sari|saree|denim|jacket|trouser|trousers|pant|pants|legging|leggings|shirt|t[\s-]?shirt|dress)\b|পাঞ্জাবি|কামিজ|প্যান্ট|ট্রাউজার|লেগিংস|জ্যাকেট/i;
+// WS-C M6 (2026-12-09 audit): a product-context follow-up is answered from
+// live catalog rows and needs no merchant-knowledge retrieval — but a turn
+// that also touches policy vocabulary (returns, delivery, charges) keeps the
+// knowledge read, because the deterministic delivery/return caveats decide
+// what to disclose from exactly those snippets.
+const CONTEXT_TURN_KNOWLEDGE_HINT_RE = /\b(?:return|exchange|refund|delivery|shipping|courier|charge|charges|cod|cash on delivery|warranty|policy|invoice)\b|রিটার্ন|এক্সচেঞ্জ|রিফান্ড|ডেলিভারি|কুরিয়ার|চার্জ|খরচ|ওয়ারেন্টি|নীতি|পলিসি|ইনভয়েস/i;
 
 const productCategoriesInText = value => {
     const text = String(value || '');
@@ -577,6 +583,28 @@ const route = async ({
         }
     }
 
+    // WS-C M5 (2026-12-09 audit): a REFERENCE follow-up asks about products
+    // this conversation has already grounded (attribute/pronoun/determiner
+    // turns with NO identity claim while context is active). Neither the
+    // exact-text cache nor the keyword-FAQ tier may preempt it — both are
+    // conversation-blind within the tenant, and the ESF-class incident showed
+    // a cached/FAQ reply can silently answer, or erase, a live referent
+    // (audit D-3: a "রং" FAQ hijacked the color follow-up AND cleared the
+    // product context for the next turn). Pure reads; the grounding lanes
+    // remain the single authority for the answer.
+    const routeClockMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+    const contextReferenceIds = !imageUrls.length && shopId && Array.isArray(history)
+        ? grounding.contextProductIds(history, { now: Number.isFinite(routeClockMs) ? routeClockMs : Date.now() })
+        : [];
+    const referenceIdentityClaim = grounding.identifyingTerms(message)
+        .some(term => !(grounding.askedAttributes(message) || [])
+            .some(attribute => (grounding.ATTRIBUTE_VOCABULARY[attribute] || []).includes(term)));
+    const attributeReferenceFollowUp = contextReferenceIds.length > 0
+        && !referenceIdentityClaim
+        && (grounding.isAttributeOnlyQuery(message)
+            || grounding.isMediaRequest(message)
+            || CONTEXT_PRODUCT_QUESTION.test(message));
+
     if (ROUTER_DISABLED) {
         return _callLlm({ shopId, message, history, conversationId, traceId, language, systemPrompt, preferredProvider, imageUrls, replyContext, evaluationClient, now });
     }
@@ -595,7 +623,7 @@ const route = async ({
             message,
             normalizeReplyContext(replyContext)?.provider_message_id,
         );
-    if (cacheKey) {
+    if (cacheKey && !attributeReferenceFollowUp) {
         let cached = decodeCacheEntry(await intentCache.get(cacheKey));
         if (cached
             && (cached.sourceText || cached.policyText || cached.knowledgeId)
@@ -698,8 +726,11 @@ const route = async ({
     // ------------------------------------------------------------------
     // Stage 2: Keyword FAQ search (fast DB lookup — no vector infrastructure)
     // BD shops have 10-50 FAQs; SQL keyword match is sufficient and instant.
+    // WS-C M5: except over a live product referent (attributeReferenceFollowUp)
+    // — a catalog-adjacent keyword must not answer, and clear, an attribute
+    // question about a product already under discussion.
     // ------------------------------------------------------------------
-    try {
+    if (!attributeReferenceFollowUp) try {
         const { FaqResponse } = require('../entities');
         const { Op } = require('sequelize');
 
@@ -1050,6 +1081,12 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     let groundingQuery = message;
     let attributeFollowUp = false;
     let productReadAttempted = false;
+    // WS-C M6: set when this turn is resolved against the conversation's
+    // already-grounded products — identity re-reads, not discovery. Knowledge
+    // and vector-product merges are skipped for those (see the retrieval and
+    // candidate-merge sites) because their paid reads cannot add product
+    // truth to a deterministic context-lane answer.
+    let useContextProductsTurn = false;
     // PE-02: budget constraints parsed from this turn's customer text. Inert
     // (null bounds) unless clearly phrased; also applied as a source-agnostic
     // candidate filter below, so vector-tier re-merges cannot smuggle an
@@ -1180,6 +1217,7 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
             && (grounding.isMediaRequest(message)
                 || (shouldSearchProducts(message) && CONTEXT_PRODUCT_QUESTION.test(message)));
         const useContextProducts = attributeFollowUp || contextProductFollowUp;
+        useContextProductsTurn = useContextProducts;
         productReadAttempted = Boolean(shopId && (useContextProducts || shouldSearchProducts(message)));
 
         // PE-02: parse the constraints once; they are reused for the SQL params
@@ -1212,7 +1250,12 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
                         attributes: textAttributes,
                     })
                     : Promise.resolve({ products: [], failed: false })),
-            shopId ? _retrieveKnowledge(shopId, message) : Promise.resolve(knowledge),
+            // WS-C M6: identity re-reads need no RAG — the paid embedding call
+            // would only add products this turn has already resolved, and the
+            // deterministic context-lane reply never renders knowledge. Policy
+            // vocabulary on the same turn keeps the read (caveats use it).
+            shopId && !(useContextProducts && !CONTEXT_TURN_KNOWLEDGE_HINT_RE.test(message))
+                ? _retrieveKnowledge(shopId, message) : Promise.resolve(knowledge),
         ]);
     }
 
@@ -1221,7 +1264,11 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     // every candidate source, so SQL search and vector search cannot disagree
     // about whether a product exists.
     // -----------------------------------------------------------------------
-    const candidateResult = knowledge.productIds.length
+    // WS-C M6: the vector-tier merge is DISCOVERY machinery — on a context
+    // turn it could union a never-discussed product into the "already
+    // verified" set (breadth contamination, audit F-2 fuel). Identity
+    // re-reads stand alone; knowledge.productIds is not consulted.
+    const candidateResult = knowledge.productIds.length && !useContextProductsTurn
         ? await _mergeVectorProductCandidates(searchOutcome.products, knowledge.productIds, shopId)
         : { products: searchOutcome.products, failed: false };
     // PE-02: a stated budget must exclude out-of-range candidates from the
@@ -1262,6 +1309,11 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
             message,
             contextProducts: candidates,
             retrievalFailed,
+            // WS-C M2: tenant/conversation-validated selection pointers from
+            // the newest grounded turn (see contextSelectedVariants). The
+            // evidence layer only converges when exactly ONE discussed row
+            // carries one.
+            selectedProductIds: Object.keys(selectedVariants || {}),
         })
         : grounding.resolveProductEvidence({
             shopId,
@@ -1477,6 +1529,9 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
             responseCondensed: deterministic.responseCondensed,
             confidence: deterministic.confidence,
             source: deterministic.source,
+            // WS-C M1: card/presentation suppression signal for the controller
+            // (clarification turns ship no catalog cards by design).
+            clarifyReferents: deterministic.clarifyReferents === true,
             grounding: evidence,
             knowledgeObservation,
             sourceReferences: sourceReferences.length ? sourceReferences : null,
@@ -1667,6 +1722,29 @@ const _deterministicProductReply = (evidence, language, {
     if (evidence.productStatus === ProductEvidenceStatus.VERIFIED
         && evidence.verifiedProducts.length > 1
         && (attributeFollowUp || contextProductFollowUp || productQuestion)) {
+        // WS-C M1 (2026-12-09 audit): when the follow-up claims NO product
+        // identity, the discussed set is candidate evidence, not the answer.
+        // Enumerating it (the ESF T3 shape) answers a catalog question the
+        // customer never asked — ask which one instead, names only, zero
+        // cards. The set stays in next-turn context, so a one-word reply
+        // converges immediately. Media requests keep the carousel (a photo
+        // over each discussed product is the informative answer), and a turn
+        // that DOES name a row is governed by convergence/fail-open above.
+        const identityClaimed = grounding.identifyingTerms(message)
+            .some(term => !(evidence.askedAttributes || [])
+                .some(attribute => (grounding.ATTRIBUTE_VOCABULARY[attribute] || []).includes(term)));
+        if ((attributeFollowUp || contextProductFollowUp)
+            && !identityClaimed
+            && !grounding.isMediaRequest(message)) {
+            return {
+                response: grounding.referentClarificationReply(language,
+                    evidence.verifiedProducts.slice(0, 5)
+                        .map(p => String(p?.name || '').trim()).filter(Boolean)),
+                confidence: 1.0,
+                source: 'grounding_ambiguous_products',
+                clarifyReferents: true,
+            };
+        }
         const presentation = buildProductPresentation(evidence, { message, language, selectedVariants });
         const rendered = renderMessengerProductPresentation(presentation, language);
         return {

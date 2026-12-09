@@ -412,20 +412,31 @@ class AIChatbotController {
             });
 
             const evidence = routerResult.grounding || grounding.emptyEvidence(shop_id);
-            let productPresentation = buildProductPresentation(evidence, {
-                message,
-                language,
-                selectedVariants: grounding.contextSelectedVariants(conversationHistory, { shopId: shop_id }),
-            });
-            // Card UX refinement (founder mission 2026-12-09 §3/§4): attach
-            // View-details links only where the storefront authorities verify
-            // (entitled + published + included + tenant-scoped). Purely
-            // additive; a shop without a published storefront is untouched.
-            try {
-                const { attachStorefrontDetailLinks } = require('../ai/product-experience/product-detail-links');
-                productPresentation = await attachStorefrontDetailLinks(productPresentation);
-            } catch (_) { /* links are enhancement; presentation stays as built */ }
-            const messengerPayload = renderMessengerProductPresentation(productPresentation, language);
+            // WS-C M1 (2026-12-09 audit): a referent clarification asks WHICH
+            // product instead of shipping the discussed set as cards — this is
+            // the single point where evidence becomes a card carrier, so the
+            // suppression lives here. The evidence and its source references
+            // are untouched: the discussed set stays in next-turn context and
+            // a one-word reply from the customer converges immediately.
+            const clarifyReferents = routerResult.clarifyReferents === true;
+            let productPresentation = null;
+            let messengerPayload = { attachments: [], productCard: null };
+            if (!clarifyReferents) {
+                productPresentation = buildProductPresentation(evidence, {
+                    message,
+                    language,
+                    selectedVariants: grounding.contextSelectedVariants(conversationHistory, { shopId: shop_id }),
+                });
+                // Card UX refinement (founder mission 2026-12-09 §3/§4): attach
+                // View-details links only where the storefront authorities verify
+                // (entitled + published + included + tenant-scoped). Purely
+                // additive; a shop without a published storefront is untouched.
+                try {
+                    const { attachStorefrontDetailLinks } = require('../ai/product-experience/product-detail-links');
+                    productPresentation = await attachStorefrontDetailLinks(productPresentation);
+                } catch (_) { /* links are enhancement; presentation stays as built */ }
+                messengerPayload = renderMessengerProductPresentation(productPresentation, language);
+            }
             return {
                 response: routerResult.response,
                 responseCondensed: routerResult.responseCondensed || null,

@@ -2124,35 +2124,39 @@ describe('Context-lane named-product convergence (founder re-ask 2026-12-09)', (
         expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['p-jeans']);
     });
 
-    // Adversarial review 2026-12-09: naming a product to EXCLUDE it must never
-    // converge onto it — the full conversation set is kept instead.
-    test('an exclusion phrasing never converges onto the excluded product', () => {
+    // Adversarial review 2026-12-09 (#371) + WS-C M4: naming a product to
+    // EXCLUDE it must never converge onto it; it now REMOVES the named rows
+    // from the verified set while at least one discussed row remains.
+    test('an exclusion phrasing removes the excluded product, never converges onto it', () => {
         const evidence = grounding.resolveContextualAttributeEvidence({
             shopId: SHOP, message: 'হুডি ছাড়া আর কী আছে?', contextProducts: fullCatalog(),
         });
         expect(evidence.verifiedProducts.map(p => p.id).sort())
-            .toEqual(['p-hoodie', 'p-jeans', 'p-kurti', 'p-shirt', 'p-tee']);
+            .toEqual(['p-jeans', 'p-kurti', 'p-shirt', 'p-tee']);
+        expect(evidence.verifiedProducts.map(p => p.id)).not.toContain('p-hoodie');
     });
 
-    test('the বাদ exclusion phrasing fails open to the full set too', () => {
+    test('the বাদ exclusion phrasing removes too', () => {
         const evidence = grounding.resolveContextualAttributeEvidence({
             shopId: SHOP, message: 'হুডি বাদ দিয়ে আর কী আছে?', contextProducts: fullCatalog(),
         });
-        expect(evidence.verifiedProducts.length).toBe(5);
+        expect(evidence.verifiedProducts.length).toBe(4);
+        expect(evidence.verifiedProducts.map(p => p.id)).not.toContain('p-hoodie');
     });
 
-    test('the inclusive ছাড়াও phrasing also keeps the full set', () => {
+    test('the inclusive ছাড়াও phrasing answers the "what else" set', () => {
         const evidence = grounding.resolveContextualAttributeEvidence({
             shopId: SHOP, message: 'হুডি ছাড়াও আর কী আছে?', contextProducts: fullCatalog(),
         });
-        expect(evidence.verifiedProducts.length).toBe(5);
+        expect(evidence.verifiedProducts.length).toBe(4);
+        expect(evidence.verifiedProducts.map(p => p.id)).not.toContain('p-hoodie');
     });
 
-    test('an English exclusion cue blocks even a fully quoted-name convergence', () => {
+    test('an English exclusion cue removes even a fully quoted name', () => {
         const evidence = grounding.resolveContextualAttributeEvidence({
             shopId: SHOP, message: 'Anything other than Classic Blue Denim Jeans?', contextProducts: fullCatalog(),
         });
-        expect(evidence.verifiedProducts.length).toBe(5);
-        expect(evidence.verifiedProducts.map(p => p.id)).toContain('p-hoodie');
+        expect(evidence.verifiedProducts.length).toBe(4);
+        expect(evidence.verifiedProducts.map(p => p.id)).not.toContain('p-jeans');
     });
 });

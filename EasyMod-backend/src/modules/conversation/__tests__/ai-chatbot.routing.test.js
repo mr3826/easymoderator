@@ -240,4 +240,44 @@ describe('AI chatbot exact channel routing', () => {
             );
         },
     );
+
+    // WS-C M1 (2026-12-09 audit): the clarification answers by asking, so the
+    // single evidence→card-carrier seam must ship NO presentation, NO cards and
+    // NO attachments — while the discussed set survives as next-turn context.
+    test('a referent clarification ships no presentation, cards or attachments', async () => {
+        const jeans = {
+            id: 'pa', shop_id: SHOP_ID, name: 'Classic Blue Denim Jeans', category: 'jeans',
+            price: 1290, in_stock: true, is_active: true, track_quantity: false,
+            variants: [{ id: 'va', option_name: 'Size', option_value: '32', quantity: 3, is_active: true }],
+            images: [],
+        };
+        const tee = {
+            id: 'pb', shop_id: SHOP_ID, name: 'Premium Cotton T-Shirt', category: 't-shirt',
+            price: 690, in_stock: true, is_active: true, track_quantity: false, variants: [], images: [],
+        };
+        const evidence = productEvidence.resolveContextualAttributeEvidence({
+            shopId: SHOP_ID, message: '32 সাইজটা আছে?', contextProducts: [jeans, tee],
+        });
+        intentRouter.route.mockResolvedValue({
+            response: 'কোন পণ্যটির কথা বলছেন?', confidence: 1,
+            source: 'grounding_ambiguous_products',
+            clarifyReferents: true,
+            grounding: evidence,
+            sourceReferences: [
+                { kind: 'product', id: 'pa', contextEligible: true, title: jeans.name },
+                { kind: 'product', id: 'pb', contextEligible: true, title: tee.name },
+            ],
+        });
+
+        const result = await AIChatbotController.processNewIntent(
+            '32 সাইজটা আছে?', [], {}, 'mixed', { tone_persona: 'friendly_bd' },
+            { shop_id: SHOP_ID, conversation_id: 'conversation-1', customer_channel_id: 'psid-1', platform: 'facebook' },
+        );
+
+        expect(evidence.verifiedProducts.map(p => p.id)).toEqual(['pa', 'pb']);
+        expect(result.productPresentation).toBeNull();
+        expect(result.productCard).toBeNull();
+        expect(result.attachments).toEqual([]);
+        expect(result.sourceReferences).toHaveLength(2);
+    });
 });

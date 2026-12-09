@@ -93,6 +93,22 @@ const whichProductReply = (language) => pick({
     mixed: 'Kon product er kotha bolchen ektu bolben? Product er nam bolle details check kore boli.',
 }, language);
 
+/**
+ * WS-C M1: an attribute/reference follow-up that claims no product identity
+ * while several discussed products remain plausible. Names only — no facts,
+ * no cards — because enumerating the whole set answers a catalog question
+ * the customer never asked.
+ */
+const referentClarificationReply = (language, names = []) => {
+    const list = (Array.isArray(names) ? names : []).filter(Boolean).slice(0, 5);
+    const tail = list.length ? ` ${pick({
+        bn: `এখন ${list.join(', ')} নিয়ে কথা হচ্ছে — কোনটির?`,
+        en: `We were discussing ${list.join(', ')} — which one?`,
+        mixed: `Ekhon ${list.join(', ')} niye kotha hocche — kon-ta?`,
+    }, language)}` : '';
+    return `${whichProductReply(language)}${tail}`;
+};
+
 /** The merchant never supplied this information. */
 const knowledgeNotFoundReply = (language) => pick(autonomousProductLab() ? {
     bn: 'এই পণ্যের বিষয়ে নিশ্চিত তথ্য আমাদের ক্যাটালগে নেই। অন্য কোনো তালিকাভুক্ত তথ্য জানতে চাইলে বলুন।',
@@ -253,6 +269,7 @@ module.exports = {
     productImageNoProductReply,
     productPhotoCatalogNoMatchReply,
     whichProductReply,
+    referentClarificationReply,
     retrievalFailedReply,
     knowledgeNotFoundReply,
     GROUNDING_RULES,

@@ -66,6 +66,13 @@ const INTENT_STOPWORDS = new Set([
     // Bengali script
     'দাম', 'মূল্য', 'কত', 'টাকা', 'দেখান', 'দেখাও', 'আছে', 'নাই', 'নেই', 'কি', 'কী',
     'কিনব', 'কিনবো', 'লাগবে', 'চাই', 'অর্ডার', 'এই', 'এটা', 'ওটা', 'টা', 'টি',
+    // WS-C M3 (2026-12-09 audit): reference/determiner words that were missing
+    // while their bare forms were already listed. 'অন্য' ("other") and 'আর'
+    // ("more/else") turned "এটা অন্য রং আছে?" into a phantom identity claim
+    // that matched no row and fail-opened the whole conversation set; the
+    // inflected determiners 'এটার/ওটার' and 'আগের(টা)' ("the previous one")
+    // are pure anaphora. None of these ever appears as a product name.
+    'অন্য', 'আর', 'আগের', 'আগেরটা', 'এটার', 'ওটার', 'দিয়ে',
     'আমার', 'আপনার', 'আপনি', 'আমি', 'ছবি', 'ছবিটা', 'দিন', 'দেন', 'করেন', 'আবার',
     'একটা', 'একটি', 'কোন', 'কোনো', 'হবে', 'হয়', 'এবং', 'ও', 'তো', 'না', 'জন্য',
     'পাব', 'পাবো', 'নিব', 'নিবো', 'স্টক', 'ডেলিভারি', 'ছাড়', 'অফার', 'প্রোডাক্ট',
@@ -225,6 +232,16 @@ const identifyingTerms = (message) => {
             .map(v => TERM_EQUIVALENTS.get(v))
             .find(Boolean) || token;
         if (INTENT_STOPWORDS.has(canonical)) continue;
+        // WS-C M3 (2026-12-09 audit): stopword membership must be STEM-aware,
+        // not just raw/canonical. "সাইজটা" stems to "সাইজ" and "এটার" to
+        // "এটা"/"এতা" — both are question grammar, yet the un-stemmed check
+        // kept them as identifying claims, which (a) broke
+        // isAttributeOnlyQuery on the exact incident forms and (b) triggered
+        // the context lane's zero-match fail-open instead of its narrow paths.
+        // Generosity stays bounded the same way the search tier bounds it:
+        // a surviving term must still appear in a product's own structured
+        // fields to verify anything.
+        if (termVariants(canonical).some(v => INTENT_STOPWORDS.has(v))) continue;
         if (!terms.includes(canonical)) terms.push(canonical);
     }
     return terms;
@@ -640,11 +657,18 @@ const satisfiesAttributeTerms = (product, terms, attributes) =>
  * Any exclusion cue anywhere in the message therefore disables convergence
  * for the turn and keeps the full conversation set. Deliberately inclusive:
  * "ছাড়াও" ("besides/in addition to", e.g. "হুডি ছাড়াও আর কী আছে?") references
- * the product as a comparison point, not its facts, and is blocked by the
- * same substring. Failing open costs only today's enumeration, never a
- * mis-grounded single-product answer.
+ * the product as a comparison point, not its facts, and is matched by the
+ * same substring. Since WS-C M4 an exclusion cue additionally removes the
+ * named rows from the verified set when others remain — so the cue both
+ * blocks mis-convergence and drops the ruled-out product from the answer.
+ * Failing open (nothing matches, or the exclusion covers the whole set)
+ * costs only today's enumeration, never a mis-grounded single-product answer.
  */
 const EXCLUSION_CUE_RE = /ছাড়া|বাদ|ব্যতীত|(?<![a-z])(?:without|except|instead of|other than)(?![a-z])/i;
+// Cue WORDS removed from the conjunctive identity set on exclusion turns
+// (WS-C M4) — broader than the cue regex on purpose: every fragment of
+// "instead of"/"other than" is grammar, never a product name.
+const EXCLUSION_CUE_WORD_RE = /ছাড়|বাদ|ব্যতীত|without|except|instead|other|than/i;
 
 /**
  * Evidence for an attribute follow-up, grounded in the products this
@@ -654,7 +678,9 @@ const EXCLUSION_CUE_RE = /ছাড়া|বাদ|ব্যতীত|(?<![a-z]
  * With no product in context we deliberately produce NONE: asking which product
  * they mean is the only honest answer, and it is what the caller then sends.
  */
-const resolveContextualAttributeEvidence = ({ shopId, message, contextProducts = [], retrievalFailed = false }) => {
+const resolveContextualAttributeEvidence = ({
+    shopId, message, contextProducts = [], retrievalFailed = false, selectedProductIds = [],
+}) => {
     const evidence = emptyEvidence(shopId);
     evidence.askedAttributes = askedAttributes(message);
     const terms = identifyingTerms(message);
@@ -680,8 +706,16 @@ const resolveContextualAttributeEvidence = ({ shopId, message, contextProducts =
     const identityTerms = terms.filter(term =>
         !(evidence.askedAttributes || []).some(attribute =>
             (ATTRIBUTE_VOCABULARY[attribute] || []).includes(term)));
+    const exclusionCue = EXCLUSION_CUE_RE.test(message);
+    // WS-C M4 detail: on an exclusion turn the cue words themselves ("বাদ",
+    // "other than") must not count as identity claims — they would break the
+    // conjunctive name match and the excluded product would never be FOUND to
+    // be removed. Row names/aliases still have to appear; the cue is not one.
+    const nameMatchTerms = exclusionCue
+        ? identityTerms.filter(term => !EXCLUSION_CUE_WORD_RE.test(term))
+        : identityTerms;
     let scopedContextProducts = contextProducts;
-    if (identityTerms.length && !EXCLUSION_CUE_RE.test(message)) {
+    if (identityTerms.length) {
         const messageHaystack = ` ${normalisePhraseText(message)} `;
         // W3 FIX 3 parity: conversational noise ("এর", "ta", "eku") survives
         // identifyingTerms and breaks the conjunctive full-coverage rule even
@@ -694,7 +728,7 @@ const resolveContextualAttributeEvidence = ({ shopId, message, contextProducts =
             if (!candidate || !candidate.id || !candidate.name) return false;
             const candidateShopId = candidate.shop_id || candidate.shopId;
             if (!candidateShopId || String(candidateShopId) !== String(shopId)) return false;
-            if (matchTerms(candidate, identityTerms).length === identityTerms.length) return true;
+            if (matchTerms(candidate, nameMatchTerms).length === nameMatchTerms.length) return true;
             if (quotesRowName(candidate, messageHaystack)) return true;
             const identityNames = [
                 candidate.name,
@@ -706,7 +740,37 @@ const resolveContextualAttributeEvidence = ({ shopId, message, contextProducts =
                 return Boolean(normalised) && messageHaystack.includes(` ${normalised} `);
             });
         });
-        if (named.length && named.length < contextProducts.length) scopedContextProducts = named;
+        if (exclusionCue) {
+            // WS-C M4 (2026-12-09 audit): exclusion REMOVES, it never
+            // converges. "হুডি ছাড়া আর কী আছে?" names the hoodie precisely to
+            // rule it out — the #371 guard correctly refused to converge onto
+            // the excluded row, but keeping it in the set let R7b still answer
+            // about the product the customer ruled out. Drop the named rows
+            // while at least one discussed row remains; when the exclusion
+            // covers the whole set (or matches nothing), fail open exactly as
+            // before — never an invented identity, never an empty answer.
+            if (named.length && named.length < contextProducts.length) {
+                scopedContextProducts = contextProducts.filter(p => !named.includes(p));
+            }
+        } else if (named.length && named.length < contextProducts.length) {
+            // #371 named-product convergence, unchanged.
+            scopedContextProducts = named;
+        }
+    }
+    if (!exclusionCue && scopedContextProducts === contextProducts && contextProducts.length > 1) {
+        // WS-C M2 (2026-12-09 audit): a validated prior-turn selection pointer
+        // is conversational evidence of WHICH discussed product the customer
+        // means. contextSelectedVariants already enforces tenant, live active
+        // ids and the 24h window before handing these over; narrowing applies
+        // only when exactly one discussed row carries a selection — pointers
+        // spread over several rows (comparisons; carousels that bound a size
+        // token to every product) stay ambiguous, byte-identical to today.
+        const selected = new Set((Array.isArray(selectedProductIds) ? selectedProductIds : [])
+            .filter(Boolean).map(String));
+        if (selected.size) {
+            const target = contextProducts.filter(p => p && p.id && selected.has(String(p.id)));
+            if (target.length === 1) scopedContextProducts = target;
+        }
     }
 
     evidence.verifiedProducts = scopedContextProducts

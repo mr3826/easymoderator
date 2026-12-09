@@ -9,19 +9,28 @@
  * A Redis key `gemini_cache:{shopId}:{promptHash}` stores the cachedContent
  * name so we don't re-create it on every request.
  *
- * Minimum cacheable size: ~1,024 tokens. Prompts shorter than this are
- * silently skipped (returns null) and the caller sends the full systemPrompt.
+ * Minimum cacheable size: Gemini requires ~4,096 tokens per cachedContent.
+ * Prompts below the estimated floor are skipped locally (returns null) and
+ * the caller sends the full systemPrompt — the request is never made.
+ * WS-C M6 (2026-12-09 audit): the old 800-char floor was two orders of
+ * magnitude under Gemini's real minimum, so every LLM-path turn paid a
+ * doomed POST that 400'd with "tokens less than minimum" (the error was
+ * swallowed, never negative-cached, and repeated forever). Real shop system
+ * prompts measure 1.0–2.5k tokens, so with the corrected floor these
+ * pointless round-trips simply stop happening.
  *
  * Environment variables:
  *   GEMINI_API_KEY            — required
  *   GEMINI_CACHE_TTL_SECONDS  — TTL passed to Gemini (default: 3600)
- *   GEMINI_CACHE_MIN_CHARS    — min chars before attempting to cache (default: 800)
+ *   GEMINI_CACHE_MIN_CHARS    — min chars before attempting to cache
+ *                               (default: 16384 ≈ 4096 tokens at 4 chars/token,
+ *                               the conservative bound for mixed BN/EN text)
  */
 
 const crypto = require('crypto');
 
 const GEMINI_CACHE_TTL  = parseInt(process.env.GEMINI_CACHE_TTL_SECONDS || '3600', 10);
-const GEMINI_MIN_CHARS  = parseInt(process.env.GEMINI_CACHE_MIN_CHARS || '800', 10);
+const GEMINI_MIN_CHARS  = parseInt(process.env.GEMINI_CACHE_MIN_CHARS || '16384', 10);
 const GEMINI_BASE_URL   = 'https://generativelanguage.googleapis.com/v1beta';
 
 // Redis client — reuse the shared cache client used elsewhere in the app.
