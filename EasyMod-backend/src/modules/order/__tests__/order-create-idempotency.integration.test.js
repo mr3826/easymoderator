@@ -168,11 +168,11 @@ describe('manual order creation idempotency on real PostgreSQL', () => {
         expect(first.status).toBe(201);
         expect(first.body.data.order.fulfillment_status).toBe('unfulfilled');
         expect(first.body.data.order.order_status).toBe('confirmed');
-        orderIds.push(first.body.data.id);
+        orderIds.push(first.body.data.order.id);
 
         const replay = await create();
         expect(replay.status).toBe(201);
-        expect(replay.body.data.order.id).toBe(first.body.data.id);
+        expect(replay.body.data.order.id).toBe(first.body.data.order.id);
         expect(await Order.count({ where: { shop_id: shop.id, idempotency_key: key } })).toBe(1);
     }, 30000);
 
@@ -207,8 +207,13 @@ describe('manual order creation idempotency on real PostgreSQL', () => {
         expect(res.body.code).toBe('INVALID_INITIAL_FULFILLMENT_STATUS');
     }, 30000);
 
-    test('web create keeps server-authority 409 for pending fulfillment status', async () => {
-        const res = await request(app)
+    test('web create keeps server authority over fulfillment_status (validator 400, unfulfilled accepted)', async () => {
+        // The web route's authority is the createOrder validator: 'pending' is
+        // not a creatable state and never reaches the DB (400). Only the server
+        // default 'unfulfilled' passes — so a client can neither forge progress
+        // nor pin a stale state. The service-layer 409 guard stays the backstop
+        // for direct callers (pinned where it runs).
+        const forged = await request(app)
             .post('/api/order')
             .set('Authorization', `Bearer ${token}`)
             .set('Idempotency-Key', `web-forged-${uuidv4()}`)
@@ -219,7 +224,21 @@ describe('manual order creation idempotency on real PostgreSQL', () => {
                 items: [{ product_id: product.id, quantity: 1 }],
                 fulfillment_status: 'pending',
             });
-        expect(res.status).toBe(409);
-        expect(res.body.code).toBe('FULFILLMENT_STATUS_SERVER_AUTHORITY');
+        expect(forged.status).toBe(400);
+
+        const allowed = await request(app)
+            .post('/api/order')
+            .set('Authorization', `Bearer ${token}`)
+            .set('Idempotency-Key', `web-unfulfilled-${uuidv4()}`)
+            .send({
+                customer_name: 'Synthetic web fixture',
+                customer_phone: '01700000004',
+                channel: 'manual',
+                items: [{ product_id: product.id, quantity: 1 }],
+                fulfillment_status: 'unfulfilled',
+            });
+        expect(allowed.status).toBe(201);
+        expect(allowed.body.data.fulfillment_status).toBe('unfulfilled');
+        orderIds.push(allowed.body.data.id);
     }, 30000);
 });
