@@ -174,6 +174,34 @@ describe('Shop AI Settings API', () => {
             expect(res.body.data.confidence_threshold).toBe(85);
             expect(res.body.plan_capabilities.allowed_automation_modes).toEqual(['AUTO', 'DRAFT', 'MANUAL']);
         });
+
+        it('reports billing_ai_active true for an active subscription', async () => {
+            Subscription.findOne.mockResolvedValue({ status: 'active' });
+            const res = await request(app).get('/api/shop/ai-settings');
+            expect(res.status).toBe(200);
+            expect(res.body.data.billing_ai_active).toBe(true);
+        });
+
+        it('reports billing_ai_active false for a suspended subscription', async () => {
+            Subscription.findOne.mockResolvedValue({ status: 'suspended' });
+            const res = await request(app).get('/api/shop/ai-settings');
+            expect(res.status).toBe(200);
+            expect(res.body.data.billing_ai_active).toBe(false);
+        });
+
+        it('reports billing_ai_active false when no subscription row exists', async () => {
+            Subscription.findOne.mockResolvedValue(null);
+            const res = await request(app).get('/api/shop/ai-settings');
+            expect(res.status).toBe(200);
+            expect(res.body.data.billing_ai_active).toBe(false);
+        });
+
+        it('reports billing_ai_active false when the subscription read rejects', async () => {
+            Subscription.findOne.mockRejectedValue(new Error('db unavailable'));
+            const res = await request(app).get('/api/shop/ai-settings');
+            expect(res.status).toBe(200);
+            expect(res.body.data.billing_ai_active).toBe(false);
+        });
     });
 
     // ── PUT /shop/ai-settings ─────────────────────────────────────────────

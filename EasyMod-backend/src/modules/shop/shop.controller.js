@@ -434,10 +434,12 @@ const getAISettings = async (req, res, next) => {
         const { shopId } = req.user;
         if (!shopId) throw new AppError('No shop selected', 400);
 
-        const [aiSettings, planCode, emergencyStop] = await Promise.all([
+        const { Subscription: BillingSubscription } = require('../entities');
+        const [aiSettings, planCode, emergencyStop, billingSubscription] = await Promise.all([
             shopService.getShopAiSettings(shopId),
             getShopPlanCode(shopId),
-            shopService.getShopEmergencyStopState(shopId).catch(() => null)
+            shopService.getShopEmergencyStopState(shopId).catch(() => null),
+            BillingSubscription.findOne({ where: { shop_id: shopId }, attributes: ['status'] }).catch(() => null)
         ]);
 
         const normalizedAiSettings = aiSettings
@@ -458,8 +460,14 @@ const getAISettings = async (req, res, next) => {
             language_autodetect: false
         };
 
+        // AI pause is subscription-status derived (reconciler authority); the
+        // display predicate matches the channels resolver. No subscription row
+        // or an unreadable one must never present AI as active.
+        const { isAiActive } = require('../subscription/subscription.access');
+        const billingAiActive = billingSubscription ? isAiActive(billingSubscription) : false;
+
         const payload = normalizedAiSettings
-            ? { ...normalizedAiSettings, emergency_stop: emergencyStop }
+            ? { ...normalizedAiSettings, emergency_stop: emergencyStop, billing_ai_active: billingAiActive }
             : normalizedAiSettings;
 
         res.status(200).json({ success: true, data: payload, plan_capabilities: planCapabilities });
