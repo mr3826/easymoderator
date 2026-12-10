@@ -183,6 +183,32 @@ on the 3rd?" is asked much later than that.
 
 Covered by `src/jobs/__tests__/message-worker.billing-pause.test.js`.
 
+### Where merchants SEE their standing (2026-12-10)
+
+The always-on shell banner is retired: the overdue claim's evidence is the
+contract itself, so it was true on every route and stopped being a signal.
+Standing is now a per-surface read of ONE predicate —
+
+```
+GET /api/commercial/billing-standing   (auth + verifyShopAccess + req.shop.id)
+  → hasOverdueBalance  — the same predicate assertBookingAllowed enforces
+  → 200 { overdue, contractVersion, dueDays, payUrl, claimId }  (no amounts, no PII)
+  → 503 BILLING_STANDING_UNAVAILABLE on evaluation failure — the UI shows a
+    neutral note; a read that cannot run NEVER reports "clear" and never
+    invents "overdue".
+```
+
+Signal owners: the Dashboard shows one compact overdue strip inside
+BusinessHealth (content module, guardrails §29); Billing shows the overdue
+alert with its pay action; the automation page states the AI pause via
+`billing_ai_active` on `GET /api/shop/ai-settings` — that field is
+subscription-status derived (reconciler authority), deliberately not
+invoice-overdue, because an overdue bill pauses AI at the booking gate
+immediately while the subscription flips only on the reconciler's ≤24h run.
+The `billing.overdue_policy` claim stays authoritative for email, invoice and
+subscription surfaces. A settled payment invalidates `['billing-standing']`
+client-side, so the warning clears without waiting for staleness.
+
 ### When conversation allowance pauses the AI — HISTORICAL
 
 > **Superseded by ADR-0011 (C5).** Conversation quotas and top-ups are retired,
