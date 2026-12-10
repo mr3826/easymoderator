@@ -881,7 +881,10 @@ class OrderSessionService {
                     // else fall through: product_info now carries the variant, so
                     // the stock check + cart line below bind the precise option.
                 }
-                const qty = extractQuantity(quantityText);
+                // Mission §5: a self-corrected quantity ("না, ২টা না, একটা") wins
+                // over the first number the plain parser would grab.
+                const qtyCorrection = OrderSessionService.detectQuantityCorrection(quantityText);
+                const qty = qtyCorrection ? qtyCorrection.quantity : extractQuantity(quantityText);
                 if (qty) {
                     // Verify the requested quantity is actually in stock NOW, before we
                     // walk the customer through name/phone/address only to fail at order
@@ -3418,6 +3421,49 @@ class OrderSessionService {
     // ─── Per-line cart editing (at the summary) ───────────────────────────────
 
     /**
+     * Mission 2026-12-10 §5 — quantity SELF-CORRECTION ("না, ২টা না, একটা"
+     * means ONE). Deterministic and deliberately narrow: fires only when a
+     * quantity mention is IMMEDIATELY negated (next token is a bare
+     * negation) and exactly ONE later mention remains un-negated → that last
+     * value wins (plus the value the customer just rejected, used by the cart
+     * matcher only to disambiguate the target line). Anything looser — no
+     * negated mention, no surviving candidate, or 2+ candidates after the
+     * last negation — returns null so the existing clarify paths stand.
+     */
+    static detectQuantityCorrection(text) {
+        if (!text || typeof text !== 'string') return null;
+        const t = String(text).toLowerCase().replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d).trim();
+        const NEG = new Set(['না', 'নাই', 'নেই', 'na', 'no', 'nah', 'nai', 'nei']);
+        const tokenQty = (tok) => {
+            const clean = tok.replace(/[.!?:;]+$/u, '');
+            const num = clean.match(/^(\d{1,2})(?:টা|টি|ta|ti|pcs?|pc)?$/i);
+            if (num) {
+                const n = parseInt(num[1], 10);
+                return n >= 1 && n <= 99 ? n : null;
+            }
+            return QTY_WORDS[clean] ?? null;
+        };
+        const tokens = t.split(/[\s,]+/).filter(Boolean);
+        const UNIT = /^(?:টা|টি|ta|ti|pcs|pc)$/i;
+        const mentions = [];
+        for (let i = 0; i < tokens.length; i += 1) {
+            const v = tokenQty(tokens[i]);
+            if (v === null) continue;
+            // A detached unit word between the number and its negation ("2 ta na")
+            // still means the quantity itself is being refused.
+            let j = i + 1;
+            if (UNIT.test(tokens[j] ?? '')) j += 1;
+            mentions.push({ value: v, negated: NEG.has(tokens[j] ?? '') });
+        }
+        const negated = mentions.filter((m) => m.negated);
+        if (!negated.length) return null;
+        const lastNegatedAt = mentions.lastIndexOf(negated[negated.length - 1]);
+        const survivors = mentions.slice(lastNegatedAt + 1).filter((m) => !m.negated);
+        if (survivors.length !== 1) return null;
+        return { quantity: survivors[0].value, rejectedQuantity: negated[negated.length - 1].value };
+    }
+
+    /**
      * Recognise a per-line cart edit at the summary step. Matches the message
      * against the live cart's product names and returns the action to apply:
      *   { action: 'remove', index }              — drop a line
@@ -3429,6 +3475,22 @@ class OrderSessionService {
         if (!text || !Array.isArray(cart) || !cart.length) return NONE;
         const t = String(text).replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d).toLowerCase().trim();
         if (isNegatedMutation(t)) return NONE;
+
+        // Corrections resolve BEFORE generic yes/no and before the plain parser
+        // would grab the rejected number first (mission §5).
+        const corr = OrderSessionService.detectQuantityCorrection(t);
+        if (corr) {
+            let idx = OrderSessionService._matchCartLine(t, cart);
+            if (idx < 0 && cart.length === 1) idx = 0;
+            else if (idx < 0) {
+                const targets = cart
+                    .map((line, i) => (Number(line.quantity) === corr.rejectedQuantity ? i : -1))
+                    .filter((i) => i >= 0);
+                idx = targets.length === 1 ? targets[0] : -1;
+            }
+            if (idx >= 0) return { action: 'setqty', index: idx, quantity: corr.quantity };
+            return NONE;
+        }
 
         const qty = extractQuantity(t);
         const QUANTITY_EDIT = /\b(quantity|qty|set|make|update|change|koro|koren|korun|kor|piece|pcs?)\b|পরিমাণ|সংখ্যা|করেন|করুন|করো|করে দিন|করে দেন/i;

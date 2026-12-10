@@ -276,6 +276,63 @@ describe('ORDER_SUMMARY confirmation → order + invoice', () => {
     });
 });
 
+// Mission 2026-12-10 §5: "না, ২টা না, একটা" means ONE — the last
+// non-negated quantity wins, and corrections resolve before generic yes/no.
+describe('quantity correction parsing (detectQuantityCorrection)', () => {
+    test.each([
+        ['না, ২টা না, একটা', { quantity: 1, rejectedQuantity: 2 }],
+        ['২টা না ৩টা না ১টা', { quantity: 1, rejectedQuantity: 3 }],
+        ['একটা না, দুইটা', { quantity: 2, rejectedQuantity: 1 }],
+        ['na, 2 ta na, 1 ta', { quantity: 1, rejectedQuantity: 2 }],
+    ])('"%s" resolves to quantity %i (rejected %i)', (text, expected) => {
+        expect(OrderSessionService.detectQuantityCorrection(text)).toEqual(expected);
+    });
+
+    test.each([
+        'না ২টা',               // negated mention with no later candidate
+        '২টা আর ৩টা',           // two positive mentions — legacy behavior unchanged
+        'iPhone 15 nibo',       // number inside a product name
+        'দুইটা দাও',
+        'না',
+    ])('"%s" is not a correction', (text) => {
+        expect(OrderSessionService.detectQuantityCorrection(text)).toBeNull();
+    });
+
+    test('COLLECTING_QUANTITY captures the corrected number, not the rejected one', async () => {
+        productSearch.checkStock.mockResolvedValue({ available: true });
+        const session = makeSession({
+            current_step: 'COLLECTING_QUANTITY',
+            product_info: { id: 'prod-1', name: 'Azal Lawn Two Piece', price: 1650, quantity: 10, track_quantity: true },
+        });
+        const res = await OrderSessionService.handleCurrentStep(session, 'না, ২টা না, একটা', null);
+        expect(res.current_step).toBe('ADD_MORE');
+        expect(res.step_data.cart).toHaveLength(1);
+        expect(res.step_data.cart[0].quantity).toBe(1);
+    });
+});
+
+describe('detectCartEdit — corrected quantity before yes/no', () => {
+    const cart2 = [
+        { name: 'Jamdani Saree', quantity: 2, price: 3000 },
+        { name: 'Kameez Set', quantity: 3, price: 1200 },
+    ];
+    test('targets the unique line whose quantity was just rejected', () => {
+        expect(OrderSessionService.detectCartEdit('জামদানি না, ২টা না, ১টা', cart2))
+            .toEqual({ action: 'setqty', index: 0, quantity: 1 });
+    });
+    test('single-line cart corrects without naming the product', () => {
+        expect(OrderSessionService.detectCartEdit('না, ২টা না, একটা', [cart2[0]]))
+            .toEqual({ action: 'setqty', index: 0, quantity: 1 });
+    });
+    test('ambiguous target (two lines share the rejected quantity) stays NO edit', () => {
+        const dup = [
+            { name: 'Jamdani Saree', quantity: 2, price: 3000 },
+            { name: 'Kameez Set', quantity: 2, price: 1200 },
+        ];
+        expect(OrderSessionService.detectCartEdit('না, ২টা না, একটা', dup)).toEqual({ action: null });
+    });
+});
+
 // Founder feedback 2026-06-12: the bot assumed 1 piece and never verified the
 // quantity, so the invoice product count was wrong. A dedicated step now asks.
 describe('COLLECTING_QUANTITY (verify pieces, not assume 1)', () => {

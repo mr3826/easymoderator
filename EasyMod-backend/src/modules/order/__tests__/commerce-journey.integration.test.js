@@ -967,10 +967,21 @@ describe('Commerce journey (contextual-commerce) — J10 one coherent multilingu
         );
         const summaryText = summaryRows.map((r) => r.content).join('\n');
         expect(summaryText).toMatch(/Denim Jeans · 32 x2 — ৳2580/);
+
+        // Mission §5 integration: a quantity SELF-CORRECTION at the summary
+        // ("না, ২টা না, একটা" = one, not two) edits the right line, re-renders,
+        // and creates zero orders by itself.
+        await runInbound(J.thread, 'না, ২টা না, একটা');
+        session = await sessionFor();
+        expect(session.current_step).toBe('ORDER_SUMMARY');
+        expect(session.step_data.cart.map((l) => l.quantity)).toEqual([1, 1]);
+        expect(await models.Order.count({ where: { shop_id: IDS.shopA, customer_id: J.thread.customer.id } })).toBe(0);
+
         const summaryQrs = lastSentQuickReplies();
         // The summary turn's language follows the LAST customer message (the
         // collection loop answers in English) — accept either registry title.
-        const confirmSlot = summaryQrs.find((q) => q.title === 'নিশ্চিত করুন' || q.title === 'Confirm order');
+        const confirmSlot = summaryQrs.find((q) => q.title === 'নিশ্চিত করুন'
+            || q.title === 'অর্ডার নিশ্চিত করুন' || q.title === 'Confirm order');
         expect(confirmSlot).toBeTruthy();
         const confirmPayload = confirmSlot.payload;
 
