@@ -1965,6 +1965,32 @@ class OrderSessionService {
     }
 
     /**
+     * Mission 2026-12-10 §5: a RESUME chip tapped after an informational
+     * question finds the session still ACTIVE (P+04 deferred without
+     * suspending). resumeSession only flips SUSPENDED rows, so this clears the
+     * awaiting marker on the SAME status fence (conditional update — never a
+     * blind write) and re-asks the preserved step. No field is written, no
+     * cart changes, nothing is committed; a session without the marker is
+     * reported honestly as not resumable.
+     */
+    static async resumeAwaitingStep(sessionId, shopId, { conversationId = null } = {}) {
+        const session = await OrderSession.findOne({ where: { id: sessionId, shop_id: shopId, status: 'ACTIVE' } });
+        if (!session || !session.step_data || !session.step_data.awaiting_resume) return { resumed: false };
+        const step_data = { ...session.step_data };
+        delete step_data.awaiting_resume;
+        const [updated] = await OrderSession.update(
+            { step_data, last_activity_at: new Date() },
+            { where: { id: sessionId, shop_id: shopId, status: 'ACTIVE' } },
+        );
+        if (!updated) return { resumed: false };
+        return {
+            resumed: true,
+            current_step: session.current_step,
+            prompt: this.generateStepPrompt(session.current_step, step_data, step_data.language || 'bn'),
+        };
+    }
+
+    /**
      * P+04: an informational question interrupted the current step. Remember
      * exactly where the customer was and hand back a deterministic resume hint
      * the worker appends after the grounded answer. No field is written, no

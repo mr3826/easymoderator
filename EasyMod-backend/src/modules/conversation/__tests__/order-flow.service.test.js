@@ -274,6 +274,9 @@ describe('handleOrderFlow — resume a suspended session (P+04)', () => {
         expect(res.response).toBe('ঠিকানা দিন');
         expect(OrderSessionService.processStep).not.toHaveBeenCalled();
         expect(res.meta.order_session).toBe('resumed');
+        // Mission §5: session_id rides the resume meta so the worker can
+        // re-author the decision chips at the resumed step.
+        expect(res.meta).toEqual(expect.objectContaining({ session_id: 'sess-s' }));
     });
 
     test('a new informational question while suspended goes to the pipeline and stays suspended', async () => {

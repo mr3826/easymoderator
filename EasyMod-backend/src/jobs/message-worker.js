@@ -3044,6 +3044,18 @@ async function processMessageJob(job) {
             proposalKind = 'CHECKOUT_RESUME';
         } else if (ofMeta.order_session === 'suspended_for_handoff' && ofMeta.session_id) {
             proposalKind = 'HUMAN_SUPPORT';
+        } else if (ofMeta.session_id) {
+            // Mission 2026-12-10 §5: returning from an informational question or
+            // a handover must RE-PRESENT the current choices. Both resume
+            // shapes (typed "continue" → order_session 'resumed'; a resume/
+            // support chip tap → interaction_resumed with resumed_step) land
+            // here; only decision-bearing steps get a proposal.
+            const resumeStep = ofMeta.resumed_step
+                || (ofMeta.order_session === 'resumed' ? ofMeta.step : null);
+            if (resumeStep === 'ORDER_SUMMARY' || resumeStep === 'ADD_MORE') {
+                proposalKind = 'CHECKOUT_DECISION';
+                if (resumeStep === 'ADD_MORE') confirmEligible = false;
+            }
         }
         if (proposalKind) {
             try {
@@ -3091,6 +3103,17 @@ async function processMessageJob(job) {
                         })
                         : null;
                     turnInteractionId = proposal?.interactionId || null;
+                    // Mission §5: option copy may advertise taps ONLY when a row
+                    // was actually authored (and sent) on this turn — never a
+                    // button that is not in the send.
+                    if (turnInteractionId && proposalKind === 'CHECKOUT_DECISION' && confirmEligible === false) {
+                        orderFlow = {
+                            ...orderFlow,
+                            response: `${orderFlow.response || ''}\n\n${detectedLanguage === 'en'
+                                ? 'Or pick an option below.'
+                                : 'অথবা নিচের অপশন থেকে বেছে নিন।'}`,
+                        };
+                    }
                 }
             } catch (proposalErr) {
                 // B6-3 (verify-A3 E1): a failure here used to be swallowed into

@@ -393,7 +393,9 @@ async function handleOrderFlow({
                         response: resumed.prompt,
                         confidence: 1.0,
                         sourceReferences: null,
-                        meta: { order_session: 'resumed', step: resumed.current_step },
+                        // session_id rides the meta so the worker can re-author
+                        // the decision chips at the resumed step (mission §5).
+                        meta: { order_session: 'resumed', step: resumed.current_step, session_id: resumable.id },
                     };
                 }
             }

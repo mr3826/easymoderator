@@ -913,8 +913,22 @@ describe('Commerce journey (contextual-commerce) — J10 one coherent multilingu
         expect(JSON.stringify(session.step_data.cart)).toBe(cartBefore);
         expect(session.step_data.awaiting_resume).toBe('ADD_MORE');
 
+        // ── Turn 3b (mission §5): the RESUME chip tap restores the preserved
+        // ADD_MORE step honestly and RE-PRESENTS the current decision chips.
+        const resumeQrs = lastSentQuickReplies();
+        const resumeChip = resumeQrs.find((q) => q.title === 'অর্ডার চালান' || q.title === 'Continue order');
+        expect(resumeChip).toBeTruthy();
+        await runInbound(J.thread, 'অর্ডার চালান', { quick_reply: { payload: resumeChip.payload } });
+        session = await sessionFor();
+        expect(session.current_step).toBe('ADD_MORE');
+        expect(session.step_data.awaiting_resume ?? null).toBeNull();
+        const rePresented = lastSentQuickReplies();
+        expect(rePresented.map((q) => q.title))
+            .toEqual(['চেকআউট করুন', 'আরও পণ্য যোগ করুন', 'পরিবর্তন', 'বাতিল করুন']);
+
         // ── Turn 4: the Add-another TAP enters product selection, cart retained.
-        const addMorePayload = addMoreQrs.find((q) => q.title === 'আরও পণ্য যোগ করুন').payload;
+        // (Use the FRESH row — the resume turn superseded Turn 2's chips.)
+        const addMorePayload = rePresented.find((q) => q.title === 'আরও পণ্য যোগ করুন').payload;
         await runInbound(J.thread, 'আরও পণ্য যোগ করুন', { quick_reply: { payload: addMorePayload } });
         session = await sessionFor();
         expect(session.current_step).toBe('ADDING_PRODUCT');

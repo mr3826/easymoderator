@@ -552,16 +552,23 @@ async function dispatch({
         case 'support.continue': {
             if (row.bound_entity_type === 'order_session' && row.bound_entity_id) {
                 const r = await OrderSessionService.resumeSession(row.bound_entity_id, shopId, { conversationId }).catch(() => ({ resumed: false }));
-                if (r?.resumed) return { response: r.prompt, meta: { resumed_step: r.current_step } };
+                if (r?.resumed) return { response: r.prompt, meta: { resumed_step: r.current_step, session_id: row.bound_entity_id } };
             }
             return { response: pick('বলুন, কীভাবে সাহায্য করতে পারি?', 'Sure — how can I help?') };
         }
         case 'checkout.resume': {
-            const r = await OrderSessionService.resumeSession(row.bound_entity_id, shopId, { conversationId });
+            let r = await OrderSessionService.resumeSession(row.bound_entity_id, shopId, { conversationId });
+            if (!r?.resumed) {
+                // Mission §5: after an informational QUESTION the session is
+                // still ACTIVE (P+04 defer, never suspend) — restore the
+                // awaiting marker honestly instead of falsely reporting the
+                // order as gone.
+                r = await OrderSessionService.resumeAwaitingStep(row.bound_entity_id, shopId, { conversationId });
+            }
             if (!r?.resumed) {
                 return { response: pick('আপনার অর্ডারটি আর সক্রিয় নেই — নতুন করে শুরু করি?', 'Your order is no longer active — shall we start again?') };
             }
-            return { response: r.prompt, meta: { resumed_step: r.current_step } };
+            return { response: r.prompt, meta: { resumed_step: r.current_step, session_id: row.bound_entity_id } };
         }
         case 'checkout.later': {
             return { response: pick('ঠিক আছে — যখন ইচ্ছে “চালিয়ে দিন” লিখলেই অর্ডার সেখানে থেকে চলবে।', 'No problem — type “continue” whenever you like and your order will pick up right here.') };

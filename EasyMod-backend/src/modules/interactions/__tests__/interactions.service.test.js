@@ -29,6 +29,7 @@ jest.mock('../../order/order-session-standalone.service', () => ({
     processStep: jest.fn(),
     cancelSession: jest.fn(),
     resumeSession: jest.fn(),
+    resumeAwaitingStep: jest.fn(), // mission §5: question-deferred ACTIVE resume
     getActiveSession: jest.fn(),
     getShopDeliveryZones: jest.fn(),
     buildDeliveryZonePrompt: jest.fn(() => 'zones'),
@@ -321,6 +322,55 @@ describe('resolveInteraction — authorization and single execution', () => {
         });
         expect(res.response).toBe('ঠিকানা দিন');
         expect(OrderSessionService.resumeSession).toHaveBeenCalled();
+        // Mission §5: the worker needs the bound session id on the resume meta
+        // to re-author the decision chips at the resumed step.
+        expect(res.meta).toEqual(expect.objectContaining({
+            resumed_step: 'COLLECTING_ADDRESS', session_id: SID,
+        }));
+    });
+
+    // Mission §5: after an informational question the session stays ACTIVE with
+    // awaiting_resume — the RESUME chip must honestly restore that step, not
+    // falsely claim the order is gone (resumeSession only handles SUSPENDED).
+    test('checkout.resume on an ACTIVE question-deferred session restores the step honestly', async () => {
+        Model.findByPk.mockResolvedValue(liveRow({
+            kind: 'CHECKOUT_RESUME',
+            bound_context_version: 'ADD_MORE:',
+            options: [{ option_id: 'checkout.resume', operation_id: 'checkout.resume', title: 'x' }],
+        }));
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'ADD_MORE',
+            step_data: { awaiting_resume: 'ADD_MORE' },
+        });
+        OrderSessionService.resumeSession.mockResolvedValue({ resumed: false });
+        OrderSessionService.resumeAwaitingStep.mockResolvedValue({
+            resumed: true, current_step: 'ADD_MORE', prompt: 'আর কিছু নিতে চান?',
+        });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'checkout.resume'), ...scope,
+        });
+
+        expect(OrderSessionService.resumeAwaitingStep).toHaveBeenCalled();
+        expect(res.response).toBe('আর কিছু নিতে চান?');
+        expect(res.meta).toEqual(expect.objectContaining({ resumed_step: 'ADD_MORE', session_id: SID }));
+    });
+
+    test('support.continue carries the resumed step + session id too', async () => {
+        Model.findByPk.mockResolvedValue(liveRow({
+            kind: 'HUMAN_SUPPORT',
+            bound_context_version: 'ADD_MORE:',
+            options: [{ option_id: 'support.continue', operation_id: 'support.continue', title: 'x' }],
+        }));
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'SUSPENDED', current_step: 'ADD_MORE', step_data: {},
+        });
+        OrderSessionService.resumeSession.mockResolvedValue({ resumed: true, current_step: 'ADD_MORE', prompt: 'বলুন' });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'support.continue'), ...scope,
+        });
+        expect(res.meta).toEqual(expect.objectContaining({ resumed_step: 'ADD_MORE', session_id: SID }));
     });
 });
 
