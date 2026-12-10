@@ -177,6 +177,49 @@ describe('BusinessAutomationDefaults', () => {
     });
   });
 
+  it('shows the paused notice only when billing_ai_active is false', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_active: false });
+    renderPage();
+
+    const notice = await screen.findByTestId('automation-billing-paused');
+    expect(notice).toHaveTextContent(/Automated AI replies are paused while billing is overdue/i);
+    // The existing claim copy stays alongside the authoritative notice.
+    expect(
+      screen.getByText(/If a bill is overdue, new courier bookings are blocked/i),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['active', { billing_ai_active: true }],
+    ['absent (legacy/other reads)', {}],
+  ])('renders no paused notice when billing_ai_active is %s', async (_label, extra) => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, ...extra });
+    renderPage();
+
+    await screen.findByText(/If a bill is overdue, new courier bookings are blocked/i);
+    expect(screen.queryByTestId('automation-billing-paused')).toBeNull();
+  });
+
+  it('keeps the known billing_ai_active when the PUT echo omits it', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_active: false });
+    let resolvePut: (value: unknown) => void = () => undefined;
+    mockUpdateShopAISettings.mockReturnValue(
+      new Promise((resolve) => { resolvePut = resolve; }),
+    );
+    renderPage();
+    await screen.findByTestId('automation-billing-paused');
+
+    fireEvent.click(screen.getByTestId('ai-reply-mode-auto'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+    await waitFor(() => expect(mockUpdateShopAISettings).toHaveBeenCalledTimes(1));
+    // The PUT response mirrors the saved settings WITHOUT the standing field.
+    resolvePut({ ...mockAISettings, automation_mode: 'AUTO', auto_reply_enabled: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Merging the prior known value keeps the pause notice honest after save.
+    expect(screen.getByTestId('automation-billing-paused')).toBeInTheDocument();
+  });
+
   it('renders AUTO/DRAFT capability copy from the claim registry', async () => {
     renderPage();
 

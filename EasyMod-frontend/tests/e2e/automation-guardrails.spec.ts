@@ -29,6 +29,7 @@ const baseSettings = () => ({
     greeting: { enabled: true, custom_text: 'Welcome' },
     closing: { enabled: true, custom_text: 'Thanks' },
     emergency_stop: { active: false, at: null, by: null, source: null, prior_mode: null },
+    billing_ai_active: true,
 });
 
 const KNOWN_PATHS = new Set([
@@ -48,7 +49,7 @@ const KNOWN_PATTERNS = [
     /^\/api\/notifications\/in-app\/[\w-]+\/read$/,
 ];
 
-async function setupRoutes(page: Page, opts: { role?: string; stopped?: boolean } = {}) {
+async function setupRoutes(page: Page, opts: { role?: string; stopped?: boolean; billingPaused?: boolean } = {}) {
     const state = {
         signedIn: false,
         unexpected: [] as string[],
@@ -62,6 +63,9 @@ async function setupRoutes(page: Page, opts: { role?: string; stopped?: boolean 
     if (opts.stopped) {
         state.settings.automation_mode = 'MANUAL';
         state.settings.emergency_stop = { active: true, at: new Date().toISOString(), by: 'user-1', source: 'merchant', prior_mode: 'DRAFT' };
+    }
+    if (opts.billingPaused) {
+        state.settings.billing_ai_active = false;
     }
     const shop = () => ({ id: 'shop-1', unique_code: 'SHOP1', shop_name: 'My BD Shop', role: state.role });
 
@@ -299,4 +303,38 @@ test('axe: no critical or serious violations in the automation surface', async (
     const bad = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
     expect(bad).toEqual([]);
     expect(state.unexpected).toEqual([]);
+});
+
+// Billing-paused notice (billing_ai_active === false): the standing section
+// takes the warning tone and states WHY automation is off; the active default
+// stays neutral. The 503 path of the read itself is pinned in billing-guardrails.
+test('billing paused: warning notice renders only when billing_ai_active is false', async ({ page }) => {
+    const state = await setupRoutes(page);
+    await loginAndGo(page);
+    const section = page.getByTestId('automation-billing-standing');
+    await expect(section).toHaveAttribute('data-paused', 'false');
+    await expect(page.getByTestId('automation-billing-paused')).toHaveCount(0);
+
+    state.settings.billing_ai_active = false;
+    await page.reload();
+    await expect(page.getByTestId('automation-billing-standing')).toHaveAttribute('data-paused', 'true');
+    const notice = page.getByTestId('automation-billing-paused');
+    await expect(notice).toHaveTextContent(/Automated AI replies are paused while billing is overdue/i);
+    // The claim copy remains as the neutral policy explainer.
+    await expect(page.getByText(/If a bill is overdue/i).first()).toBeVisible();
+    expect(state.unexpected).toEqual([]);
+});
+
+test('390px + axe: billing paused notice reflows with no overflow and no critical/serious violations', async ({ page }) => {
+    await setupRoutes(page, { billingPaused: true });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginAndGo(page);
+    await expect(page.getByTestId('automation-billing-paused')).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    await page.waitForTimeout(800);
+    const results = await new AxeBuilder({ page }).include('.em-automation').analyze();
+    const bad = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
+    expect(bad).toEqual([]);
 });

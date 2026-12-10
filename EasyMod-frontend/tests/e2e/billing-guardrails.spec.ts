@@ -94,7 +94,8 @@ const usageInvoices = [
     },
 ];
 
-async function setupRoutes(page: Page, opts: { withUsage?: boolean } = {}) {
+async function setupRoutes(page: Page, opts: { withUsage?: boolean; standing?: 'clear' | 'overdue' | 'fail' } = {}) {
+    const standing = opts.standing ?? 'clear';
     const state = { signedIn: false, unexpected: [] as string[], linesQueries: [] as string[] };
     const invoiceRows = opts.withUsage ? usageInvoices : invoices;
     await page.route((url) => url.pathname.startsWith('/api/'), async (route: Route) => {
@@ -149,7 +150,10 @@ async function setupRoutes(page: Page, opts: { withUsage?: boolean } = {}) {
             const surface = url.searchParams.get('surface') ?? 'usage-banner';
             return route.fulfill({ json: json({ surface, locale: 'en', contractVersion: '1.0.0', registryHash: `sha256:${'a'.repeat(64)}`, decisions: [] }) });
         }
-        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
+        if (path === '/api/commercial/billing-standing' && method === 'GET') {
+            if (standing === 'fail') return route.fulfill({ status: 503, json: { success: false, code: 'BILLING_STANDING_UNAVAILABLE' } });
+            return route.fulfill({ json: json({ overdue: standing === 'overdue', contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
+        }
         if (path === '/api/public/commercial-contract') return route.fulfill({ json: json(CONTRACT) });
         return route.fulfill({ json: json([]) });
     });
@@ -261,6 +265,56 @@ test('200% zoom-equivalent (1280×1024 content at 640 CSS px): billing reflows w
 
 test('axe: no critical or serious violations in the billing surface', async ({ page }) => {
     await setupRoutes(page);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await loginAndGo(page);
+    await page.waitForTimeout(800);
+    const results = await new AxeBuilder({ page }).include('.em-billing').analyze();
+    const bad = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
+    expect(bad).toEqual([]);
+});
+
+// Billing-standing content signal (shell banner retired): the alert matrix here
+// mirrors the unit suite but in the real DOM, plus a 360px overflow pin with
+// the overdue alert present. Clear renders no alert; 503 renders a neutral
+// status and NEVER an overdue claim.
+test('billing standing: overdue renders one alert; 503 renders neutral status, never overdue', async ({ page }) => {
+    await setupRoutes(page, { standing: 'overdue' });
+    await loginAndGo(page);
+    const alert = page.getByTestId('billing-standing-overdue');
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toHaveAttribute('role', 'alert');
+    await expect(alert).toContainText('Billing overdue');
+    await expect(page.getByTestId('billing-standing-unavailable')).toHaveCount(0);
+});
+
+test('billing standing: clear renders neither alert nor neutral status', async ({ page }) => {
+    await setupRoutes(page, { standing: 'clear' });
+    await loginAndGo(page);
+    await expect(page.getByText('৳10.00')).toBeVisible();
+    await expect(page.getByTestId('billing-standing-overdue')).toHaveCount(0);
+    await expect(page.getByTestId('billing-standing-unavailable')).toHaveCount(0);
+});
+
+test('billing standing: unreadable (503) shows neutral status, never a false overdue', async ({ page }) => {
+    await setupRoutes(page, { standing: 'fail' });
+    await loginAndGo(page);
+    const note = page.getByTestId('billing-standing-unavailable');
+    await expect(note).toHaveCount(1);
+    await expect(note).toHaveAttribute('role', 'status');
+    await expect(page.getByTestId('billing-standing-overdue')).toHaveCount(0);
+});
+
+test('360px: overdue billing alert causes no horizontal overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await setupRoutes(page, { standing: 'overdue' });
+    await loginAndGo(page);
+    await expect(page.getByTestId('billing-standing-overdue')).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+});
+
+test('axe: overdue billing standing alert has no critical/serious violations', async ({ page }) => {
+    await setupRoutes(page, { standing: 'overdue' });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await loginAndGo(page);
     await page.waitForTimeout(800);

@@ -63,6 +63,10 @@ const { mockUseCommercialContract, mockUseClaimDecisions, translations, mocks } 
     'subscription.downloadInvoiceTitle': 'Download invoice',
     'claims.billing.delivered_order.en': '৳10.00 per provider-confirmed delivered order.',
     'claims.billing.overdue_policy.en': 'If a bill is overdue, new courier bookings are blocked and automated replies pause.',
+    'billingStanding.overdueTitle': 'Billing overdue — automation paused',
+    'billingStanding.overdueBody': 'New courier bookings and automated AI replies are paused until the overdue bill is paid. Your manual inbox and full history remain available.',
+    'billingStanding.payCta': 'Pay now',
+    'billingStanding.unavailable': 'We could not check your billing status just now. Nothing on your account changed.',
   } as Record<string, string>,
   mocks: {
     getInvoices: vi.fn(),
@@ -71,12 +75,20 @@ const { mockUseCommercialContract, mockUseClaimDecisions, translations, mocks } 
     completeInvoicePayment: vi.fn(),
     cancelInvoicePayment: vi.fn(),
     isBkashEnabled: vi.fn(),
+    useBillingStanding: vi.fn(),
   },
 }));
 
 vi.mock('@/api/domains/commercialContract', () => ({
   useCommercialContract: mockUseCommercialContract,
   useClaimDecisions: mockUseClaimDecisions,
+}));
+
+// Billing standing domain: clear by default so existing invoice/payment
+// assertions render unchanged; the standing block pins per-state behaviour.
+vi.mock('@/api/domains/billingStanding', () => ({
+  useBillingStanding: mocks.useBillingStanding,
+  billingStandingQueryKey: (shopId: string | null) => ['billing-standing', shopId],
 }));
 
 vi.mock('@/api/domains/subscription', async (importOriginal) => ({
@@ -255,6 +267,7 @@ describe('Subscription billing page', () => {
     mocks.getBillingLines.mockResolvedValue(LINES);
     mocks.cancelInvoicePayment.mockResolvedValue({ success: true, invoice_id: INVOICE_ID, status: 'pending' });
     mocks.completeInvoicePayment.mockResolvedValue({ success: true, invoice_id: INVOICE_ID, status: 'paid' });
+    mocks.useBillingStanding.mockReturnValue({ data: undefined, isPending: true, isError: false });
     mockUseCommercialContract.mockReturnValue({ data: CONTRACT, isLoading: false, error: null });
     mockUseClaimDecisions.mockReturnValue({
       data: {
@@ -324,5 +337,37 @@ describe('Subscription billing page', () => {
     });
     expect(await screen.findByText(translations['subscription.paymentCancelled'])).toBeInTheDocument();
     expect(sessionStorage.getItem('easymod_pay_ctx')).toBeNull();
+  });
+
+  it('shows the overdue standing alert from the tenant read', async () => {
+    mocks.useBillingStanding.mockReturnValue({
+      data: { overdue: true, contractVersion: '1.0.0', dueDays: 7, payUrl: 'https://app.test/subscription', claimId: 'billing.overdue_policy' },
+      isPending: false, isError: false,
+    });
+    renderPage();
+    const alert = await screen.findByTestId('billing-standing-overdue');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent('Billing overdue — automation paused');
+  });
+
+  it('renders a neutral note — never an overdue claim — when standing is unreadable', async () => {
+    mocks.useBillingStanding.mockReturnValue({ data: undefined, isPending: false, isError: true });
+    renderPage();
+    const note = await screen.findByTestId('billing-standing-unavailable');
+    expect(note).toHaveTextContent('could not check your billing status');
+    expect(screen.queryByTestId('billing-standing-overdue')).toBeNull();
+  });
+
+  it('refreshes the standing read after a settled payment return', async () => {
+    window.history.pushState({}, '', '/subscription?paymentID=PAY-9');
+    sessionStorage.setItem('easymod_pay_ctx', JSON.stringify({ kind: 'invoice', ref: INVOICE_ID }));
+    const invalidateSpy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    try {
+      renderPage();
+      await waitFor(() => expect(mocks.completeInvoicePayment).toHaveBeenCalledWith(INVOICE_ID, 'PAY-9'));
+      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['billing-standing'] }));
+    } finally {
+      invalidateSpy.mockRestore();
+    }
   });
 });

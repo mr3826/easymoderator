@@ -87,6 +87,7 @@ const settings = (overrides: Record<string, unknown> = {}) => ({
   },
   handoff_settings: { trigger_keywords: ['complain'], notification_channel: 'in_app', cooldown_minutes: 30 },
   emergency_stop: { active: false, at: null, by: null, source: null, prior_mode: null },
+  billing_ai_active: true,
   ...overrides,
 });
 
@@ -225,5 +226,33 @@ describe('save adoption and load recovery (§16)', () => {
     expect(screen.queryByTestId('automation-signal')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Retry loading defaults/i }));
     await waitFor(() => expect(screen.getByTestId('ai-reply-mode')).toBeInTheDocument());
+  });
+});
+
+describe('billing paused notice (billing_ai_active)', () => {
+  it('stays neutral (no paused notice) when billing_ai_active is true', async () => {
+    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(settings({ billing_ai_active: true }) as never);
+    renderPage();
+    const standing = await screen.findByTestId('automation-billing-standing');
+    expect(standing).toHaveAttribute('data-paused', 'false');
+    expect(screen.queryByTestId('automation-billing-paused')).toBeNull();
+  });
+
+  it('shows the warning paused notice when billing_ai_active is false', async () => {
+    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(settings({ billing_ai_active: false }) as never);
+    renderPage();
+    const standing = await screen.findByTestId('automation-billing-standing');
+    expect(standing).toHaveAttribute('data-paused', 'true');
+    expect(screen.getByTestId('automation-billing-paused')).toHaveTextContent(/Automated AI replies are paused while billing is overdue/i);
+  });
+
+  it('stays neutral when billing_ai_active is absent (unknown never renders a pause)', async () => {
+    const base = settings();
+    delete (base as Record<string, unknown>).billing_ai_active;
+    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(base as never);
+    renderPage();
+    const standing = await screen.findByTestId('automation-billing-standing');
+    expect(standing).toHaveAttribute('data-paused', 'false');
+    expect(screen.queryByTestId('automation-billing-paused')).toBeNull();
   });
 });

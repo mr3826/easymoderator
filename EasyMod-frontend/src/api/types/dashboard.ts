@@ -164,4 +164,7 @@ export interface ShopAISettings {
   // Read-only business-wide safety state (ADR-0013 §6). Never editable through
   // the business settings PUT.
   emergency_stop?: EmergencyStopState;
+  // Read-only subscription-status derived AI standing (ADR-0011 C5). GET only;
+  // the PUT echo may omit it, and callers must keep the last known value.
+  billing_ai_active?: boolean;
 }

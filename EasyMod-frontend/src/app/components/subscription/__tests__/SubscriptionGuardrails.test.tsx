@@ -3,7 +3,7 @@
  * fail-closed pricing): compact page title with no signal band or header CTA,
  * no price when the contract cannot be validated, payment-banner roles, and
  * invoice-table semantics. Additive suite (real i18n en); the legacy
- * Subscription / BillingStandingBanner suites stay unchanged.
+ * Subscription suite stays unchanged.
  */
 import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -19,6 +19,14 @@ import { getInvoices, getBillingLines, cancelInvoicePayment } from '@/api/domain
 vi.mock('@/api/domains/commercialContract', () => ({
   useCommercialContract: vi.fn(),
   useClaimDecisions: vi.fn(),
+}));
+
+// Billing standing (content signal): clear by default; per-state rendering is
+// pinned in the `billing standing` block below.
+const { mockUseBillingStanding } = vi.hoisted(() => ({ mockUseBillingStanding: vi.fn() }));
+vi.mock('@/api/domains/billingStanding', () => ({
+  useBillingStanding: mockUseBillingStanding,
+  billingStandingQueryKey: (shopId: string | null) => ['billing-standing', shopId],
 }));
 
 vi.mock('@/api/domains/subscription', async (importOriginal) => ({
@@ -107,6 +115,7 @@ beforeEach(() => {
     data: { surface: 'subscription', locale: 'en', contractVersion: '1.0.0', registryHash: REGISTRY_HASH, decisions: [] },
     isLoading: false, error: null,
   } as never);
+  mockUseBillingStanding.mockReturnValue({ data: undefined, isPending: true, isError: false } as never);
 });
 
 describe('page chrome (header removal C1/C6)', () => {
@@ -159,6 +168,54 @@ describe('payment banners', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/payment was cancelled/i);
     expect(sessionStorage.getItem('easymod_pay_ctx')).toBeNull();
+  });
+});
+
+describe('billing standing (content signal)', () => {
+  const STANDING = {
+    overdue: true, contractVersion: '1.0.0', dueDays: 7,
+    payUrl: 'https://app.easymoderator.com/subscription', claimId: 'billing.overdue_policy',
+  };
+
+  it('overdue renders an alert with the pay CTA scrolling to the invoices anchor', async () => {
+    mockUseBillingStanding.mockReturnValue({ data: STANDING, isPending: false, isError: false } as never);
+    const scrollSpy = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollSpy as unknown as typeof Element.prototype.scrollIntoView;
+    try {
+      renderPage();
+      const alert = await screen.findByTestId('billing-standing-overdue');
+      expect(alert).toHaveAttribute('role', 'alert');
+      expect(alert).toHaveTextContent(/Billing overdue/i);
+      await screen.findByRole('cell', { name: 'Pending' }); // invoices section loaded
+      await userEvent.setup().click(screen.getByRole('button', { name: /Pay now/i }));
+      expect(scrollSpy).toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('an unreadable standing renders a neutral note and never claims overdue', async () => {
+    mockUseBillingStanding.mockReturnValue({ data: undefined, isPending: false, isError: true } as never);
+    renderPage();
+    const note = await screen.findByTestId('billing-standing-unavailable');
+    expect(note).toHaveAttribute('role', 'status');
+    expect(note).toHaveTextContent(/could not check your billing status/i);
+    expect(screen.queryByTestId('billing-standing-overdue')).toBeNull();
+  });
+
+  it('a settled invoice invalidates the standing read', async () => {
+    window.history.pushState({}, '', '/subscription?paymentID=PAY-9');
+    sessionStorage.setItem('easymod_pay_ctx', JSON.stringify({ kind: 'invoice', ref: INVOICE_ID }));
+    const invalidateSpy = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    try {
+      renderPage();
+      await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: ['billing-standing'] }),
+      ));
+    } finally {
+      invalidateSpy.mockRestore();
+    }
   });
 });
 

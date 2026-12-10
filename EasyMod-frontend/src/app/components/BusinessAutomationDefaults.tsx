@@ -82,10 +82,16 @@ export default function BusinessAutomationDefaults() {
   }, [load]);
 
   // Adopt the persisted settings so the header pills never describe a mode the
-  // server has already replaced. The form keeps its own copy.
+  // server has already replaced. The form keeps its own copy. The PUT echo
+  // carries no standing field — keep the last known billing_ai_active so the
+  // pause notice never resets to "unknown" on every save.
   const handleSaveAISettings = async (data: ShopAISettings) => {
     const persisted = await apiClient.updateShopAISettings(data);
-    setAiSettings(persisted && Object.keys(persisted).length > 0 ? persisted : data);
+    const next: ShopAISettings = persisted && Object.keys(persisted).length > 0 ? persisted : data;
+    setAiSettings({
+      ...next,
+      billing_ai_active: next.billing_ai_active ?? aiSettings?.billing_ai_active,
+    });
     return persisted;
   };
 
@@ -96,6 +102,10 @@ export default function BusinessAutomationDefaults() {
   // and rejects AUTO writes (409 EMERGENCY_STOP_ACTIVE), so the editor is
   // disabled until the owner resumes it from the card below.
   const emergencyStopActive = aiSettings?.emergency_stop?.active === true;
+  // Authoritative pause signal (Task 3 field): false = billing paused AI.
+  // true/undefined keep the section neutral — an unknown value is never
+  // rendered as a pause.
+  const billingPaused = aiSettings?.billing_ai_active === false;
   const mode = normalizeAiReplyMode(aiSettings?.automation_mode);
   const ready = !isLoading && !loadError && aiSettings !== null;
 
@@ -129,12 +139,20 @@ export default function BusinessAutomationDefaults() {
             <div className="space-y-6">
               <section
                 data-testid="automation-billing-standing"
+                data-paused={billingPaused ? "true" : "false"}
                 aria-labelledby="automation-billing-title"
-                className="rounded-xl border border-em-sunlight-600/30 bg-em-sunlight-100 p-4 text-sm text-em-text-primary"
+                className={`rounded-xl border p-4 text-sm ${billingPaused
+                  ? "border-em-warning-700/30 bg-em-warning-100 text-em-warning-700"
+                  : "border-em-sunlight-600/30 bg-em-sunlight-100 text-em-text-primary"}`}
               >
                 <h2 id="automation-billing-title" className="text-sm font-semibold">
                   {t("manageShop.automation.billingStandingTitle")}
                 </h2>
+                {billingPaused && (
+                  <p data-testid="automation-billing-paused" className="mt-1">
+                    {t("manageShop.automation.billingPausedNotice")}
+                  </p>
+                )}
                 <p className="mt-1">
                   <Claim id="billing.overdue_policy" surface="subscription" />
                 </p>
