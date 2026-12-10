@@ -91,6 +91,11 @@ vi.mock('@/api/domains/delivery', () => ({
     status: 'SETUP_INCOMPLETE', providers: [],
   }),
 }))
+// Billing standing (D8 content signal): clear read by default; per-state
+// rendering is pinned in BusinessHealth.test.tsx.
+vi.mock('@/api/domains/billingStanding', () => ({
+  useBillingStanding: () => ({ isPending: true, isPaused: false, isError: false, data: undefined }),
+}))
 
 describe('Dashboard', () => {
   beforeEach(() => {

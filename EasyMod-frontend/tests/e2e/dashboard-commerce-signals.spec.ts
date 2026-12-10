@@ -62,6 +62,8 @@ interface Fixture {
     needsActionCount?: number;
     /** Queue at_risk sample row count (10 = the server's sample cap). */
     exceptionSampleRows?: number;
+    /** GET /api/commercial/billing-standing: clear | overdue | fail (503). */
+    standing: 'clear' | 'overdue' | 'fail';
 }
 
 const channelPayload = (mode: ChannelsMode): unknown[] | null => {
@@ -182,7 +184,7 @@ const readinessPayload = (mode: Fixture['readiness']) => {
 };
 
 async function setupRoutes(page: Page, initial: Partial<Fixture> = {}) {
-    const cfg: Fixture = { channels: 'none', readiness: 'none', needsReply: 'complete', signals: 'normal', ...initial };
+    const cfg: Fixture = { channels: 'none', readiness: 'none', needsReply: 'complete', signals: 'normal', standing: 'clear', ...initial };
     const state = { signedIn: false, unexpected: [] as string[], reconnectPosts: 0 };
     await page.addInitScript(() => {
         window.localStorage.setItem('easymod:business-setup:default:complete-dismissed', '1');
@@ -247,7 +249,10 @@ async function setupRoutes(page: Page, initial: Partial<Fixture> = {}) {
             return route.fulfill({ json: json(readinessPayload(cfg.readiness)) });
         }
         if (path === '/api/commercial/claims') return route.fulfill({ json: json({ surface: 'usage-banner', locale: 'en', contractVersion: '1.0.0', registryHash: 'sha256:' + 'a'.repeat(64), decisions: [] }) });
-        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
+        if (path === '/api/commercial/billing-standing' && method === 'GET') {
+            if (cfg.standing === 'fail') return route.fulfill({ status: 503, json: { success: false, code: 'BILLING_STANDING_UNAVAILABLE' } });
+            return route.fulfill({ json: json({ overdue: cfg.standing === 'overdue', contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
+        }
         if (path === '/api/public/commercial-contract') return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: 'sha256:' + 'b'.repeat(64) }) });
         if (/^\/api\/conversation\/[\w-]+$/.test(path)) return route.fulfill({ json: json({ id: 'conv-1', unreadCount: 0, needs_merchant_reply: false }) });
         return route.fulfill({ json: json([]) });
@@ -534,5 +539,63 @@ test('axe (reducedMotion first): dashboard with signal cards + activity + health
         const results = await new AxeBuilder({ page }).include('.em-dashboard').analyze();
         const blocking = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
         expect(blocking, `axe in ${lang}`).toEqual([]);
+    }
+});
+
+test('D8 billing standing: clear shows no strip; overdue is ONE alert with a single /subscription link; 503 is neutral, never false-overdue', async ({ page }) => {
+    const { cfg, state } = await setupRoutes(page, { standing: 'clear' });
+    await loginAndDashboard(page);
+    await expect(page.getByTestId('business-health-billing-overdue')).toHaveCount(0);
+    await expect(page.getByTestId('business-health-billing-unavailable')).toHaveCount(0);
+
+    cfg.standing = 'overdue';
+    await page.reload();
+    const strip = page.getByTestId('business-health-billing-overdue');
+    await expect(strip).toHaveCount(1); // one dominant signal (§29)
+    await expect(strip).toHaveAttribute('role', 'alert');
+    await expect(strip).toContainText('Billing overdue');
+    await expect(strip.locator('a[href="/subscription"]')).toHaveCount(1);
+
+    cfg.standing = 'fail';
+    await page.reload();
+    await expect(page.getByTestId('business-health-billing-overdue')).toHaveCount(0);
+    const neutral = page.getByTestId('business-health-billing-unavailable');
+    await expect(neutral).toHaveCount(1);
+    await expect(neutral).toHaveAttribute('role', 'status');
+    await expect(neutral).toContainText('could not check');
+    expect(state.unexpected).toEqual([]);
+});
+
+for (const width of [360, 390]) {
+    test(`${width}px: no horizontal page overflow with the billing overdue strip present`, async ({ page }) => {
+        await setupRoutes(page, { standing: 'overdue' });
+        await page.setViewportSize({ width, height: 800 });
+        await loginAndDashboard(page);
+        await expect(page.getByTestId('business-health-billing-overdue')).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow).toBeLessThanOrEqual(0);
+    });
+}
+
+test('axe (reducedMotion first): overdue billing strip has no critical/serious violations, en and bn', async ({ page }) => {
+    const AxeBuilder = (await import('@axe-core/playwright')).default;
+    for (const lang of ['en', 'bn'] as const) {
+        await setupRoutes(page, { standing: 'overdue' });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await loginAndDashboard(page);
+        if (lang === 'bn') {
+            await page.locator('header .mw-language-toggle').click();
+            await page.reload();
+        }
+        await expect(page.getByTestId('business-health-billing-overdue')).toBeVisible();
+        await page.waitForFunction(
+            () => document.getAnimations().every((a) => a.playState === 'finished' || a.playState === 'idle'),
+            undefined,
+            { timeout: 15000 },
+        ).catch(() => undefined);
+        await page.waitForTimeout(600);
+        const results = await new AxeBuilder({ page }).include('.em-dashboard').analyze();
+        const blocking = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
+        expect(blocking, `axe overdue strip in ${lang}`).toEqual([]);
     }
 });

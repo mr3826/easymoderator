@@ -5,15 +5,20 @@
  * needs_action worklist bucket (shared with the Orders badge/list), and cash
  * in-transit/at-risk from the existing order-derived metrics — with the
  * "order status derived, not settled cash" note kept next to the figures.
- * Deliberately absent: customer opportunities (per-shop pilot flag), any
- * placeholder analytics (reports is unreliable), and billing-overdue status
- * (claim-driven BillingStandingBanner in the shell owns that — no duplicate).
+ * Billing overdue is the one dominant warning of this content module (the
+ * shell banner is retired): the QueueSignalChips billing chip shows the
+ * delivered-charges fact, a different fact, so no duplication exists.
+ * Clear or absent standing renders nothing; an unreadable standing renders a
+ * neutral status — never a false overdue.
+ * Deliberately absent: customer opportunities (per-shop pilot flag) and any
+ * placeholder analytics (reports is unreliable).
  * Source failure renders the honest Unavailable state, never 0.
  */
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Boxes, Truck, Wallet } from "lucide-react";
 import type { StockExceptions } from "@/api/types/dashboard";
+import type { BillingStanding } from "@/api/domains/billingStanding";
 import type { CashPosition } from "./types";
 
 interface BusinessHealthProps {
@@ -22,6 +27,8 @@ interface BusinessHealthProps {
   /** needs_action bucket count from the shared worklist counts source. */
   deliveryExceptionCount: number | null;
   cashPosition: CashPosition | null;
+  /** Tenant billing standing; null = unreadable (neutral), undefined = skip. */
+  billingStanding?: BillingStanding | null;
   formatCount: (n: number) => string;
   formatCurrency: (n: number) => string;
 }
@@ -54,7 +61,7 @@ function Tile({ icon: Icon, label, value, note, to, viewLabel }: {
   );
 }
 
-export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPosition, formatCount, formatCurrency }: BusinessHealthProps) {
+export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPosition, billingStanding, formatCount, formatCurrency }: BusinessHealthProps) {
   const { t } = useTranslation();
   const unavailable = t("dashboard.businessHealth.unavailable");
   const inTransit = cashPosition?.inTransit ?? null;
@@ -67,6 +74,32 @@ export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPo
           {t("dashboard.businessHealth.title")}
         </h2>
       </div>
+      {billingStanding === null && (
+        <p
+          role="status"
+          data-testid="business-health-billing-unavailable"
+          className="mb-3 rounded-lg border border-em-border bg-em-bg-app px-3 py-2 text-xs text-em-text-secondary"
+        >
+          {t("billingStanding.unavailable")}
+        </p>
+      )}
+      {billingStanding?.overdue === true && (
+        <div
+          role="alert"
+          data-testid="business-health-billing-overdue"
+          className="mb-3 flex min-h-11 items-start gap-2 rounded-lg border border-em-warning-700/20 bg-em-warning-100 px-3 py-2 text-sm text-em-warning-700"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{t("billingStanding.overdueTitle")}</p>
+            <p className="mt-0.5 text-xs">{t("billingStanding.overdueBody")}</p>
+            {/* ONE destination, 44px touch target (guardrails §18). */}
+            <Link to="/subscription" className="mt-1 inline-flex min-h-11 items-center font-semibold underline">
+              {t("billingStanding.payCta")}
+            </Link>
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Tile
           icon={Boxes}
