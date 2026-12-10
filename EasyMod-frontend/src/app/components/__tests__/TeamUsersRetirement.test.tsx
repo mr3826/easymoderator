@@ -53,7 +53,7 @@ vi.mock('@/shared/lib/rbac/useUserPermissions', () => ({
   useUserPermissions: () => ({ hasRole: () => true, canManageTeam: true }),
 }));
 
-vi.mock('../BillingStandingBanner', () => ({ default: () => null }));
+
 vi.mock('../InstallPrompt', () => ({ default: () => null }));
 vi.mock('../BrandLogo', () => ({ default: () => <span>EasyModerator</span> }));
 vi.mock('../LanguageToggle', () => ({ default: () => null }));

@@ -1,5 +1,4 @@
 import { Outlet, useLocation } from "react-router-dom";
-import BillingStandingBanner from './BillingStandingBanner';
 import {
   Home, MessageCircle, Grid3X3, ShoppingBag,
   Store, LogOut, Users,
@@ -375,7 +374,6 @@ export default function DashboardLayout() {
 
         {/* ─── Page content ──────────────────────────────────────────── */}
         <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto pb-20 md:pb-0 focus:outline-none">
-          <BillingStandingBanner />
           <Outlet />
         </main>
       </div>

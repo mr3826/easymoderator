@@ -20,9 +20,7 @@
  *                      easymod:funnel_once:<key> (funnel.ts, value "1")
  *       sessionStorage: sse_last_id_<shopId> (api/sse-client.ts — numeric
  *                      stream cursor),
- *                      easymod:funnel_session (funnel.ts, a random uuid),
- *                      billing-standing:<shopId> (BillingStandingBanner,
- *                      value "dismissed")
+ *                      easymod:funnel_session (funnel.ts, a random uuid)
  *     Nothing in the inbox component tree writes storage at all — verified
  *     by audit — so the captured set during these flows must actually be
  *     EMPTY in the happy path; the allowlist is the ceiling, not an excuse.
@@ -214,7 +212,6 @@ const ALLOWED_PATTERNS: RegExp[] = [
   /^easymod:business-setup:[^:]+:complete-dismissed$/, // FirstTimeSetupDashboard (value "1")
   /^easymod:funnel_once:.+$/,                          // funnel.ts (value "1")
   /^sse_last_id_[^:]+$/,                               // sse-client.ts (numeric stream cursor)
-  /^billing-standing:.+$/,                             // BillingStandingBanner (value "dismissed")
 ];
 
 const PII_NEEDLES = [PII.customerName, PII.psid, PII.phone, PII.messageBody];
