@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, HelpCircle, Loader2, MapPin, Truck, X } from "lucide-react";
 import { useDialogFocus } from "./inbox/useDialogFocus";
 import { toast } from "sonner";
@@ -44,6 +45,17 @@ const DELIVERY_AREA_ERROR_KEYS: Record<string, string> = {
   COURIER_DESTINATION_PAYLOAD_INVALID: 'courier.deliveryArea.errors.payloadInvalid',
 };
 
+/**
+ * Billing standing codes from the booking gate (ADR-0011 C5), mapped to
+ * contextual copy so the raw 402/503 English is never echoed. An overdue bill
+ * names the block and offers the pay action; an unreadable standing stays
+ * neutral (never a false "overdue"). Both are attention, not deletion.
+ */
+const BILLING_BOOKING_ERROR_KEYS: Record<string, string> = {
+  BILLING_OVERDUE_BOOKING_BLOCKED: 'courier.errors.billingOverdue',
+  BILLING_STANDING_UNAVAILABLE: 'courier.errors.billingUnavailable',
+};
+
 const errorCodeOf = (err: unknown): string | null => {
   if (err && typeof err === 'object' && 'code' in err) {
     const code = (err as { code?: unknown }).code;
@@ -60,6 +72,7 @@ const isForbidden = (err: unknown): boolean => {
 
 export default function CourierBookingModal({ order, onClose, onBooked, onHeld, paymentMethodCorrectionUnavailable = false }: Props) {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, true);
   const [provider, setProvider] = useState<'pathao' | 'steadfast' | 'redx'>('steadfast');
@@ -142,6 +155,8 @@ export default function CourierBookingModal({ order, onClose, onBooked, onHeld, 
     const code = errorCodeOf(err);
     const mappedKey = code ? DELIVERY_AREA_ERROR_KEYS[code] : undefined;
     if (mappedKey) return t(mappedKey, { provider });
+    const billingKey = code ? BILLING_BOOKING_ERROR_KEYS[code] : undefined;
+    if (billingKey) return t(billingKey);
     if (code === 'DELIVERY_PROVIDER_NOT_CONNECTED') return t('courier.deliveryArea.errors.notConnected', { provider });
     return getErrorMessage(err, t('courier.deliveryArea.errors.confirmFailed'));
   };
@@ -385,6 +400,16 @@ export default function CourierBookingModal({ order, onClose, onBooked, onHeld, 
         if (code === 'COURIER_DESTINATION_CONTRADICTED' || code === 'COURIER_DESTINATION_PAYLOAD_INVALID') {
           setAreaPickerOpen(true);
         }
+        return;
+      }
+      // Billing standing (ADR-0011 C5): localized contextual copy — never the
+      // raw 402/503 English — with the ONE next action (pay). The 402 details
+      // already carry payUrl; no standing prefetch is invented here.
+      const billingKey = code ? BILLING_BOOKING_ERROR_KEYS[code] : undefined;
+      if (billingKey) {
+        toast.error(t(billingKey), {
+          action: { label: t('courier.errors.billingAction'), onClick: () => navigate('/subscription') },
+        });
         return;
       }
       toast.error(getErrorMessage(err, t('courier.errors.bookingFailed')));
