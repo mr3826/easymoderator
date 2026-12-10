@@ -37,11 +37,15 @@ const LEGACY_SNAPSHOTS = {
             { option_id: 'checkout.change', operation_id: 'checkout.change', title: 'পরিবর্তন' },
             { option_id: 'checkout.cancel', operation_id: 'checkout.cancel', title: 'বাতিল করুন' },
         ],
+        // interaction/1.1.0 (mission 2026-12-10): confirm title made explicit
+        // ("অর্ডার নিশ্চিত করুন"); review/change/cancel byte-identical. Deliberate
+        // amendment — persisted rows keep their authoring-time snapshots, op keys
+        // stable, so deployed SENT rows stay resolvable.
         bn_bound: [
             { option_id: 'checkout.review', operation_id: 'checkout.review', title: 'আবার দেখুন' },
             { option_id: 'checkout.change', operation_id: 'checkout.change', title: 'পরিবর্তন' },
             { option_id: 'checkout.cancel', operation_id: 'checkout.cancel', title: 'বাতিল করুন' },
-            { option_id: 'checkout.confirm', operation_id: 'checkout.confirm', title: 'নিশ্চিত করুন' },
+            { option_id: 'checkout.confirm', operation_id: 'checkout.confirm', title: 'অর্ডার নিশ্চিত করুন' },
         ],
         en_unbound: [
             { option_id: 'checkout.review', operation_id: 'checkout.review', title: 'Review order' },
@@ -241,15 +245,36 @@ describe('contextual-commerce §9 — state-appropriate CHECKOUT_DECISION', () =
             .toEqual(['checkout.review', 'checkout.change', 'checkout.cancel', 'checkout.confirm']);
     });
 
-    test('an INCOMPLETE checkout offers Continue/Change/Cancel — never Confirm or Review', () => {
+    test('an INCOMPLETE checkout offers Checkout/Add-another/Change/Cancel — never Confirm or Review', () => {
         expect(contract.optionsForKind('CHECKOUT_DECISION', 'bn', { boundSession: true, confirmEligible: false })
             .map((o) => o.option_id))
-            .toEqual(['checkout.continue', 'checkout.change', 'checkout.cancel']);
+            .toEqual(['checkout.continue', 'checkout.add_more', 'checkout.change', 'checkout.cancel']);
     });
 
-    test('Continue titles stay inside the Meta 20-char cap and the payload parses as a registered op', () => {
-        expect(contract.titleFor('checkout.continue', 'bn')).toBe('চালিয়ে যান');
-        expect(contract.titleFor('checkout.continue', 'en')).toBe('Continue');
+    test('checkout.add_more renders ONLY on an incomplete checkout, never at the verified summary', () => {
+        const summary = contract.optionsForKind('CHECKOUT_DECISION', 'bn', { boundSession: true })
+            .map((o) => o.option_id);
+        expect(summary).not.toContain('checkout.add_more');
+        const incomplete = contract.optionsForKind('CHECKOUT_DECISION', 'bn', { boundSession: true, confirmEligible: false });
+        expect(incomplete.map((o) => o.option_id)).toContain('checkout.add_more');
+        for (const opt of incomplete) {
+            expect(opt.title.length).toBeLessThanOrEqual(contract.MAX_TITLE_CHARS);
+        }
+        expect(contract.validateOptions(incomplete)).toBe(true);
+    });
+
+    test('add_more payload round-trips; forged sibling keys still rejected', () => {
+        expect(contract.parsePayload(contract.buildPayload(U, 'checkout.add_more')))
+            .toEqual({ interactionId: U, optionId: 'checkout.add_more' });
+        expect(contract.parsePayload(`p1:${U}:checkout.addmore`)).toBeNull();
+        expect(contract.parsePayload(`p1:${U}:checkout.add_more:junk`)).toBeNull();
+    });
+
+    test('Checkout titles stay inside the Meta 20-char cap and the payload parses as a registered op', () => {
+        expect(contract.titleFor('checkout.continue', 'bn')).toBe('চেকআউট করুন');
+        expect(contract.titleFor('checkout.continue', 'en')).toBe('Checkout');
+        expect(contract.titleFor('checkout.add_more', 'bn')).toBe('আরও পণ্য যোগ করুন');
+        expect(contract.titleFor('checkout.add_more', 'en')).toBe('Add another product');
         const id = '44444444-4444-4444-4444-444444444444';
         expect(contract.parsePayload(contract.buildPayload(id, 'checkout.continue')))
             .toEqual({ interactionId: id, optionId: 'checkout.continue' });

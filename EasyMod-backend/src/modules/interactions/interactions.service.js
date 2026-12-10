@@ -519,6 +519,26 @@ async function dispatch({
             );
             return { response: step.prompt, meta: { continued: true, step: step.current_step } };
         }
+        case 'checkout.add_more': {
+            // interaction/1.1.0: "add another product" at an INCOMPLETE checkout.
+            // Mirrors continue exactly — feeds the canonical typed bare-add
+            // ("add", accepted by isBareAddWord) to the EXISTING machine, which
+            // enters ADDING_PRODUCT while retaining the cart. No new authority,
+            // no order path. Step re-checked here so a stale tap can never feed
+            // "add" into a capture step.
+            const session = await OrderSessionService.getSessionForInteraction(row.bound_entity_id, shopId);
+            if (!session || session.current_step !== 'ADD_MORE') {
+                return { response: pick(
+                    'এই ধাপে এখন নতুন পণ্য যোগ করার মতো কিছু নেই — বলুন কী করতে চান।',
+                    'There is nothing to add at this step — tell me what you would like to do.',
+                ) };
+            }
+            const step = await OrderSessionService.processStep(
+                row.bound_entity_id, shopId, 'add', null,
+                { mutationsAllowed, conversationId, traceId },
+            );
+            return { response: step.prompt, meta: { add_more: true, step: step.current_step } };
+        }
         case 'checkout.confirm': {
             const step = await OrderSessionService.processStep(
                 row.bound_entity_id, shopId, 'confirm', null,
@@ -892,6 +912,11 @@ async function findNumberedLivePayload({ shopId, conversationId, number }) {
         order: [['updated_at', 'DESC']],
     });
     for (const row of rows) {
+        // Mission 2026-12-10: numbered equivalence belongs to the picker only.
+        // Decision/resume/support chips are unnumbered buttons, so a bare digit
+        // must fall through to the step machine (typed quantity/zone answers
+        // were previously swallowed by a stale same-conversation chip row).
+        if (row.kind !== contract.KINDS.PRODUCT_SELECTION) continue;
         const version = String(row.bound_context_version || '');
         // D5 collision rule: digits are real field answers on capture steps.
         if (version.startsWith('COLLECTING_')) continue;

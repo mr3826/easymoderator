@@ -80,7 +80,7 @@ const liveRow = (over = {}) => ({
     bound_context_version: 'ORDER_SUMMARY:abc123',
     options: [
         { option_id: 'checkout.review', operation_id: 'checkout.review', title: 'আবার দেখুন' },
-        { option_id: 'checkout.confirm', operation_id: 'checkout.confirm', title: 'নিশ্চিত করুন' },
+        { option_id: 'checkout.confirm', operation_id: 'checkout.confirm', title: 'অর্ডার নিশ্চিত করুন' },
         { option_id: 'checkout.cancel', operation_id: 'checkout.cancel', title: 'বাতিল করুন' },
     ],
     language: 'bn',
@@ -340,15 +340,21 @@ describe('numbered choice resolution', () => {
         }));
     });
 
-    test('a bare number selects a SENT proposal option', async () => {
-        Model.findAll.mockResolvedValue([liveRow()]);
-
-        const payload = await interactions.findNumberedLivePayload({
-            shopId: SHOP, conversationId: CONV, number: '2',
+    // Mission 2026-12-10 §5: ONLY the numbered product/variant picker is
+    // presented as a ১/২/৩ list, so only PRODUCT_SELECTION rows may answer a
+    // bare digit. Decision/resume chips are unnumbered buttons — hijacking a
+    // typed quantity or zone digit with a stale decision row swallowed real
+    // field answers (reproduced: "1" at COLLECTING_QUANTITY was eaten by a
+    // live CHECKOUT_RESUME row from an earlier question interruption).
+    test.each(['CHECKOUT_DECISION', 'CHECKOUT_RESUME', 'HUMAN_SUPPORT', 'CLARIFY_NEEDS'])(
+        'a bare number never hijacks a live %s row — it falls through to the machine',
+        async (kind) => {
+            Model.findAll.mockResolvedValue([liveRow({ kind })]);
+            const payload = await interactions.findNumberedLivePayload({
+                shopId: SHOP, conversationId: CONV, number: '2',
+            });
+            expect(payload).toBeNull();
         });
-
-        expect(payload).toBe(contract.buildPayload(IID, 'checkout.confirm'));
-    });
 });
 
 describe('proposal creation', () => {
@@ -1111,7 +1117,7 @@ describe('checkout.continue — contextual-commerce §9 Continue ≠ Confirm', (
     const continueRow = (version = 'ADD_MORE:') => liveRow({
         bound_context_version: version,
         options: [
-            { option_id: 'checkout.continue', operation_id: 'checkout.continue', title: 'চালিয়ে যান' },
+            { option_id: 'checkout.continue', operation_id: 'checkout.continue', title: 'চেকআউট করুন' },
             { option_id: 'checkout.change', operation_id: 'checkout.change', title: 'পরিবর্তন' },
             { option_id: 'checkout.cancel', operation_id: 'checkout.cancel', title: 'বাতিল করুন' },
         ],
@@ -1166,5 +1172,51 @@ describe('checkout.continue — contextual-commerce §9 Continue ≠ Confirm', (
         expect(res.resolved).toBe(false);
         expect(res.code).toBe('INTERACTION_STALE_CONTEXT');
         expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+});
+
+describe('checkout.add_more — incomplete-checkout "add another product" (interaction/1.1.0)', () => {
+    const addMoreRow = (version = 'ADD_MORE:') => liveRow({
+        bound_context_version: version,
+        options: [
+            { option_id: 'checkout.continue', operation_id: 'checkout.continue', title: 'চেকআউট করুন' },
+            { option_id: 'checkout.add_more', operation_id: 'checkout.add_more', title: 'আরও পণ্য যোগ করুন' },
+            { option_id: 'checkout.change', operation_id: 'checkout.change', title: 'পরিবর্তন' },
+            { option_id: 'checkout.cancel', operation_id: 'checkout.cancel', title: 'বাতিল করুন' },
+        ],
+    });
+
+    test('at ADD_MORE feeds the canonical typed equivalent "add" to the EXISTING machine', async () => {
+        Model.findByPk.mockResolvedValue(addMoreRow());
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'ADD_MORE', step_data: {},
+        });
+        OrderSessionService.processStep.mockResolvedValue({ prompt: 'কোন পণ্য?', current_step: 'ADDING_PRODUCT' });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'checkout.add_more'), ...scope,
+        });
+
+        expect(res.resolved).toBe(true);
+        expect(OrderSessionService.processStep).toHaveBeenCalledWith(
+            SID, SHOP, 'add', null, expect.objectContaining({ mutationsAllowed: true }),
+        );
+        expect(res.meta.add_more).toBe(true);
+        expect(res.meta.step).toBe('ADDING_PRODUCT');
+    });
+
+    test('at a capture step it is an honest no-op — "add" is NEVER fed into a name/phone field', async () => {
+        Model.findByPk.mockResolvedValue(addMoreRow('COLLECTING_NAME:'));
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'COLLECTING_NAME', step_data: {},
+        });
+
+        const res = await interactions.resolveInteraction({
+            payload: contract.buildPayload(IID, 'checkout.add_more'), ...scope,
+        });
+
+        expect(res.resolved).toBe(true);
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+        expect(res.response).toBeTruthy();
     });
 });

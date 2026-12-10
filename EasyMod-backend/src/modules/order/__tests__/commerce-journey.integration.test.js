@@ -859,7 +859,7 @@ describe('Commerce journey (Batch 3) — mid-journey variant deactivation + tena
 describe('Commerce journey (contextual-commerce) — J10 one coherent multilingual conversation, cart-only posture', () => {
     const J = {};
 
-    test('J10 Banglish start captures variant+quantity, Bangla interruption preserves cart, Continue tap advances, English checkout reaches a variant-honest summary, confirm stays honestly blocked with ZERO orders, cancel tears down the uncommitted session (§10 remap)', async () => {
+    test('J10 Banglish start captures variant+quantity, Bangla interruption preserves cart, add-another tap retains the cart, checkout tap advances, English checkout reaches a variant-honest summary, confirm stays honestly blocked with ZERO orders, cancel tears down the uncommitted session (§10 remap, interaction/1.1.0)', async () => {
         // Fixture: a product with a concrete numeric Size option (the "32" case).
         const product = await models.Product.create({
             shop_id: IDS.shopA, name: 'Denim Jeans', price: 1290,
@@ -894,13 +894,14 @@ describe('Commerce journey (contextual-commerce) — J10 one coherent multilingu
         expect(session.step_data.cart[0]).toMatchObject({
             product_id: String(product.id), variant_id: String(variant.id), quantity: 2, price: 1290,
         });
-        // §9: the incomplete checkout offers Continue/Change/Cancel — never Confirm.
+        // §9 + interaction/1.1.0: the incomplete checkout offers exactly
+        // Checkout/Add-another/Change/Cancel — never Confirm or Review.
         const addMoreQrs = lastSentQuickReplies();
         const titles = addMoreQrs.map((q) => q.title);
-        expect(titles).toContain('চালিয়ে যান');
+        expect(titles).toEqual(['চেকআউট করুন', 'আরও পণ্য যোগ করুন', 'পরিবর্তন', 'বাতিল করুন']);
         expect(titles).not.toContain('নিশ্চিত করুন');
+        expect(titles).not.toContain('অর্ডার নিশ্চিত করুন');
         expect(titles).not.toContain('Confirm order');
-        const continuePayload = addMoreQrs.find((q) => q.title === 'চালিয়ে যান').payload;
         expect((await gateAudits(IDS.shopA, 'authorized', 'EDIT_PREORDER_CART')).length).toBeGreaterThanOrEqual(1);
 
         // ── Turn 3 (Bangla): a price/delivery QUESTION mid-checkout defers,
@@ -912,10 +913,33 @@ describe('Commerce journey (contextual-commerce) — J10 one coherent multilingu
         expect(JSON.stringify(session.step_data.cart)).toBe(cartBefore);
         expect(session.step_data.awaiting_resume).toBe('ADD_MORE');
 
-        // ── Turn 4: the Continue TAP = the typed "শেষ"/"done" operation.
-        await runInbound(J.thread, 'চালিয়ে যান', { quick_reply: { payload: continuePayload } });
+        // ── Turn 4: the Add-another TAP enters product selection, cart retained.
+        const addMorePayload = addMoreQrs.find((q) => q.title === 'আরও পণ্য যোগ করুন').payload;
+        await runInbound(J.thread, 'আরও পণ্য যোগ করুন', { quick_reply: { payload: addMorePayload } });
+        session = await sessionFor();
+        expect(session.current_step).toBe('ADDING_PRODUCT');
+        expect(session.step_data.cart).toHaveLength(1);
+        expect(session.step_data.cart[0].quantity).toBe(2);
+
+        // ── Turn 5: second line added by name; original line untouched.
+        await runInbound(J.thread, 'Denim Jeans');
+        session = await sessionFor();
+        expect(session.current_step).toBe('COLLECTING_QUANTITY');
+        await runInbound(J.thread, '1');
+        session = await sessionFor();
+        expect(session.current_step).toBe('ADD_MORE');
+        expect(session.step_data.cart).toHaveLength(2);
+        expect(session.step_data.cart.map((l) => l.quantity)).toEqual([2, 1]);
+
+        // ── Turn 6: the Checkout TAP = the typed "শেষ"/"done" operation.
+        const addMoreQrs2 = lastSentQuickReplies();
+        expect(addMoreQrs2.map((q) => q.title)).toEqual(['চেকআউট করুন', 'আরও পণ্য যোগ করুন', 'পরিবর্তন', 'বাতিল করুন']);
+        await runInbound(J.thread, 'চেকআউট করুন', {
+            quick_reply: { payload: addMoreQrs2.find((q) => q.title === 'চেকআউট করুন').payload },
+        });
         session = await sessionFor();
         expect(session.current_step).toBe('COLLECTING_NAME');
+        expect(session.step_data.cart).toHaveLength(2);
 
         // ── Turns 5-8 (English name/phone, Dhaka address): the machine's own
         // dynamic collection loop to the verified summary.
