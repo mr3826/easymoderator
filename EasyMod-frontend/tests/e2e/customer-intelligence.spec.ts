@@ -536,7 +536,11 @@ test.describe('Customer 360 and Sales Opportunities', () => {
     await tagEditor.getByLabel('VIP').check();
     await tagEditor.getByTestId('customer-tags-apply').click();
     await expect(crm).toContainText('VIP');
-    expect(fixture.tagUpdates).toEqual([{ customerId: 'cust-1', tagIds: ['tag-vip'] }]);
+    // saveTags() fires asynchronously: the optimistic VIP chip can render
+    // before the mocked route records the update, so a synchronous fixture
+    // read raced it under CI load (flake 2026-12-10, run 48445351313).
+    await expect.poll(() => fixture.tagUpdates.length, { timeout: 15000 }).toBe(1);
+    expect(fixture.tagUpdates[0]).toEqual({ customerId: 'cust-1', tagIds: ['tag-vip'] });
     expect(fixture.unexpected).toEqual([]);
   });
 
