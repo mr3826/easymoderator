@@ -16,7 +16,13 @@
  * business-context version before doing anything.
  */
 
-const CONTRACT_VERSION = 'interaction/1.0.0';
+// interaction/1.1.0 (mission 2026-12-10): additive — new checkout.add_more op
+// and two amended Bangla labels. Compatibility: persisted rows keep their
+// authoring-time options[] snapshots and the resolver validates membership
+// against row.options (not the live registry), op keys are stable, so deployed
+// SENT rows from 1.0.0 stay fully resolvable. No migration needed; the new op
+// appears only on newly authored proposals.
+const CONTRACT_VERSION = 'interaction/1.1.0';
 
 const MAX_QUICK_REPLIES = 13;
 const MAX_TITLE_CHARS = 20;
@@ -62,11 +68,16 @@ const OPERATIONS = Object.freeze({
     // (advance the preserved cart), distinct from Confirm (commit the verified
     // summary). Rendered only when the bound session is not at ORDER_SUMMARY;
     // dispatch feeds the canonical typed equivalent ("done") to the machine.
-    'checkout.continue': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'চালিয়ে যান', en: 'Continue' } },
+    'checkout.continue': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'চেকআউট করুন', en: 'Checkout' } },
+    // interaction/1.1.0: the "add another product" decision at an incomplete
+    // checkout. Dispatch feeds the canonical typed bare-add ("add") to the
+    // EXISTING machine — retains the cart, enters product selection. Never an
+    // order-bearing op.
+    'checkout.add_more': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'আরও পণ্য যোগ করুন', en: 'Add another product' } },
     'checkout.review': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'আবার দেখুন', en: 'Review order' } },
     'checkout.change': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'পরিবর্তন', en: 'Change something' } },
     'checkout.cancel': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'বাতিল করুন', en: 'Cancel checkout' } },
-    'checkout.confirm': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'নিশ্চিত করুন', en: 'Confirm order' }, requiresBound: 'order_session' },
+    'checkout.confirm': { kind: KINDS.CHECKOUT_DECISION, titles: { bn: 'অর্ডার নিশ্চিত করুন', en: 'Confirm order' }, requiresBound: 'order_session' },
     'support.wait': { kind: KINDS.HUMAN_SUPPORT, titles: { bn: 'অপেক্ষা করব', en: 'Wait for a person' } },
     'support.continue': { kind: KINDS.HUMAN_SUPPORT, titles: { bn: 'AI-এর সাথেই', en: 'Continue now' } },
     'checkout.resume': { kind: KINDS.CHECKOUT_RESUME, titles: { bn: 'অর্ডার চালান', en: 'Continue order' } },
@@ -90,7 +101,7 @@ const OPERATIONS = Object.freeze({
 
 const KIND_OPERATIONS = Object.freeze({
     [KINDS.CLARIFY_NEEDS]: ['delivery.info', 'support.human'],
-    [KINDS.CHECKOUT_DECISION]: ['checkout.continue', 'checkout.review', 'checkout.change', 'checkout.cancel', 'checkout.confirm'],
+    [KINDS.CHECKOUT_DECISION]: ['checkout.continue', 'checkout.add_more', 'checkout.review', 'checkout.change', 'checkout.cancel', 'checkout.confirm'],
     [KINDS.HUMAN_SUPPORT]: ['support.wait', 'support.continue'],
     [KINDS.CHECKOUT_RESUME]: ['checkout.resume', 'checkout.later'],
     // Full allowed set for the kind; the concrete live slots of a row are the
@@ -208,7 +219,7 @@ function optionsForKind(kind, language, { boundSession = false, rows = null, con
         // (Review/Change/Cancel/Confirm). Default confirmEligible=true preserves
         // every pre-amendment caller byte-for-byte.
         if (kind === KINDS.CHECKOUT_DECISION) {
-            if (operationId === 'checkout.continue' && confirmEligible) continue;
+            if ((operationId === 'checkout.continue' || operationId === 'checkout.add_more') && confirmEligible) continue;
             if ((operationId === 'checkout.confirm' || operationId === 'checkout.review') && !confirmEligible) continue;
         }
         const title = titleFor(operationId, language);

@@ -15,7 +15,7 @@
   "contractVersion": "1.0",
   "registryVersion": "1.0.0",
   "registryHash": "sha256:d7085c1294f4a7a81c6108f9a38fd32460e47705f9f8108effa99a9d2aed57d2",
-  "rulesetVersion": "1.1.0",
+  "rulesetVersion": "1.2.0",
   "promptVersion": "none-deterministic-shadow",
   "corpusVersion": "sha256:c37cecbdf5ee72fd22dc6e33457918a56441a3669ef0dc98d4394d02591416d7",
   "labelledTurns": 238,
@@ -690,5 +690,5 @@
     "locales": 4,
     "boundaryPhrases": 4
   },
-  "receiptHash": "sha256:67b8a4f22adf0b669a9534ec36237485355c1bae16f240108da289642e465eda"
+  "receiptHash": "sha256:1d4aff5c1ddc5f15e8d1869f3e58298e4b97b92df322e37b4128397e6cc0c974"
 }

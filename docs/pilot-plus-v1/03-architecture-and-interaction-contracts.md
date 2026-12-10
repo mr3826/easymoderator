@@ -105,7 +105,15 @@ confirmed_summary_hash; a tap cannot manufacture paid/stock/delivery facts (§8.
 Verified current Meta facts (Oct 2026): quick_replies supported on Messenger Send API; ≤13 per message;
 title ≤20 chars; payload ≤1000 chars; tapped quick reply arrives as ordinary `messages` webhook event
 `message.quick_reply.payload` — already persisted by our ingress (handler L1079-83). Buttons/postback
-(messaging_postbacks) NOT used in v1 (requires extra subscription; more surface). Buttons remain
+(messaging_postbacks) NOT used in v1 (requires extra subscription; more surface).
+> **SUPERSEDED IN PRACTICE (2026-12-10, interaction/1.1.0, see
+> docs/messenger-checkout-ux-20261210/01-implementation-note.md):** the shipped code DOES use card
+> `web_url` buttons + `default_action` (MetaMessengerProvider) and normalizes allowlisted
+> `messaging.postback` payloads into the interaction path (meta-webhook-events.handler), with
+> `messaging_postbacks`/`messaging_referrals` probed opportunistically behind the per-shop
+> `interaction_choices` flag (default OFF; subscriptions unchanged by that PR). The quick-reply kernel
+> contract (≤13/20/1000, opaque `p1:` payloads, numbered fallback bounded to live proposals) remains
+> accurate. Buttons remain
 clickable alongside free text; buttons dismiss on ANY typed reply (platform behavior) — free text
 ALWAYS works (existing stage2 path unchanged). Unsupported/unknown channel or policy-blocked interactive
 send => numbered-text fallback (same format the product picker already uses L301-312) with identical
@@ -227,6 +235,10 @@ All preserve Manual/Draft/Auto semantics; NO grounding protection weakened; each
 - DEC D2 quick_replies only (no buttons/postback). BazarLens: merchants run Live — taps beat typing on
   phones; FieldFounder: smallest surface; Meta specialist: postback needs extra subscription, quick
   reply already ingressed.
+  > **SUPERSEDED IN PRACTICE (2026-12-10):** decision unchanged as v1 scope, but later work shipped
+  > detail-button `web_url` actions on verified storefront cards and a flag-gated postback receiver
+  > (see §4.4 note above and docs/messenger-checkout-ux-20261210/). This document is otherwise kept
+  > as the frozen v1 record.
 - DEC D3 Bridge classification reuses stage2-rules (local, deterministic). REJECTED: LLM per-turn
   reclassification (cost + nondeterminism); shadow classification precedent exists.
 - DEC D4 P+03 request-time aggregate over persisted task table. The-Fool challenge: "queue items that

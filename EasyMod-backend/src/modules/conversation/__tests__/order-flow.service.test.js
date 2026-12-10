@@ -122,6 +122,24 @@ describe('handleOrderFlow — continue an active session', () => {
         }));
     });
 
+    // Mission 2026-12-10 §5: "ক্যানসেল করবেন না" must be acknowledged as NOT
+    // cancelled — honest reply, no session mutation, never captured as data.
+    test('a Bangla-script negated cancel is acknowledged without cancelling or stepping', async () => {
+        OrderSessionService.getActiveSession.mockResolvedValue({ id: 'sess-1', status: 'ACTIVE' });
+
+        const res = await handleOrderFlow(base({ message: 'ক্যানসেল করবেন না', language: 'bn' }));
+
+        expect(res.handled).toBe(true);
+        expect(res.meta.order_session).toBe('no_mutation');
+        // Copy equality is pinned by the meta route; assert the loanword-free
+        // fragment only (Unicodecomposition of "য়" differs across sources).
+        const normalized = res.response.normalize('NFC');
+        expect(normalized).toMatch(/বাতিল/);
+        expect(normalized).toMatch(/হয়নি/);
+        expect(OrderSessionService.cancelSession).not.toHaveBeenCalled();
+        expect(OrderSessionService.processStep).not.toHaveBeenCalled();
+    });
+
     test('a negated purchase cancels the active session instead of stepping it', async () => {
         OrderSessionService.getActiveSession.mockResolvedValue({ id: 'sess-1', status: 'ACTIVE' });
 
@@ -256,6 +274,9 @@ describe('handleOrderFlow — resume a suspended session (P+04)', () => {
         expect(res.response).toBe('ঠিকানা দিন');
         expect(OrderSessionService.processStep).not.toHaveBeenCalled();
         expect(res.meta.order_session).toBe('resumed');
+        // Mission §5: session_id rides the resume meta so the worker can
+        // re-author the decision chips at the resumed step.
+        expect(res.meta).toEqual(expect.objectContaining({ session_id: 'sess-s' }));
     });
 
     test('a new informational question while suspended goes to the pipeline and stays suspended', async () => {

@@ -386,6 +386,22 @@ describe('Card UX refinement — approve-leg detail_url + fallback restore', () 
         expect(sentNormalizedMessage().product_card.detail_url).toBe(APP_LINK);
     });
 
+    // Mission §6: the language-aware detail label rides approval only when the
+    // link itself survived revalidation — and never exceeds Meta's 20-char cap.
+    it('carries a valid detail_label with the verified link', async () => {
+        mockApproveAiDraft.mockResolvedValue({ message: draftWith({ product_card: card({ detail_url: APP_LINK, detail_label: 'বিস্তারিত দেখুন' }) }), alreadySent: false });
+        await approve();
+        expect(sentNormalizedMessage().product_card.detail_label).toBe('বিস্তারিত দেখুন');
+    });
+
+    it('drops an oversize detail_label but keeps the verified link', async () => {
+        mockApproveAiDraft.mockResolvedValue({ message: draftWith({ product_card: card({ detail_url: APP_LINK, detail_label: 'X'.repeat(21) }) }), alreadySent: false });
+        await approve();
+        const normalized = sentNormalizedMessage();
+        expect(normalized.product_card.detail_url).toBe(APP_LINK);
+        expect(normalized.product_card.detail_label).toBeUndefined();
+    });
+
     it('drops a foreign-origin detail_url but still ships the card', async () => {
         mockApproveAiDraft.mockResolvedValue({
             message: draftWith({ product_card: card({ detail_url: 'https://evil.test/store/easystyle?p=product-1' }) }),

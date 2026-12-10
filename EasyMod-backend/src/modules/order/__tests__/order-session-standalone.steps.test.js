@@ -85,7 +85,10 @@ afterEach(() => {
 });
 
 describe('COLLECTING_NAME', () => {
-    test.each(['Confirm korun', 'ok', 'YES', 'হ্যাঁ', 'ji'])(
+    // Mission 2026-12-10 §5: navigation/control input must never be stored as
+    // a name — bare negations and checkout-control words are re-asked.
+    test.each(['Confirm korun', 'ok', 'YES', 'হ্যাঁ', 'ji', 'না', 'নাই', 'নেই', 'no', 'na', 'nope',
+        'বাতিল', 'ক্যানসেল', 'ক্যান্সেল', 'শেষ', 'sesh', 'done', 'ক্যানসেল করবেন না'])(
         're-prompts instead of storing "%s" as the name', async (echo) => {
             const session = makeSession();
             const res = await OrderSessionService.handleCurrentStep(session, echo, null);
@@ -95,7 +98,8 @@ describe('COLLECTING_NAME', () => {
             expect(res.prompt).toMatch(/নাম|name/i);
         });
 
-    test.each(['Evan', 'Jia', 'Hannan'])('accepts the real name "%s"', async (name) => {
+    // Exact-match only: genuine names containing keyword fragments stay valid.
+    test.each(['Evan', 'Jia', 'Hannan', 'Noor', 'Nahid', 'নাফিসা', 'Nayi Noor', 'Shesh Narayan'])('accepts the real name "%s"', async (name) => {
         const session = makeSession();
         const res = await OrderSessionService.handleCurrentStep(session, name, null);
 
@@ -198,6 +202,20 @@ describe('ORDER_SUMMARY confirmation → order + invoice', () => {
         expect(createOrderInternal).not.toHaveBeenCalled();
     });
 
+    // Mission 2026-12-10 §5: a bare "না" at the summary must neither confirm
+    // nor auto-cancel — and the reply must not assume an edit intent either.
+    test.each(['না', 'নাই', 'no', 'na'])('answers bare "%s" with a neutral clarification, state unchanged', async (answer) => {
+        const session = makeSession({ current_step: 'ORDER_SUMMARY', step_data: stepData });
+
+        const res = await OrderSessionService.handleCurrentStep(session, answer, null, { conversationId: 'conv-1' });
+
+        expect(res.completed).toBe(false);
+        expect(res.current_step).toBe('ORDER_SUMMARY');
+        expect(createOrderInternal).not.toHaveBeenCalled();
+        expect(res.prompt).toMatch(/নিশ্চিত করা হয়নি|not been confirmed/i);
+        expect(res.prompt).not.toMatch(/কী পরিবর্তন/);
+    });
+
     test.each(['ha', 'confirm korun', 'জি'])('accepts an exact confirmation "%s"', async (answer) => {
         const session = makeSession({ current_step: 'ORDER_SUMMARY', step_data: stepData });
 
@@ -255,6 +273,100 @@ describe('ORDER_SUMMARY confirmation → order + invoice', () => {
         expect(res.completed).toBeFalsy();
         expect(res.prompt).toMatch(/contact you shortly/i);       // generic, not the raw DB error
         expect(res.prompt).not.toMatch(/ECONNREFUSED/);
+    });
+});
+
+// Mission 2026-12-10 §5: "না, ২টা না, একটা" means ONE — the last
+// non-negated quantity wins, and corrections resolve before generic yes/no.
+describe('quantity correction parsing (detectQuantityCorrection)', () => {
+    test.each([
+        ['না, ২টা না, একটা', { quantity: 1, rejectedQuantity: 2 }],
+        ['২টা না ৩টা না ১টা', { quantity: 1, rejectedQuantity: 3 }],
+        ['একটা না, দুইটা', { quantity: 2, rejectedQuantity: 1 }],
+        ['na, 2 ta na, 1 ta', { quantity: 1, rejectedQuantity: 2 }],
+        // Review finding 1: the Bangla full stop (danda) is terminal
+        // punctuation — it must not defeat the correction.
+        ['না, ২টা না, একটা।', { quantity: 1, rejectedQuantity: 2 }],
+        ['একটা না, দুইটা।', { quantity: 2, rejectedQuantity: 1 }],
+    ])('"%s" resolves to quantity %i (rejected %i)', (text, expected) => {
+        expect(OrderSessionService.detectQuantityCorrection(text)).toEqual(expected);
+    });
+
+    test.each([
+        'না ২টা',               // negated mention with no later candidate
+        '২টা আর ৩টা',           // two positive mentions — legacy behavior unchanged
+        'iPhone 15 nibo',       // number inside a product name
+        'দুইটা দাও',
+        'না',
+    ])('"%s" is not a correction', (text) => {
+        expect(OrderSessionService.detectQuantityCorrection(text)).toBeNull();
+    });
+
+    test('COLLECTING_QUANTITY captures the corrected number, not the rejected one', async () => {
+        productSearch.checkStock.mockResolvedValue({ available: true });
+        const session = makeSession({
+            current_step: 'COLLECTING_QUANTITY',
+            product_info: { id: 'prod-1', name: 'Azal Lawn Two Piece', price: 1650, quantity: 10, track_quantity: true },
+        });
+        const res = await OrderSessionService.handleCurrentStep(session, 'না, ২টা না, একটা', null);
+        expect(res.current_step).toBe('ADD_MORE');
+        expect(res.step_data.cart).toHaveLength(1);
+        expect(res.step_data.cart[0].quantity).toBe(1);
+    });
+});
+
+// Mission §5 invariant 4: every pending-cart write invalidates the approved
+// summary binding, so an old Confirm tap can never commit an edited cart.
+describe('confirmed_summary_hash invalidation on cart writes', () => {
+    test('typed quantity capture clears the stale approval hash', async () => {
+        productSearch.checkStock.mockResolvedValue({ available: true });
+        const session = makeSession({
+            current_step: 'COLLECTING_QUANTITY',
+            step_data: { confirmed_summary_hash: 'HASH-Q' },
+            product_info: { id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 10, track_quantity: true },
+        });
+        const res = await OrderSessionService.handleCurrentStep(session, '2', null);
+        expect(res.current_step).toBe('ADD_MORE');
+        expect(res.step_data.confirmed_summary_hash).toBeUndefined();
+    });
+
+    test('cart edit at the summary clears the stale approval hash', async () => {
+        const session = makeSession({
+            current_step: 'ORDER_SUMMARY',
+            step_data: {
+                confirmed_summary_hash: 'HASH-E',
+                name: 'Evan', phone: '01886895874', address: 'Mirpur, Dhaka',
+                delivery_charge: 60, payment_method: 'cod',
+                cart: [{ product_id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 2 }],
+            },
+            product_info: null,
+        });
+        const res = await OrderSessionService.handleCurrentStep(session, 'Azal 1 ta kore dao', null);
+        expect(res.current_step).toBe('ORDER_SUMMARY');
+        expect(res.step_data.cart[0].quantity).toBe(1);
+        expect(res.step_data.confirmed_summary_hash).toBeUndefined();
+    });
+});
+
+describe('detectCartEdit — corrected quantity before yes/no', () => {
+    const cart2 = [
+        { name: 'Jamdani Saree', quantity: 2, price: 3000 },
+        { name: 'Kameez Set', quantity: 3, price: 1200 },
+    ];
+    test('targets the unique line whose quantity was just rejected', () => {
+        expect(OrderSessionService.detectCartEdit('জামদানি না, ২টা না, ১টা', cart2))
+            .toEqual({ action: 'setqty', index: 0, quantity: 1 });
+    });
+    test('single-line cart corrects without naming the product', () => {
+        expect(OrderSessionService.detectCartEdit('না, ২টা না, একটা', [cart2[0]]))
+            .toEqual({ action: 'setqty', index: 0, quantity: 1 });
+    });
+    test('ambiguous target (two lines share the rejected quantity) stays NO edit', () => {
+        const dup = [
+            { name: 'Jamdani Saree', quantity: 2, price: 3000 },
+            { name: 'Kameez Set', quantity: 2, price: 1200 },
+        ];
+        expect(OrderSessionService.detectCartEdit('না, ২টা না, একটা', dup)).toEqual({ action: null });
     });
 });
 
@@ -1291,6 +1403,38 @@ describe('OT-03 bindVariant — variant collection into the pending session cart
         const upd = session.update.mock.calls.find(([patch]) => patch.product_info);
         expect(upd[0].product_info).toMatchObject({ id: 'prod-1', variant_id: 'var-m', variant_label: 'M' });
         expect(upd[0].product_info.stock_snapshot).toBe(8); // untouched catalog facts survive
+    });
+
+    // Mission §5 invariant 4: any cart change must invalidate a previously
+    // approved summary (bound_context_version pins confirmed_summary_hash).
+    test('bindVariant clears confirmed_summary_hash on the cart line', async () => {
+        const session = ot3Session({
+            step_data: {
+                language: 'en',
+                confirmed_summary_hash: 'HASH-1',
+                cart: [{ product_id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1 }],
+            },
+        });
+        await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true, variant: { label: 'M' },
+        });
+        const upd = session.update.mock.calls.find(([patch]) => patch.step_data);
+        expect(upd[0].step_data.confirmed_summary_hash).toBeUndefined();
+        expect(session.step_data.confirmed_summary_hash).toBeUndefined();
+    });
+
+    test('bindVariant clears the approval hash even when only product_info is being configured', async () => {
+        const session = ot3Session({
+            current_step: 'COLLECTING_QUANTITY',
+            step_data: { language: 'en', confirmed_summary_hash: 'HASH-2' },
+            product_info: { id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1, track_quantity: true, stock_snapshot: 8 },
+        });
+        await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true, variant: { label: 'M' },
+        });
+        const upd = session.update.mock.calls.find(([patch]) => patch.product_info);
+        expect(upd[0].step_data).toBeDefined();
+        expect(upd[0].step_data.confirmed_summary_hash).toBeUndefined();
     });
 
     test('another customer cannot bind into this session — rejected BEFORE any gate call', async () => {

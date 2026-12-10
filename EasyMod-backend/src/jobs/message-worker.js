@@ -1562,6 +1562,7 @@ function createRecoveryControl({
             if (!providerSendSucceeded(sendResult)) {
                 const error = new Error('Provider did not confirm the holding message send');
                 error.code = 'PROVIDER_NO_SEND';
+                if (Array.isArray(sendResult?.providerComponents)) error.providerComponents = sendResult.providerComponents;
                 throw error;
             }
             providerAccepted = true;
@@ -2819,7 +2820,10 @@ async function processMessageJob(job) {
                 return { skipped: true, reason: 'interactions_disabled', conversationId };
             }
         }
-        if (!payloadToResolve && /^[1-9]$/.test(String(effMessage || '').trim())) {
+        // interaction/1.1.0: the registry renders up to 13 numbered slots and
+        // findNumberedLivePayload accepts 1–13 — the typed equivalence covers
+        // the same range (was 1–9, leaving slots 10–13 unreachable by digits).
+        if (!payloadToResolve && /^(?:[1-9]|1[0-3])$/.test(String(effMessage || '').trim())) {
             try {
                 const pilotFeatures = require('../modules/pilot-features/pilot-features.service');
                 if (await pilotFeatures.isInteractionChoicesEnabled(shopId)) {
@@ -3044,6 +3048,18 @@ async function processMessageJob(job) {
             proposalKind = 'CHECKOUT_RESUME';
         } else if (ofMeta.order_session === 'suspended_for_handoff' && ofMeta.session_id) {
             proposalKind = 'HUMAN_SUPPORT';
+        } else if (ofMeta.session_id) {
+            // Mission 2026-12-10 §5: returning from an informational question or
+            // a handover must RE-PRESENT the current choices. Both resume
+            // shapes (typed "continue" → order_session 'resumed'; a resume/
+            // support chip tap → interaction_resumed with resumed_step) land
+            // here; only decision-bearing steps get a proposal.
+            const resumeStep = ofMeta.resumed_step
+                || (ofMeta.order_session === 'resumed' ? ofMeta.step : null);
+            if (resumeStep === 'ORDER_SUMMARY' || resumeStep === 'ADD_MORE') {
+                proposalKind = 'CHECKOUT_DECISION';
+                if (resumeStep === 'ADD_MORE') confirmEligible = false;
+            }
         }
         if (proposalKind) {
             try {
@@ -3091,6 +3107,17 @@ async function processMessageJob(job) {
                         })
                         : null;
                     turnInteractionId = proposal?.interactionId || null;
+                    // Mission §5: option copy may advertise taps ONLY when a row
+                    // was actually authored (and sent) on this turn — never a
+                    // button that is not in the send.
+                    if (turnInteractionId && proposalKind === 'CHECKOUT_DECISION' && confirmEligible === false) {
+                        orderFlow = {
+                            ...orderFlow,
+                            response: `${orderFlow.response || ''}\n\n${detectedLanguage === 'en'
+                                ? 'Or pick an option below.'
+                                : 'অথবা নিচের অপশন থেকে বেছে নিন।'}`,
+                        };
+                    }
                 }
             } catch (proposalErr) {
                 // B6-3 (verify-A3 E1): a failure here used to be swallowed into
@@ -4283,6 +4310,28 @@ async function processMessageJob(job) {
             };
         }
     }
+    // Mission §6 sequencing: bodies go out in order (text+QR first, then the
+    // card). If the QR-carrying body was ACKed but a LATER body failed, the
+    // chips are already visible in Messenger — stranding the row in GENERATED
+    // made those visible taps honest-but-rejected (INTERACTION_NOT_SENT).
+    // Mark it SENT (the GENERATED→SENT CAS is idempotent and never resurrects
+    // SUPERSEDED/CONSUMED/VOID rows) so the delivered choice stays usable;
+    // a later retry supersedes it and the old chip then rejects as stale.
+    // The MESSAGE itself still finalizes FAILED with full component evidence.
+    const markSentOnAckedQrComponent = async (errLike) => {
+        const interactionId = aiMessage?.metadata?.interaction_id || null;
+        if (!interactionId) return;
+        const comps = Array.isArray(errLike?.providerComponents) ? errLike.providerComponents : [];
+        if (!comps.some((c) => c && c.carriesQuickReplies && c.status === 'ACKNOWLEDGED')) return;
+        try {
+            const { markSent } = require('../modules/interactions/interactions.service');
+            await markSent(interactionId);
+            lifecycleLogger.info('INTERACTION_SENT_ON_PARTIAL_DELIVERY', {
+                shopId, conversationId, turnId, interactionId,
+                failedComponents: comps.filter((c) => c.status === 'FAILED').map((c) => c.index),
+            });
+        } catch (_) { /* text conversation unaffected */ }
+    };
     let sendResult = null;
     let providerSendAttempted = false;
     try {
@@ -4526,6 +4575,7 @@ async function processMessageJob(job) {
                 messageId: aiMessage?.id || null,
                 errorCode: err.code,
             });
+            await markSentOnAckedQrComponent(err);
             const finalized = await finalizeAiMessage(aiMessage, shopId, conversationId, {
                 delivered: false,
                 heldReason: 'provider_send_failed',
@@ -4555,6 +4605,7 @@ async function processMessageJob(job) {
             messageId: aiMessage?.id || null,
             errorCode: err.code || 'PROVIDER_SEND_FAILED',
         });
+        await markSentOnAckedQrComponent(err);
         const finalized = await finalizeAiMessage(aiMessage, shopId, conversationId, {
             delivered: false,
             heldReason: 'provider_send_failed',

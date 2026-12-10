@@ -519,6 +519,26 @@ async function dispatch({
             );
             return { response: step.prompt, meta: { continued: true, step: step.current_step } };
         }
+        case 'checkout.add_more': {
+            // interaction/1.1.0: "add another product" at an INCOMPLETE checkout.
+            // Mirrors continue exactly — feeds the canonical typed bare-add
+            // ("add", accepted by isBareAddWord) to the EXISTING machine, which
+            // enters ADDING_PRODUCT while retaining the cart. No new authority,
+            // no order path. Step re-checked here so a stale tap can never feed
+            // "add" into a capture step.
+            const session = await OrderSessionService.getSessionForInteraction(row.bound_entity_id, shopId);
+            if (!session || session.current_step !== 'ADD_MORE') {
+                return { response: pick(
+                    'এই ধাপে এখন নতুন পণ্য যোগ করার মতো কিছু নেই — বলুন কী করতে চান।',
+                    'There is nothing to add at this step — tell me what you would like to do.',
+                ) };
+            }
+            const step = await OrderSessionService.processStep(
+                row.bound_entity_id, shopId, 'add', null,
+                { mutationsAllowed, conversationId, traceId },
+            );
+            return { response: step.prompt, meta: { add_more: true, step: step.current_step } };
+        }
         case 'checkout.confirm': {
             const step = await OrderSessionService.processStep(
                 row.bound_entity_id, shopId, 'confirm', null,
@@ -532,16 +552,23 @@ async function dispatch({
         case 'support.continue': {
             if (row.bound_entity_type === 'order_session' && row.bound_entity_id) {
                 const r = await OrderSessionService.resumeSession(row.bound_entity_id, shopId, { conversationId }).catch(() => ({ resumed: false }));
-                if (r?.resumed) return { response: r.prompt, meta: { resumed_step: r.current_step } };
+                if (r?.resumed) return { response: r.prompt, meta: { resumed_step: r.current_step, session_id: row.bound_entity_id } };
             }
             return { response: pick('বলুন, কীভাবে সাহায্য করতে পারি?', 'Sure — how can I help?') };
         }
         case 'checkout.resume': {
-            const r = await OrderSessionService.resumeSession(row.bound_entity_id, shopId, { conversationId });
+            let r = await OrderSessionService.resumeSession(row.bound_entity_id, shopId, { conversationId });
+            if (!r?.resumed) {
+                // Mission §5: after an informational QUESTION the session is
+                // still ACTIVE (P+04 defer, never suspend) — restore the
+                // awaiting marker honestly instead of falsely reporting the
+                // order as gone.
+                r = await OrderSessionService.resumeAwaitingStep(row.bound_entity_id, shopId, { conversationId });
+            }
             if (!r?.resumed) {
                 return { response: pick('আপনার অর্ডারটি আর সক্রিয় নেই — নতুন করে শুরু করি?', 'Your order is no longer active — shall we start again?') };
             }
-            return { response: r.prompt, meta: { resumed_step: r.current_step } };
+            return { response: r.prompt, meta: { resumed_step: r.current_step, session_id: row.bound_entity_id } };
         }
         case 'checkout.later': {
             return { response: pick('ঠিক আছে — যখন ইচ্ছে “চালিয়ে দিন” লিখলেই অর্ডার সেখানে থেকে চলবে।', 'No problem — type “continue” whenever you like and your order will pick up right here.') };
@@ -891,10 +918,38 @@ async function findNumberedLivePayload({ shopId, conversationId, number }) {
         },
         order: [['updated_at', 'DESC']],
     });
+    let captureLookup;
     for (const row of rows) {
+        // Mission 2026-12-10: numbered equivalence belongs to the picker only.
+        // Decision/resume/support chips are unnumbered buttons, so a bare digit
+        // must fall through to the step machine (typed quantity/zone answers
+        // were previously swallowed by a stale same-conversation chip row).
+        if (row.kind !== contract.KINDS.PRODUCT_SELECTION) continue;
         const version = String(row.bound_context_version || '');
         // D5 collision rule: digits are real field answers on capture steps.
         if (version.startsWith('COLLECTING_')) continue;
+        // Review finding 3: the ROW's version is authoring-time truth; the
+        // session may have moved into a capture step since (e.g. a picker
+        // authored at SELECTING_PRODUCT, superseded in practice by a typed
+        // product name). Digits are FIELD ANSWERS while any active session of
+        // this customer sits on a COLLECTING_* step — regardless of whether
+        // the candidate row is session-bound or a product-bound discovery
+        // offer. A vanished bound session also falls through (resolve would
+        // reject the tap anyway; the digit must not be silently swallowed).
+        const OrderSessionService = require('../order/order-session-standalone.service');
+        if (row.bound_entity_type === 'order_session' && row.bound_entity_id) {
+            const session = await OrderSessionService.getSessionForInteraction(row.bound_entity_id, shopId).catch(() => null);
+            if (!session) continue;
+            if (String(session.current_step || '').startsWith('COLLECTING_')) continue;
+        } else {
+            if (captureLookup === undefined) {
+                captureLookup = await Promise.resolve(OrderSessionService
+                    .getActiveSession(shopId, row.customer_channel_id))
+                    .then((s) => Boolean(s && String(s.current_step || '').startsWith('COLLECTING_')))
+                    .catch(() => false);
+            }
+            if (captureLookup) continue;
+        }
         const option = (row.options || [])[n - 1];
         if (option) return buildPayload(row.id, option.option_id);
     }

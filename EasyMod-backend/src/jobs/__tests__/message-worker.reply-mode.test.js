@@ -1842,3 +1842,164 @@ test('M-B reader fix: history maps the source_references COLUMN into sourceRefer
     });
     mockMessageFindAll.mockResolvedValue([]);
 });
+
+// Mission 2026-12-10 §5: returning from an informational question/handover must
+// RE-PRESENT the current choices, and option copy may only advertise chips that
+// were actually authored on this turn.
+test('RESUME authoring: interaction_resolved at ADD_MORE re-creates the decision chips (confirmEligible false) + option line', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'আপনি ২টা নিবেন — আর কিছু?', confidence: 1.0,
+        meta: { order_session: 'interaction_resolved', resumed_step: 'ADD_MORE', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ADD_MORE', status: 'ACTIVE', step_data: {},
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-r', options: [] });
+    mockRenderQuickReplies.mockResolvedValue({
+        quick_replies: [{ title: 'চেকআউট করুন', content_type: 'text', payload: TAP }],
+        textFallback: '1) চেকআউট করুন',
+    });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'CHECKOUT_DECISION', confirmEligible: false,
+    }));
+    const sent = mockSendMessage.mock.calls[0][0];
+    expect(sent.normalizedMessage.text).toMatch(/pick an option below|নিচের অপশন/u);
+});
+
+test('RESUME authoring: typed resume meta (order_session resumed) at ORDER_SUMMARY gets the summary chips (confirmEligible true, no option line)', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Review: 1650 total — confirm?', confidence: 1.0,
+        meta: { order_session: 'resumed', step: 'ORDER_SUMMARY', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ORDER_SUMMARY', status: 'ACTIVE',
+        step_data: { confirmed_summary_hash: 'h1' },
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-r2', options: [] });
+    mockRenderQuickReplies.mockResolvedValue({
+        quick_replies: [{ title: 'Confirm order', content_type: 'text', payload: TAP }],
+        textFallback: '1) Confirm order',
+    });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'CHECKOUT_DECISION', confirmEligible: true,
+    }));
+    const sent = mockSendMessage.mock.calls[0][0];
+    expect(sent.normalizedMessage.text).not.toMatch(/pick an option below|নিচের অপশন/iu);
+});
+
+test('RESUME authoring: resume landing on a capture step authors no proposal', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Address type?', confidence: 1.0,
+        meta: { order_session: 'interaction_resolved', resumed_step: 'COLLECTING_ADDRESS', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'COLLECTING_ADDRESS', status: 'ACTIVE', step_data: {},
+    });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).not.toHaveBeenCalled();
+});
+
+test('RESUME authoring byte-identity: flag ON but no row authored ⇒ no option line in the text', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Anything else?', confidence: 1.0,
+        meta: { order_session: 'interaction_resolved', resumed_step: 'ADD_MORE', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ADD_MORE', status: 'ACTIVE', step_data: {},
+    });
+    mockCreateProposal.mockResolvedValueOnce(null);
+
+    await processMessageJob(makeJob());
+
+    const sent = mockSendMessage.mock.calls[0][0];
+    expect(sent.normalizedMessage.text).not.toMatch(/pick an option below|নিচের অপশন/iu);
+});
+
+// Mission §5 / interaction/1.1.0 — typed-digit equivalence must cover the full
+// 13-slot registry (the worker previously tested /^[1-9]$/ while the kernel
+// resolves 1–13; slots 10–13 were unreachable by typed digits).
+test('T7: typed "12" consults the numbered-live-payload resolver', async () => {
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    await processMessageJob(makeJob({ message: '12' }));
+    expect(mockFindNumberedLivePayload).toHaveBeenCalledWith(
+        expect.objectContaining({ number: '12' }),
+    );
+});
+
+test('T7: typed "14" is outside the registry and never consults it', async () => {
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    await processMessageJob(makeJob({ message: '14' }));
+    expect(mockFindNumberedLivePayload).not.toHaveBeenCalled();
+});
+
+test('T7: flag OFF — digits never consult the resolver (byte-identical capture path)', async () => {
+    mockIsInteractionChoicesEnabled.mockResolvedValue(false);
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    await processMessageJob(makeJob({ message: '2' }));
+    expect(mockFindNumberedLivePayload).not.toHaveBeenCalled();
+});
+
+// Mission §6: partial delivery — the QR-carrying body ACKed, the later card
+// body failed. Chips are visible in Messenger, so the row must become SENT
+// (tappable) while the MESSAGE finalizes FAILED with its component evidence.
+test('T8: partial send keeps delivered quick replies tappable (markSent on ACKed QR component)', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Review: ৳1650 — confirm?', confidence: 1.0,
+        meta: { order_session: 'continue', step: 'ORDER_SUMMARY', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ORDER_SUMMARY', status: 'ACTIVE',
+        step_data: { confirmed_summary_hash: 'h1' },
+    });
+    mockCreateProposal.mockResolvedValueOnce({ interactionId: 'iid-partial', options: [] });
+    mockRenderQuickReplies.mockResolvedValueOnce({
+        quick_replies: [{ title: 'Confirm order', content_type: 'text', payload: TAP }],
+        textFallback: '1) Confirm order',
+    });
+    mockSendMessage.mockRejectedValueOnce(Object.assign(new Error('card body failed'), {
+        providerMessageIds: ['mid_text'],
+        providerComponents: [
+            { index: 0, type: 'text', attempted: true, status: 'ACKNOWLEDGED', carriesQuickReplies: true },
+            { index: 1, type: 'template', attempted: true, status: 'FAILED', carriesQuickReplies: false },
+        ],
+        providerFailure: { code: null, status: 400, metaCode: 100, metaSubcode: null },
+    }));
+
+    await expect(processMessageJob(makeJob())).rejects.toBeTruthy();
+
+    expect(mockMarkSent).toHaveBeenCalledWith('iid-partial');
+});
+
+test('T8 byte-identity: QR body NOT acknowledged (text failed first) → row never marked SENT', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Review: ৳1650 — confirm?', confidence: 1.0,
+        meta: { order_session: 'continue', step: 'ORDER_SUMMARY', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ORDER_SUMMARY', status: 'ACTIVE',
+        step_data: { confirmed_summary_hash: 'h1' },
+    });
+    mockCreateProposal.mockResolvedValueOnce({ interactionId: 'iid-none', options: [] });
+    mockRenderQuickReplies.mockResolvedValueOnce({
+        quick_replies: [{ title: 'Confirm order', content_type: 'text', payload: TAP }],
+        textFallback: '1) Confirm order',
+    });
+    mockSendMessage.mockRejectedValueOnce(Object.assign(new Error('text body failed'), {
+        providerMessageIds: [],
+        providerComponents: [
+            { index: 0, type: 'text', attempted: true, status: 'FAILED', carriesQuickReplies: true },
+        ],
+    }));
+
+    await expect(processMessageJob(makeJob())).rejects.toBeTruthy();
+
+    expect(mockMarkSent).not.toHaveBeenCalled();
+});

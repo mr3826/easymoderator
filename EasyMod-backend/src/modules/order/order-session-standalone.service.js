@@ -410,6 +410,17 @@ const containsConfirmationNegation = (normalized) => {
     return tokens.some(token => NEGATION_TOKENS.has(token)) || normalized.includes('do not');
 };
 
+// Mission 2026-12-10 §5: navigation/control input must never be stored as a
+// free-text field (name/address/note/product). Whole-message EXACT match only —
+// genuine names merely containing a keyword ("Jia", "Noor", "নাফিসা") pass.
+const BARE_CONTROL_WORDS = new Set([
+    ...NEGATION_TOKENS,
+    'nope', 'cancel', 'বাতিল', 'ক্যানসেল', 'ক্যান্সেল', 'শেষ', 'sesh', 'shesh',
+]);
+// "ক্যানসেল করবেন না" / "চেকআউট করবেন না" style polite control phrases,
+// anchored to the WHOLE message so they cannot veto ordinary field answers.
+const NEGATED_CONTROL_RE = /^(?:ক্যানসেল|ক্যান্সেল|কনফার্ম|অর্ডার|চেকআউট|কার্ট)\s+(?:করবেন|করেন|করুন|করো|করব|করবো)\s+(?:না|নাই|নেই)$/;
+
 const authorizeSessionMutation = async (session, actionType, payload, {
     conversationId,
     traceId,
@@ -870,7 +881,10 @@ class OrderSessionService {
                     // else fall through: product_info now carries the variant, so
                     // the stock check + cart line below bind the precise option.
                 }
-                const qty = extractQuantity(quantityText);
+                // Mission §5: a self-corrected quantity ("না, ২টা না, একটা") wins
+                // over the first number the plain parser would grab.
+                const qtyCorrection = OrderSessionService.detectQuantityCorrection(quantityText);
+                const qty = qtyCorrection ? qtyCorrection.quantity : extractQuantity(quantityText);
                 if (qty) {
                     // Verify the requested quantity is actually in stock NOW, before we
                     // walk the customer through name/phone/address only to fail at order
@@ -950,6 +964,7 @@ class OrderSessionService {
                     }, { conversationId, traceId, mutationsAllowed });
                     verifySessionMutationAuthorization(session, 'EDIT_PREORDER_CART', cartGate);
                     step_data.cart = [...(step_data.cart || []), cartItem];
+                    OrderSessionService.invalidateSummaryApproval(step_data);
                     nextStep = 'ADD_MORE';
                     prompt = OrderSessionService.buildAddMorePrompt(pi, step_data.cart, lang);
                 } else {
@@ -1002,10 +1017,11 @@ class OrderSessionService {
 
             case 'COLLECTING_NAME': {
                 const name = answer.trim();
-                // Customers often echo a confirmation ("confirm korun", "ok") right
-                // after the session starts — that's not their name. Exact-match only,
-                // so real names containing these substrings ("Jia", "Hannan") pass.
-                if (OrderSessionService.isBareConfirmationWord(name)) {
+                // Customers often echo a confirmation ("confirm korun", "ok") or a
+                // bare control word ("না", "শেষ", "বাতিল") right after the session
+                // starts — that's not their name. Exact-match only, so real names
+                // containing these substrings ("Jia", "Hannan", "নাফিসা") pass.
+                if (OrderSessionService.isBareConfirmationWord(name) || OrderSessionService.isBareControlWord(name)) {
                     prompt = pickLang(lang, 'অনুগ্রহ করে আপনার নাম লিখুন।', 'Please write your name.');
                     break;
                 }
@@ -1762,6 +1778,15 @@ class OrderSessionService {
 
                     completed = true;
                     prompt = orderPrompt;
+                } else if (OrderSessionService.isBareControlWord(answer)) {
+                    // Mission 2026-12-10 §5: bare "না"/negation at the summary neither
+                    // confirms nor auto-cancels — one neutral clarification, no
+                    // assumption that the customer wants an edit.
+                    nextStep = 'ORDER_SUMMARY';
+                    prompt = `${this.generateOrderSummary(session, step_data, lang)}\n\n` +
+                        pickLang(lang,
+                            'অর্ডারটি এখনো নিশ্চিত করা হয়নি। নিশ্চিত করতে "YES" লিখুন, কিছু বদলাতে চাইলে কী বদলাবেন লিখুন, বাতিল করতে "বাতিল" লিখুন।',
+                            'Your order has not been confirmed yet. Write "YES" to confirm, tell us what to change to edit, or write "cancel" to cancel.');
                 } else {
                     nextStep = 'ORDER_SUMMARY';
                     prompt = `${this.generateOrderSummary(session, step_data, lang)}\n\n` +
@@ -1930,6 +1955,32 @@ class OrderSessionService {
         const [updated] = await OrderSession.update(
             { status: 'ACTIVE', step_data, last_activity_at: new Date() },
             { where: { id: sessionId, shop_id: shopId, status: 'SUSPENDED' } },
+        );
+        if (!updated) return { resumed: false };
+        return {
+            resumed: true,
+            current_step: session.current_step,
+            prompt: this.generateStepPrompt(session.current_step, step_data, step_data.language || 'bn'),
+        };
+    }
+
+    /**
+     * Mission 2026-12-10 §5: a RESUME chip tapped after an informational
+     * question finds the session still ACTIVE (P+04 deferred without
+     * suspending). resumeSession only flips SUSPENDED rows, so this clears the
+     * awaiting marker on the SAME status fence (conditional update — never a
+     * blind write) and re-asks the preserved step. No field is written, no
+     * cart changes, nothing is committed; a session without the marker is
+     * reported honestly as not resumable.
+     */
+    static async resumeAwaitingStep(sessionId, shopId, { conversationId = null } = {}) {
+        const session = await OrderSession.findOne({ where: { id: sessionId, shop_id: shopId, status: 'ACTIVE' } });
+        if (!session || !session.step_data || !session.step_data.awaiting_resume) return { resumed: false };
+        const step_data = { ...session.step_data };
+        delete step_data.awaiting_resume;
+        const [updated] = await OrderSession.update(
+            { step_data, last_activity_at: new Date() },
+            { where: { id: sessionId, shop_id: shopId, status: 'ACTIVE' } },
         );
         if (!updated) return { resumed: false };
         return {
@@ -3010,6 +3061,16 @@ class OrderSessionService {
         return BARE_CONFIRMATIONS.has(normalizeConfirmationText(text));
     }
 
+    /**
+     * Mission 2026-12-10 §5: whole-message bare negation / checkout-control
+     * input ("না", "no", "বাতিল", "শেষ", "ক্যানসেল করবেন না"). Exact-match
+     * only — never substring, so real names containing keyword fragments pass.
+     */
+    static isBareControlWord(text) {
+        const normalized = normalizeConfirmationText(text);
+        return BARE_CONTROL_WORDS.has(normalized) || NEGATED_CONTROL_RE.test(normalized);
+    }
+
     static extractConfirmation(text) {
         const normalized = normalizeConfirmationText(text);
         if (!normalized || [...normalized].length === 1) return false;
@@ -3350,6 +3411,7 @@ class OrderSessionService {
             }, { conversationId, traceId, mutationsAllowed });
             verifySessionMutationAuthorization(session, 'EDIT_PREORDER_CART', cartGate);
             step_data.cart = [...(step_data.cart || []), item];
+            OrderSessionService.invalidateSummaryApproval(step_data);
             added.push(item);
         }
 
@@ -3387,6 +3449,69 @@ class OrderSessionService {
     // ─── Per-line cart editing (at the summary) ───────────────────────────────
 
     /**
+     * Mission §5 invariant 4: once the pending cart changes, the summary the
+     * customer approved is no longer what a Confirm tap would commit.
+     * bound_context_version pins `step:confirmed_summary_hash`, so clearing the
+     * hash (inside the SAME session.update as the cart write — never a second
+     * race-prone write) makes every previously authored Confirm row reject
+     * honestly as stale. The confirm attempt re-stamps a FRESH hash (OSS:1291),
+     * and the order idempotency key derives from the confirm-time hash, so the
+     * one-order guarantee is untouched.
+     */
+    static invalidateSummaryApproval(stepData) {
+        if (stepData && stepData.confirmed_summary_hash) delete stepData.confirmed_summary_hash;
+    }
+
+    /**
+     * Mission 2026-12-10 §5 — quantity SELF-CORRECTION ("না, ২টা না, একটা"
+     * means ONE). Deterministic and deliberately narrow: fires only when a
+     * quantity mention is IMMEDIATELY negated (next token is a bare
+     * negation) and exactly ONE later mention remains un-negated → that last
+     * value wins (plus the value the customer just rejected, used by the cart
+     * matcher only to disambiguate the target line). Anything looser — no
+     * negated mention, no surviving candidate, or 2+ candidates after the
+     * last negation — returns null so the existing clarify paths stand.
+     */
+    static detectQuantityCorrection(text) {
+        if (!text || typeof text !== 'string') return null;
+        const t = String(text)
+            .toLowerCase()
+            .replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d)
+            // Danda (U+0964) is the Bangla full stop — treat as a boundary,
+            // exactly like normalizeAddMoreDecisionText does for DONE parsing.
+            .replace(/[।]/g, ' ')
+            .trim();
+        const NEG = new Set(['না', 'নাই', 'নেই', 'na', 'no', 'nah', 'nai', 'nei']);
+        const tokenQty = (tok) => {
+            const clean = tok.replace(/[.!?:;]+$/u, '');
+            const num = clean.match(/^(\d{1,2})(?:টা|টি|ta|ti|pcs?|pc)?$/i);
+            if (num) {
+                const n = parseInt(num[1], 10);
+                return n >= 1 && n <= 99 ? n : null;
+            }
+            return QTY_WORDS[clean] ?? null;
+        };
+        const tokens = t.split(/[\s,]+/).filter(Boolean);
+        const UNIT = /^(?:টা|টি|ta|ti|pcs|pc)$/i;
+        const mentions = [];
+        for (let i = 0; i < tokens.length; i += 1) {
+            const v = tokenQty(tokens[i]);
+            if (v === null) continue;
+            // A detached unit word between the number and its negation ("2 ta na")
+            // still means the quantity itself is being refused.
+            let j = i + 1;
+            if (UNIT.test(tokens[j] ?? '')) j += 1;
+            mentions.push({ value: v, negated: NEG.has(tokens[j] ?? '') });
+        }
+        const negated = mentions.filter((m) => m.negated);
+        if (!negated.length) return null;
+        const lastNegatedAt = mentions.lastIndexOf(negated[negated.length - 1]);
+        const survivors = mentions.slice(lastNegatedAt + 1).filter((m) => !m.negated);
+        if (survivors.length !== 1) return null;
+        return { quantity: survivors[0].value, rejectedQuantity: negated[negated.length - 1].value };
+    }
+
+    /**
      * Recognise a per-line cart edit at the summary step. Matches the message
      * against the live cart's product names and returns the action to apply:
      *   { action: 'remove', index }              — drop a line
@@ -3398,6 +3523,22 @@ class OrderSessionService {
         if (!text || !Array.isArray(cart) || !cart.length) return NONE;
         const t = String(text).replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d).toLowerCase().trim();
         if (isNegatedMutation(t)) return NONE;
+
+        // Corrections resolve BEFORE generic yes/no and before the plain parser
+        // would grab the rejected number first (mission §5).
+        const corr = OrderSessionService.detectQuantityCorrection(t);
+        if (corr) {
+            let idx = OrderSessionService._matchCartLine(t, cart);
+            if (idx < 0 && cart.length === 1) idx = 0;
+            else if (idx < 0) {
+                const targets = cart
+                    .map((line, i) => (Number(line.quantity) === corr.rejectedQuantity ? i : -1))
+                    .filter((i) => i >= 0);
+                idx = targets.length === 1 ? targets[0] : -1;
+            }
+            if (idx >= 0) return { action: 'setqty', index: idx, quantity: corr.quantity };
+            return NONE;
+        }
 
         const qty = extractQuantity(t);
         const QUANTITY_EDIT = /\b(quantity|qty|set|make|update|change|koro|koren|korun|kor|piece|pcs?)\b|পরিমাণ|সংখ্যা|করেন|করুন|করো|করে দিন|করে দেন/i;
@@ -3452,6 +3593,7 @@ class OrderSessionService {
             if (!newCart.length) {
                 // Removed the last line — the cart is empty; ask what to order next.
                 step_data.cart = [];
+                OrderSessionService.invalidateSummaryApproval(step_data);
                 session.product_info = null;
                 await session.update({ product_info: null });
                 return {
@@ -3463,8 +3605,10 @@ class OrderSessionService {
                 };
             }
             step_data.cart = newCart;
+            OrderSessionService.invalidateSummaryApproval(step_data);
         } else if (edit.action === 'setqty') {
             step_data.cart = cart.map((c, i) => (i === edit.index ? { ...c, quantity: edit.quantity } : c));
+            OrderSessionService.invalidateSummaryApproval(step_data);
         }
         return {
             nextStep: 'ORDER_SUMMARY',
@@ -3602,6 +3746,7 @@ class OrderSessionService {
                 if (price !== null) line.price = price;
                 return line;
             });
+            OrderSessionService.invalidateSummaryApproval(stepData);
             await session.update({ step_data: stepData, last_activity_at: new Date() });
             session.step_data = stepData;
             return {
@@ -3616,8 +3761,10 @@ class OrderSessionService {
             if (label) nextPi.variant_label = label; else delete nextPi.variant_label;
             if (price !== null) nextPi.price = price;
             const patch = { product_info: nextPi, last_activity_at: new Date() };
-            if (stepData.product_info) {
-                stepData.product_info = nextPi;
+            const hadHash = Boolean(stepData.confirmed_summary_hash);
+            OrderSessionService.invalidateSummaryApproval(stepData);
+            if (stepData.product_info || hadHash) {
+                if (stepData.product_info) stepData.product_info = nextPi;
                 patch.step_data = stepData;
             }
             await session.update(patch);

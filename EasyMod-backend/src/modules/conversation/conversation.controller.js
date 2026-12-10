@@ -498,6 +498,12 @@ async function rehydrateApprovedDraftSurface(message, conversationId, shopId) {
                         && new URL(candidate).origin === getOrigins().app
                         && detailLinkIssues({ state: 'STOREFRONT_VERIFIED', url: candidate }, normalized.product_id).length === 0) {
                         normalized.detail_url = candidate;
+                        // Mission §6: the label rides only when the link did;
+                        // oversize/invalid labels are dropped so the provider
+                        // falls back to the English title.
+                        const rawLabel = typeof rawCard.detail_label === 'string'
+                            ? rawCard.detail_label.trim() : '';
+                        if (rawLabel && rawLabel.length <= 20) normalized.detail_label = rawLabel;
                     }
                 } catch (_) { /* module unavailable or malformed URL: ship the card without the link */ }
             }
