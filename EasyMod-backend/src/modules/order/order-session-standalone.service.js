@@ -3474,7 +3474,13 @@ class OrderSessionService {
      */
     static detectQuantityCorrection(text) {
         if (!text || typeof text !== 'string') return null;
-        const t = String(text).toLowerCase().replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d).trim();
+        const t = String(text)
+            .toLowerCase()
+            .replace(/[০-৯]/g, (d) => BN_DIGITS[d] || d)
+            // Danda (U+0964) is the Bangla full stop — treat as a boundary,
+            // exactly like normalizeAddMoreDecisionText does for DONE parsing.
+            .replace(/[।]/g, ' ')
+            .trim();
         const NEG = new Set(['না', 'নাই', 'নেই', 'na', 'no', 'nah', 'nai', 'nei']);
         const tokenQty = (tok) => {
             const clean = tok.replace(/[.!?:;]+$/u, '');

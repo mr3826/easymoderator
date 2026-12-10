@@ -284,6 +284,10 @@ describe('quantity correction parsing (detectQuantityCorrection)', () => {
         ['২টা না ৩টা না ১টা', { quantity: 1, rejectedQuantity: 3 }],
         ['একটা না, দুইটা', { quantity: 2, rejectedQuantity: 1 }],
         ['na, 2 ta na, 1 ta', { quantity: 1, rejectedQuantity: 2 }],
+        // Review finding 1: the Bangla full stop (danda) is terminal
+        // punctuation — it must not defeat the correction.
+        ['না, ২টা না, একটা।', { quantity: 1, rejectedQuantity: 2 }],
+        ['একটা না, দুইটা।', { quantity: 2, rejectedQuantity: 1 }],
     ])('"%s" resolves to quantity %i (rejected %i)', (text, expected) => {
         expect(OrderSessionService.detectQuantityCorrection(text)).toEqual(expected);
     });

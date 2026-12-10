@@ -1132,6 +1132,45 @@ describe('PRODUCT_SELECTION — numbered equivalence + resolved-selection read-b
         expect(payload).toBe(contract.buildPayload(IID, 'select:2'));
     });
 
+    // Review finding 3: D5 must read the CURRENT session step, not the row's
+    // authoring-time version — a picker row left SENT while the customer typed
+    // a product name (session now at COLLECTING_QUANTITY) must not swallow the
+    // quantity digit.
+    test('a stale picker row does not hijack a digit once the session moved to a capture step (current-time D5)', async () => {
+        Model.findAll.mockResolvedValue([psRow({ status: 'SENT', bound_context_version: 'SELECTING_PRODUCT:', bound_entity_type: 'order_session', bound_entity_id: SID })]);
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'COLLECTING_QUANTITY', step_data: {},
+        });
+        const payload = await interactions.findNumberedLivePayload({
+            shopId: SHOP, conversationId: CONV, number: '2',
+        });
+        expect(payload).toBeNull();
+
+        OrderSessionService.getSessionForInteraction.mockResolvedValue({
+            id: SID, shop_id: SHOP, status: 'ACTIVE', current_step: 'SELECTING_PRODUCT', step_data: {},
+        });
+        const live = await interactions.findNumberedLivePayload({
+            shopId: SHOP, conversationId: CONV, number: '2',
+        });
+        expect(live).toBe(contract.buildPayload(IID, 'select:2'));
+    });
+
+    // Review finding 3 (product-bound variant): a live DISCOVERY offer must
+    // also fall through while the customer's active session is on a capture
+    // step — the digit is a field answer there, not a picker choice.
+    test('a product-bound offer cannot hijack a digit while the active session is in a capture step', async () => {
+        Model.findAll.mockResolvedValue([psRow({ status: 'SENT' })]); // bound_entity_type: 'product'
+        OrderSessionService.getActiveSession.mockResolvedValue({ id: SID, current_step: 'COLLECTING_NOTES' });
+        expect(await interactions.findNumberedLivePayload({
+            shopId: SHOP, conversationId: CONV, number: '2',
+        })).toBeNull();
+
+        OrderSessionService.getActiveSession.mockResolvedValue(null);
+        expect(await interactions.findNumberedLivePayload({
+            shopId: SHOP, conversationId: CONV, number: '2',
+        })).toBe(contract.buildPayload(IID, 'select:2'));
+    });
+
     test('getResolvedSelection reads the latest CONSUMED selection from the ROW', async () => {
         Model.findOne.mockResolvedValue({
             id: IID,

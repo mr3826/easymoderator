@@ -918,6 +918,7 @@ async function findNumberedLivePayload({ shopId, conversationId, number }) {
         },
         order: [['updated_at', 'DESC']],
     });
+    let captureLookup;
     for (const row of rows) {
         // Mission 2026-12-10: numbered equivalence belongs to the picker only.
         // Decision/resume/support chips are unnumbered buttons, so a bare digit
@@ -927,6 +928,28 @@ async function findNumberedLivePayload({ shopId, conversationId, number }) {
         const version = String(row.bound_context_version || '');
         // D5 collision rule: digits are real field answers on capture steps.
         if (version.startsWith('COLLECTING_')) continue;
+        // Review finding 3: the ROW's version is authoring-time truth; the
+        // session may have moved into a capture step since (e.g. a picker
+        // authored at SELECTING_PRODUCT, superseded in practice by a typed
+        // product name). Digits are FIELD ANSWERS while any active session of
+        // this customer sits on a COLLECTING_* step — regardless of whether
+        // the candidate row is session-bound or a product-bound discovery
+        // offer. A vanished bound session also falls through (resolve would
+        // reject the tap anyway; the digit must not be silently swallowed).
+        const OrderSessionService = require('../order/order-session-standalone.service');
+        if (row.bound_entity_type === 'order_session' && row.bound_entity_id) {
+            const session = await OrderSessionService.getSessionForInteraction(row.bound_entity_id, shopId).catch(() => null);
+            if (!session) continue;
+            if (String(session.current_step || '').startsWith('COLLECTING_')) continue;
+        } else {
+            if (captureLookup === undefined) {
+                captureLookup = await Promise.resolve(OrderSessionService
+                    .getActiveSession(shopId, row.customer_channel_id))
+                    .then((s) => Boolean(s && String(s.current_step || '').startsWith('COLLECTING_')))
+                    .catch(() => false);
+            }
+            if (captureLookup) continue;
+        }
         const option = (row.options || [])[n - 1];
         if (option) return buildPayload(row.id, option.option_id);
     }

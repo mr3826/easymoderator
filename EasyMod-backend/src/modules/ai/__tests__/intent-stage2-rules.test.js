@@ -203,6 +203,21 @@ describe('negation near-miss coverage (mission 2026-12-10)', () => {
             expect(isOrderCancel(text)).toBe(false);
         });
 
+    // Review finding 2: the danda (।) is ordinary Bangla terminal punctuation —
+    // it must not defeat the negation boundaries (normalizeForCancel strips it;
+    // normalizeForIntent must not leave rules blind to it).
+    test.each(['ক্যানসেল করবেন না।', 'cancel korun na।'])('"%s" still reads as negated cancel', (text) => {
+        expect(isNegatedCancel(text)).toBe(true);
+        expect(isNegatedMutation(text)).toBe(true);
+        expect(isOrderCancel(text)).toBe(false);
+    });
+
+    test('"এখনই অর্ডার করবেন না।" still reads as negated purchase', () => {
+        expect(isNegatedPurchase('এখনই অর্ডার করবেন না।')).toBe(true);
+        expect(isNegatedMutation('এখনই অর্ডার করবেন না।')).toBe(true);
+        expect(classify('এখনই অর্ডার করবেন না।').intentId).toBe('GENERAL_CHAT_OR_UNKNOWN');
+    });
+
     test('"এখনই অর্ডার করবেন না" is a negated purchase classified to chat, never purchase', () => {
         expect(isNegatedPurchase('এখনই অর্ডার করবেন না')).toBe(true);
         expect(classify('এখনই অর্ডার করবেন না').intentId).toBe('GENERAL_CHAT_OR_UNKNOWN');
