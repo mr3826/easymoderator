@@ -150,7 +150,16 @@ describe("StorefrontBuyer", () => {
     // committed order comes back (Stage I).
     expect(screen.getAllByText(/১,৪৫০|1,450/).length).toBeGreaterThan(0);
     expect(screen.getByText(/receipt-token-0000000000000000000000ab/)).toBeInTheDocument();
-    expect(JSON.parse(window.localStorage.getItem("em-storefront-cart:market-one") ?? '{"items":null}').items).toEqual([]);
+    // Post-order cart state: the success handler clears storage (:371) and the
+    // persistence effect re-writes the empty cart (:170) a tick later — the
+    // deterministic FINAL state is an explicitly empty cart, but a synchronous
+    // read could observe the transient removed state under CI load (flake).
+    // Poll until the settled write lands.
+    await waitFor(() => {
+      const raw = window.localStorage.getItem("em-storefront-cart:market-one");
+      expect(raw).not.toBeNull();
+      expect(JSON.parse(String(raw)).items).toEqual([]);
+    });
   });
 
   it("recovers honestly from CHECKOUT_TOTAL_CHANGED with an explicit reconfirm", async () => {
@@ -174,7 +183,9 @@ describe("StorefrontBuyer", () => {
   it("keeps the cart across reloads and shows sold-out variants without faking stock", async () => {
     render(<StorefrontBuyer />);
     await fillBuyerAndCart();
-    expect(window.localStorage.getItem("em-storefront-cart:market-one")).toContain("v-red");
+    // Same persistence-effect timing as above: poll, don't read synchronously.
+    await waitFor(() =>
+      expect(window.localStorage.getItem("em-storefront-cart:market-one")).toContain("v-red"));
 
     cleanup();
     render(<StorefrontBuyer />);
