@@ -319,9 +319,10 @@ test('billing paused: warning notice renders only when billing_ai_active is fals
     await page.reload();
     await expect(page.getByTestId('automation-billing-standing')).toHaveAttribute('data-paused', 'true');
     const notice = page.getByTestId('automation-billing-paused');
-    await expect(notice).toHaveTextContent(/Automated AI replies are paused while billing is overdue/i);
-    // The claim copy remains as the neutral policy explainer.
-    await expect(page.getByText(/If a bill is overdue/i).first()).toBeVisible();
+    await expect(notice).toContainText(/Automated AI replies are paused while billing is overdue/i);
+    // This fixture returns empty claim decisions (fail-closed: the Claim
+    // renders nothing); claim+notice coexistence is pinned in the unit suite.
+    await expect(page.getByTestId('automation-billing-standing')).toContainText('Billing and automation');
     expect(state.unexpected).toEqual([]);
 });
 
