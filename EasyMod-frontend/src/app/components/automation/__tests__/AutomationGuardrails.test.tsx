@@ -25,6 +25,16 @@ vi.mock('@/api', () => ({
   },
 }));
 
+// Billing standing read (overdue authority), controlled per test; clear by
+// default. Paused-copy semantics require BOTH a blocked subscription state and
+// a verified overdue standing.
+const { mockUseBillingStanding } = vi.hoisted(() => ({ mockUseBillingStanding: vi.fn() }));
+vi.mock('@/api/domains/billingStanding', () => ({
+  useBillingStanding: mockUseBillingStanding,
+  billingStandingQueryKey: (shopId: string | null) => ['billing-standing', shopId],
+  BILLING_STANDING_ROOT_KEY: ['billing-standing'],
+}));
+
 vi.mock('@/api/domains/shop', () => ({
   getShopAISettings: vi.fn(),
   emergencyStop: vi.fn(),
@@ -88,6 +98,7 @@ const settings = (overrides: Record<string, unknown> = {}) => ({
   handoff_settings: { trigger_keywords: ['complain'], notification_channel: 'in_app', cooldown_minutes: 30 },
   emergency_stop: { active: false, at: null, by: null, source: null, prior_mode: null },
   billing_ai_active: true,
+  billing_ai_state: 'active',
   ...overrides,
 });
 
@@ -107,6 +118,10 @@ beforeEach(() => {
   vi.mocked(apiClient.getTelegramNotificationStatus).mockResolvedValue({ connected: true, status: 'connected' } as never);
   vi.mocked(apiClient.updateShopAISettings).mockResolvedValue(settings() as never);
   vi.mocked(getShopAISettings).mockResolvedValue(settings() as never);
+  mockUseBillingStanding.mockReturnValue({
+    data: { overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'https://x.test/subscription', claimId: 'billing.overdue_policy' },
+    isPending: false, isError: false,
+  });
 });
 
 describe('page chrome (header removal C1/C6)', () => {
@@ -229,30 +244,47 @@ describe('save adoption and load recovery (§16)', () => {
   });
 });
 
-describe('billing paused notice (billing_ai_active)', () => {
-  it('stays neutral (no paused notice) when billing_ai_active is true', async () => {
-    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(settings({ billing_ai_active: true }) as never);
+describe('billing paused notice (billing_ai_state + verified standing)', () => {
+  const OVERDUE = {
+    data: { overdue: true, contractVersion: '1.0.0', dueDays: 7, payUrl: 'https://x.test/subscription', claimId: 'billing.overdue_policy' },
+    isPending: false, isError: false,
+  };
+
+  it('stays neutral (no notice) for an active subscription', async () => {
+    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(settings({ billing_ai_active: true, billing_ai_state: 'active' }) as never);
     renderPage();
     const standing = await screen.findByTestId('automation-billing-standing');
     expect(standing).toHaveAttribute('data-paused', 'false');
     expect(screen.queryByTestId('automation-billing-paused')).toBeNull();
+    expect(screen.queryByTestId('automation-billing-unknown')).toBeNull();
   });
 
-  it('shows the warning paused notice when billing_ai_active is false', async () => {
-    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(settings({ billing_ai_active: false }) as never);
+  it('overdue copy only when blocked AND billing standing is verified overdue', async () => {
+    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(settings({ billing_ai_active: false, billing_ai_state: 'blocked' }) as never);
+    mockUseBillingStanding.mockReturnValue(OVERDUE);
     renderPage();
     const standing = await screen.findByTestId('automation-billing-standing');
     expect(standing).toHaveAttribute('data-paused', 'true');
-    expect(screen.getByTestId('automation-billing-paused')).toHaveTextContent(/Automated AI replies are paused while billing is overdue/i);
+    const notice = screen.getByTestId('automation-billing-paused');
+    expect(notice).toHaveAttribute('data-overdue', 'true');
+    expect(notice).toHaveTextContent(/paused while billing is overdue/i);
   });
 
-  it('stays neutral when billing_ai_active is absent (unknown never renders a pause)', async () => {
-    const base = settings();
-    delete (base as Record<string, unknown>).billing_ai_active;
-    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(base as never);
+  it('blocked without verified overdue gives accurate non-payment copy', async () => {
+    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(settings({ billing_ai_active: false, billing_ai_state: 'blocked' }) as never);
+    renderPage();
+    expect(await screen.findByTestId('automation-billing-standing')).toHaveAttribute('data-paused', 'true');
+    const notice = screen.getByTestId('automation-billing-paused');
+    expect(notice).toHaveAttribute('data-overdue', 'false');
+    expect(notice).not.toHaveTextContent(/overdue/i);
+  });
+
+  it('an unknown subscription state renders neutral copy, never a pause', async () => {
+    vi.mocked(apiClient.getShopAISettings).mockResolvedValue(settings({ billing_ai_active: false, billing_ai_state: 'unknown' }) as never);
     renderPage();
     const standing = await screen.findByTestId('automation-billing-standing');
     expect(standing).toHaveAttribute('data-paused', 'false');
     expect(screen.queryByTestId('automation-billing-paused')).toBeNull();
+    expect(screen.getByTestId('automation-billing-unknown')).toHaveTextContent(/could not be verified right now/i);
   });
 });

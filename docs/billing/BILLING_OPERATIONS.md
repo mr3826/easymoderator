@@ -200,11 +200,16 @@ GET /api/commercial/billing-standing   (auth + verifyShopAccess + req.shop.id)
 
 Signal owners: the Dashboard shows one compact overdue strip inside
 BusinessHealth (content module, guardrails §29); Billing shows the overdue
-alert with its pay action; the automation page states the AI pause via
-`billing_ai_active` on `GET /api/shop/ai-settings` — that field is
-subscription-status derived (reconciler authority), deliberately not
-invoice-overdue, because an overdue bill pauses AI at the booking gate
-immediately while the subscription flips only on the reconciler's ≤24h run.
+alert with its pay action; the automation page states the AI pause from
+`billing_ai_state` on `GET /api/shop/ai-settings` — tri-state
+`active | blocked | unknown` over subscription status (a missing row or an
+unreadable status is `unknown`, never a pause claim), and the overdue-specific
+sentence renders only when the subscription is blocked AND the standing read
+VERIFIES overdue. `billing_ai_active` (boolean) stays published unchanged for
+existing consumers. Subscription state is the reconciler's authority,
+deliberately not invoice-overdue, because an overdue bill pauses AI at the
+booking gate immediately while the subscription flips only on the reconciler's
+≤24h run.
 The `billing.overdue_policy` claim stays authoritative for email, invoice and
 subscription surfaces. A settled payment invalidates `['billing-standing']`
 client-side, so the warning clears without waiting for staleness.

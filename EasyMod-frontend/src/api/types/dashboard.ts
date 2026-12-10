@@ -167,4 +167,9 @@ export interface ShopAISettings {
   // Read-only subscription-status derived AI standing (ADR-0011 C5). GET only;
   // the PUT echo may omit it, and callers must keep the last known value.
   billing_ai_active?: boolean;
+  // Tri-state of the SAME read: 'blocked' = an explicit AI-blocking
+  // subscription status, 'active' = verified billing permits AI, 'unknown' =
+  // no subscription row or an unreadable status. Display only; never a
+  // payment-overdue proof (use the billing-standing read for that).
+  billing_ai_state?: 'active' | 'blocked' | 'unknown';
 }

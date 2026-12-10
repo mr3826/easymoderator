@@ -30,6 +30,7 @@ const baseSettings = () => ({
     closing: { enabled: true, custom_text: 'Thanks' },
     emergency_stop: { active: false, at: null, by: null, source: null, prior_mode: null },
     billing_ai_active: true,
+    billing_ai_state: 'active',
 });
 
 const KNOWN_PATHS = new Set([
@@ -49,7 +50,7 @@ const KNOWN_PATTERNS = [
     /^\/api\/notifications\/in-app\/[\w-]+\/read$/,
 ];
 
-async function setupRoutes(page: Page, opts: { role?: string; stopped?: boolean; billingPaused?: boolean } = {}) {
+async function setupRoutes(page: Page, opts: { role?: string; stopped?: boolean; billingPaused?: boolean; billingState?: 'active' | 'blocked' | 'unknown'; standing?: 'clear' | 'overdue' } = {}) {
     const state = {
         signedIn: false,
         unexpected: [] as string[],
@@ -64,8 +65,9 @@ async function setupRoutes(page: Page, opts: { role?: string; stopped?: boolean;
         state.settings.automation_mode = 'MANUAL';
         state.settings.emergency_stop = { active: true, at: new Date().toISOString(), by: 'user-1', source: 'merchant', prior_mode: 'DRAFT' };
     }
-    if (opts.billingPaused) {
-        state.settings.billing_ai_active = false;
+    if (opts.billingPaused || opts.billingState) {
+        state.settings.billing_ai_state = opts.billingState ?? 'blocked';
+        state.settings.billing_ai_active = state.settings.billing_ai_state === 'active';
     }
     const shop = () => ({ id: 'shop-1', unique_code: 'SHOP1', shop_name: 'My BD Shop', role: state.role });
 
@@ -107,7 +109,7 @@ async function setupRoutes(page: Page, opts: { role?: string; stopped?: boolean;
             const surface = url.searchParams.get('surface') ?? 'usage-banner';
             return route.fulfill({ json: json({ surface, locale: 'en', contractVersion: '1.0.0', registryHash: `sha256:${'a'.repeat(64)}`, decisions: [] }) });
         }
-        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
+        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: opts.standing === 'overdue', contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
         if (path === '/api/public/commercial-contract') return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: `sha256:${'b'.repeat(64)}` }) });
         if (path === '/api/notifications/in-app') return route.fulfill({ json: json([]) });
         if (path === '/api/notifications/telegram') return route.fulfill({ json: json({ connected: false }) });
@@ -305,29 +307,47 @@ test('axe: no critical or serious violations in the automation surface', async (
     expect(state.unexpected).toEqual([]);
 });
 
-// Billing-paused notice (billing_ai_active === false): the standing section
-// takes the warning tone and states WHY automation is off; the active default
-// stays neutral. The 503 path of the read itself is pinned in billing-guardrails.
-test('billing paused: warning notice renders only when billing_ai_active is false', async ({ page }) => {
+// Billing-paused notice is TWO-source: an overdue-specific sentence requires a
+// blocked subscription AND a verified-overdue standing; blocked without proof
+// uses accurate non-payment copy; an unknown state renders neither pause nor
+// clear. The 503 path of the standing read itself is pinned in billing-guardrails.
+test('billing paused: overdue copy needs blocked + verified overdue; otherwise non-payment or neutral', async ({ page }) => {
     const state = await setupRoutes(page);
     await loginAndGo(page);
-    const section = page.getByTestId('automation-billing-standing');
-    await expect(section).toHaveAttribute('data-paused', 'false');
+    await expect(page.getByTestId('automation-billing-standing')).toHaveAttribute('data-paused', 'false');
     await expect(page.getByTestId('automation-billing-paused')).toHaveCount(0);
+    await expect(page.getByTestId('automation-billing-unknown')).toHaveCount(0);
+});
 
-    state.settings.billing_ai_active = false;
-    await page.reload();
+test('billing paused: blocked subscription with verified overdue → overdue-specific copy', async ({ page }) => {
+    await setupRoutes(page, { billingState: 'blocked', standing: 'overdue' });
+    await loginAndGo(page);
     await expect(page.getByTestId('automation-billing-standing')).toHaveAttribute('data-paused', 'true');
     const notice = page.getByTestId('automation-billing-paused');
-    await expect(notice).toContainText(/Automated AI replies are paused while billing is overdue/i);
-    // This fixture returns empty claim decisions (fail-closed: the Claim
-    // renders nothing); claim+notice coexistence is pinned in the unit suite.
-    await expect(page.getByTestId('automation-billing-standing')).toContainText('Billing and automation');
-    expect(state.unexpected).toEqual([]);
+    await expect(notice).toHaveAttribute('data-overdue', 'true');
+    await expect(notice).toContainText(/paused while billing is overdue/i);
+});
+
+test('billing paused: blocked subscription with a clear standing → non-payment copy, never overdue', async ({ page }) => {
+    await setupRoutes(page, { billingState: 'blocked', standing: 'clear' });
+    await loginAndGo(page);
+    await expect(page.getByTestId('automation-billing-standing')).toHaveAttribute('data-paused', 'true');
+    const notice = page.getByTestId('automation-billing-paused');
+    await expect(notice).toHaveAttribute('data-overdue', 'false');
+    await expect(notice).toContainText(/paused for this shop's subscription state/i);
+    await expect(notice).not.toContainText(/overdue/i);
+});
+
+test('billing paused: unknown subscription state → neutral unknown notice, never a pause claim', async ({ page }) => {
+    await setupRoutes(page, { billingState: 'unknown' });
+    await loginAndGo(page);
+    await expect(page.getByTestId('automation-billing-standing')).toHaveAttribute('data-paused', 'false');
+    await expect(page.getByTestId('automation-billing-paused')).toHaveCount(0);
+    await expect(page.getByTestId('automation-billing-unknown')).toContainText(/could not be verified right now/i);
 });
 
 test('390px + axe: billing paused notice reflows with no overflow and no critical/serious violations', async ({ page }) => {
-    await setupRoutes(page, { billingPaused: true });
+    await setupRoutes(page, { billingState: 'blocked', standing: 'overdue' });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 390, height: 844 });
     await loginAndGo(page);

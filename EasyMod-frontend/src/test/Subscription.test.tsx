@@ -359,6 +359,19 @@ describe('Subscription billing page', () => {
     expect(screen.queryByTestId('billing-standing-overdue')).toBeNull();
   });
 
+  it('collapses a stale overdue cache to neutral when the refresh fails (settlement then 503)', async () => {
+    // React-query keeps the last data on a failed background refetch: cached
+    // overdue + isError must show the neutral note, never a stale pay-now alert.
+    mocks.useBillingStanding.mockReturnValue({
+      data: { overdue: true, contractVersion: '1.0.0', dueDays: 7, payUrl: 'https://app.test/subscription', claimId: 'billing.overdue_policy' },
+      isPending: false, isError: true,
+    });
+    renderPage();
+    const note = await screen.findByTestId('billing-standing-unavailable');
+    expect(note).toHaveTextContent('could not check your billing status');
+    expect(screen.queryByTestId('billing-standing-overdue')).toBeNull();
+  });
+
   it('refreshes the standing read after a settled payment return', async () => {
     window.history.pushState({}, '', '/subscription?paymentID=PAY-9');
     sessionStorage.setItem('easymod_pay_ctx', JSON.stringify({ kind: 'invoice', ref: INVOICE_ID }));

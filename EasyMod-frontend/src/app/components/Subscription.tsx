@@ -269,7 +269,16 @@ export default function Subscription() {
       {error && <div role="alert" className="rounded-xl border border-em-danger-700/20 bg-em-danger-100 p-4 text-sm text-em-danger-700">{error}</div>}
       {success && <div role="status" className="rounded-xl border border-em-success-700/20 bg-em-success-100 p-4 text-sm text-em-success-700">{success}</div>}
 
-      {standingQuery.data?.overdue === true && (
+      {/* Precedence: the latest VERIFICATION state wins over cached data. After
+          a settlement the ['billing-standing'] refetch may fail while stale
+          overdue data remains — isError must collapse the alert to the neutral
+          note, or a paid bill keeps demanding payment. Verified overdue →
+          alert; verified clear → nothing; unreadable → neutral. */}
+      {standingQuery.isError ? (
+        <div role="status" data-testid="billing-standing-unavailable" className="rounded-xl border border-em-border bg-em-bg-muted/70 p-3 text-sm text-em-text-secondary">
+          {t("billingStanding.unavailable")}
+        </div>
+      ) : standingQuery.data?.overdue === true ? (
         <div role="alert" data-testid="billing-standing-overdue" className="rounded-xl border border-em-warning-700/30 bg-em-warning-100 p-4 text-sm text-em-warning-700">
           <p className="font-semibold">{t("billingStanding.overdueTitle")}</p>
           <p className="mt-1">{t("billingStanding.overdueBody")}</p>
@@ -281,12 +290,7 @@ export default function Subscription() {
             {t("billingStanding.payCta")}
           </button>
         </div>
-      )}
-      {standingQuery.isError && (
-        <div role="status" data-testid="billing-standing-unavailable" className="rounded-xl border border-em-border bg-em-bg-muted/70 p-3 text-sm text-em-text-secondary">
-          {t("billingStanding.unavailable")}
-        </div>
-      )}
+      ) : null}
 
       <ClaimProvider surface="subscription">
         <Card className="mb-6 overflow-hidden border-em-border bg-em-bg-surface">

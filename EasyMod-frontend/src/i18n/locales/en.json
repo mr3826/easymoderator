@@ -2523,9 +2523,11 @@
       "triggerKeywordsPlaceholder": "e.g. complain, refund"
     },
     "automation": {
+      "aiPausedNotice": "Automated AI replies are paused for this shop's subscription state.",
       "backToChannels": "Back to channels",
       "billingManage": "View billing",
       "billingPausedNotice": "Automated AI replies are paused while billing is overdue. They resume after payment.",
+      "billingStatusUnknown": "The subscription status behind automated AI replies could not be verified right now. Nothing has changed.",
       "billingStandingTitle": "Billing and automation",
       "capabilityTitle": "What each mode can do",
       "confidencePillLabel": "Confidence",

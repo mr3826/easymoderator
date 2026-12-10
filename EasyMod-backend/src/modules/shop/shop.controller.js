@@ -460,14 +460,29 @@ const getAISettings = async (req, res, next) => {
             language_autodetect: false
         };
 
-        // AI pause is subscription-status derived (reconciler authority); the
-        // display predicate matches the channels resolver. No subscription row
-        // or an unreadable one must never present AI as active.
+        // AI pause is subscription-status derived (reconciler authority). The
+        // display signal is tri-state so the UI can never claim a cause it
+        // cannot prove: 'blocked' = an explicit AI-blocking subscription
+        // status, 'unknown' = no subscription row or an unreadable status
+        // (the worker's own guard fails OPEN there, so calling that
+        // "paused by billing" would be false), 'active' = verified billing
+        // state permits AI. billing_ai_active stays a plain boolean for
+        // existing consumers (active-only true, identical truth table to
+        // before); display-only — enforcement never reads this payload.
         const { isAiActive } = require('../subscription/subscription.access');
-        const billingAiActive = billingSubscription ? isAiActive(billingSubscription) : false;
+        let billingAiState = 'unknown';
+        if (billingSubscription) {
+            billingAiState = isAiActive(billingSubscription) ? 'active' : 'blocked';
+        }
+        const billingAiActive = billingAiState === 'active';
 
         const payload = normalizedAiSettings
-            ? { ...normalizedAiSettings, emergency_stop: emergencyStop, billing_ai_active: billingAiActive }
+            ? {
+                ...normalizedAiSettings,
+                emergency_stop: emergencyStop,
+                billing_ai_active: billingAiActive,
+                billing_ai_state: billingAiState,
+            }
             : normalizedAiSettings;
 
         res.status(200).json({ success: true, data: payload, plan_capabilities: planCapabilities });

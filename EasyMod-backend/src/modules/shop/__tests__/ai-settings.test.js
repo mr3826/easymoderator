@@ -180,6 +180,7 @@ describe('Shop AI Settings API', () => {
             const res = await request(app).get('/api/shop/ai-settings');
             expect(res.status).toBe(200);
             expect(res.body.data.billing_ai_active).toBe(true);
+            expect(res.body.data.billing_ai_state).toBe('active');
         });
 
         it('reports billing_ai_active false for a suspended subscription', async () => {
@@ -187,25 +188,29 @@ describe('Shop AI Settings API', () => {
             const res = await request(app).get('/api/shop/ai-settings');
             expect(res.status).toBe(200);
             expect(res.body.data.billing_ai_active).toBe(false);
+            expect(res.body.data.billing_ai_state).toBe('blocked');
         });
 
         it('reports billing_ai_active false when no subscription row exists', async () => {
+            // The worker guard FAILS OPEN with no row (AI still runs), so the
+            // state must be 'unknown' — never a proven pause, never proven
+            // active. The boolean stays false for existing consumers.
             Subscription.findOne.mockResolvedValue(null);
             const res = await request(app).get('/api/shop/ai-settings');
             expect(res.status).toBe(200);
             expect(res.body.data.billing_ai_active).toBe(false);
+            expect(res.body.data.billing_ai_state).toBe('unknown');
         });
 
         it('reports billing_ai_active false when the subscription read rejects', async () => {
-            // false here means "not provably active" — the same display
-            // convention as the channels/inbox resolvers (meta-channel
-            // controller, channel-automation resolver, conversation service):
-            // an unreadable subscription never advertises AI as ON. The
-            // enforcement authority stays the worker guard, not this field.
+            // false here means "not provably active" — an unreadable status is
+            // 'unknown', never a proven pause (enforcement stays the worker
+            // guard, which fails open for the same input).
             Subscription.findOne.mockRejectedValue(new Error('db unavailable'));
             const res = await request(app).get('/api/shop/ai-settings');
             expect(res.status).toBe(200);
             expect(res.body.data.billing_ai_active).toBe(false);
+            expect(res.body.data.billing_ai_state).toBe('unknown');
         });
     });
 
