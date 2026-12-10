@@ -85,7 +85,10 @@ afterEach(() => {
 });
 
 describe('COLLECTING_NAME', () => {
-    test.each(['Confirm korun', 'ok', 'YES', 'হ্যাঁ', 'ji'])(
+    // Mission 2026-12-10 §5: navigation/control input must never be stored as
+    // a name — bare negations and checkout-control words are re-asked.
+    test.each(['Confirm korun', 'ok', 'YES', 'হ্যাঁ', 'ji', 'না', 'নাই', 'নেই', 'no', 'na', 'nope',
+        'বাতিল', 'ক্যানসেল', 'ক্যান্সেল', 'শেষ', 'sesh', 'done', 'ক্যানসেল করবেন না'])(
         're-prompts instead of storing "%s" as the name', async (echo) => {
             const session = makeSession();
             const res = await OrderSessionService.handleCurrentStep(session, echo, null);
@@ -95,7 +98,8 @@ describe('COLLECTING_NAME', () => {
             expect(res.prompt).toMatch(/নাম|name/i);
         });
 
-    test.each(['Evan', 'Jia', 'Hannan'])('accepts the real name "%s"', async (name) => {
+    // Exact-match only: genuine names containing keyword fragments stay valid.
+    test.each(['Evan', 'Jia', 'Hannan', 'Noor', 'Nahid', 'নাফিসা', 'Nayi Noor', 'Shesh Narayan'])('accepts the real name "%s"', async (name) => {
         const session = makeSession();
         const res = await OrderSessionService.handleCurrentStep(session, name, null);
 
@@ -196,6 +200,20 @@ describe('ORDER_SUMMARY confirmation → order + invoice', () => {
         expect(res.completed).toBe(false);
         expect(res.current_step).toBe('ORDER_SUMMARY');
         expect(createOrderInternal).not.toHaveBeenCalled();
+    });
+
+    // Mission 2026-12-10 §5: a bare "না" at the summary must neither confirm
+    // nor auto-cancel — and the reply must not assume an edit intent either.
+    test.each(['না', 'নাই', 'no', 'na'])('answers bare "%s" with a neutral clarification, state unchanged', async (answer) => {
+        const session = makeSession({ current_step: 'ORDER_SUMMARY', step_data: stepData });
+
+        const res = await OrderSessionService.handleCurrentStep(session, answer, null, { conversationId: 'conv-1' });
+
+        expect(res.completed).toBe(false);
+        expect(res.current_step).toBe('ORDER_SUMMARY');
+        expect(createOrderInternal).not.toHaveBeenCalled();
+        expect(res.prompt).toMatch(/নিশ্চিত করা হয়নি|not been confirmed/i);
+        expect(res.prompt).not.toMatch(/কী পরিবর্তন/);
     });
 
     test.each(['ha', 'confirm korun', 'জি'])('accepts an exact confirmation "%s"', async (answer) => {

@@ -410,6 +410,17 @@ const containsConfirmationNegation = (normalized) => {
     return tokens.some(token => NEGATION_TOKENS.has(token)) || normalized.includes('do not');
 };
 
+// Mission 2026-12-10 §5: navigation/control input must never be stored as a
+// free-text field (name/address/note/product). Whole-message EXACT match only —
+// genuine names merely containing a keyword ("Jia", "Noor", "নাফিসা") pass.
+const BARE_CONTROL_WORDS = new Set([
+    ...NEGATION_TOKENS,
+    'nope', 'cancel', 'বাতিল', 'ক্যানসেল', 'ক্যান্সেল', 'শেষ', 'sesh', 'shesh',
+]);
+// "ক্যানসেল করবেন না" / "চেকআউট করবেন না" style polite control phrases,
+// anchored to the WHOLE message so they cannot veto ordinary field answers.
+const NEGATED_CONTROL_RE = /^(?:ক্যানসেল|ক্যান্সেল|কনফার্ম|অর্ডার|চেকআউট|কার্ট)\s+(?:করবেন|করেন|করুন|করো|করব|করবো)\s+(?:না|নাই|নেই)$/;
+
 const authorizeSessionMutation = async (session, actionType, payload, {
     conversationId,
     traceId,
@@ -1002,10 +1013,11 @@ class OrderSessionService {
 
             case 'COLLECTING_NAME': {
                 const name = answer.trim();
-                // Customers often echo a confirmation ("confirm korun", "ok") right
-                // after the session starts — that's not their name. Exact-match only,
-                // so real names containing these substrings ("Jia", "Hannan") pass.
-                if (OrderSessionService.isBareConfirmationWord(name)) {
+                // Customers often echo a confirmation ("confirm korun", "ok") or a
+                // bare control word ("না", "শেষ", "বাতিল") right after the session
+                // starts — that's not their name. Exact-match only, so real names
+                // containing these substrings ("Jia", "Hannan", "নাফিসা") pass.
+                if (OrderSessionService.isBareConfirmationWord(name) || OrderSessionService.isBareControlWord(name)) {
                     prompt = pickLang(lang, 'অনুগ্রহ করে আপনার নাম লিখুন।', 'Please write your name.');
                     break;
                 }
@@ -1762,6 +1774,15 @@ class OrderSessionService {
 
                     completed = true;
                     prompt = orderPrompt;
+                } else if (OrderSessionService.isBareControlWord(answer)) {
+                    // Mission 2026-12-10 §5: bare "না"/negation at the summary neither
+                    // confirms nor auto-cancels — one neutral clarification, no
+                    // assumption that the customer wants an edit.
+                    nextStep = 'ORDER_SUMMARY';
+                    prompt = `${this.generateOrderSummary(session, step_data, lang)}\n\n` +
+                        pickLang(lang,
+                            'অর্ডারটি এখনো নিশ্চিত করা হয়নি। নিশ্চিত করতে "YES" লিখুন, কিছু বদলাতে চাইলে কী বদলাবেন লিখুন, বাতিল করতে "বাতিল" লিখুন।',
+                            'Your order has not been confirmed yet. Write "YES" to confirm, tell us what to change to edit, or write "cancel" to cancel.');
                 } else {
                     nextStep = 'ORDER_SUMMARY';
                     prompt = `${this.generateOrderSummary(session, step_data, lang)}\n\n` +
@@ -3008,6 +3029,16 @@ class OrderSessionService {
      */
     static isBareConfirmationWord(text) {
         return BARE_CONFIRMATIONS.has(normalizeConfirmationText(text));
+    }
+
+    /**
+     * Mission 2026-12-10 §5: whole-message bare negation / checkout-control
+     * input ("না", "no", "বাতিল", "শেষ", "ক্যানসেল করবেন না"). Exact-match
+     * only — never substring, so real names containing keyword fragments pass.
+     */
+    static isBareControlWord(text) {
+        const normalized = normalizeConfirmationText(text);
+        return BARE_CONTROL_WORDS.has(normalized) || NEGATED_CONTROL_RE.test(normalized);
     }
 
     static extractConfirmation(text) {
