@@ -289,6 +289,10 @@ const productInputPrompt = (lang, purpose = 'add') => {
 };
 const zoneLabel = (zone, lang) => (ZONE_LABELS[zone] ? pickLang(lang, ZONE_LABELS[zone].bn, ZONE_LABELS[zone].en) : zone);
 const gatewayLabel = (gw, lang) => (GATEWAY_LABELS[gw] ? pickLang(lang, GATEWAY_LABELS[gw].bn, GATEWAY_LABELS[gw].en) : gw);
+// WS-C P2 (2026-12-10 live leg): "অর্ডারটা কোন স্টেজে?" while an order is
+// awaiting merchant review must be answered about THAT order — the catalog
+// search lane turned it into a PRODUCT_NOT_FOUND reply.
+const ORDER_STATUS_QUESTION_RE = /\b(?:order\s+(?:status|stage|update|progress)|status\s+of\s+(?:my|the)\s+order|where\s+is\s+my\s+order)\b|অর্ডার.{0,24}(?:স্টেজ|স্ট্যাটাস|কোথায়|আপডেট|কবে|কখন)/i;
 
 // Bengali (০-৯) + English digits, and the most common BD spoken quantities, → integer.
 // Used by the COLLECTING_QUANTITY step so the bot verifies "koyta?" instead of
@@ -715,6 +719,22 @@ class OrderSessionService {
         // Spread into a new object so Sequelize's dirty-tracking detects the change
         const step_data = { ...(session.step_data || {}) };
         const lang = step_data.language || 'bn'; // single-language replies (match the customer)
+
+        // WS-C P2: a pending-review order answers its own status question.
+        if (step_data.merchant_review_pending && ORDER_STATUS_QUESTION_RE.test(String(answer || ''))) {
+            return {
+                session_id: session.id,
+                prompt: pickLang(lang,
+                    'আপনার অর্ডারটি নিশ্চিতকরণের অপেক্ষায় আছে — একজন টিম সদস্য এটি নিশ্চিত করবেন। অর্ডার নম্বর পাওয়ার পর স্টেজ জানাতে পারব।',
+                    'Your order is awaiting confirmation — a team member will confirm it. Once it has an order number I can share its status.'),
+                current_step: 'ORDER_SUMMARY',
+                state: 'AWAITING_CONFIRMATION',
+                step_data,
+                completed: false,
+                order_status_pending_answer: true,
+            };
+        }
+
         let nextStep = current_step;
         let prompt = '';
         let completed = false;
@@ -1254,6 +1274,10 @@ class OrderSessionService {
                 const orderConfirmation = this.extractConfirmation(answer);
                 if (orderConfirmation) {
                     if (!mutationsAllowed) {
+                        // WS-C P2: persist the review-pending marker so the next
+                        // order-status question is answered here, not by search.
+                        step_data.merchant_review_pending = true;
+                        try { await session.update({ step_data }); } catch { /* best-effort marker */ }
                         return {
                             session_id: session.id,
                             prompt: `${this.generateOrderSummary(session, step_data, lang)}\n\n` +
@@ -1423,6 +1447,11 @@ class OrderSessionService {
                         const confirmationInvalidated = priceChanged || stockChanged
                             || gateResult.reasonCode === 'material_state_revalidated'
                             || gateResult.reasonCode === 'customer_confirmation_valid';
+                        if (!confirmationInvalidated) {
+                            // WS-C P2: awaiting team review — see the pending marker note.
+                            step_data.merchant_review_pending = true;
+                            try { await session.update({ step_data }); } catch { /* best-effort marker */ }
+                        }
                         return {
                             session_id: session.id,
                             prompt: `${this.generateOrderSummary(session, step_data, lang)}\n\n` +
@@ -2043,12 +2072,20 @@ class OrderSessionService {
                 `Delivery charge ৳${zoneChoice.charge} (${zoneLabel(zoneChoice.zone, lang)}).`);
 
         if (gateways.length <= 1) {
-            // Only COD → don't ask "select a payment method", it's the sole option.
-            stepData.payment_method = gateways[0] || 'cod';
+            // WS-C P1 (2026-12-10 live leg): a single enabled gateway was
+            // announced as COD even when it was something else (self-mfs), so
+            // the customer read "COD" here and "bKash / Nagad / Rocket" in the
+            // summary — a contradictory commercial claim. The announced method
+            // must equal the stored one; the COD-only bytes stay identical.
+            const onlyGateway = gateways[0] || 'cod';
+            stepData.payment_method = onlyGateway;
+            const payLine = onlyGateway === 'cod'
+                ? pickLang(lang, 'পেমেন্ট: ক্যাশ অন ডেলিভারি (COD)।', 'Payment: Cash on Delivery (COD).')
+                : pickLang(lang, `পেমেন্ট: ${gatewayLabel(onlyGateway, 'bn')}।`, `Payment: ${gatewayLabel(onlyGateway, 'en')}.`);
             const ask = pickLang(lang,
-                'পেমেন্ট: ক্যাশ অন ডেলিভারি (COD)।\nকোনো বিশেষ নির্দেশনা আছে? (না থাকলে "না" লিখুন)',
-                'Payment: Cash on Delivery (COD).\nAny special instructions for your order? (type "no" if none)');
-            return { nextStep: 'COLLECTING_NOTES', prompt: `${chargeLine}\n${ask}` };
+                'কোনো বিশেষ নির্দেশনা আছে? (না থাকলে "না" লিখুন)',
+                'Any special instructions for your order? (type "no" if none)');
+            return { nextStep: 'COLLECTING_NOTES', prompt: `${chargeLine}\n${payLine}\n${ask}` };
         }
         // Multiple gateways → ask which. Pass null zoneChoice so buildPaymentPrompt
         // doesn't reprint the charge line we just showed.
