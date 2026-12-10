@@ -1562,6 +1562,7 @@ function createRecoveryControl({
             if (!providerSendSucceeded(sendResult)) {
                 const error = new Error('Provider did not confirm the holding message send');
                 error.code = 'PROVIDER_NO_SEND';
+                if (Array.isArray(sendResult?.providerComponents)) error.providerComponents = sendResult.providerComponents;
                 throw error;
             }
             providerAccepted = true;
@@ -4309,6 +4310,28 @@ async function processMessageJob(job) {
             };
         }
     }
+    // Mission §6 sequencing: bodies go out in order (text+QR first, then the
+    // card). If the QR-carrying body was ACKed but a LATER body failed, the
+    // chips are already visible in Messenger — stranding the row in GENERATED
+    // made those visible taps honest-but-rejected (INTERACTION_NOT_SENT).
+    // Mark it SENT (the GENERATED→SENT CAS is idempotent and never resurrects
+    // SUPERSEDED/CONSUMED/VOID rows) so the delivered choice stays usable;
+    // a later retry supersedes it and the old chip then rejects as stale.
+    // The MESSAGE itself still finalizes FAILED with full component evidence.
+    const markSentOnAckedQrComponent = async (errLike) => {
+        const interactionId = aiMessage?.metadata?.interaction_id || null;
+        if (!interactionId) return;
+        const comps = Array.isArray(errLike?.providerComponents) ? errLike.providerComponents : [];
+        if (!comps.some((c) => c && c.carriesQuickReplies && c.status === 'ACKNOWLEDGED')) return;
+        try {
+            const { markSent } = require('../modules/interactions/interactions.service');
+            await markSent(interactionId);
+            lifecycleLogger.info('INTERACTION_SENT_ON_PARTIAL_DELIVERY', {
+                shopId, conversationId, turnId, interactionId,
+                failedComponents: comps.filter((c) => c.status === 'FAILED').map((c) => c.index),
+            });
+        } catch (_) { /* text conversation unaffected */ }
+    };
     let sendResult = null;
     let providerSendAttempted = false;
     try {
@@ -4552,6 +4575,7 @@ async function processMessageJob(job) {
                 messageId: aiMessage?.id || null,
                 errorCode: err.code,
             });
+            await markSentOnAckedQrComponent(err);
             const finalized = await finalizeAiMessage(aiMessage, shopId, conversationId, {
                 delivered: false,
                 heldReason: 'provider_send_failed',
@@ -4581,6 +4605,7 @@ async function processMessageJob(job) {
             messageId: aiMessage?.id || null,
             errorCode: err.code || 'PROVIDER_SEND_FAILED',
         });
+        await markSentOnAckedQrComponent(err);
         const finalized = await finalizeAiMessage(aiMessage, shopId, conversationId, {
             delivered: false,
             heldReason: 'provider_send_failed',

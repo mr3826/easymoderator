@@ -1399,6 +1399,11 @@ class MetaMessengerProvider extends ChannelProvider {
             attempted: false,
             status: 'PENDING',
             providerMessageId: null,
+            // Mission §6 sequencing: lets the worker tell, per body, whether
+            // the delivered components included the quick replies — a text+QR
+            // ACK followed by a failed card body must keep the visible chips
+            // tappable instead of stranding them in GENERATED.
+            carriesQuickReplies: Boolean(body.message?.quick_replies?.length),
         }));
         const attachProviderState = (error) => {
             error.providerMessageIds = [...providerMessageIds];

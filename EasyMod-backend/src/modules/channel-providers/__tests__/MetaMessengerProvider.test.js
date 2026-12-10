@@ -1011,6 +1011,34 @@ describe('MetaMessengerProvider', () => {
             expect(axios.post).toHaveBeenCalledTimes(2);
         });
 
+        // Mission §6 sequencing: the per-body component evidence must say
+        // whether that body carried the quick replies, so the worker can keep
+        // a delivered-but-partially-failed proposal tappable.
+        test('component evidence marks which body carried the quick replies', async () => {
+            axios.post
+                .mockResolvedValueOnce({ data: { message_id: 'mid_qr_partial' } })
+                .mockRejectedValueOnce(Object.assign(
+                    new Error('card body rejected'),
+                    { response: { status: 400, data: { error: { code: 100, message: 'bad element' } } } },
+                ));
+
+            await expect(provider.sendMessage({
+                channel,
+                recipientId: 'PSID_QR_PARTIAL',
+                normalizedMessage: {
+                    text: 'Review summary',
+                    quick_replies: [{ title: 'Confirm order', content_type: 'text', payload: 'p1:x:checkout.confirm' }],
+                    product_card: { product_id: 'p-9', title: 'Card', image_url: 'https://cdn.example.com/card.jpg' },
+                },
+                decision,
+            })).rejects.toMatchObject({
+                providerComponents: [
+                    expect.objectContaining({ type: 'text', status: 'ACKNOWLEDGED', carriesQuickReplies: true }),
+                    expect.objectContaining({ type: 'template', status: 'FAILED', carriesQuickReplies: false }),
+                ],
+            });
+        });
+
         test('fails closed when Meta accepts a request without returning a message ID', async () => {
             axios.post.mockResolvedValueOnce({ data: {} });
 
