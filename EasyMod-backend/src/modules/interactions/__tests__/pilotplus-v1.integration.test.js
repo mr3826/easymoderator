@@ -203,6 +203,53 @@ describe('P+02 interaction kernel — real database semantics', () => {
         expect(stale).toMatchObject({ resolved: false, code: 'INTERACTION_STALE_CONTEXT' });
     });
 
+    // Mission 2026-12-10 §5 invariant 4 (the gap J10's flow exposed): a
+    // SAME-PRICE quantity edit through the real step machine must invalidate
+    // an already-delivered Confirm row — revalidation only catches price/stock
+    // drift, so without the cleared approval hash the stale tap could commit a
+    // cart the customer never re-approved.
+    test('a same-price cart edit invalidates the delivered Confirm tap (real processStep path)', async () => {
+        const OrderSessionService = require('../../order/order-session-standalone.service');
+        const shop = await fx.makeShop();
+        await enableFlag(shop.id, 'interaction_choices', true);
+        const customer = await fx.makeCustomer(shop);
+        const conversation = await fx.makeConversation(shop, customer);
+        const session = await OrderSession.create({
+            ...SESSION_BASE(), shop_id: shop.id, customer_id: customer.id, conversation_id: conversation.id,
+        });
+
+        const proposal = await interactions.createProposal({
+            shopId: shop.id, customerId: customer.id, customerChannelId: 'psid-it-1',
+            conversationId: conversation.id, kind: 'CHECKOUT_DECISION', language: 'en',
+            session, contextVersion: interactions.contextVersionFor(session),
+        });
+        await interactions.markSent(proposal.interactionId);
+        const confirmPayload = proposal.options.find((o) => o.option_id === 'checkout.confirm').payload;
+        expect(confirmPayload).toBeTruthy();
+
+        const step = await OrderSessionService.processStep(session.id, shop.id, 'Lawn 2 ta kore dao', null, {
+            conversationId: conversation.id, mutationsAllowed: true,
+        });
+        expect(step.current_step).toBe('ORDER_SUMMARY');
+        expect(step.step_data.cart[0].quantity).toBe(2);
+        expect(step.step_data.confirmed_summary_hash).toBeUndefined();
+
+        const stale = await interactions.resolveInteraction({
+            payload: confirmPayload, shopId: shop.id, customerChannelId: 'psid-it-1',
+            metaChannelId: null, conversationId: conversation.id, mutationsAllowed: true,
+        });
+        expect(stale).toMatchObject({ resolved: false, code: 'INTERACTION_STALE_CONTEXT' });
+        const Model = require('../interaction.entity');
+        const row = await Model.findByPk(proposal.interactionId);
+        expect(row.status).toBe('SENT'); // refused cleanly — never claimed, no side effect
+
+        // The fresh post-edit context re-binds: a newly authored proposal carries
+        // the new version, and the machine's own confirm path (commerce-journey
+        // J5 + the double-delivery test above) owns the one-order execution.
+        const reloaded = await OrderSession.findByPk(session.id);
+        expect(interactions.contextVersionFor(reloaded)).not.toBe(row.bound_context_version);
+    });
+
     test('supersession keeps at most one live proposal per conversation+kind', async () => {
         const shop = await fx.makeShop();
         const customer = await fx.makeCustomer(shop);
