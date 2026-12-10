@@ -35,6 +35,15 @@ vi.mock("@/api/domains/meta-channels", () => ({
 vi.mock("@/api/domains/delivery", () => ({
   getDeliveryReadiness: vi.fn().mockResolvedValue({ providers: [] }),
 }));
+// Dashboard now reads tenant billing standing via useQuery. Stub the hook with
+// a neutral pending read so this file exercises page STATE behavior, not the
+// query wiring (per-state rendering is pinned in BusinessHealth.test.tsx).
+// This also keeps the suite provider-free (the real hook needs a QueryClient).
+vi.mock("@/api/domains/billingStanding", () => ({
+  useBillingStanding: () => ({ data: undefined, isPending: true, isPaused: false, isError: false }),
+  billingStandingQueryKey: (shopId: string | null) => ["billing-standing", shopId],
+  BILLING_STANDING_ROOT_KEY: ["billing-standing"],
+}));
 
 const { tMock } = vi.hoisted(() => ({
   tMock: (key: string, opts?: Record<string, unknown>) => {
