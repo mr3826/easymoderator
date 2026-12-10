@@ -3110,7 +3110,15 @@ async function processMessageJob(job) {
                     // Mission §5: option copy may advertise taps ONLY when a row
                     // was actually authored (and sent) on this turn — never a
                     // button that is not in the send.
-                    if (turnInteractionId && proposalKind === 'CHECKOUT_DECISION' && confirmEligible === false) {
+                    // Mission §5 (revised): option copy must name the taps on EVERY
+                    // turn that authors a decision/resume/support row and sends its
+                    // chips — not just the confirmEligible-false DECISION. Summary,
+                    // resume and support replies ship chips too; the copy that never
+                    // mentioned them was the gap. PRODUCT_SELECTION keeps its own
+                    // numbered picker framing, and a turn with no authored row stays
+                    // byte-identical (flag-ON no-op below).
+                    if (turnInteractionId && (proposalKind === 'CHECKOUT_DECISION'
+                        || proposalKind === 'CHECKOUT_RESUME' || proposalKind === 'HUMAN_SUPPORT')) {
                         orderFlow = {
                             ...orderFlow,
                             response: `${orderFlow.response || ''}\n\n${detectedLanguage === 'en'
