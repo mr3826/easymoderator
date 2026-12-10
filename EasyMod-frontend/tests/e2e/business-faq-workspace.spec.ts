@@ -49,7 +49,7 @@ async function setupRoutes(page: Page) {
         const method = request.method();
         const known =
             ['/api/csrf', '/api/auth/me', '/api/auth/signin', '/api/setup/status', '/api/subscription',
-                '/api/notifications/in-app', '/api/commercial/claims', '/api/public/commercial-contract',
+                '/api/notifications/in-app', '/api/commercial/claims', '/api/commercial/billing-standing', '/api/public/commercial-contract',
                 '/api/shop/business-info', '/api/shop/business-policies', '/api/shop/list',
                 '/api/knowledge/faqs', '/api/knowledge/gap-suggestions', '/api/knowledge/faq/search',
                 '/api/order/counts', '/api/conversation/needs-reply-count', '/api/product/stock-exceptions', '/api/shop/delivery/readiness', '/api/channels/meta']
@@ -88,6 +88,7 @@ async function setupRoutes(page: Page) {
             const surface = url.searchParams.get('surface') ?? 'usage-banner';
             return route.fulfill({ json: json({ surface, locale: 'en', contractVersion: '1.0.0', registryHash: `sha256:${'a'.repeat(64)}`, decisions: [] }) });
         }
+        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
         if (path === '/api/public/commercial-contract') {
             return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: `sha256:${'b'.repeat(64)}` }) });
         }

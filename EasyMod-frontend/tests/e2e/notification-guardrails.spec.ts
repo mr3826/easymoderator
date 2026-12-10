@@ -34,6 +34,7 @@ const baseStatus = {
 const KNOWN_PATHS = new Set([
     '/api/csrf', '/api/auth/me', '/api/auth/signin', '/api/setup/status', '/api/subscription',
     '/api/notifications/in-app', '/api/notifications/telegram', '/api/commercial/claims',
+    '/api/commercial/billing-standing',
     '/api/public/commercial-contract', '/api/notifications/subscriptions',
 
     // A6 W3: Phase 1 shell/dashboard read sources (D1 badges, D6 chip, D7 readiness).
@@ -98,6 +99,7 @@ async function setupRoutes(page: Page, options: { connected?: boolean } = {}) {
             const registryHash = `sha256:${'a'.repeat(64)}`;
             return route.fulfill({ json: json({ surface, locale: 'en', contractVersion: '1.0.0', registryHash, decisions: [] }) });
         }
+        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
         if (path === '/api/public/commercial-contract') {
             return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: `sha256:${'b'.repeat(64)}` }) });
         }

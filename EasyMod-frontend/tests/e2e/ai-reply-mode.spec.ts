@@ -182,6 +182,7 @@ function isKnownApiPath(path: string): boolean {
     '/api/channels/meta',
     '/api/audit',
     '/api/commercial/claims',
+    '/api/commercial/billing-standing',
     '/api/public/commercial-contract',
     // A6 W3: Phase 1 shell/dashboard read sources (D1 badges, D6 chip, D7).
     '/api/order/counts',
@@ -552,6 +553,7 @@ async function setupRoutes(page: Page, options: RouteOptions = {}): Promise<Rout
           decisions,
         }));
       }
+      if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill(jsonResponse({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }));
 
       // The dashboard also resolves the public commercial contract (terms/price).
       if (path === '/api/public/commercial-contract' && method === 'GET') {

@@ -94,7 +94,7 @@ async function setupRoutes(page: Page, seedRows: Row[] = []) {
 
         const knownExact = new Set([
             '/api/csrf', '/api/auth/me', '/api/auth/signin', '/api/setup/status', '/api/subscription',
-            '/api/notifications/in-app', '/api/commercial/claims', '/api/public/commercial-contract',
+            '/api/notifications/in-app', '/api/commercial/claims', '/api/commercial/billing-standing', '/api/public/commercial-contract',
             '/api/shop/me', '/api/payment/accounts', '/api/payment/policy', '/api/payment/claims',
             '/api/order/counts', '/api/conversation/needs-reply-count', '/api/product/stock-exceptions',
             '/api/shop/delivery/readiness', '/api/channels/meta',
@@ -121,6 +121,7 @@ async function setupRoutes(page: Page, seedRows: Row[] = []) {
         if (path === '/api/setup/status') return route.fulfill({ json: json({ complete: true }) });
         if (path === '/api/subscription') return route.fulfill({ json: json({ plan: 'MERCHANT', status: 'active' }) });
         if (path === '/api/commercial/claims') return route.fulfill({ json: json({ surface: 'usage-banner', locale: 'en', contractVersion: '1.0.0', decisions: [] }) });
+        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
         if (path === '/api/public/commercial-contract') return route.fulfill({ json: json({ contract_version: '1.0.0' }) });
         if (path === '/api/shop/me') return route.fulfill({ json: json({ ...mockShop, settings: {} }) });
         if (path === '/api/order/counts') return route.fulfill({ json: json({ total: 0 }) });

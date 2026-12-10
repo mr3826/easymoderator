@@ -34,6 +34,7 @@ const baseSettings = () => ({
 const KNOWN_PATHS = new Set([
     '/api/csrf', '/api/auth/me', '/api/auth/signin', '/api/setup/status', '/api/subscription',
     '/api/notifications/in-app', '/api/notifications/telegram', '/api/commercial/claims',
+    '/api/commercial/billing-standing',
     '/api/public/commercial-contract', '/api/shop/business-info', '/api/shop/ai-settings',
     '/api/shop/ai/emergency-stop', '/api/shop/ai/emergency-resume', '/api/channels/meta',
     '/api/conversation/events', '/api/dashboard/metrics', '/api/dashboard/queue', '/api/order',
@@ -102,6 +103,7 @@ async function setupRoutes(page: Page, opts: { role?: string; stopped?: boolean 
             const surface = url.searchParams.get('surface') ?? 'usage-banner';
             return route.fulfill({ json: json({ surface, locale: 'en', contractVersion: '1.0.0', registryHash: `sha256:${'a'.repeat(64)}`, decisions: [] }) });
         }
+        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
         if (path === '/api/public/commercial-contract') return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: `sha256:${'b'.repeat(64)}` }) });
         if (path === '/api/notifications/in-app') return route.fulfill({ json: json([]) });
         if (path === '/api/notifications/telegram') return route.fulfill({ json: json({ connected: false }) });

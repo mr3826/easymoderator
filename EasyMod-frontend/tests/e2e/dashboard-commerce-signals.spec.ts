@@ -35,7 +35,7 @@ const KNOWN_PATHS = new Set([
     '/api/dashboard/metrics', '/api/dashboard/queue', '/api/order', '/api/subscription',
     '/api/notifications/in-app', '/api/shop/business-info', '/api/shop/ai-settings',
     '/api/conversation', '/api/inbox/actions', '/api/channels/meta',
-    '/api/commercial/claims', '/api/public/commercial-contract',
+    '/api/commercial/claims', '/api/commercial/billing-standing', '/api/public/commercial-contract',
     '/api/order/counts', '/api/conversation/needs-reply-count',
     '/api/product/stock-exceptions', '/api/shop/delivery/readiness',
 ]);
@@ -247,6 +247,7 @@ async function setupRoutes(page: Page, initial: Partial<Fixture> = {}) {
             return route.fulfill({ json: json(readinessPayload(cfg.readiness)) });
         }
         if (path === '/api/commercial/claims') return route.fulfill({ json: json({ surface: 'usage-banner', locale: 'en', contractVersion: '1.0.0', registryHash: 'sha256:' + 'a'.repeat(64), decisions: [] }) });
+        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
         if (path === '/api/public/commercial-contract') return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: 'sha256:' + 'b'.repeat(64) }) });
         if (/^\/api\/conversation\/[\w-]+$/.test(path)) return route.fulfill({ json: json({ id: 'conv-1', unreadCount: 0, needs_merchant_reply: false }) });
         return route.fulfill({ json: json([]) });
