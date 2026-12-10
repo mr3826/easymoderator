@@ -29,7 +29,7 @@ import {
   type InvoiceBillingLine,
 } from "@/api/domains/subscription";
 import { useCommercialContract } from "@/api/domains/commercialContract";
-import { useBillingStanding } from "@/api/domains/billingStanding";
+import { BILLING_STANDING_ROOT_KEY, useBillingStanding } from "@/api/domains/billingStanding";
 import type { Invoice } from "@/api/types/subscription";
 import { buildApiUrl, isBkashEnabled } from "@/app/lib/config";
 import { formatBdt, formatBdtBn } from "@/shared/contracts/commercial-contract";
@@ -197,7 +197,7 @@ export default function Subscription() {
       setSuccess(t("subscription.invoicePaymentSuccess"));
       // Settlement seam: the standing read is the live fact — refresh every
       // ['billing-standing'] entry the moment the invoice is confirmed paid.
-      await queryClient.invalidateQueries({ queryKey: ["billing-standing"] });
+      await queryClient.invalidateQueries({ queryKey: BILLING_STANDING_ROOT_KEY });
       await loadInvoices();
     } catch (paymentError) {
       setError(getErrorMessage(paymentError, t("subscription.paymentVerifyFailed")));

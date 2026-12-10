@@ -197,6 +197,11 @@ describe('Shop AI Settings API', () => {
         });
 
         it('reports billing_ai_active false when the subscription read rejects', async () => {
+            // false here means "not provably active" — the same display
+            // convention as the channels/inbox resolvers (meta-channel
+            // controller, channel-automation resolver, conversation service):
+            // an unreadable subscription never advertises AI as ON. The
+            // enforcement authority stays the worker guard, not this field.
             Subscription.findOne.mockRejectedValue(new Error('db unavailable'));
             const res = await request(app).get('/api/shop/ai-settings');
             expect(res.status).toBe(200);

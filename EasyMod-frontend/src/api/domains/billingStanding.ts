@@ -65,6 +65,10 @@ export async function getBillingStanding(): Promise<BillingStanding> {
   return parseBillingStanding(response.data.data);
 }
 
+// Root prefix for every shop's standing query. invalidateQueries with this
+// matches all shops (partial key), so a settlement clears the warning at once.
+export const BILLING_STANDING_ROOT_KEY = ["billing-standing"] as const;
+
 export function billingStandingQueryKey(shopId: string | null | undefined) {
   return ["billing-standing", shopId] as const;
 }

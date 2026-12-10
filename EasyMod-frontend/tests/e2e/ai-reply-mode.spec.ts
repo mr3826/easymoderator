@@ -508,9 +508,10 @@ async function setupRoutes(page: Page, options: RouteOptions = {}): Promise<Rout
         return route.fulfill(jsonResponse({ id: 'audit-1' }, 201));
       }
 
-      // ADR-0011: the authenticated dashboard mounts the billing-standing banner,
-      // whose ClaimProvider evaluates claims for the usage-banner surface. An
-      // empty decision set is fail-closed: the banner renders nothing.
+      // ADR-0011: authenticated surfaces mount ClaimProviders (the shell banner
+      // is retired; standing is per-surface), so claim evaluation and the public
+      // contract are fetched with the app chrome. An empty decision set is
+      // fail-closed: no claim copy renders.
       //
       // The inbox's AI controls (draft suggestion, "AI is replying", Take over)
       // are gated by useSubscriptionFeatures, which now resolves the

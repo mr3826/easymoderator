@@ -89,6 +89,7 @@ vi.mock('@/api/domains/commercialContract', () => ({
 vi.mock('@/api/domains/billingStanding', () => ({
   useBillingStanding: mocks.useBillingStanding,
   billingStandingQueryKey: (shopId: string | null) => ['billing-standing', shopId],
+  BILLING_STANDING_ROOT_KEY: ['billing-standing'],
 }));
 
 vi.mock('@/api/domains/subscription', async (importOriginal) => ({

@@ -218,7 +218,6 @@
     "todayQueue": "Today's Queue"
   },
   "billingStanding": {
-    "manage": "View billing",
     "overdueBody": "New courier bookings and automated AI replies are paused until the overdue bill is paid. Your manual inbox and full history remain available.",
     "overdueTitle": "Billing overdue — automation paused",
     "payCta": "Pay now",

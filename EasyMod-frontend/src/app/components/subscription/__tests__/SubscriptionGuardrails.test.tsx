@@ -27,6 +27,7 @@ const { mockUseBillingStanding } = vi.hoisted(() => ({ mockUseBillingStanding: v
 vi.mock('@/api/domains/billingStanding', () => ({
   useBillingStanding: mockUseBillingStanding,
   billingStandingQueryKey: (shopId: string | null) => ['billing-standing', shopId],
+  BILLING_STANDING_ROOT_KEY: ['billing-standing'],
 }));
 
 vi.mock('@/api/domains/subscription', async (importOriginal) => ({
