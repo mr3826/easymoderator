@@ -2819,7 +2819,10 @@ async function processMessageJob(job) {
                 return { skipped: true, reason: 'interactions_disabled', conversationId };
             }
         }
-        if (!payloadToResolve && /^[1-9]$/.test(String(effMessage || '').trim())) {
+        // interaction/1.1.0: the registry renders up to 13 numbered slots and
+        // findNumberedLivePayload accepts 1–13 — the typed equivalence covers
+        // the same range (was 1–9, leaving slots 10–13 unreachable by digits).
+        if (!payloadToResolve && /^(?:[1-9]|1[0-3])$/.test(String(effMessage || '').trim())) {
             try {
                 const pilotFeatures = require('../modules/pilot-features/pilot-features.service');
                 if (await pilotFeatures.isInteractionChoicesEnabled(shopId)) {

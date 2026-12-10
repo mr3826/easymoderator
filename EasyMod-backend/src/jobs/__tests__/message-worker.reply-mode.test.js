@@ -1923,3 +1923,26 @@ test('RESUME authoring byte-identity: flag ON but no row authored ⇒ no option 
     expect(sent.normalizedMessage.text).not.toMatch(/pick an option below|নিচের অপশন/iu);
 });
 
+// Mission §5 / interaction/1.1.0 — typed-digit equivalence must cover the full
+// 13-slot registry (the worker previously tested /^[1-9]$/ while the kernel
+// resolves 1–13; slots 10–13 were unreachable by typed digits).
+test('T7: typed "12" consults the numbered-live-payload resolver', async () => {
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    await processMessageJob(makeJob({ message: '12' }));
+    expect(mockFindNumberedLivePayload).toHaveBeenCalledWith(
+        expect.objectContaining({ number: '12' }),
+    );
+});
+
+test('T7: typed "14" is outside the registry and never consults it', async () => {
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    await processMessageJob(makeJob({ message: '14' }));
+    expect(mockFindNumberedLivePayload).not.toHaveBeenCalled();
+});
+
+test('T7: flag OFF — digits never consult the resolver (byte-identical capture path)', async () => {
+    mockIsInteractionChoicesEnabled.mockResolvedValue(false);
+    mockHandleOrderFlow.mockResolvedValue({ handled: false });
+    await processMessageJob(makeJob({ message: '2' }));
+    expect(mockFindNumberedLivePayload).not.toHaveBeenCalled();
+});
