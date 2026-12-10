@@ -4,6 +4,7 @@ const {
     PENDING_BANGLA_LANGUAGE_QA_LITERALS,
     classify,
     hasPurchaseIntent,
+    isNegatedCancel,
     isNegatedMutation,
     isOrderCancel,
     isNegatedPurchase,
@@ -23,7 +24,7 @@ describe('Stage-2 deterministic intent rules', () => {
         expect(result.intentId).toBe(intentId);
         expect(result.domain).toBe(domain);
         expect(result.source).toBe('RULE');
-        expect(result.matchedRule).toMatch(/^1\.1\.0:/);
+        expect(result.matchedRule).toMatch(/^1\.2\.0:/);
     });
 
     test.each([
@@ -188,5 +189,31 @@ describe('pre-move order-flow characterization', () => {
 
     test.each(['লাগবে না', 'lagbe na', 'আর লাগবে না', 'ar lagbe na', 'no', 'না', 'no, confirm this', 'cancel blue shirt', 'হ্যাঁ', 'yes', 'John Doe', 'Mirpur 10'])('isOrderCancel remains false for %s', (message) => {
         expect(isOrderCancel(message)).toBe(false);
+    });
+});
+
+// Mission 2026-12-10 §5: Bangla-script loanword cancel + honorific negated
+// purchase must be intercepted by the negation family — never captured as
+// field data, never executed as the negated action.
+describe('negation near-miss coverage (mission 2026-12-10)', () => {
+    test.each(['ক্যানসেল করবেন না', 'ক্যান্সেল করবেন না', 'ক্যানসেল করবেন নাই', 'cancel korun na'])(
+        '"%s" is negated cancel + negated mutation, never a cancel command', (text) => {
+            expect(isNegatedCancel(text)).toBe(true);
+            expect(isNegatedMutation(text)).toBe(true);
+            expect(isOrderCancel(text)).toBe(false);
+        });
+
+    test('"এখনই অর্ডার করবেন না" is a negated purchase classified to chat, never purchase', () => {
+        expect(isNegatedPurchase('এখনই অর্ডার করবেন না')).toBe(true);
+        expect(classify('এখনই অর্ডার করবেন না').intentId).toBe('GENERAL_CHAT_OR_UNKNOWN');
+        expect(isNegatedMutation('এখনই অর্ডার করবেন না')).toBe(true);
+    });
+
+    test('positive forms and name fragments stay unaffected', () => {
+        expect(isNegatedCancel('ক্যানসেল করুন')).toBe(false);
+        expect(isNegatedMutation('নাফিসা')).toBe(false);
+        expect(isNegatedPurchase('অর্ডার করব')).toBe(false);
+        expect(isNegatedPurchase('অর্ডার করবেন?')).toBe(false);
+        expect(hasPurchaseIntent('অর্ডার করব')).toBe(true);
     });
 });

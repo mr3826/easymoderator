@@ -2,7 +2,10 @@
 
 const { resolveDomain } = require('../contracts/intent.contract');
 
-const RULESET_VERSION = '1.1.0';
+// 1.2.0 (mission 2026-12-10): Bangla-script loanword cancel negation
+// (ক্যানসেল) + honorific negated purchase (করবেন/করেন না). Additive guards —
+// no previously-positive phrase changes classification.
+const RULESET_VERSION = '1.2.0';
 
 // Existing order-flow literals. Keep these sets in this module so every
 // deterministic caller shares the exact same characterization surface.
@@ -210,7 +213,10 @@ const isNegatedCancel = (message) => {
     const text = normalizeForIntent(String(message || '').toLowerCase().trim());
     return /\b(?:don't|dont|do\s+not|no)\b.*\bcancel\b.*\b(?:order|session|checkout)?\b/i.test(text)
         || /\bcancel\b.*\b(?:no|not|na|না)\b/i.test(text)
-        || /বাতিল.*(?:না|নাই|নেই)/i.test(text);
+        || /বাতিল.*(?:না|নাই|নেই)/i.test(text)
+        // Mission 2026-12-10: Bangla-script loanword ("ক্যানসেল করবেন না") was
+        // captured as field data because only ASCII cancel / বাতিল matched.
+        || /ক্যান(?:স|্স)েল.*?(?:না|নাই|নেই)(?:\s|[!?.,;:]|$)/i.test(text);
 };
 
 const isOrderCancel = (message) => {
@@ -225,7 +231,8 @@ const isNegatedPurchase = (message) => {
     const text = normalizeForIntent(String(message || '').toLowerCase().trim());
     return /\b(?:don't|dont|do\s+not|never)\s+(?:want\s+to\s+)?(?:order|buy|purchase)\b/i.test(text)
         || /\b(?:order|buy|purchase)\s+(?:korbo|dibo|korte\s+chai|dite\s+chai)\s+na\b/i.test(text)
-        || /(?:অর্ডার\s+(?:করব|করবো|দিব|দিবো|দে)|কিনব|কিনবো|নিব|নিবো)\s+না(?:\s|$)/i.test(text)
+        // Honorific forms too: "এখনই অর্ডার করবেন না" is the same negation.
+        || /(?:অর্ডার\s+(?:করব|করবো|দিব|দিবো|দে|করবেন|করেন)|কিনব|কিনবো|নিব|নিবো)\s+না(?:\s|$)/i.test(text)
         || /\bna\s+hoile\b/i.test(text);
 };
 
@@ -236,7 +243,7 @@ const isNegatedMutation = (message) => {
         || /\b(?:order|buy|purchase|confirm|checkout|proceed|add|remove|delete|change|edit|quantity|cart|cancel)\b.*\b(?:no|not|don't|dont|can't|cannot|na|nai|nei)\b/i.test(text)
         || /\bcancel\b.*\b(?:checkout|order|cart)\b/i.test(text)
         || /\b(?:confirm|checkout|proceed)\b.*\b(?:but|change|edit|instead|not)\b/i.test(text)
-        || /(?:অর্ডার|কনফার্ম|চেকআউট|কার্ট|বাদ|সরাও|যোগ|বদল|পরিমাণ).*?(?:না|নাই|নেই)(?:\s|[!?.,;:]|$)/i.test(text);
+        || /(?:অর্ডার|কনফার্ম|চেকআউট|কার্ট|বাদ|সরাও|যোগ|বদল|পরিমাণ|ক্যান(?:স|্স)েল).*?(?:না|নাই|নেই)(?:\s|[!?.,;:]|$)/i.test(text);
 };
 
 const isShadowPurchase = (message) => {
