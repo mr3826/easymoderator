@@ -44,9 +44,9 @@ export function resolveAiBillingDisplay(
   aiActive: ShopAISettings["billing_ai_active"],
   standing: { overdue?: boolean } | null | undefined,
 ): AiBillingDisplay {
-  // Legacy payloads without the tri-state: active-only truthy; an old false
-  // conflated blocked with unknown, so it resolves to 'unknown', never a
-  // billing cause.
+  // Legacy payloads without the tri-state: a false boolean conflated blocked
+  // with unknown, so it resolves to 'unknown', never a billing cause; a
+  // payload with no billing info at all stays 'none' (nothing is claimed).
   const effective = state ?? (aiActive === undefined ? undefined : aiActive ? "active" : "unknown");
   if (effective === "unknown") return "unknown";
   if (effective !== "blocked") return "none";
