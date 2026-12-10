@@ -311,6 +311,39 @@ describe('quantity correction parsing (detectQuantityCorrection)', () => {
     });
 });
 
+// Mission §5 invariant 4: every pending-cart write invalidates the approved
+// summary binding, so an old Confirm tap can never commit an edited cart.
+describe('confirmed_summary_hash invalidation on cart writes', () => {
+    test('typed quantity capture clears the stale approval hash', async () => {
+        productSearch.checkStock.mockResolvedValue({ available: true });
+        const session = makeSession({
+            current_step: 'COLLECTING_QUANTITY',
+            step_data: { confirmed_summary_hash: 'HASH-Q' },
+            product_info: { id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 10, track_quantity: true },
+        });
+        const res = await OrderSessionService.handleCurrentStep(session, '2', null);
+        expect(res.current_step).toBe('ADD_MORE');
+        expect(res.step_data.confirmed_summary_hash).toBeUndefined();
+    });
+
+    test('cart edit at the summary clears the stale approval hash', async () => {
+        const session = makeSession({
+            current_step: 'ORDER_SUMMARY',
+            step_data: {
+                confirmed_summary_hash: 'HASH-E',
+                name: 'Evan', phone: '01886895874', address: 'Mirpur, Dhaka',
+                delivery_charge: 60, payment_method: 'cod',
+                cart: [{ product_id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 2 }],
+            },
+            product_info: null,
+        });
+        const res = await OrderSessionService.handleCurrentStep(session, 'Azal 1 ta kore dao', null);
+        expect(res.current_step).toBe('ORDER_SUMMARY');
+        expect(res.step_data.cart[0].quantity).toBe(1);
+        expect(res.step_data.confirmed_summary_hash).toBeUndefined();
+    });
+});
+
 describe('detectCartEdit — corrected quantity before yes/no', () => {
     const cart2 = [
         { name: 'Jamdani Saree', quantity: 2, price: 3000 },
@@ -1366,6 +1399,38 @@ describe('OT-03 bindVariant — variant collection into the pending session cart
         const upd = session.update.mock.calls.find(([patch]) => patch.product_info);
         expect(upd[0].product_info).toMatchObject({ id: 'prod-1', variant_id: 'var-m', variant_label: 'M' });
         expect(upd[0].product_info.stock_snapshot).toBe(8); // untouched catalog facts survive
+    });
+
+    // Mission §5 invariant 4: any cart change must invalidate a previously
+    // approved summary (bound_context_version pins confirmed_summary_hash).
+    test('bindVariant clears confirmed_summary_hash on the cart line', async () => {
+        const session = ot3Session({
+            step_data: {
+                language: 'en',
+                confirmed_summary_hash: 'HASH-1',
+                cart: [{ product_id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1 }],
+            },
+        });
+        await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true, variant: { label: 'M' },
+        });
+        const upd = session.update.mock.calls.find(([patch]) => patch.step_data);
+        expect(upd[0].step_data.confirmed_summary_hash).toBeUndefined();
+        expect(session.step_data.confirmed_summary_hash).toBeUndefined();
+    });
+
+    test('bindVariant clears the approval hash even when only product_info is being configured', async () => {
+        const session = ot3Session({
+            current_step: 'COLLECTING_QUANTITY',
+            step_data: { language: 'en', confirmed_summary_hash: 'HASH-2' },
+            product_info: { id: 'prod-1', name: 'Azal Lawn', price: 1650, quantity: 1, track_quantity: true, stock_snapshot: 8 },
+        });
+        await OrderSessionService.bindVariant(session, 'prod-1', 'var-m', {
+            shopId: 'shop-1', customerChannelId: 'psid-ot3', mutationsAllowed: true, variant: { label: 'M' },
+        });
+        const upd = session.update.mock.calls.find(([patch]) => patch.product_info);
+        expect(upd[0].step_data).toBeDefined();
+        expect(upd[0].step_data.confirmed_summary_hash).toBeUndefined();
     });
 
     test('another customer cannot bind into this session — rejected BEFORE any gate call', async () => {

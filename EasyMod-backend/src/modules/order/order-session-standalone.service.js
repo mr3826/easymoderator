@@ -964,6 +964,7 @@ class OrderSessionService {
                     }, { conversationId, traceId, mutationsAllowed });
                     verifySessionMutationAuthorization(session, 'EDIT_PREORDER_CART', cartGate);
                     step_data.cart = [...(step_data.cart || []), cartItem];
+                    OrderSessionService.invalidateSummaryApproval(step_data);
                     nextStep = 'ADD_MORE';
                     prompt = OrderSessionService.buildAddMorePrompt(pi, step_data.cart, lang);
                 } else {
@@ -3384,6 +3385,7 @@ class OrderSessionService {
             }, { conversationId, traceId, mutationsAllowed });
             verifySessionMutationAuthorization(session, 'EDIT_PREORDER_CART', cartGate);
             step_data.cart = [...(step_data.cart || []), item];
+            OrderSessionService.invalidateSummaryApproval(step_data);
             added.push(item);
         }
 
@@ -3419,6 +3421,20 @@ class OrderSessionService {
     }
 
     // ─── Per-line cart editing (at the summary) ───────────────────────────────
+
+    /**
+     * Mission §5 invariant 4: once the pending cart changes, the summary the
+     * customer approved is no longer what a Confirm tap would commit.
+     * bound_context_version pins `step:confirmed_summary_hash`, so clearing the
+     * hash (inside the SAME session.update as the cart write — never a second
+     * race-prone write) makes every previously authored Confirm row reject
+     * honestly as stale. The confirm attempt re-stamps a FRESH hash (OSS:1291),
+     * and the order idempotency key derives from the confirm-time hash, so the
+     * one-order guarantee is untouched.
+     */
+    static invalidateSummaryApproval(stepData) {
+        if (stepData && stepData.confirmed_summary_hash) delete stepData.confirmed_summary_hash;
+    }
 
     /**
      * Mission 2026-12-10 §5 — quantity SELF-CORRECTION ("না, ২টা না, একটা"
@@ -3545,6 +3561,7 @@ class OrderSessionService {
             if (!newCart.length) {
                 // Removed the last line — the cart is empty; ask what to order next.
                 step_data.cart = [];
+                OrderSessionService.invalidateSummaryApproval(step_data);
                 session.product_info = null;
                 await session.update({ product_info: null });
                 return {
@@ -3556,8 +3573,10 @@ class OrderSessionService {
                 };
             }
             step_data.cart = newCart;
+            OrderSessionService.invalidateSummaryApproval(step_data);
         } else if (edit.action === 'setqty') {
             step_data.cart = cart.map((c, i) => (i === edit.index ? { ...c, quantity: edit.quantity } : c));
+            OrderSessionService.invalidateSummaryApproval(step_data);
         }
         return {
             nextStep: 'ORDER_SUMMARY',
@@ -3695,6 +3714,7 @@ class OrderSessionService {
                 if (price !== null) line.price = price;
                 return line;
             });
+            OrderSessionService.invalidateSummaryApproval(stepData);
             await session.update({ step_data: stepData, last_activity_at: new Date() });
             session.step_data = stepData;
             return {
@@ -3709,8 +3729,10 @@ class OrderSessionService {
             if (label) nextPi.variant_label = label; else delete nextPi.variant_label;
             if (price !== null) nextPi.price = price;
             const patch = { product_info: nextPi, last_activity_at: new Date() };
-            if (stepData.product_info) {
-                stepData.product_info = nextPi;
+            const hadHash = Boolean(stepData.confirmed_summary_hash);
+            OrderSessionService.invalidateSummaryApproval(stepData);
+            if (stepData.product_info || hadHash) {
+                if (stepData.product_info) stepData.product_info = nextPi;
                 patch.step_data = stepData;
             }
             await session.update(patch);
