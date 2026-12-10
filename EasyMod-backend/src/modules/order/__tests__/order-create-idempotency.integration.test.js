@@ -148,4 +148,78 @@ describe('manual order creation idempotency on real PostgreSQL', () => {
         expect(await Order.count({ where: { shop_id: shop.id } })).toBe(1);
         expect(Number((await Product.findByPk(product.id)).quantity)).toBe(10);
     }, 30000);
+
+    test('mobile manual order creates unfulfilled order and replays idempotently', async () => {
+        const key = `mobile-manual-${uuidv4()}`;
+        const payload = {
+            customer_name: 'Synthetic mobile manual customer',
+            customer_phone: '01700000001',
+            delivery_address: 'Synthetic address, Dhaka',
+            items: [{ product_id: product.id, quantity: 1, price: 100 }],
+            fulfillment_status: 'pending',
+        };
+        const create = () => request(app)
+            .post('/api/mobile/orders/manual')
+            .set('Authorization', `Bearer ${token}`)
+            .set('x-idempotency-key', key)
+            .send(payload);
+
+        const first = await create();
+        expect(first.status).toBe(201);
+        expect(first.body.data.order.fulfillment_status).toBe('unfulfilled');
+        expect(first.body.data.order.order_status).toBe('confirmed');
+        orderIds.push(first.body.data.id);
+
+        const replay = await create();
+        expect(replay.status).toBe(201);
+        expect(replay.body.data.order.id).toBe(first.body.data.id);
+        expect(await Order.count({ where: { shop_id: shop.id, idempotency_key: key } })).toBe(1);
+    }, 30000);
+
+    test('mobile draft manual order creates unfulfilled draft', async () => {
+        const res = await request(app)
+            .post('/api/mobile/orders/manual')
+            .set('Authorization', `Bearer ${token}`)
+            .set('x-idempotency-key', `mobile-draft-${uuidv4()}`)
+            .send({
+                customer_name: 'Synthetic mobile draft customer',
+                customer_phone: '01700000002',
+                items: [{ product_id: product.id, quantity: 1, price: 100 }],
+                is_draft: true,
+            });
+        expect(res.status).toBe(201);
+        expect(res.body.data.order.order_status).toBe('draft');
+        expect(res.body.data.order.fulfillment_status).toBe('unfulfilled');
+        orderIds.push(res.body.data.order.id);
+    }, 30000);
+
+    test('mobile forged fulfillment status is rejected with 400', async () => {
+        const res = await request(app)
+            .post('/api/mobile/orders/manual')
+            .set('Authorization', `Bearer ${token}`)
+            .send({
+                customer_name: 'Synthetic forged fulfillment customer',
+                customer_phone: '01700000003',
+                items: [{ product_id: product.id, quantity: 1, price: 100 }],
+                fulfillment_status: 'delivered',
+            });
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('INVALID_INITIAL_FULFILLMENT_STATUS');
+    }, 30000);
+
+    test('web create keeps server-authority 409 for pending fulfillment status', async () => {
+        const res = await request(app)
+            .post('/api/order')
+            .set('Authorization', `Bearer ${token}`)
+            .set('Idempotency-Key', `web-forged-${uuidv4()}`)
+            .send({
+                customer_name: 'Synthetic web fixture',
+                customer_phone: '01700000004',
+                channel: 'manual',
+                items: [{ product_id: product.id, quantity: 1 }],
+                fulfillment_status: 'pending',
+            });
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe('FULFILLMENT_STATUS_SERVER_AUTHORITY');
+    }, 30000);
 });
