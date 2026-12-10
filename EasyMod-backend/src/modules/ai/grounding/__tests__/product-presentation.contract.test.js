@@ -742,6 +742,23 @@ describe('Card UX refinement — variant summary, View details, post-gate conden
         };
         const payload = renderMessengerProductPresentation(presentation, 'en');
         expect(payload.productCard.detail_url).toBe('https://app.easymod.test/store/easystyle?p=p-1');
+        // Mission §6: the button label is language-aware like every other card
+        // string, and inside Meta's 20-char button-title cap.
+        expect(payload.productCard.detail_label).toBe('View details');
+    });
+
+    test('§3/§6: a Bangla verified card ships the Bangla detail label', () => {
+        const message = 'ক্লাসিক নীল ডেনিম জ্যাকেট';
+        const evidence = evidenceFor([product()], message);
+        const presentation = buildProductPresentation(evidence, { message, language: 'bn' });
+        presentation.products[0].detailLink = {
+            state: 'STOREFRONT_VERIFIED',
+            url: 'https://app.easymod.test/store/easystyle?p=p-1',
+        };
+        const payload = renderMessengerProductPresentation(presentation, 'bn');
+        expect(payload.productCard.detail_url).toBe('https://app.easymod.test/store/easystyle?p=p-1');
+        expect(payload.productCard.detail_label).toBe('বিস্তারিত দেখুন');
+        expect(payload.productCard.detail_label.length).toBeLessThanOrEqual(20);
     });
 
     test('§3/§4: a card without an image never carries a detail_url (Graph element rule)', () => {
@@ -755,6 +772,7 @@ describe('Card UX refinement — variant summary, View details, post-gate conden
         const payload = renderMessengerProductPresentation(presentation, 'en');
         expect(payload.productCard.image_url).toBeUndefined();
         expect(payload.productCard.detail_url).toBeUndefined();
+        expect(payload.productCard.detail_label).toBeUndefined();
     });
 
     test('§1: condense collapses a SINGLE facts-carrying card to pointer + the selected-option sentence', () => {

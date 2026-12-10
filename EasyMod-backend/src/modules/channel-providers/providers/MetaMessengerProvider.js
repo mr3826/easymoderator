@@ -1333,8 +1333,18 @@ class MetaMessengerProvider extends ChannelProvider {
                             && rawCard.product_id
                             && parsedDetail.searchParams.get('p') === String(rawCard.product_id)) {
                             const link = parsedDetail.toString();
+                            // Mission §6: language-aware button label from the
+                            // card entry (presentation layer decides copy);
+                            // the wire re-validates Meta's 20-char limit and
+                            // falls back to the legacy English title. Every
+                            // URL/origin/product/tenant check above is
+                            // untouched — a label never grants authority.
+                            const rawLabel = typeof rawCard.detail_label === 'string'
+                                ? rawCard.detail_label.trim() : '';
+                            const buttonTitle = rawLabel && rawLabel.length <= 20
+                                ? rawLabel : 'View details';
                             cardElement.default_action = { type: 'web_url', url: link };
-                            cardElement.buttons = [{ type: 'web_url', title: 'View details', url: link }];
+                            cardElement.buttons = [{ type: 'web_url', title: buttonTitle, url: link }];
                         }
                     } catch (_) { /* malformed link: ship the card without it */ }
                 }

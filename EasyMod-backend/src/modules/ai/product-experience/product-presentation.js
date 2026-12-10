@@ -402,7 +402,14 @@ const productCardEntry = (presentation, product, imageUrl, normalizedLanguage) =
         title,
         subtitle,
         ...(safeImageUrl ? { image_url: safeImageUrl } : {}),
-        ...(verifiedUrl ? { detail_url: verifiedUrl } : {}),
+        // Mission §6: label authority travels WITH the verified link; the
+        // provider re-checks length and falls back to English.
+        ...(verifiedUrl
+            ? {
+                detail_url: verifiedUrl,
+                detail_label: normalizedLanguage === 'bn' ? 'বিস্তারিত দেখুন' : 'View details',
+            }
+            : {}),
     };
 };
 

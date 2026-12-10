@@ -1946,3 +1946,60 @@ test('T7: flag OFF — digits never consult the resolver (byte-identical capture
     await processMessageJob(makeJob({ message: '2' }));
     expect(mockFindNumberedLivePayload).not.toHaveBeenCalled();
 });
+
+// Mission §6: partial delivery — the QR-carrying body ACKed, the later card
+// body failed. Chips are visible in Messenger, so the row must become SENT
+// (tappable) while the MESSAGE finalizes FAILED with its component evidence.
+test('T8: partial send keeps delivered quick replies tappable (markSent on ACKed QR component)', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Review: ৳1650 — confirm?', confidence: 1.0,
+        meta: { order_session: 'continue', step: 'ORDER_SUMMARY', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ORDER_SUMMARY', status: 'ACTIVE',
+        step_data: { confirmed_summary_hash: 'h1' },
+    });
+    mockCreateProposal.mockResolvedValueOnce({ interactionId: 'iid-partial', options: [] });
+    mockRenderQuickReplies.mockResolvedValueOnce({
+        quick_replies: [{ title: 'Confirm order', content_type: 'text', payload: TAP }],
+        textFallback: '1) Confirm order',
+    });
+    mockSendMessage.mockRejectedValueOnce(Object.assign(new Error('card body failed'), {
+        providerMessageIds: ['mid_text'],
+        providerComponents: [
+            { index: 0, type: 'text', attempted: true, status: 'ACKNOWLEDGED', carriesQuickReplies: true },
+            { index: 1, type: 'template', attempted: true, status: 'FAILED', carriesQuickReplies: false },
+        ],
+        providerFailure: { code: null, status: 400, metaCode: 100, metaSubcode: null },
+    }));
+
+    await expect(processMessageJob(makeJob())).rejects.toBeTruthy();
+
+    expect(mockMarkSent).toHaveBeenCalledWith('iid-partial');
+});
+
+test('T8 byte-identity: QR body NOT acknowledged (text failed first) → row never marked SENT', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Review: ৳1650 — confirm?', confidence: 1.0,
+        meta: { order_session: 'continue', step: 'ORDER_SUMMARY', session_id: 'sess-9' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-9', current_step: 'ORDER_SUMMARY', status: 'ACTIVE',
+        step_data: { confirmed_summary_hash: 'h1' },
+    });
+    mockCreateProposal.mockResolvedValueOnce({ interactionId: 'iid-none', options: [] });
+    mockRenderQuickReplies.mockResolvedValueOnce({
+        quick_replies: [{ title: 'Confirm order', content_type: 'text', payload: TAP }],
+        textFallback: '1) Confirm order',
+    });
+    mockSendMessage.mockRejectedValueOnce(Object.assign(new Error('text body failed'), {
+        providerMessageIds: [],
+        providerComponents: [
+            { index: 0, type: 'text', attempted: true, status: 'FAILED', carriesQuickReplies: true },
+        ],
+    }));
+
+    await expect(processMessageJob(makeJob())).rejects.toBeTruthy();
+
+    expect(mockMarkSent).not.toHaveBeenCalled();
+});

@@ -893,6 +893,29 @@ describe('MetaMessengerProvider', () => {
                 expect(el.buttons).toEqual([{ type: 'web_url', title: 'View details', url: okUrl }]);
             });
 
+            // Mission §6: a language-aware detail label rides the verified link;
+            // anything invalid falls back to the byte-identical English title.
+            test('a valid detail_label localizes the button; oversize/non-string fall back', async () => {
+                await provider.sendMessage({
+                    channel, recipientId: 'PSID_VD_LABEL',
+                    normalizedMessage: {
+                        text: '',
+                        product_card: [
+                            { product_id: 'p-9', title: 'Denim (নীল)', image_url: IMG, detail_url: okUrl, detail_label: 'বিস্তারিত দেখুন' },
+                            { product_id: 'p-9', title: 'oversize', image_url: IMG, detail_url: okUrl, detail_label: 'X'.repeat(21) },
+                            { product_id: 'p-9', title: 'nonstring', image_url: IMG, detail_url: okUrl, detail_label: 42 },
+                        ],
+                    },
+                    decision,
+                });
+                const elements = axios.post.mock.calls[0][1].message.attachment.payload.elements;
+                expect(elements[0].buttons[0].title).toBe('বিস্তারিত দেখুন');
+                expect(elements[1].buttons[0].title).toBe('View details');
+                expect(elements[2].buttons[0].title).toBe('View details');
+                // default_action and URL checks are untouched by the label seam.
+                expect(elements[0].default_action).toEqual({ type: 'web_url', url: okUrl });
+            });
+
             test('an image-less element never carries buttons even with a stored link (Graph shape rule)', async () => {
                 await provider.sendMessage({
                     channel, recipientId: 'PSID_VD_NOIMG',
