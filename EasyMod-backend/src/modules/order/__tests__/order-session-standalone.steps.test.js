@@ -1567,3 +1567,72 @@ describe('COLLECTING_QUANTITY — contextual-commerce §6 typed variant equivale
         expect(r.current_step).toBe('ADD_MORE'); // falls to the legacy quantity path
     });
 });
+
+// WS-C P1/P2 (2026-12-10 live leg): the single-gateway branch announced COD
+// while storing the actual gateway (self-mfs), and an order-status question
+// during review-pending fell through to the product-search not-found copy.
+describe('WS-C payment announcement + review-pending status', () => {
+    const zoneChoice = { zone: 'inside_dhaka', charge: 60 };
+
+    test('P1: a lone self-mfs gateway is announced as itself, never as COD', async () => {
+        PaymentConfigEntity.findAll.mockResolvedValueOnce([
+            { gateway: 'self-mfs', provider: null, account_type: null, is_enabled: true, verification_level: null, credentials: null },
+        ]);
+        const session = makeSession({ current_step: 'COLLECTING_ADDRESS' });
+        const stepData = { language: 'bn' };
+        const out = await OrderSessionService._advanceAfterZone(session, stepData, zoneChoice, 'bn', true);
+        expect(stepData.payment_method).toBe('self-mfs');
+        expect(out.prompt).toContain('বিকাশ');
+        expect(out.prompt).not.toContain('ক্যাশ অন ডেলিভারি');
+        expect(out.nextStep).toBe('COLLECTING_NOTES');
+    });
+
+    test('P1: COD-only announcement stays byte-identical', async () => {
+        PaymentConfigEntity.findAll.mockResolvedValueOnce([]);
+        const session = makeSession({ current_step: 'COLLECTING_ADDRESS' });
+        const stepData = { language: 'bn' };
+        const out = await OrderSessionService._advanceAfterZone(session, stepData, zoneChoice, 'bn', true);
+        expect(stepData.payment_method).toBe('cod');
+        expect(out.prompt).toContain(
+            'পেমেন্ট: ক্যাশ অন ডেলিভারি (COD)।\nকোনো বিশেষ নির্দেশনা আছে? (না থাকলে "না" লিখুন)');
+    });
+
+    test('P2: blocked confirmation marks review-pending; the status question answers in-domain', async () => {
+        const stepData = {
+            name: 'Evan', phone: '01886895874', address: 'Mirpur, Dhaka',
+            delivery_charge: 60, payment_method: 'cod', language: 'bn',
+        };
+        const session = makeSession({ current_step: 'ORDER_SUMMARY', step_data: stepData });
+        const res = await OrderSessionService.handleCurrentStep(session, 'YES', null, {
+            conversationId: 'conv-1', mutationsAllowed: false,
+        });
+        expect(res.state).toBe('AWAITING_CONFIRMATION');
+        expect(res.step_data.merchant_review_pending).toBe(true);
+        expect(session.update).toHaveBeenCalled();
+
+        const pending = makeSession({
+            current_step: 'ORDER_SUMMARY',
+            step_data: { ...stepData, merchant_review_pending: true },
+        });
+        const status = await OrderSessionService.handleCurrentStep(pending, 'অর্ডারটা কোন স্টেজে?', null, {
+            conversationId: 'conv-1',
+        });
+        expect(status.order_status_pending_answer).toBe(true);
+        expect(status.prompt).toContain('নিশ্চিতকরণের অপেক্ষায়');
+        expect(status.prompt).not.toContain('পাচ্ছি না');
+        expect(status.completed).toBe(false);
+    });
+
+    test('P2: a normal pending customer reply is NOT swallowed by the status path', async () => {
+        const stepData = {
+            name: 'Evan', phone: '01886895874', address: 'Mirpur, Dhaka',
+            delivery_charge: 60, payment_method: 'cod', language: 'bn',
+            merchant_review_pending: true,
+        };
+        const session = makeSession({ current_step: 'ORDER_SUMMARY', step_data: stepData });
+        const res = await OrderSessionService.handleCurrentStep(session, 'ঠিকানা বদলাবো', null, {
+            conversationId: 'conv-1', mutationsAllowed: false,
+        });
+        expect(res.order_status_pending_answer).toBeUndefined();
+    });
+});
