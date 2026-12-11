@@ -37,4 +37,20 @@ Evidence files live in `evidence/` (RED/GREEN logs, probe transcripts); every FI
 | AUTH-23 | Per-email lockout lets an attacker DoS-login a merchant | VERIFIED_EXISTING_CONTROL-with-tradeoff (backoff capped 240m; per-IP limiters; standard tradeoff) | P3 | NOT_APPLICABLE_WITH_EVIDENCE for pilot (accepted risk; CAPTCHA/OTP-unlock explicitly out of scope) |
 | AUTH-24 | Dead auth mechanisms: `validateSession`+`session:{uuid}` cache, unused `sessionRedis`/`legacyRedis`, `jwtResetSecret`, legacy `two_fa_*`/plaintext reset columns | OPTIONAL_IMPROVEMENT — non-use PROVEN for the first three (grep evidence); column drops = migration risk | P3 | DEFERRED cleanup (removal PR post-pilot; no runtime effect) |
 
-Reviewer findings from Phase 4 are appended below this line as AUTH-25+ after the A6 pass.
+Reviewer findings from Phase 4 (A6, fresh context, `6b4561ce..07f7f9b2`): AUTH-25..32 appended below; AUTH-01..24 verdicts CONFIRMED_CLOSED with AUTH-03 reopened-then-fixed (AUTH-25).
+
+## A6 findings and dispositions
+
+| ID | Finding (A6) | Grade | Disposition |
+|---|---|---|---|
+| AUTH-25 | Loser's 409-retry with a still-stale jar cookie fell inside the rotation-replay marker → revoked ALL devices + false REUSE alert on a benign race (probe-confirmed on real PG/Redis; integration suite masked it) | Important | **FIXED**: marker carries issue timestamp; ≤5 s match ⇒ 409 (no revocation), >5 s theft replay still revokes; clients delay the single retry 250 ms; both branches now tested (`AUTH-25-26-RED.txt`/`-GREEN.txt`) |
+| AUTH-26 | `refresh_prev` survived a fresh login ⇒ replay of a pre-login token could revoke the NEW session | Minor | **FIXED**: issuance clears the marker (supersession stays benign); test added |
+| AUTH-27 | Super admin may suspend a peer SUPER_ADMIN (only self-suspension guarded) | Minor | **ACCEPTED** — trusted-operator model matches existing admin surface; dual-control guard = post-pilot option |
+| AUTH-28 | Suspended user can request/complete a password reset | Minor | **ACCEPTED** — A6 probe confirms no login escape (403 at signin); reset is a recovery affordance; suppressing it would leak suspension semantics pre-support-contact |
+| AUTH-29 | Eager scrypt for every key source on each TOTP op during migration window | Minor | **FIXED** — lazy per-attempt derivation |
+| AUTH-30 | Unitless expiry config would parse as ms vs jsonwebtoken's seconds | Minor (latent) | **FIXED** — unitless ⇒ seconds |
+| AUTH-31 | Evidence-count inaccuracies (frontend http lane is 47 tests/5 files on re-count; gate logs uncommitted; WS-A log ends in npm-ERR despite green suites; 40-E status label) | Minor | **FIXED in docs** — counts corrected, gate summaries committed to evidence/, npm-ERR annotation (known `test:security` forceExit trap), register label changed to pre-deploy wording |
+| AUTH-32 | Audit nits: null userId on reset-requested/MFA-issued rows, INTERNAL_ERROR fallback code, revoke-endpoint audit failures 500-ing completed revokes, enable-audit comment wrong | Minor | **FIXED** (userId correlation, code fallback, best-effort post-completion audits, comment correction) |
+
+Non-weakening audit: A6 compared every touched guard vs baseline and found no fail-closed weakening; sid-invariant, native shapes, founder-decision comments, and CSRF/rate-limit layers verified intact.
+

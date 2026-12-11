@@ -5,8 +5,9 @@ The canonical `EasyModerator_Pilot_Feature_Register.md` was NOT found in the rep
 ```markdown
 ## M01 — Authentication (pilot module)
 
-Status: DEPLOYED_ENGINEERING_READY_UAT_PENDING — branch auth-pilot-readiness-m01,
+Status: ENGINEERING_READY_FOR_MERGE_DEPLOY_PENDING — branch auth-pilot-readiness-m01,
 merge commit <PR SHA> on main; production deploy PENDING (founder window).
+Apply DEPLOYED_ENGINEERING_READY_UAT_PENDING only after the deploy window completes.
 Baseline audited: 6b4561ce (= prod SHA at audit). Evidence: docs/auth-pilot-readiness-v1/.
 Accepted by: —  (pending founder UAT)
 

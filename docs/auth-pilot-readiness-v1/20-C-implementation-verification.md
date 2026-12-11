@@ -31,7 +31,7 @@ No database migrations. No new dependencies. No response-shape changes (native f
 | Interrupted/concurrent signup → recoverable, no duplicate provisioning, no false failure | PASS (unit repro of post-commit class) | jest units | AUTH-05 RED/GREEN |
 | Valid and invalid signin | PASS | real stack + units | signin units, AUTH-17 tests |
 | Suspended account: no signin/refresh/MFA-completion/continued access | PASS | real PG/Redis | AUTH-01 RED (defect) + GREEN 6/6 |
-| Concurrent refresh: deterministic, safe lifecycle | PASS (exactly one winner, 409 loser, no revocation) | real PG/Redis | AUTH-03 RED/GREEN |
+| Concurrent refresh — incl. A6-found stale-jar loser retry | PASS (one winner; ≤5 s grace keeps benign races revocation-free; out-of-grace theft replay ⇒ full revocation + audit) | real PG/Redis | AUTH-03 RED/GREEN + AUTH-25-26 RED/GREEN |
 | Multi-device contract (Option B semantics incl. shop isolation) | PASS | real PG/Redis | AUTH-03/04 tests + logout-pinned semantics test |
 | Logout and session revocation actually invalidate claimed credentials | PASS | real PG/Redis | AUTH-02 RED/GREEN (immediate kill, caller survival, 503 no-partial-claim) |
 | Password reset: single use, prior creds invalid, fail-closed on store outage | PASS | units + lineage integration | AUTH-08 RED/GREEN |
@@ -67,7 +67,7 @@ No database migrations. No new dependencies. No response-shape changes (native f
 | Backend full unit (`npm test`) | 495/495 suites, 7327 passed, 2 skipped, 0 failed (`gate-unit-full-r2.txt`) |
 | Static security suite (`test:security`) | 61/61 suites, 1059/1059 (`gate-security-full.txt`) |
 | Full integration (real PG16+Redis7, `*.integration.test.js`) | 52/52 suites, 442/442 (`gate-integration-full.txt`) |
-| Frontend http+auth+i18n vitest | 48/48 + 39/39 |
+| Frontend http+auth+i18n vitest | 47/47 http + 39/39 auth+i18n (A6 independently reproduced; initial 48 included one extra file) |
 | Growth vitest | 157/157 |
 | gitleaks-hygiene manual scan | No new JWT-shaped committed material; pre-rewrite evidence JWTs removed via filter-branch BEFORE any push |
 
@@ -86,6 +86,9 @@ No database migrations. No new dependencies. No response-shape changes (native f
 | Rate limiter INIT failure | fp/refresh | pass-through (fail-open) — reachable only when Redis absent at boot, which prod boot forbids; dev/test acceptable | reasoning + code map (this row is the accepted gap, P3) |
 | Redis RESTART (TTL loss) | blacklist keys gone | logout-blacklisted access tokens revive ≤ access TTL (15m prod); version-based revocations survive in DB | BOUNDED accepted limitation (AUTH-07 row in B) |
 | invalidateUserSessions | cache unconfirmable | 503 + rollback everywhere used (membership removal, reset, revoke-all/others, TOTP enable/disable, admin suspend) | integration + unit tests |
+
+## 3b. Evidence-log note
+`WS-A-gate-security.txt` ends in `npm ERR!` although all 61 suites passed — the repo's `test:security` script omits `--forceExit` and jest hangs on open Redis handles after a full pass (documented Windows/locality trap); the summary above the error is authoritative.
 
 ## 4. Command record (branch, unless noted)
 
@@ -110,10 +113,18 @@ Appended after Phase 4 (attestation block below placeholder).
 ## 7. Persona-execution disclosure (mission §5)
 A0 (lead) executed A1–A5 responsibilities sequentially INLINE because every finding converges on the same files (`auth.service.js`, `auth.middleware.js`) — one writer per overlapping area was mandatory. A6 independence preserved: Phase 4 dispatches a FRESH reviewer agent against pinned baseline; its findings extend the B ledger as AUTH-25+.
 
-## 8. A6 attestation (placeholder — filled in Phase 4)
+## 8. A6 attestation (independent adversarial review)
 ```
-Reviewer: <agent id/model>
-Diff reviewed: 6b4561ce..<final SHA>   Date: <ISO>
-Verdicts: <per-finding CONFIRMED_CLOSED/REOPENED/INSUFFICIENT>
-New findings: <AUTH-25+>
+Reviewer: fresh general-purpose agent, model opus, zero implementer context
+Diff reviewed: 6b4561ce..07f7f9b2 (fix pass included), full src diff read hunk-by-hunk
+Date: 2026-12-11
+Methods: baseline RED re-run in separate temp worktree (15/16 new-scenario tests fail at
+6b4561ce), branch GREEN re-runs (web-session 18/18; auth/middleware/utils units 315;
+membership 7/7; frontend 47+16; growth 157/157), 8 bespoke break-probes on real PG/Redis,
+non-weakening guard-by-guard diff audit, evidence-honesty sampling, hygiene scan.
+Verdicts: AUTH-01..24 CONFIRMED_CLOSED after fix pass (AUTH-03 was REOPENED via AUTH-25).
+New findings: AUTH-25 (fixed), AUTH-26 (fixed), AUTH-27/28 (accepted minors),
+AUTH-29..32 (fixed/minor docs).
+Overall: no unresolved Critical; no fail-closed weakening; one Important found by the
+reviewer, reproduced, fixed RED→GREEN, and re-verified in this same pass.
 ```
