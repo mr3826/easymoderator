@@ -1,0 +1,119 @@
+# Deliverable C — Implementation & Verification Evidence (M01)
+
+Branch `auth-pilot-readiness-m01` from `6b4561ce`. Environment for all "real" runs: local Windows host, Docker disposable stack (`docker-compose.test.yml`: Postgres 16-alpine tmpfs @127.0.0.1:55432, Redis 7-alpine @56379, per-suite logical DBs 10–15), Node v25.6.1 local / CI Node 20 authoritative. Test tokens generated at runtime; no merchant data touched; production never mutated.
+
+## 1. Changed files by workstream
+
+| Area | Files | Findings |
+|---|---|---|
+| Perimeter/middleware | `src/middleware/auth.middleware.js` | AUTH-01 (is_active parallel cache), AUTH-11 (subscription 402 gate + shared cached helper) |
+| Web auth core | `src/modules/auth/auth.service.js` | AUTH-01/02/03/05/08/14/16/17 (enforcement, issueWebTokenPair, CAS+replay, signup honesty, reset consolidation, digest blacklist, consent persistence, lockout audit) |
+| Web controller | `src/modules/auth/auth.controller.js` | AUTH-03 (conflict/reuse audits + alert), AUTH-17 (signin/signup/reset events, redaction) |
+| JWT/util | `src/utils/jwt.util.js`, `src/utils/password.util.js`, `src/utils/auth-cookies.js` | AUTH-03 jti, AUTH-13 byte guard, AUTH-09 cookie derivation |
+| Validators | `src/modules/auth/auth.validator.js`, `auth.constants.js` (new) | AUTH-13, AUTH-16 |
+| Native | `src/modules/auth/native/native-auth.service.js` | AUTH-01 (signin shared resolver + refresh/2fa checks) — response SHAPES unchanged |
+| TOTP | `src/modules/auth/totp.service.js`, `totp.controller.js` | AUTH-10 eng (claim+invalidation+password re-auth+audits), AUTH-20 (dedicated key chain + lazy migration), AUTH-01 (verify block), AUTH-04 (shop claim on 2FA refresh) |
+| Sessions | `src/modules/auth/session.controller.js` | AUTH-02 (truthful revoke-all/others, honest list) |
+| Admin | `src/modules/admin/{routes,controller,service}` | AUTH-01 user-status lever (superOnly, audited, fail-closed invalidation) |
+| Webhooks | `src/middleware/webhook-signature.middleware.js` | AUTH-19 header-secret fallback removal |
+| Frontend | `src/shared/lib/http/client.ts`, `features/auth/validation/{passwordPolicy,schemas}.ts`, `app/components/Signup.tsx`, `i18n/locales/public/{en,bn}.json` | AUTH-03 409-retry contract, AUTH-13 maxBytes parity (+BN), tests |
+| Growth | `src/auth/GrowthAuthProvider.tsx` | AUTH-03 409-retry parity |
+| Tests | new `auth-web-session.integration.test.js` (10 scenarios), `password.util.test.js`, `webhook-signature.middleware.test.js`, `refresh-conflict.test.ts`; extensions to auth.test/auth.security/totp suites/membership-lifecycle/auth-token-version/admin.authz | all |
+| Scripts/docs | `scripts/auth-perf-baseline.js`, `docs/auth-pilot-readiness-v1/*` | AUTH-18, deliverables |
+
+No database migrations. No new dependencies. No response-shape changes (native fixture guard green).
+
+## 2. Acceptance matrix (mission §13)
+
+| Scenario | Result | Environment | Evidence |
+|---|---|---|---|
+| Normal signup → consistent user/tenant/shop/membership/subscription | PASS | real PG/Redis | web-session integration (16/16) incl. consent row + audit |
+| Interrupted/concurrent signup → recoverable, no duplicate provisioning, no false failure | PASS (unit repro of post-commit class) | jest units | AUTH-05 RED/GREEN |
+| Valid and invalid signin | PASS | real stack + units | signin units, AUTH-17 tests |
+| Suspended account: no signin/refresh/MFA-completion/continued access | PASS | real PG/Redis | AUTH-01 RED (defect) + GREEN 6/6 |
+| Concurrent refresh: deterministic, safe lifecycle | PASS (exactly one winner, 409 loser, no revocation) | real PG/Redis | AUTH-03 RED/GREEN |
+| Multi-device contract (Option B semantics incl. shop isolation) | PASS | real PG/Redis | AUTH-03/04 tests + logout-pinned semantics test |
+| Logout and session revocation actually invalidate claimed credentials | PASS | real PG/Redis | AUTH-02 RED/GREEN (immediate kill, caller survival, 503 no-partial-claim) |
+| Password reset: single use, prior creds invalid, fail-closed on store outage | PASS | units + lineage integration | AUTH-08 RED/GREEN |
+| MFA challenge + replay; enable replay; disable password | PASS | jest units + native integration | AUTH-10 RED/GREEN, native-2fa suites unchanged |
+| Cross-tenant request denial | PASS (existing suites re-run) | real stack | membership-lifecycle, tenant-scope security suites in gate logs |
+| Membership/role revocation | PASS | real stack | membership-lifecycle 7/7 re-run at branch |
+| Redis failure: no silent degradation of critical guarantees | PASS by matrix (below §3) | suites + reasoning | §3 |
+| Cookie/CSRF/CORS boundaries intact | PASS | existing suites in gate (csrf, route-perimeter) | gate-security-full |
+| Bangla/English + mobile journey (byte boundary, parity) | PASS | units, i18n coverage test | AUTH-13 suites |
+| Shared native/Growth contracts no-regression | PASS | native integration 38/38+44/44; growth 157/157; fixture guard green | gate logs |
+| Meta/storefront boundaries preserved | PASS (untouched paths + existing suites) | gate logs | route-perimeter, meta suites |
+| Performance baseline exists | PASS | disposable stack | C-verification/perf-baseline.{json,md} |
+
+## 2b. AUTH-18 performance baseline (disposable stack, branch head; `C-verification/perf-baseline.json`)
+
+| Measurement | p50 | p95 | Notes |
+|---|---|---|---|
+| bcryptjs hash, 12 rounds (real signup cost) | 362 ms | 464 ms | pure-JS; dominates signup |
+| bcryptjs compare, 12 rounds (real login cost) | 341 ms | 417 ms | per login, blocking |
+| Signup end-to-end (real cost-12 hashing) | 418 ms | 679 ms | n=20 |
+| Signin end-to-end (fixture hash cost 4 — see caveat) | 33 ms | 45 ms | n=50 |
+| Refresh (CAS rotation + 2 sign) | 24 ms | 30 ms | n=50 |
+| 10 concurrent signins | wall 165 ms; event-loop delay mean 14.6 ms / max 23.6 ms | | fixture-hash caveat |
+| Auth middleware /api/auth/me warm cache | 18.7 ms | 23.7 ms | n=100; anonymous 401 baseline 7.3 ms → middleware delta ≈ 11 ms (blacklist get + 2 cache gets) |
+| /api/auth/me cold cache | 25 ms | — | adds one User.findByPk |
+
+**Caveat (honest):** signin/concurrency rows reuse a fixture hashed at cost 4; the representative CPU cost for production logins is the standalone compare row (≈341 ms at cost 12). Realistic worst case on the current single-process design: sustained logins serialize on bcrypt CPU at roughly 3/sec. For the controlled pilot (7 users, cohort signup bursts) this is ample; the ledger records "move bcrypt off the event loop (worker threads or native bcrypt)" as a scale trigger — NOT implemented now (no measured need; premature change). DB/pool showed no saturation at these rates; no Redis latency anomalies; no bottlenecks requiring action for pilot.
+
+## 2c. Verification gate batteries at branch head
+
+| Lane | Result |
+|---|---|
+| Backend full unit (`npm test`) | 495/495 suites, 7327 passed, 2 skipped, 0 failed (`gate-unit-full-r2.txt`) |
+| Static security suite (`test:security`) | 61/61 suites, 1059/1059 (`gate-security-full.txt`) |
+| Full integration (real PG16+Redis7, `*.integration.test.js`) | 52/52 suites, 442/442 (`gate-integration-full.txt`) |
+| Frontend http+auth+i18n vitest | 48/48 + 39/39 |
+| Growth vitest | 157/157 |
+| gitleaks-hygiene manual scan | No new JWT-shaped committed material; pre-rewrite evidence JWTs removed via filter-branch BEFORE any push |
+
+## 3. AUTH-07 Redis-failure verification matrix
+
+| Control | Failure mode | Behavior | Pinned by |
+|---|---|---|---|
+| token_version revocation | Redis down/evict | fail-CLOSED correctness: cache miss → DB read; strict invalidation refuses commit without read-back | middleware units + AUTH-08 503-rollback test |
+| Web CAS refresh | Redis down | rotation unaffected (DB CAS); replay DETECTION degrades (no marker) — never blocks legit refresh | AUTH-03 integration (supersession path) |
+| TOTP replay claim | Redis absent/error | fail-CLOSED 503 prod/staging (`TOTP_REPLAY_PROTECTION_UNAVAILABLE`) | totp.service.test |
+| TOTP challenge consume | Redis down | challenge unusable (Lua GETDEL store absent) → 2FA step fails closed | totp units |
+| Native 2FA counter | Redis down | fail-CLOSED 503 | native-2fa-account-limit integration |
+| Login lockout | client absent (dev) | fail-open documented; prod boot REQUIRES Redis (`redis-client.js:67` throw) | code + boot validator |
+| express-session (CSRF) | Redis down at boot | boot throws in production (`session.middleware.js:36-38`) | validator test in security suite |
+| Rate limiters runtime | store command errors | express-rate-limit v7 default fail-CLOSED | documented in auth.routes comments; suite green |
+| Rate limiter INIT failure | fp/refresh | pass-through (fail-open) — reachable only when Redis absent at boot, which prod boot forbids; dev/test acceptable | reasoning + code map (this row is the accepted gap, P3) |
+| Redis RESTART (TTL loss) | blacklist keys gone | logout-blacklisted access tokens revive ≤ access TTL (15m prod); version-based revocations survive in DB | BOUNDED accepted limitation (AUTH-07 row in B) |
+| invalidateUserSessions | cache unconfirmable | 503 + rollback everywhere used (membership removal, reset, revoke-all/others, TOTP enable/disable, admin suspend) | integration + unit tests |
+
+## 4. Command record (branch, unless noted)
+
+```
+# units (+security static)          npx jest src/modules/auth src/middleware/__tests__ src/utils/__tests__ --forceExit   → 310+315+green (per-task logs)
+# full backend unit lane             npm test -- --coverage=false                                → see gate-unit-full.txt
+# static security suite              npm run test:security                                     → see gate-security-full.txt
+# integration (real stores)          npx jest --config jest.integration.config.js <paths> --runInBand --forceExit → per-finding logs in evidence/
+# frontend unit lane                 npx vitest run --pool=threads <paths>                       → 48/48 http, 39/39 auth+i18n
+# growth lane                        npx vitest run (EasyMod-growth)                             → 157/157
+# perf baseline                      node scripts/auth-perf-baseline.js                          → C-verification/perf-baseline.*
+```
+
+## 5. Independent review + A6 findings
+Appended after Phase 4 (attestation block below placeholder).
+
+## 6. Rollback & migration compatibility
+- Zero migrations; all behavioral changes backward-compatible at the wire: legacy no-claim refresh cookies fall back to last-selected shop; raw blacklist keys dual-read ≥30 days post-deploy; pre-M01 TOTP blobs decrypt via legacy key chain and lazily re-encrypt.
+- Rollback = redeploy prior digest pair (standard two-stage window). Rolling back AFTER this deploy: revocations already applied remain valid (epoch/slot state is in DB); new digest keys simply go unread by old code which reads raw keys — old logout semantics resume; no data repair needed.
+- Deployment remains founder-gated (`PRODUCTION_DEPLOY_ENABLED=false` untouched); this branch is a merge+deploy CANDIDATE only.
+
+## 7. Persona-execution disclosure (mission §5)
+A0 (lead) executed A1–A5 responsibilities sequentially INLINE because every finding converges on the same files (`auth.service.js`, `auth.middleware.js`) — one writer per overlapping area was mandatory. A6 independence preserved: Phase 4 dispatches a FRESH reviewer agent against pinned baseline; its findings extend the B ledger as AUTH-25+.
+
+## 8. A6 attestation (placeholder — filled in Phase 4)
+```
+Reviewer: <agent id/model>
+Diff reviewed: 6b4561ce..<final SHA>   Date: <ISO>
+Verdicts: <per-finding CONFIRMED_CLOSED/REOPENED/INSUFFICIENT>
+New findings: <AUTH-25+>
+```
