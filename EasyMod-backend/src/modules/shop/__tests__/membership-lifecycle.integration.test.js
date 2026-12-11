@@ -231,6 +231,79 @@ describe('membership revocation lifecycle on PostgreSQL and Redis', () => {
         expect(login.body.message || login.body.error?.message).toMatch(/invalid email or password/i);
     });
 
+    // M01 AUTH-11: admin "Suspend" flips Subscription.status and pauses AI, but
+    // at 6b4561ce nothing enforced it at the merchant API perimeter.
+    test('subscription suspension blocks shop-scoped mutations but keeps reads and billing reachable', async () => {
+        const fixture = await createFixture({ targetRole: 'owner', includeActor: false });
+        const token = accessToken(fixture.target, fixture.shopA);
+        const { Subscription } = require('../../entities');
+        const { createDefaultSubscription } = require('../../subscription/subscription.service');
+        await createDefaultSubscription(fixture.shopA.id);
+
+        // Baseline sanity: a shop-scoped mutation reaches the controller while
+        // active (invalid body may 400 — the point is that it is NOT a 402,
+        // since the perimeter check runs before route validators).
+        const activeMutation = await request(app)
+            .post('/api/shop/update')
+            .set('Authorization', `Bearer ${token}`)
+            .send({});
+        expect(activeMutation.status).not.toBe(402);
+
+        const adminService = require('../../admin/admin.service');
+        await adminService.setShopStatus(fixture.shopA.id, 'suspended');
+
+        const suspendedMutation = await request(app)
+            .post('/api/shop/update')
+            .set('Authorization', `Bearer ${token}`)
+            .send({});
+        expect(suspendedMutation.status).toBe(402);
+
+        // Reads must stay reachable (app shell renders, merchant sees status).
+        const read = await request(app)
+            .get('/api/shop/me')
+            .set('Authorization', `Bearer ${token}`);
+        expect(read.status).toBe(200);
+
+        // Billing/subscription surface must remain reachable to self-serve out.
+        const billingRead = await request(app)
+            .get('/api/subscription')
+            .set('Authorization', `Bearer ${token}`);
+        expect(billingRead.status).not.toBe(402);
+
+        // Reactivation restores mutations (status cache busted by setShopStatus).
+        await adminService.setShopStatus(fixture.shopA.id, 'active');
+        const restored = await request(app)
+            .get('/api/shop/me')
+            .set('Authorization', `Bearer ${token}`);
+        expect(restored.status).toBe(200);
+        const restoredMutation = await request(app)
+            .post('/api/shop/update')
+            .set('Authorization', `Bearer ${token}`)
+            .send({});
+        expect(restoredMutation.status).not.toBe(402);
+
+        await Subscription.destroy({ where: { shop_id: fixture.shopA.id } });
+    });
+
+    test('past_due is not a perimeter-suspension state', async () => {
+        const fixture = await createFixture({ targetRole: 'owner', includeActor: false });
+        const token = accessToken(fixture.target, fixture.shopA);
+        const { Subscription } = require('../../entities');
+        const { createDefaultSubscription } = require('../../subscription/subscription.service');
+        await createDefaultSubscription(fixture.shopA.id);
+        await Subscription.update({ status: 'past_due' }, { where: { shop_id: fixture.shopA.id } });
+        const cacheService = require('../../../utils/cache.service');
+        await cacheService.deleteForShop(fixture.shopA.id, 'subscription:status');
+
+        const mutation = await request(app)
+            .post('/api/shop/update')
+            .set('Authorization', `Bearer ${token}`)
+            .send({});
+        expect(mutation.status).not.toBe(402);
+
+        await Subscription.destroy({ where: { shop_id: fixture.shopA.id } });
+    });
+
     test('live membership lookup remains uncached and has composite-index evidence', async () => {
         const fixture = await createFixture();
         const [indexes] = await sequelize.query(`

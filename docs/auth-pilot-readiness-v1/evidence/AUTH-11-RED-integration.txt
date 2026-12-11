@@ -1,0 +1,110 @@
+  console.log
+    🔴 Redis clients initialised (real ioredis)
+
+      at Object.log (src/config/redis.js:67:13)
+
+  console.log
+    {"level":"WARN","message":"VAPID keys not configured — web push disabled","timestamp":"2026-12-11T04:48:07.748Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"FIREBASE_SERVICE_ACCOUNT_JSON not set — FCM mobile push disabled","timestamp":"2026-12-11T04:48:07.762Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ BullMQ queue handles initialized
+
+      at QueueManager.log [as initializeQueues] (src/jobs/queue-manager.js:102:17)
+
+  console.log
+    ✅ Session store: Redis
+
+      at log (src/middleware/session.middleware.js:34:17)
+
+  console.log
+    {"level":"INFO","message":"[Sentry] SENTRY_DSN not set — error tracking disabled","timestamp":"2026-12-11T04:48:08.485Z","service":"easymod-api","environment":"test","requestId":"Sentry","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ Redis RateLimit (DB 12) connected
+
+      at EventEmitter.log (src/config/redis.js:50:44)
+
+  console.log
+    ✅ Redis connected successfully
+
+      at EventEmitter.log (src/utils/redis-client.js:110:21)
+
+  console.log
+    ✅ Redis ready for commands
+
+      at EventEmitter.log (src/utils/redis-client.js:122:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T04:48:08.687Z","service":"easymod-api","environment":"test","requestId":"25a1ec21-6034-4492-903d-d2852731fccf","shop_id":null,"user_id":null,"method":"POST","path":"/api/shop/update","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Shop ID is required","timestamp":"2026-12-11T04:48:08.740Z","service":"easymod-api","environment":"test","requestId":"25a1ec21-6034-4492-903d-d2852731fccf","shop_id":null,"user_id":null,"name":"AppError","status":400,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Shop ID is required\n    at updateShop (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\shop\\shop.controller.js:260:19)\n    at Layer.handle [as handle_request] (D:\\easymod\\_wt-auth-pilot-20261211\\node_modules\\express\\lib\\router\\layer.js:95:5)\n    at next (D:\\easymod\\_wt-auth-pilot-20261211\\node_modules\\express\\lib\\router\\route.js:149:13)\n    at middleware (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\node_modules\\express-validator\\lib\\middlewares\\check.js:16:13)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)","method":"POST","url":"/api/shop/update","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T04:48:08.750Z","service":"easymod-api","environment":"test","requestId":"25a1ec21-6034-4492-903d-d2852731fccf","shop_id":null,"user_id":null,"statusCode":400,"method":"POST","path":"/api/shop/update","durationMs":56,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T04:48:08.773Z","service":"easymod-api","environment":"test","requestId":"e28b1bba-90c7-4d2a-908b-ac9671c7c278","shop_id":null,"user_id":null,"method":"POST","path":"/api/shop/update","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Shop ID is required","timestamp":"2026-12-11T04:48:08.783Z","service":"easymod-api","environment":"test","requestId":"e28b1bba-90c7-4d2a-908b-ac9671c7c278","shop_id":null,"user_id":null,"name":"AppError","status":400,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Shop ID is required\n    at updateShop (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\shop\\shop.controller.js:260:19)\n    at Layer.handle [as handle_request] (D:\\easymod\\_wt-auth-pilot-20261211\\node_modules\\express\\lib\\router\\layer.js:95:5)\n    at next (D:\\easymod\\_wt-auth-pilot-20261211\\node_modules\\express\\lib\\router\\route.js:149:13)\n    at middleware (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\node_modules\\express-validator\\lib\\middlewares\\check.js:16:13)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)","method":"POST","url":"/api/shop/update","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T04:48:08.785Z","service":"easymod-api","environment":"test","requestId":"e28b1bba-90c7-4d2a-908b-ac9671c7c278","shop_id":null,"user_id":null,"statusCode":400,"method":"POST","path":"/api/shop/update","durationMs":9,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+(node:5264) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/shop/__tests__/membership-lifecycle.integration.test.js (5.229 s)
+  membership revocation lifecycle on PostgreSQL and Redis
+    × subscription suspension blocks shop-scoped mutations but keeps reads and billing reachable (406 ms)
+    ○ skipped stale access and refresh tokens fail immediately after membership removal
+    ○ skipped a live role demotion blocks the next owner-or-admin operation
+    ○ skipped multi-shop removal preserves the other membership but enforces global logout
+    ○ skipped inactive shops fail login cleanly and deny existing tokens
+    ○ skipped past_due is not a perimeter-suspension state
+    ○ skipped live membership lookup remains uncached and has composite-index evidence
+
+  ● membership revocation lifecycle on PostgreSQL and Redis › subscription suspension blocks shop-scoped mutations but keeps reads and billing reachable
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 402
+    Received: 400
+
+    [0m [90m 257 |[39m             [33m.[39m[36mset[39m([32m'Authorization'[39m[33m,[39m [32m`Bearer ${token}`[39m)
+     [90m 258 |[39m             [33m.[39msend({})[33m;[39m
+    [31m[1m>[22m[39m[90m 259 |[39m         expect(suspendedMutation[33m.[39mstatus)[33m.[39mtoBe([35m402[39m)[33m;[39m
+     [90m     |[39m                                          [31m[1m^[22m[39m
+     [90m 260 |[39m
+     [90m 261 |[39m         [90m// Reads must stay reachable (app shell renders, merchant sees status).[39m
+     [90m 262 |[39m         [36mconst[39m read [33m=[39m [36mawait[39m request(app)[0m
+
+      at Object.toBe (src/modules/shop/__tests__/membership-lifecycle.integration.test.js:259:42)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 6 skipped, 7 total
+Snapshots:   0 total
+Time:        5.321 s, estimated 7 s
+Ran all test suites matching src/modules/shop/__tests__/membership-lifecycle.integration.test.js with tests matching "suspension blocks".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

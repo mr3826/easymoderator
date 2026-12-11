@@ -31,10 +31,11 @@ jest.mock('../../utils/cache.service', () => ({
 
 const { authenticate, checkSubscriptionStatus } = require('../auth.middleware');
 
-function runAuthenticate(options) {
+function runAuthenticate(options, reqExtra = {}) {
     const req = {
         headers: { authorization: 'Bearer signed-access-token' },
         cookies: {},
+        ...reqExtra,
     };
     return new Promise((resolve) => {
         const middleware = options ? authenticate(options) : authenticate;
@@ -230,5 +231,105 @@ describe('access-token revocation state', () => {
 
         expect(result.error).toMatchObject({ status: 503 });
         expect(result.error.message).toMatch(/temporarily unavailable/);
+    });
+
+    // ── M01 AUTH-11: suspension perimeter inside authenticate ──────────────
+    const shopTokenClaims = {
+        userId: 'user-1',
+        shopId: 'shop-1',
+        email: 'owner@example.test',
+        tokenVersion: 0,
+        exp: 123,
+    };
+
+    test('M01 AUTH-11: a shop-scoped write is 402 while the subscription is suspended', async () => {
+        mockVerifyAccessToken.mockReturnValue(shopTokenClaims);
+        mockUserFindByPk.mockResolvedValue({ token_version: 0, is_active: true });
+        mockCacheGetForShop.mockResolvedValue('suspended');
+
+        const { error } = await runAuthenticate(null, {
+            method: 'POST',
+            originalUrl: '/api/order/create',
+        });
+
+        expect(error).toMatchObject({ status: 402 });
+        expect(mockCacheGetForShop).toHaveBeenCalledWith('shop-1', 'subscription:status');
+    });
+
+    test('M01 AUTH-11: reads never pay the status lookup', async () => {
+        mockVerifyAccessToken.mockReturnValue(shopTokenClaims);
+        mockUserFindByPk.mockResolvedValue({ token_version: 0, is_active: true });
+        mockCacheGetForShop.mockResolvedValue('suspended');
+
+        const { error } = await runAuthenticate(null, {
+            method: 'GET',
+            originalUrl: '/api/order/list',
+        });
+
+        expect(error).toBeUndefined();
+        expect(mockCacheGetForShop).not.toHaveBeenCalled();
+    });
+
+    test('M01 AUTH-11: billing, auth, and admin surfaces stay writable while suspended (self-serve out)', async () => {
+        mockVerifyAccessToken.mockReturnValue(shopTokenClaims);
+        mockUserFindByPk.mockResolvedValue({ token_version: 0, is_active: true });
+        mockCacheGetForShop.mockResolvedValue('suspended');
+
+        for (const originalUrl of [
+            '/api/subscription/topup/purchase',
+            '/api/payment/initiate',
+            '/api/auth/logout',
+            '/api/admin/anything',
+        ]) {
+            const { error } = await runAuthenticate(null, { method: 'POST', originalUrl });
+            expect({ originalUrl, status: error?.status }).toMatchObject({ originalUrl, status: undefined });
+        }
+        expect(mockCacheGetForShop).not.toHaveBeenCalled();
+    });
+
+    test('M01 AUTH-11: tokens without a shop (Growth identities) are unaffected', async () => {
+        mockVerifyAccessToken.mockReturnValue({
+            userId: 'user-1', email: 'op@example.test', tokenVersion: 0, exp: 123,
+        });
+        mockUserFindByPk.mockResolvedValue({ token_version: 0, is_active: true });
+
+        const { error } = await runAuthenticate(
+            { requireShopMembership: false },
+            { method: 'POST', originalUrl: '/api/internal/growth-os/prospects' },
+        );
+
+        expect(error).toBeUndefined();
+        expect(mockCacheGetForShop).not.toHaveBeenCalled();
+    });
+
+    test('M01 AUTH-11: status store failure blocks the write fail-closed (503)', async () => {
+        mockVerifyAccessToken.mockReturnValue(shopTokenClaims);
+        mockUserFindByPk.mockResolvedValue({ token_version: 0, is_active: true });
+        mockCacheGetForShop.mockRejectedValue(new Error('redis unavailable'));
+
+        const { error } = await runAuthenticate(null, {
+            method: 'POST',
+            originalUrl: '/api/order/create',
+        });
+
+        expect(error).toMatchObject({ status: 503 });
+    });
+
+    test('M01 AUTH-11: the temporary-password change path is exempt from the status gate', async () => {
+        mockVerifyAccessToken.mockReturnValue({
+            ...shopTokenClaims,
+            passwordChangeRequired: true,
+            temporaryPasswordExpiresAt: new Date(Date.now() + 60000).toISOString(),
+        });
+        mockUserFindByPk.mockResolvedValue({ token_version: 0, is_active: true });
+        mockCacheGetForShop.mockResolvedValue('suspended');
+
+        const { error } = await runAuthenticate(
+            { allowPasswordChange: true },
+            { method: 'POST', originalUrl: '/api/auth/change-password' },
+        );
+
+        expect(error).toBeUndefined();
+        expect(mockCacheGetForShop).not.toHaveBeenCalled();
     });
 });
