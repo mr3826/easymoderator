@@ -335,4 +335,33 @@ describe('M01 web sessions — channel migration + per-session basics (real stor
             expect(after.token_version).toBe(fixture.user.token_version + 1);
         });
     });
+    describe('M01 cross-channel guards (T7)', () => {
+        test('native refresh endpoint refuses a web-channel session row before touching its lineage', async () => {
+            const fixture = track(await makeUserWithShop('cross-channel'));
+            const res = await webSignIn(fixture.user.email);
+            const sid = jwt.decode(cookieValue(res, 'access_token')).sid;
+            const rowBefore = await Session.findByPk(sid);
+            expect(rowBefore.is_active).toBe(true);
+
+            // A native-shaped refresh JWT (signed with the shared secret) for
+            // that sid must NOT rotate or revoke the web row's lineage.
+            const nativeAuth = require('../native/native-auth.service');
+            const { signNativeRefreshToken } = require('../native/native-token.util');
+            const forged = signNativeRefreshToken({
+                userId: fixture.user.id,
+                sid,
+                tokenVersion: fixture.user.token_version,
+                mfaVerified: false,
+                generation: 99,
+            });
+            const reqLike = { ip: '127.0.0.1', get: () => 'probe' };
+
+            await expect(nativeAuth.refresh(forged, reqLike)).rejects.toMatchObject({ status: 401 });
+
+            const rowAfter = await Session.findByPk(sid);
+            expect(rowAfter.is_active).toBe(true);
+            expect(rowAfter.refresh_token_hash).toBe(rowBefore.refresh_token_hash);
+            expect(rowAfter.refresh_token_generation).toBe(rowBefore.refresh_token_generation);
+        });
+    });
 });
