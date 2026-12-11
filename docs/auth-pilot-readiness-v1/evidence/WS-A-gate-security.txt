@@ -15151,7 +15151,7 @@ Jest did not exit one second after the test run has completed.
       at EventEmitter.silentEmit (node_modules/ioredis/built/Redis.js:529:30)
       at Socket.<anonymous> (node_modules/ioredis/built/redis/event_handler.js:221:14)
 
-npm ERR! Lifecycle script `test:security` failed with error: 
-npm ERR! Error: command failed 
-npm ERR!   in workspace: easymod-backend@1.0.0 
-npm ERR!   at location: d:\easymod\_wt-auth-pilot-20261211\EasyMod-backend 
+npm ERR! Lifecycle script `test:security` failed with error:
+npm ERR! Error: command failed
+npm ERR!   in workspace: easymod-backend@1.0.0
+npm ERR!   at location: d:\easymod\_wt-auth-pilot-20261211\EasyMod-backend

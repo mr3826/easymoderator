@@ -53,4 +53,3 @@ Reviewer findings from Phase 4 (A6, fresh context, `6b4561ce..07f7f9b2`): AUTH-2
 | AUTH-32 | Audit nits: null userId on reset-requested/MFA-issued rows, INTERNAL_ERROR fallback code, revoke-endpoint audit failures 500-ing completed revokes, enable-audit comment wrong | Minor | **FIXED** (userId correlation, code fallback, best-effort post-completion audits, comment correction) |
 
 Non-weakening audit: A6 compared every touched guard vs baseline and found no fail-closed weakening; sid-invariant, native shapes, founder-decision comments, and CSRF/rate-limit layers verified intact.
-
