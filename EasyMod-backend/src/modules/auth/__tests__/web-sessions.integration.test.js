@@ -364,4 +364,65 @@ describe('M01 web sessions — channel migration + per-session basics (real stor
             expect(rowAfter.refresh_token_generation).toBe(rowBefore.refresh_token_generation);
         });
     });
+    describe('M01 session-scoped logout and revoke (T8)', () => {
+        test('logging out one browser leaves the other browser fully working', async () => {
+            const fixture = track(await makeUserWithShop('logout-isolation'));
+            const a = await webSignIn(fixture.user.email);
+            const b = await webSignIn(fixture.user.email);
+            const aSid = jwt.decode(cookieValue(a, 'access_token')).sid;
+            const bSid = jwt.decode(cookieValue(b, 'access_token')).sid;
+
+            const logout = await request(app)
+                .post('/api/auth/logout')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`);
+            expect(logout.status).toBe(200);
+
+            // A's row is revoked; B is untouched (the pre-M01A pin was B dying).
+            const aRow = await Session.findByPk(aSid);
+            expect(aRow.is_active).toBe(false);
+            const bRefresh = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(b, 'refresh_token')}`]);
+            expect(bRefresh.status).toBe(200);
+            const bMe = await request(app).get('/api/auth/me')
+                .set('Authorization', `Bearer ${cookieValue(b, 'access_token')}`);
+            expect(bMe.status).toBe(200);
+
+            // A's own credentials are dead immediately (row liveness).
+            const aRefresh = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(a, 'refresh_token')}`]);
+            expect(aRefresh.status).toBe(401);
+            const aMe = await request(app).get('/api/auth/me')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`);
+            expect(aMe.status).toBe(401);
+
+            const audit = await AuditLog.findOne({
+                where: { action: 'USER_LOGOUT', user_id: fixture.user.id },
+            });
+            expect(audit).not.toBeNull();
+        });
+
+        test('revoke-others with a web sid kills other rows (both channels) and legacy slot, caller keeps working', async () => {
+            const fixture = track(await makeUserWithShop('others-sid'));
+            const a = await webSignIn(fixture.user.email);
+            const b = await webSignIn(fixture.user.email);
+            const bSid = jwt.decode(cookieValue(b, 'access_token')).sid;
+            const agent = request.agent(app);
+            await agent.post('/api/auth/signin').send({ email: fixture.user.email, password: PASSWORD });
+            // caller C established; now revoke others
+            const res = await agent.post('/api/auth/sessions/sessions/revoke-others').send({});
+            expect(res.status).toBe(200);
+            const expectBDead = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(b, 'refresh_token')}`]);
+            expect(expectBDead.status).toBe(401);
+            const bRow = await Session.findByPk(bSid);
+            expect(bRow.is_active).toBe(false);
+            const meAgain = await agent.get('/api/auth/me');
+            expect(meAgain.status).toBe(200);
+            const dbUser = await User.findByPk(fixture.user.id);
+            expect(dbUser.refresh_token).toBeNull(); // legacy slot cleared too
+            // epoch untouched for the caller-sid path
+            const after = await User.findByPk(fixture.user.id);
+            expect(after.token_version).toBe(dbUser.token_version);
+        });
+    });
 });

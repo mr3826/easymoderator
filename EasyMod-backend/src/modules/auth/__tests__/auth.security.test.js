@@ -176,6 +176,9 @@ jest.mock('src/modules/entities', () => ({
 // DIRECTLY, not through the entities index).
 jest.mock('src/modules/auth/session.service', () => ({
     createSession: jest.fn(async () => ({ sessionId: 'sid-web-1' })),
+    revokeSession: jest.fn(async () => true),
+    revokeOtherSessions: jest.fn(async () => 0),
+    getUserSessions: jest.fn(async () => []),
     MAX_CONCURRENT_SESSIONS: 3,
     MAX_WEB_SESSIONS: 10,
 }));

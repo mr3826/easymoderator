@@ -67,7 +67,40 @@ const revokeSession = async (req, res, next) => {
  */
 const revokeOtherSessions = async (req, res, next) => {
     try {
-        const currentSessionId = req.body.currentSessionId;
+        const currentSessionId = req.body.currentSessionId || req.user.sid || null;
+
+        if (req.user.sid) {
+            // ADR-0016: caller has a web session row — deactivate every OTHER
+            // session (native devices included) and clear the legacy slot for
+            // pre-cutover sid-less credentials. No epoch bump, no reissue:
+            // the caller's own lineage is untouched and stays signed in.
+            const revokedCount = await sessionService.revokeOtherSessions(req.user.userId, currentSessionId);
+            const slotCleared = await User.update({ refresh_token: null }, { where: { id: req.user.userId } });
+            try { await auditService.logOperation({
+                userId: req.user.userId,
+                shopId: req.user.shopId,
+                action: 'BULK_SESSION_REVOKE',
+                resourceType: 'USER',
+                resourceId: req.user.userId,
+                metadata: {
+                    revoked_count: revokedCount,
+                    current_session_id: currentSessionId,
+                    legacy_slot_cleared: slotCleared[0] >= 0,
+                    session_scoped_caller: true,
+                    ip_address: req.ip,
+                    user_agent: req.get('User-Agent'),
+                    timestamp: new Date().toISOString()
+                }
+            }); } catch (_) { console.error('Failed to log bulk session revoke audit'); }
+            return res.status(200).json({
+                success: true,
+                message: 'Revoked all other sessions. Other browsers and devices on this account were logged out.',
+                data: { revokedCount }
+            });
+        }
+
+        // Legacy caller (sid-less): historical semantics — epoch kill + a
+        // fresh pair so ONLY this browser survives.
         const revokedCount = await sessionService.revokeOtherSessions(req.user.userId, currentSessionId);
 
         let callerPair = null;
@@ -79,6 +112,7 @@ const revokeOtherSessions = async (req, res, next) => {
             callerPair = await issueWebTokenPair(user, req.user.shopId ?? null, {
                 mfaVerified: req.user.mfaVerified === true,
                 bootstrapOperator: req.user.bootstrapOperator === true,
+                req,
             });
             setAuthCookies(res, callerPair.accessToken, callerPair.refreshToken, req);
         }

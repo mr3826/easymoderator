@@ -1410,27 +1410,47 @@ const logoutUser = async (accessToken, decoded) => {
     // Blacklist the access token so it cannot be reused (digest key — AUTH-14)
     await blacklistToken(accessToken, decoded);
 
-    // Clear the stored refresh token for this user.
-    // M01 AUTH-02 documented contract (Option B single slot): the web refresh
-    // slot is user-level, so logging out in one browser ends the refresh for
-    // every browser; already-issued access tokens remain valid until expiry
-    // (15 min in production). "Revoke all devices" (session APIs) is the
-    // operation that kills everything immediately via invalidateUserSessions.
-    const user = await User.findByPk(decoded.userId);
-    if (user) {
-        await user.update({ refresh_token: null });
+    // ADR-0016: a web SESSION token logs out exactly its own lineage — the
+    // channel-web row is deactivated and the shared legacy slot is left for
+    // the browser sessions still living in it. Sid-less (legacy/pre-cutover)
+    // logins keep the historical slot-null semantics, whose user-level blast
+    // radius stays documented until the fallback's ledgered removal.
+    // Account-wide kill remains invalidateUserSessions (revoke-all / reset /
+    // suspension).
+    if (decoded.sid) {
         try {
-            const auditService = require('../audit/audit.service');
-            await auditService.logOperation({
-                userId: decoded.userId,
-                shopId: decoded.shopId ?? null,
-                action: 'USER_LOGOUT',
-                resourceType: 'USER',
-                resourceId: decoded.userId,
-                metadata: { timestamp: new Date().toISOString() },
-            });
-        } catch (_) { /* audit never blocks logout */ }
+            const sessionService = require('./session.service');
+            await sessionService.revokeSession(decoded.userId, decoded.sid);
+        } catch (error) {
+            // Row revocation failing must not leave a half-logged-out session
+            // looking successful: fail closed.
+            throw new AppError(
+                'Logout could not be completed. Please retry.',
+                503,
+                'AUTH_SESSION_INVALIDATION_UNAVAILABLE',
+            );
+        }
+    } else {
+        const user = await User.findByPk(decoded.userId);
+        if (user) {
+            await user.update({ refresh_token: null });
+        }
     }
+
+    try {
+        const auditService = require('../audit/audit.service');
+        await auditService.logOperation({
+            userId: decoded.userId,
+            shopId: decoded.shopId ?? null,
+            action: 'USER_LOGOUT',
+            resourceType: 'USER',
+            resourceId: decoded.userId,
+            metadata: {
+                timestamp: new Date().toISOString(),
+                session_scoped: Boolean(decoded.sid),
+            },
+        });
+    } catch (_) { /* audit never blocks logout */ }
 };
 
 module.exports = {
