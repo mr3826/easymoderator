@@ -110,10 +110,16 @@ const refresh = async (req, res, next) => {
         // Log failed refresh attempts for security monitoring
         const auditService = require('../audit/audit.service');
         try {
+            // M01 AUTH-03: a CAS conflict is benign concurrency, not an
+            // attack — record it distinctly so TOKEN_REFRESH_FAILED keeps its
+            // signal value and the 409 never reads as a revocation event.
+            const action = error?.code === 'AUTH_REFRESH_CONFLICT'
+                ? 'TOKEN_REFRESH_CONFLICT'
+                : 'TOKEN_REFRESH_FAILED';
             await auditService.logOperation({
                 userId: null,
                 shopId: null,
-                action: 'TOKEN_REFRESH_FAILED',
+                action,
                 resourceType: 'USER',
                 resourceId: 'unknown',
                 metadata: {
@@ -123,11 +129,32 @@ const refresh = async (req, res, next) => {
                     timestamp: new Date().toISOString()
                 }
             });
+            if (error?.code === 'AUTH_REFRESH_REPLAY_DETECTED') {
+                // The service already revoked every credential for the user;
+                // this is the operator-facing trail + alert (no token material).
+                await auditService.logOperation({
+                    userId: error.userId ?? null,
+                    shopId: null,
+                    action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED',
+                    resourceType: 'USER',
+                    resourceId: error.userId ?? 'unknown',
+                    metadata: {
+                        ip_address: req.ip,
+                        user_agent: req.get('User-Agent'),
+                        timestamp: new Date().toISOString()
+                    }
+                });
+                const { opsAlert } = require('../../utils/ops-alert');
+                await opsAlert('Web refresh-token replay revoked a session', {
+                    detail: 'Rotation-replay detected on /api/auth/refresh; all credentials for the user were invalidated.',
+                    context: { ip: req.ip },
+                });
+            }
         } catch (auditError) {
             // Don't let audit logging failures break the main flow
             console.error('Failed to log token refresh audit:', auditError);
         }
-        
+
         next(error);
     }
 };

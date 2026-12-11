@@ -50,6 +50,19 @@ export function GrowthAuthProvider({ children }: { children: ReactNode }) {
     return 'access-denied' as const;
   }, []);
 
+  // M01 AUTH-03: backend CAS web-refresh returns 409 when a concurrent
+  // refresh (another tab) won the race; the shared cookie jar then already
+  // carries the winner's token, so one immediate retry is the correct
+  // contract. Anything else stays definitive.
+  const refreshCookieOnce = useCallback(async () => {
+    try {
+      await growthApi.refresh();
+    } catch (refreshError) {
+      if (!(refreshError instanceof ApiError) || refreshError.status !== 409) throw refreshError;
+      await growthApi.refresh();
+    }
+  }, []);
+
   const refreshSession = useCallback(async () => {
     const hadSession = Boolean(session);
     setStatus('loading');
@@ -64,7 +77,7 @@ export function GrowthAuthProvider({ children }: { children: ReactNode }) {
         // exactly once so a stale session never becomes a frontend-only
         // authorization decision.
         if (!(err instanceof ApiError) || err.status !== 401) throw err;
-        await growthApi.refresh();
+        await refreshCookieOnce();
         nextSession = await growthApi.getSession();
       }
       setSession(nextSession);
@@ -89,7 +102,7 @@ export function GrowthAuthProvider({ children }: { children: ReactNode }) {
       setError(err instanceof Error ? err.message : 'Unable to load Growth OS.');
       setStatus('error');
     }
-  }, [session, resolveForbidden]);
+  }, [session, resolveForbidden, refreshCookieOnce]);
 
   const reportApiError = useCallback((requestError: unknown) => {
     if (!(requestError instanceof ApiError)) return false;

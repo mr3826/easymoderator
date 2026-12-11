@@ -746,6 +746,39 @@ const validateRefreshToken = async (refreshToken) => {
         // Compare refresh token with stored hash using SHA-256 (not bcrypt - too expensive)
         const tokenHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
         if (tokenHash !== user.refresh_token) {
+            // M01 AUTH-03 replay detection, conservative by construction.
+            // A signed, current-version token whose hash is neither the slot
+            // value NOR the marker written by the last successful rotation is
+            // the ordinary case: a fresh login from another browser replaced
+            // the slot. Revoking there would let one legit sign-out evict the
+            // new session — false-positive blast radius. A marker match means
+            // the ALREADY-ROTATED token came back: that is replay of a
+            // just-issued credential, so every credential for the user is
+            // revoked and the controller audits + alerts it. Redis absence
+            // degrades detection (plain 401), never availability.
+            let previousHash = null;
+            try {
+                const redis = getRedisClient();
+                if (redis) previousHash = await redis.get(`refresh_prev:${user.id}`);
+            } catch (_redisError) { /* detection best-effort */ }
+            if (previousHash === tokenHash) {
+                try {
+                    await invalidateUserSessions(user.id);
+                } catch (_invalidateError) {
+                    // Revocation store unavailable: the presented token is
+                    // stale regardless, so deny; the alert below surfaces the
+                    // undelittable revoke attempt.
+                }
+                const replayError = new AppError(
+                    'Refresh token reuse detected. This session has been revoked.',
+                    401,
+                    'AUTH_REFRESH_REPLAY_DETECTED',
+                );
+                // Carry the identity for the controller's audit row; the raw
+                // token never leaves this scope.
+                replayError.userId = user.id;
+                throw replayError;
+            }
             throw new AppError('Invalid refresh token', 401);
         }
 
@@ -783,7 +816,36 @@ const validateRefreshToken = async (refreshToken) => {
             .createHash('sha256')
             .update(nextRefreshToken)
             .digest('hex');
-        await user.update({ refresh_token: nextRefreshTokenHash });
+        // M01 AUTH-03: atomic compare-and-swap rotation — the same primitive
+        // the native lineage (native-auth.service.js) and the reset-token
+        // claim already use. Concurrent refreshes presenting the identical
+        // cookie: exactly one UPDATE changes the row; the loser gets a 409
+        // with no mutation, no audit-revocation, and the client's retry reads
+        // the winner's cookie from the shared browser jar. Last-writer-wins
+        // (silent dead token for the loser) is no longer possible.
+        const [affected] = await User.update(
+            { refresh_token: nextRefreshTokenHash },
+            {
+                where: {
+                    id: user.id,
+                    refresh_token: tokenHash,
+                    token_version: user.token_version,
+                },
+            },
+        );
+        if (affected === 0) {
+            throw new AppError(
+                'Refresh already in progress. Please retry.',
+                409,
+                'AUTH_REFRESH_CONFLICT',
+            );
+        }
+        // Replay-detection marker: this exact hash is now "one rotation old".
+        // Best-effort — a Redis miss only narrows the detection window.
+        try {
+            const redis = getRedisClient();
+            if (redis) await redis.setex(`refresh_prev:${user.id}`, 900, tokenHash);
+        } catch (_redisError) { /* marker best-effort */ }
 
         // Generate new access token with shopId and token_version
         const accessToken = generateAccessToken({
@@ -807,7 +869,8 @@ const validateRefreshToken = async (refreshToken) => {
         // token. Everything else keeps the single generic 401.
         if (error?.code === 'AUTH_ROLE_LOOKUP_UNAVAILABLE'
             || error?.code === 'ACCOUNT_SUSPENDED'
-            || error?.code === 'AUTH_REFRESH_CONFLICT') {
+            || error?.code === 'AUTH_REFRESH_CONFLICT'
+            || error?.code === 'AUTH_REFRESH_REPLAY_DETECTED') {
             throw error;
         }
         throw new AppError('Invalid or expired refresh token', 401);

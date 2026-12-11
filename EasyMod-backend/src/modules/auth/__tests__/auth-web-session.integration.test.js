@@ -58,6 +58,174 @@ async function makeUserWithShop(label, extraUserFields = {}) {
     return { user, shop, tenant };
 }
 
+describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis)', () => {
+    const userIds = [];
+    const shopIds = [];
+    const tenantIds = [];
+
+    const track = ({ user, shop, tenant }) => {
+        userIds.push(user.id);
+        shopIds.push(shop.id);
+        tenantIds.push(tenant.id);
+    };
+
+    afterAll(async () => {
+        await Session.destroy({ where: { user_id: { [Op.in]: userIds } } });
+        await AuditLog.destroy({ where: { user_id: { [Op.in]: userIds } } });
+        await UserShop.destroy({ where: { user_id: { [Op.in]: userIds } } });
+        await User.destroy({ where: { id: { [Op.in]: userIds } } });
+        await Shop.destroy({ where: { id: { [Op.in]: shopIds } } });
+        await Tenant.destroy({ where: { id: { [Op.in]: tenantIds } } });
+    });
+
+    async function signInRaw(label) {
+        const fixture = await makeUserWithShop(label);
+        track(fixture);
+        const res = await request(app)
+            .post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(res.status).toBe(200);
+        return {
+            fixture,
+            refreshCookie: cookieValue(res, 'refresh_token'),
+            accessCookie: cookieValue(res, 'access_token'),
+        };
+    }
+
+    test('two concurrent refreshes with the identical cookie: one wins, one 409s, no revocation', async () => {
+        const { fixture, refreshCookie } = await signInRaw('cas-race');
+        expect(refreshCookie).toBeTruthy();
+
+        const [first, second] = await Promise.all([
+            request(app).post('/api/auth/refresh').set('Cookie', [`refresh_token=${refreshCookie}`]),
+            request(app).post('/api/auth/refresh').set('Cookie', [`refresh_token=${refreshCookie}`]),
+        ]);
+        const winner = first.status === 200 ? first : second;
+        const loser = first.status === 200 ? second : first;
+
+        expect([winner.status, loser.status].sort()).toEqual([200, 409]);
+        expect(loser.body.code).toBe('AUTH_REFRESH_CONFLICT');
+
+        // Winner's rotated cookie works; the shared input cookie now fails as
+        // a superseded token, but WITHOUT tripping replay revocation.
+        const rotated = cookieValue(winner, 'refresh_token');
+        const followUp = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${rotated}`]);
+        expect(followUp.status).toBe(200);
+
+        const replayed = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${refreshCookie}`]);
+        expect(replayed.status).toBe(401);
+        expect(replayed.body.code).not.toBe('AUTH_REFRESH_REPLAY_DETECTED');
+
+        const refreshedUser = await User.findByPk(fixture.user.id);
+        expect(refreshedUser.token_version).toBe(fixture.user.token_version);
+        const reuseAudit = await AuditLog.count({
+            where: { action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED', user_id: fixture.user.id },
+        });
+        expect(reuseAudit).toBe(0);
+    });
+
+    test('replaying an already-rotated token revokes all credentials, audits, and is surfaced with its own code', async () => {
+        const { fixture, refreshCookie } = await signInRaw('cas-replay');
+        const stale = refreshCookie;
+
+        const rotated = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${stale}`]);
+        expect(rotated.status).toBe(200);
+
+        // The marker (refresh_prev) is set synchronously after the winning
+        // rotation; replay of the stale token now names a just-rotated
+        // credential.
+        const replay = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${stale}`]);
+        expect(replay.status).toBe(401);
+        expect(replay.body.code).toBe('AUTH_REFRESH_REPLAY_DETECTED');
+
+        // Revocation contract: version bumped, slot cleared — the token issued
+        // in the successful rotation is dead too.
+        const deadFollowUp = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${cookieValue(rotated, 'refresh_token')}`]);
+        expect(deadFollowUp.status).toBe(401);
+
+        const refreshedUser = await User.findByPk(fixture.user.id);
+        expect(refreshedUser.token_version).toBe(fixture.user.token_version + 1);
+        expect(refreshedUser.refresh_token).toBeNull();
+
+        const reuseAudit = await AuditLog.findOne({
+            where: { action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED', user_id: fixture.user.id },
+        });
+        expect(reuseAudit).not.toBeNull();
+        // No token material in the audit trail (the action name itself
+        // mentions REFRESH_TOKEN, so check the payload columns only).
+        const serialized = JSON.stringify({
+            metadata: reuseAudit.metadata,
+            oldValues: reuseAudit.old_values,
+            newValues: reuseAudit.new_values,
+            resourceId: reuseAudit.resource_id,
+        });
+        expect(serialized).not.toMatch(/eyJ/);
+    });
+
+    test('login-supersession is NOT replay: a fresh browser sign-in never revokes the new session', async () => {
+        const { fixture, refreshCookie: oldCookie } = await signInRaw('cas-supersede');
+
+        // Second browser signs in — this legitimately overwrites the single slot.
+        const second = await request(app)
+            .post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(second.status).toBe(200);
+        const newCookie = cookieValue(second, 'refresh_token');
+
+        // Browser A's stale cookie must fail WITHOUT revocation.
+        const staleRefresh = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${oldCookie}`]);
+        expect(staleRefresh.status).toBe(401);
+        expect(staleRefresh.body.code).not.toBe('AUTH_REFRESH_REPLAY_DETECTED');
+
+        // Browser B is untouched: its token still rotates and the epoch held.
+        const bRefresh = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${newCookie}`]);
+        expect(bRefresh.status).toBe(200);
+        const refreshedUser = await User.findByPk(fixture.user.id);
+        expect(refreshedUser.token_version).toBe(fixture.user.token_version);
+        const reuseAudit = await AuditLog.count({
+            where: { action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED', user_id: fixture.user.id },
+        });
+        expect(reuseAudit).toBe(0);
+    });
+
+    test('sequential single-client rotation keeps working (happy path)', async () => {
+        const agent = request.agent(app);
+        const fixture = await makeUserWithShop('cas-happy');
+        track(fixture);
+
+        const signIn = await agent
+            .post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(signIn.status).toBe(200);
+
+        let cookie = cookieValue(signIn, 'refresh_token');
+        for (let i = 0; i < 3; i += 1) {
+            const refreshed = await request(app)
+                .post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookie}`]);
+            expect(refreshed.status).toBe(200);
+            const nextCookie = cookieValue(refreshed, 'refresh_token');
+            expect(nextCookie).toBeTruthy();
+            expect(nextCookie).not.toBe(cookie);
+            cookie = nextCookie;
+        }
+    });
+});
+
 describe('M01 web session — AUTH-01 account suspension enforcement (PostgreSQL + Redis)', () => {
     const userIds = [];
     const shopIds = [];
