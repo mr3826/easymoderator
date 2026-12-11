@@ -398,7 +398,9 @@ describe('M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)', (
         expect(bRefresh.status).toBe(401);
     });
 
-    test('GET sessions reports the single-slot web model honestly', async () => {
+    test('GET sessions reports the per-session web model with an honest isCurrent', async () => {
+        // ADR-0016: issuance now creates a channel-web row for the signing-in
+        // browser; the listing shows it as current via the token's own sid.
         const fixture = await makeUserWithShop('sessions-list');
         track(fixture);
         const signIn = await request(app).post('/api/auth/signin')
@@ -409,35 +411,13 @@ describe('M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)', (
             .get('/api/auth/sessions/sessions')
             .set('Authorization', `Bearer ${access}`);
         expect(res.status).toBe(200);
-        expect(res.body.data.webSessionModel).toBe('single_slot');
-        // Web tokens have no sid — nothing may falsely claim to be current.
-        expect((res.body.data.sessions || []).every((s) => s.isCurrent === false)).toBe(true);
+        expect(res.body.data.webSessionModel).toBe('per_session');
+        const jwt = require('jsonwebtoken');
+        const current = jwt.decode(access);
+        const listed = res.body.data.sessions.find((s) => s.id === current.sid);
+        expect(listed).toMatchObject({ isCurrent: true, channel: 'web' });
     });
 
-    test('logout blast radius is pinned: other browsers lose refresh now, access until expiry', async () => {
-        // This documents the accepted Option-B single-slot semantics. If the
-        // founder approves per-browser web sessions (D-AUTH-04 option A),
-        // THIS test must change deliberately, not accidentally.
-        const { fixture, a, b } = await twoBrowserSetup('logout-pinned');
-
-        const logout = await request(app)
-            .post('/api/auth/logout')
-            .set('Authorization', `Bearer ${a.access}`);
-        expect(logout.status).toBe(200);
-
-        const bRefresh = await request(app).post('/api/auth/refresh')
-            .set('Cookie', [`refresh_token=${b.refresh}`]);
-        expect(bRefresh.status).toBe(401);
-
-        const bAccess = await request(app).get('/api/auth/me')
-            .set('Authorization', `Bearer ${b.access}`);
-        expect(bAccess.status).toBe(200); // survives to its short expiry — documented
-
-        const logoutAudit = await AuditLog.count({
-            where: { action: 'USER_LOGOUT', user_id: fixture.user.id },
-        });
-        expect(logoutAudit).toBe(1);
-    });
     test('M01 AUTH-05: signup creates one consistent account and the issued cookies refresh end-to-end', async () => {
         const { v4: uuidv4 } = require('uuid');
         const email = `m01-signup-${uuidv4()}@example.test`;

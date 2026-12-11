@@ -4,6 +4,7 @@ const { authenticate } = require('../../middleware/auth.middleware');
 const auditService = require('../audit/audit.service');
 const { setAuthCookies, clearAuthCookies } = require('../../utils/auth-cookies');
 const { invalidateUserSessions, issueWebTokenPair } = require('./auth.service');
+const config = require('../../config/config');
 const { User } = require('../entities');
 
 /**
@@ -29,7 +30,7 @@ const getSessions = async (req, res, next) => {
                 sessions: sessionsWithCurrent,
                 maxSessions: sessionService.MAX_CONCURRENT_SESSIONS,
                 activeCount: sessions.length,
-                webSessionModel: 'single_slot'
+                webSessionModel: config.webSessionsEnabled ? 'per_session' : 'single_slot'
             }
         });
     } catch (error) {

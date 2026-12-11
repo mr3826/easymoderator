@@ -1,4 +1,4 @@
-const { User, Shop, UserShop, Tenant, PasswordResetToken } = require('../entities');
+const { User, Shop, UserShop, Tenant, PasswordResetToken, Session } = require('../entities');
 const { Op } = require('sequelize');
 const { hashPassword, comparePassword } = require('../../utils/password.util');
 const { generateAccessToken, generateRefreshToken } = require('../../utils/jwt.util');
@@ -203,7 +203,7 @@ const generateUniqueShopCode = async () => {
 /**
  * Create user with first shop
  */
-const createUserWithShop = async (userData) => {
+const createUserWithShop = async (userData, req = null) => {
     if (!Object.prototype.hasOwnProperty.call(userData, 'accepted_terms') || userData.accepted_terms !== true) {
         throw new AppError('You must accept the terms and conditions', 400);
     }
@@ -306,6 +306,19 @@ const createUserWithShop = async (userData) => {
         // Set the first shop as last logged shop
         await postCommit('last_logged_shop', () => user.update({ last_logged_shop_id: shop.id }));
 
+        // ADR-0016: provision the browser's own session row BEFORE signing,
+        // degradable like every other post-commit step (AUTH-05): a row
+        // failure yields a legacy-shaped pair, never a failed signup.
+        let webSid = null;
+        if (config.webSessionsEnabled && req) {
+            await postCommit('web_session', async () => {
+                const sessionService = require('./session.service');
+                const created = await sessionService.createSession(user, shop.id, req, { channel: 'web' });
+                webSid = created.sessionId;
+            });
+        }
+        const sessionClaims = webSid ? { sid: webSid, chan: 'web' } : {};
+
         // Generate tokens with shopId and token_version included
         const accessToken = generateAccessToken({
             userId: user.id,
@@ -313,16 +326,24 @@ const createUserWithShop = async (userData) => {
             shopId: shop.id,
             tokenVersion: user.token_version,
             mfaVerified: false,
+            ...sessionClaims,
         });
         const refreshToken = generateRefreshToken({
             userId: user.id,
-            shopId: shop.id, // M01 AUTH-04 (Option B): per-cookie shop context
+            shopId: shop.id, // M01 AUTH-04: per-cookie shop context
             tokenVersion: user.token_version,
             mfaVerified: false,
+            ...(webSid ? { ...sessionClaims, generation: 1 } : {}),
         });
 
         // Hash and save refresh token using SHA-256 (not bcrypt - too expensive for high-entropy tokens)
         const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
+        if (webSid) {
+            await postCommit('session_lineage', () => Session.update(
+                { refresh_token_hash: hashedRefreshToken, refresh_token_generation: 1 },
+                { where: { id: webSid } },
+            ));
+        }
         await postCommit('refresh_slot', () => user.update({ refresh_token: hashedRefreshToken }));
 
         if (degraded.length) {
@@ -597,16 +618,20 @@ const resolveAuthenticatedUser = async (email, password) => {
 };
 
 /**
- * M01 AUTH-02/AUTH-08: the single web credential issuance path. Signs the
- * access + refresh pair, writes the SHA-256 slot, and returns the raw pair so
+ * M01 AUTH-02/AUTH-08 as extended by ADR-0016: the shared web credential
+ * issuance path. Creates a channel-web session row (degradable) when
+ * WEB_SESSIONS_ENABLED and a request context are present, bakes sid/chan/
+ * generation claims, writes the SHA-256 slot (dual-write during the bounded
+ * legacy window), clears the legacy rotation marker, and returns the pair so
  * every caller (signin, 2FA verify, revoke-others reissue) produces the same
- * claim shape. Behavior is identical to the inline block it replaces in
- * authenticateUser.
+ * claim shape. Signup keeps its own degradable post-commit block (AUTH-05)
+ * with identical claim semantics.
  */
 const issueWebTokenPair = async (user, shopId, {
     mfaVerified = false,
     bootstrapOperator = false,
     temporaryPasswordAuthData = null,
+    req = null,
 } = {}) => {
     const temporaryClaims = temporaryPasswordAuthData
         ? {
@@ -614,46 +639,91 @@ const issueWebTokenPair = async (user, shopId, {
             temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
         }
         : {};
+
+    // ADR-0016: create the channel-web session row FIRST so the lineage
+    // claims are baked into both tokens. Row creation is degradable: a
+    // failure yields a legacy-shaped (sid-less) pair — the login still
+    // succeeds, and the next signin can complete the upgrade.
+    let sid = null;
+    if (config.webSessionsEnabled && req) {
+        // BOTH the row creation and its initial lineage-hash write are one
+        // guarded step: a partial row (no hash) would make the session's
+        // FIRST refresh look like replay, so an incomplete upgrade falls
+        // back to a fully legacy pair instead.
+        try {
+            const sessionService = require('./session.service');
+            const created = await sessionService.createSession(user, shopId ?? null, req, { channel: 'web' });
+            const probeToken = 'provisional';
+            const [updated] = await Session.update(
+                { refresh_token_hash: crypto.createHash('sha256').update(probeToken).digest('hex'), refresh_token_generation: 1 },
+                { where: { id: created.sessionId } },
+            );
+            if (updated < 1) throw new Error('session row not updatable');
+            sid = created.sessionId;
+        } catch (error) {
+            sid = null;
+            try {
+                const { createLogger } = require('../../utils/structured-logger');
+                createLogger('auth').error('Web session creation failed; issued legacy pair', {
+                    userId: user.id, reason: error.message,
+                });
+            } catch (_) { /* never block login on logging */ }
+        }
+    }
+
+    const sessionClaims = sid ? { sid, chan: 'web' } : {};
     const accessToken = generateAccessToken({
         userId: user.id,
         email: user.email,
-        shopId,
-        tokenVersion: user.token_version,
-        mfaVerified,
-        bootstrapOperator,
-        ...temporaryClaims,
-    });
-    const refreshToken = generateRefreshToken({
-        userId: user.id,
-        // M01 AUTH-04 (Option B): the web refresh token carries the browser's
-        // own shop context so a switch in one browser does not drag another
-        // browser's next refresh to a different shop. Legacy cookies without
-        // this claim fall back to last_logged_shop_id (see validateRefreshToken).
         shopId: shopId ?? null,
         tokenVersion: user.token_version,
         mfaVerified,
         bootstrapOperator,
+        ...sessionClaims,
+        ...temporaryClaims,
+    });
+    const refreshToken = generateRefreshToken({
+        userId: user.id,
+        // M01 AUTH-04 (Option B/A): the web refresh token carries the
+        // browser's own shop context; legacy sid-less cookies fall back to
+        // last_logged_shop_id (see validateRefreshToken).
+        shopId: shopId ?? null,
+        tokenVersion: user.token_version,
+        mfaVerified,
+        bootstrapOperator,
+        ...(sid ? { ...sessionClaims, generation: 1 } : {}),
         ...temporaryClaims,
     });
 
     const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
+
+    if (sid) {
+        await Session.update(
+            { refresh_token_hash: hashedRefreshToken },
+            { where: { id: sid, refresh_token_generation: 1 } },
+        );
+    }
+
+    // D1 dual-write (ADR-0016): the user-level slot STAYS populated while the
+    // bounded legacy window is open — native integration invariant tests and
+    // pre-flip browsers depend on it. Vestigial once the fallback is removed.
     await user.update({ refresh_token: hashedRefreshToken });
 
     // A6 AUTH-26: a fresh login supersedes the rotation lineage; clear the
-    // replay marker so an OLD token presented later is benign supersession,
-    // not a false replay revocation of the new session.
+    // (user-keyed, legacy-path) replay marker so an OLD token presented later
+    // is benign supersession, not a false replay revocation.
     try {
         const redis = getRedisClient();
         if (redis) await redis.del(`refresh_prev:${user.id}`);
     } catch (_) { /* marker hygiene best-effort */ }
 
-    return { accessToken, refreshToken };
+    return { accessToken, refreshToken, sid };
 };
 
 /**
  * Authenticate user (with lockout check)
  */
-const authenticateUser = async (email, password) => {
+const authenticateUser = async (email, password, req = null) => {
     const resolved = await resolveAuthenticatedUser(email, password);
     if (resolved.requires2fa) {
         return resolved;
@@ -664,6 +734,7 @@ const authenticateUser = async (email, password) => {
         mfaVerified: false,
         bootstrapOperator: isInitialGrowthBootstrapUser(user),
         temporaryPasswordAuthData,
+        req,
     });
 
     // Get the logged shop details

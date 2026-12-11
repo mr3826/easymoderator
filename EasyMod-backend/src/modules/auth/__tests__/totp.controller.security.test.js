@@ -19,6 +19,12 @@ jest.mock('../auth.service', () => ({
   hasActiveGrowthOsRole: jest.fn(),
   getActiveGrowthOsRole: jest.fn(),
   isInitialGrowthBootstrapUser: jest.fn(() => false),
+  // ADR-0016: 2FA completion now issues through the shared web credential path.
+  issueWebTokenPair: jest.fn(async (user, shopId, options = {}) => ({
+    accessToken: 'access-token',
+    refreshToken: 'refresh-token',
+    sid: options.req ? 'sid-web-1' : null,
+  })),
 }));
 jest.mock('../../entities', () => ({
   User: { findByPk: jest.fn() },
@@ -63,7 +69,11 @@ describe('TOTP shop-context security', () => {
 
     await controller.verify(req, res, next);
 
-    expect(generateAccessToken).toHaveBeenCalledWith(expect.objectContaining({ shopId: 'active-shop' }));
+    expect(authService.issueWebTokenPair).toHaveBeenCalledWith(
+      mockUser,
+      'active-shop',
+      expect.objectContaining({ mfaVerified: true }),
+    );
     expect(mockUser.update).toHaveBeenCalledWith({ last_logged_shop_id: 'active-shop' });
     expect(next).not.toHaveBeenCalled();
   });
@@ -114,7 +124,11 @@ describe('TOTP shop-context security', () => {
 
     await controller.verify(req, res, next);
 
-    expect(generateAccessToken).toHaveBeenCalledWith(expect.objectContaining({ shopId: null }));
+    expect(authService.issueWebTokenPair).toHaveBeenCalledWith(
+      mockUser,
+      null,
+      expect.objectContaining({ mfaVerified: true }),
+    );
     expect(mockUser.update).toHaveBeenCalledWith({ last_logged_shop_id: null });
     expect(next).not.toHaveBeenCalled();
   });

@@ -2,18 +2,18 @@
   "_generatedBy": "EasyMod-backend/src/modules/auth/native/__tests__/native-auth.integration.test.js (re-run this suite to regenerate; do not hand-edit)",
   "_purpose": "ADR M-003 drift prevention. EasyMod-mobile/src/auth/native-auth-contract.test.ts loads this file and parses it with the PRODUCTION zod schemas from auth-client.ts. If either side's response shape drifts, one of the two suites fails immediately.",
   "_redaction": "accessToken/refreshToken/tempToken below are fixed, low-entropy placeholder strings, never the real signed JWTs this test run actually produced — see withPlaceholderTokens above for why. Every other field (shopId, user.*, sid, success, message) is the real value this Express app returned against a disposable, throwaway Postgres/Redis stack created for this test run.",
-  "capturedAt": "2026-10-26T18:02:14.431Z",
+  "capturedAt": "2026-12-11T18:48:05.177Z",
   "signin": {
     "success": true,
     "message": "Login successful",
     "data": {
       "accessToken": "test-fixture-signin-access-token-do-not-use",
       "refreshToken": "test-fixture-signin-refresh-token-do-not-use",
-      "sid": "77107285-9efe-4d17-b449-10893b673cd9",
-      "shopId": "e0ad0b4b-6151-4b80-b7ec-f0951ae44116",
+      "sid": "1fb16758-ee83-4217-9ce1-f9f8dd3fdc73",
+      "shopId": "3e24f9d3-37b1-47fa-812a-ad3840fdbd9f",
       "user": {
-        "id": "1b5496a4-0a48-4b27-80ca-ab7a27a786b9",
-        "email": "native-fixture-plain-e3dba77d-b0ee-4d20-b0b0-89f3885f41f3@example.test",
+        "id": "3f5a3762-0158-4ad5-9959-9f14d1478a4a",
+        "email": "native-fixture-plain-0783c519-3df4-4d41-9cf3-97bab1b4486b@example.test",
         "full_name": "Native Auth fixture-plain",
         "phone": null,
         "profile_picture": null
@@ -26,10 +26,10 @@
     "data": {
       "accessToken": "test-fixture-refresh-access-token-do-not-use",
       "refreshToken": "test-fixture-refresh-refresh-token-do-not-use",
-      "shopId": "e0ad0b4b-6151-4b80-b7ec-f0951ae44116",
+      "shopId": "3e24f9d3-37b1-47fa-812a-ad3840fdbd9f",
       "user": {
-        "id": "1b5496a4-0a48-4b27-80ca-ab7a27a786b9",
-        "email": "native-fixture-plain-e3dba77d-b0ee-4d20-b0b0-89f3885f41f3@example.test",
+        "id": "3f5a3762-0158-4ad5-9959-9f14d1478a4a",
+        "email": "native-fixture-plain-0783c519-3df4-4d41-9cf3-97bab1b4486b@example.test",
         "full_name": "Native Auth fixture-plain",
         "phone": null,
         "profile_picture": null
@@ -50,11 +50,11 @@
     "data": {
       "accessToken": "test-fixture-2fa-verify-access-token-do-not-use",
       "refreshToken": "test-fixture-2fa-verify-refresh-token-do-not-use",
-      "sid": "e5096b12-3dc6-4e28-8fa7-132a9ded7a67",
-      "shopId": "a1613cd4-f7da-43c4-9d4a-8964a90db7ae",
+      "sid": "e3323b1b-1a16-4210-bb87-fbc4ae4fab18",
+      "shopId": "bdd58686-c511-4ae9-b573-76f9cd63ddca",
       "user": {
-        "id": "e4fb544b-0cd1-4e81-9c2e-e5a5817e558d",
-        "email": "native-fixture-2fa-5f9d25cb-1ca8-4e24-91ee-6094f6661635@example.test",
+        "id": "ee95c3a4-60b8-4f78-9ab2-f66b143cb6e6",
+        "email": "native-fixture-2fa-2a04e64e-1cd2-4ccf-aa2b-7fde8684441b@example.test",
         "full_name": "Native Auth fixture-2fa",
         "phone": null,
         "profile_picture": null

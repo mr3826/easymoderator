@@ -117,37 +117,15 @@ const verify = async (req, res, next) => {
         // Include tokenVersion so 2FA-issued sessions honour the same revocation
         // check as the normal login path (auth.middleware.js) — a password reset
         // must kill a 2FA session too.
-        const accessToken = generateAccessToken({
-            userId: user.id,
-            email: user.email,
-            shopId,
-            tokenVersion: user.token_version,
+        // ADR-0016: issue through the shared web credential path — this
+        // closes the pre-existing inline divergence (the helper also clears
+        // the rotation-replay marker and creates the channel-web session).
+        const { accessToken, refreshToken } = await require('./auth.service').issueWebTokenPair(user, shopId, {
             mfaVerified: true,
             bootstrapOperator: isInitialBootstrapUser,
-            ...(temporaryPasswordAuthData
-                ? {
-                    passwordChangeRequired: true,
-                    temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
-                }
-                : {}),
+            temporaryPasswordAuthData,
+            req,
         });
-        const refreshToken = generateRefreshToken({
-            userId: user.id,
-            shopId, // M01 AUTH-04: carry the resolved shop context in the cookie
-            tokenVersion: user.token_version,
-            mfaVerified: true,
-            bootstrapOperator: isInitialBootstrapUser,
-            ...(temporaryPasswordAuthData
-                ? {
-                    passwordChangeRequired: true,
-                    temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
-                }
-                : {}),
-        });
-
-        // Use SHA-256 for refresh token storage (not bcrypt - too expensive for high-entropy tokens)
-        const hashedRefreshToken = require('crypto').createHash('sha256').update(refreshToken).digest('hex');
-        await user.update({ refresh_token: hashedRefreshToken });
 
         // Set httpOnly cookies - never return tokens in response body
         setAuthCookies(res, accessToken, refreshToken, req);

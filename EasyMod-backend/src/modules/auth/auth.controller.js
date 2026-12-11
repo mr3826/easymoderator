@@ -34,7 +34,7 @@ const auditAuthEvent = async (req, { action, userId = null, shopId = null, code 
  */
 const signup = async (req, res, next) => {
     try {
-        const result = await authService.createUserWithShop(req.body);
+        const result = await authService.createUserWithShop(req.body, req);
 
         // Prevent session fixation: regenerate session ID after successful authentication
         if (req.session && typeof req.session.regenerate === 'function') {
@@ -71,7 +71,7 @@ const signup = async (req, res, next) => {
 const signin = async (req, res, next) => {
     try {
         const { email, password } = req.body;
-        const result = await authService.authenticateUser(email, password);
+        const result = await authService.authenticateUser(email, password, req);
 
         // Prevent session fixation: regenerate session ID after successful authentication
         if (req.session && typeof req.session.regenerate === 'function') {
