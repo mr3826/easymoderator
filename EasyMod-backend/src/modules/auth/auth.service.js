@@ -240,8 +240,30 @@ const createUserWithShop = async (userData) => {
 
         await transaction.commit();
 
+        // M01 AUTH-05: everything below runs AFTER the account/tenant/shop/
+        // membership/subscription are durably committed. These steps are
+        // persistence conveniences (last-selected shop, refresh slot) and
+        // signing operations; a blip here must never (a) attempt to roll back
+        // the committed transaction, nor (b) surface as a 500 for an account
+        // that actually exists. Degradations are logged, audited, and alerted;
+        // the client gets an honest success it can re-verify with.
+        const degraded = [];
+        const postCommit = async (label, fn) => {
+            try {
+                await fn();
+            } catch (error) {
+                degraded.push(label);
+                try {
+                    const { createLogger } = require('../../utils/structured-logger');
+                    createLogger('auth').error('Signup post-commit degradation', {
+                        userId: user.id, step: label, reason: error.message,
+                    });
+                } catch (_) { /* logging never blocks signup */ }
+            }
+        };
+
         // Set the first shop as last logged shop
-        await user.update({ last_logged_shop_id: shop.id });
+        await postCommit('last_logged_shop', () => user.update({ last_logged_shop_id: shop.id }));
 
         // Generate tokens with shopId and token_version included
         const accessToken = generateAccessToken({
@@ -260,7 +282,27 @@ const createUserWithShop = async (userData) => {
 
         // Hash and save refresh token using SHA-256 (not bcrypt - too expensive for high-entropy tokens)
         const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
-        await user.update({ refresh_token: hashedRefreshToken });
+        await postCommit('refresh_slot', () => user.update({ refresh_token: hashedRefreshToken }));
+
+        if (degraded.length) {
+            try {
+                const auditService = require('../audit/audit.service');
+                await auditService.logOperation({
+                    userId: user.id,
+                    shopId: shop.id,
+                    action: 'SIGNUP_POST_COMMIT_DEGRADED',
+                    resourceType: 'USER',
+                    resourceId: user.id,
+                    newValues: { degraded_steps: degraded },
+                    metadata: { timestamp: new Date().toISOString() },
+                });
+                const { opsAlert } = require('../../utils/ops-alert');
+                await opsAlert('Signup completed with degraded post-commit state', {
+                    detail: `Steps degraded: ${degraded.join(', ')}. Account and shop are committed and usable.`,
+                    context: { userId: user.id },
+                });
+            } catch (_) { /* alert failure never blocks signup */ }
+        }
 
         // Return user data without password
         const userResponse = {
@@ -317,7 +359,24 @@ const createUserWithShop = async (userData) => {
             refreshToken
         };
     } catch (error) {
-        await transaction.rollback();
+        // M01 AUTH-05: rollback ONLY while the transaction is still open.
+        // Rolling back a finished (committed) transaction throws a confusing
+        // Sequelize error that masks the real failure — and by then the
+        // account/shop are durably committed anyway, so "rollback" would be
+        // both impossible and wrong.
+        if (!transaction.finished) {
+            try {
+                await transaction.rollback();
+            } catch (rollbackError) {
+                // Never replace the original error with a rollback failure.
+                try {
+                    const { createLogger } = require('../../utils/structured-logger');
+                    createLogger('auth').error('Signup rollback failed', {
+                        reason: rollbackError.message,
+                    });
+                } catch (_) { /* keep surfacing the original error */ }
+            }
+        }
         throw error;
     }
 };

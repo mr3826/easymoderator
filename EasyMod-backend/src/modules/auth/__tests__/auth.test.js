@@ -77,10 +77,16 @@ const mockModel = {
 jest.mock('src/utils/database/database-setup', () => ({
     sequelize: {
         define: jest.fn(() => ({ ...mockModel })),
-        transaction: jest.fn(() => Promise.resolve({
-            commit: jest.fn(),
-            rollback: jest.fn()
-        })),
+        // Per-call transaction objects that track their terminal state, like
+        // real Sequelize 6 (tx.finished === 'commit' after commit()) — the
+        // M01 AUTH-05 tests assert a committed transaction is never rolled back.
+        transaction: jest.fn(() => {
+            const tx = {
+                commit: jest.fn(async () => { tx.finished = 'commit'; }),
+                rollback: jest.fn(async () => { tx.finished = 'rollback'; }),
+            };
+            return Promise.resolve(tx);
+        }),
         authenticate: jest.fn(() => Promise.resolve()),
         sync: jest.fn(() => Promise.resolve()),
         literal: jest.fn((str) => str)
@@ -255,6 +261,79 @@ describe('Auth API', () => {
                 conversations_limit: -1,
                 status: 'active',
             }), expect.objectContaining({ transaction: expect.any(Object) }));
+        });
+
+        // ── M01 AUTH-05: post-commit failures never roll back a committed tx ──
+        it('never rolls back a committed transaction when post-commit persistence fails; signup still returns credentials and records degraded state', async () => {
+            const AuditService = require('src/modules/audit/audit.service');
+            const opsAlertModule = require('src/utils/ops-alert');
+            const logSpy = jest.spyOn(AuditService, 'logOperation').mockResolvedValue(undefined);
+            const alertSpy = jest.spyOn(opsAlertModule, 'opsAlert').mockResolvedValue(undefined);
+
+            const user = {
+                ...mockUser,
+                id: 'signup-degraded',
+                email: 'degraded@example.test',
+                token_version: 1,
+                update: jest.fn()
+                    .mockRejectedValueOnce(new Error('db connection blip')) // last_logged_shop_id
+                    .mockRejectedValueOnce(new Error('db connection blip')) // refresh slot
+                    .mockResolvedValue(undefined),
+            };
+            const shop = { id: 'signup-shop-2', unique_code: 'SIG2', shop_name: 'S', name: 'S' };
+            User.findOne.mockResolvedValueOnce(null);
+            User.create.mockResolvedValueOnce(user);
+            Tenant.create.mockResolvedValueOnce({ id: 'signup-tenant-2' });
+            Shop.findOne.mockResolvedValue(null);
+            Shop.create.mockResolvedValueOnce(shop);
+            UserShop.create.mockResolvedValueOnce({});
+            Subscription.create.mockResolvedValueOnce({ id: 'signup-sub-2' });
+
+            try {
+                const result = await authService.createUserWithShop({
+                    email: user.email,
+                    password: 'correct-password',
+                    full_name: 'Degraded',
+                    shop_name: 'S',
+                    accepted_terms: true,
+                });
+
+                // Honest degraded SUCCESS: account + shop committed, tokens issued.
+                expect(typeof result.accessToken).toBe('string');
+                expect(typeof result.refreshToken).toBe('string');
+
+                const { sequelize } = require('src/utils/database/database-setup');
+                const tx = (await sequelize.transaction.mock.results.at(-1).value);
+                expect(tx.commit).toHaveBeenCalled();
+                expect(tx.rollback).not.toHaveBeenCalled();
+
+                expect(logSpy).toHaveBeenCalledWith(expect.objectContaining({
+                    action: 'SIGNUP_POST_COMMIT_DEGRADED',
+                }));
+                expect(alertSpy).toHaveBeenCalled();
+            } finally {
+                logSpy.mockRestore();
+                alertSpy.mockRestore();
+            }
+        });
+
+        it('still rolls back and rethrows the ORIGINAL error when the transaction fails before commit', async () => {
+            User.findOne.mockResolvedValueOnce(null);
+            User.create.mockRejectedValueOnce(new Error('db exploded pre-commit'));
+            // Nothing after User.create runs; queue no further Once mocks.
+
+            await expect(authService.createUserWithShop({
+                email: 'pre-commit@example.test',
+                password: 'correct-password',
+                full_name: 'Pre',
+                shop_name: 'S',
+                accepted_terms: true,
+            })).rejects.toThrow('db exploded pre-commit');
+
+            const { sequelize } = require('src/utils/database/database-setup');
+            const tx = (await sequelize.transaction.mock.results.at(-1).value);
+            expect(tx.rollback).toHaveBeenCalledTimes(1);
+            expect(tx.commit).not.toHaveBeenCalled();
         });
 
         it('forwards landing source/offer attribution to signup_completed and the CRM lead', async () => {

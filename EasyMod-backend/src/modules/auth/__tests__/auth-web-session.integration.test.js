@@ -363,6 +363,45 @@ describe('M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)', (
         });
         expect(logoutAudit).toBe(1);
     });
+    test('M01 AUTH-05: signup creates one consistent account and the issued cookies refresh end-to-end', async () => {
+        const { v4: uuidv4 } = require('uuid');
+        const email = `m01-signup-${uuidv4()}@example.test`;
+        const res = await request(app)
+            .post('/api/auth/signup')
+            .send({
+                email,
+                password: PASSWORD,
+                full_name: 'M01 Signup',
+                shop_name: 'M01 Signup Shop',
+                accepted_terms: true,
+            });
+        expect(res.status).toBe(201);
+        const userId = res.body.data.user.id;
+        const shopId = res.body.data.currentShop.id;
+        userIds.push(userId);
+        shopIds.push(shopId);
+
+        const refresh = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${cookieValue(res, 'refresh_token')}`]);
+        expect(refresh.status).toBe(200);
+
+        const membership = await UserShop.findOne({ where: { user_id: userId, shop_id: shopId } });
+        expect(membership).toMatchObject({ role: 'owner', is_active: true });
+
+        // Duplicate email signup is a clean conflict, not a partial state.
+        const dup = await request(app)
+            .post('/api/auth/signup')
+            .send({ email, password: PASSWORD, full_name: 'Dup', shop_name: 'Dup', accepted_terms: true });
+        expect([400, 409]).toContain(dup.status);
+
+        const { Subscription } = require('../../entities');
+        await Subscription.destroy({ where: { shop_id: shopId } });
+        await UserShop.destroy({ where: { user_id: userId } });
+        await Shop.destroy({ where: { id: shopId } });
+        await User.destroy({ where: { id: userId } });
+    });
+
     test('M01 AUTH-04: a shop switch in one browser does not drag another browser refresh context', async () => {
         const jwt = require('jsonwebtoken');
         const config = require('../../../config/config');
