@@ -478,6 +478,47 @@ const resolveAuthenticatedUser = async (email, password) => {
 };
 
 /**
+ * M01 AUTH-02/AUTH-08: the single web credential issuance path. Signs the
+ * access + refresh pair, writes the SHA-256 slot, and returns the raw pair so
+ * every caller (signin, 2FA verify, revoke-others reissue) produces the same
+ * claim shape. Behavior is identical to the inline block it replaces in
+ * authenticateUser.
+ */
+const issueWebTokenPair = async (user, shopId, {
+    mfaVerified = false,
+    bootstrapOperator = false,
+    temporaryPasswordAuthData = null,
+} = {}) => {
+    const temporaryClaims = temporaryPasswordAuthData
+        ? {
+            passwordChangeRequired: true,
+            temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
+        }
+        : {};
+    const accessToken = generateAccessToken({
+        userId: user.id,
+        email: user.email,
+        shopId,
+        tokenVersion: user.token_version,
+        mfaVerified,
+        bootstrapOperator,
+        ...temporaryClaims,
+    });
+    const refreshToken = generateRefreshToken({
+        userId: user.id,
+        tokenVersion: user.token_version,
+        mfaVerified,
+        bootstrapOperator,
+        ...temporaryClaims,
+    });
+
+    const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
+    await user.update({ refresh_token: hashedRefreshToken });
+
+    return { accessToken, refreshToken };
+};
+
+/**
  * Authenticate user (with lockout check)
  */
 const authenticateUser = async (email, password) => {
@@ -487,37 +528,11 @@ const authenticateUser = async (email, password) => {
     }
     const { user, loggedShopId, temporaryPasswordAuthData } = resolved;
 
-    // Generate tokens with shopId and token_version included
-    const accessToken = generateAccessToken({
-        userId: user.id,
-        email: user.email,
-        shopId: loggedShopId,
-        tokenVersion: user.token_version,
+    const { accessToken, refreshToken } = await issueWebTokenPair(user, loggedShopId, {
         mfaVerified: false,
         bootstrapOperator: isInitialGrowthBootstrapUser(user),
-        ...(temporaryPasswordAuthData
-            ? {
-                passwordChangeRequired: true,
-                temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
-            }
-            : {}),
+        temporaryPasswordAuthData,
     });
-    const refreshToken = generateRefreshToken({
-        userId: user.id,
-        tokenVersion: user.token_version,
-        mfaVerified: false,
-        bootstrapOperator: isInitialGrowthBootstrapUser(user),
-        ...(temporaryPasswordAuthData
-            ? {
-                passwordChangeRequired: true,
-                temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
-            }
-            : {}),
-    });
-
-    // Hash and save refresh token using SHA-256 (not bcrypt)
-    const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
-    await user.update({ refresh_token: hashedRefreshToken });
 
     // Get the logged shop details
     const loggedShop = loggedShopId
@@ -971,13 +986,29 @@ const getAuthContext = async (userId, shopIdFromToken) => {
  * Logout — blacklist the access token and clear the stored refresh token
  */
 const logoutUser = async (accessToken, decoded) => {
-    // Blacklist the access token so it cannot be reused
+    // Blacklist the access token so it cannot be reused (digest key — AUTH-14)
     await blacklistToken(accessToken, decoded);
 
-    // Clear the stored refresh token for this user
+    // Clear the stored refresh token for this user.
+    // M01 AUTH-02 documented contract (Option B single slot): the web refresh
+    // slot is user-level, so logging out in one browser ends the refresh for
+    // every browser; already-issued access tokens remain valid until expiry
+    // (15 min in production). "Revoke all devices" (session APIs) is the
+    // operation that kills everything immediately via invalidateUserSessions.
     const user = await User.findByPk(decoded.userId);
     if (user) {
         await user.update({ refresh_token: null });
+        try {
+            const auditService = require('../audit/audit.service');
+            await auditService.logOperation({
+                userId: decoded.userId,
+                shopId: decoded.shopId ?? null,
+                action: 'USER_LOGOUT',
+                resourceType: 'USER',
+                resourceId: decoded.userId,
+                metadata: { timestamp: new Date().toISOString() },
+            });
+        } catch (_) { /* audit never blocks logout */ }
     }
 };
 
@@ -1000,4 +1031,6 @@ module.exports = {
     // ADR M-004: reused (not duplicated) by the native auth module.
     resolveAuthenticatedUser,
     blacklistToken,
+    // M01 AUTH-02: shared web issuance (2FA verify + revoke-others reissue).
+    issueWebTokenPair,
 };

@@ -1,0 +1,295 @@
+  console.log
+    🔴 Redis clients initialised (real ioredis)
+
+      at Object.log (src/config/redis.js:67:13)
+
+  console.log
+    {"level":"WARN","message":"VAPID keys not configured — web push disabled","timestamp":"2026-12-11T05:44:41.014Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"FIREBASE_SERVICE_ACCOUNT_JSON not set — FCM mobile push disabled","timestamp":"2026-12-11T05:44:41.046Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ BullMQ queue handles initialized
+
+      at QueueManager.log [as initializeQueues] (src/jobs/queue-manager.js:102:17)
+
+  console.log
+    ✅ Session store: Redis
+
+      at log (src/middleware/session.middleware.js:34:17)
+
+  console.log
+    {"level":"INFO","message":"[Sentry] SENTRY_DSN not set — error tracking disabled","timestamp":"2026-12-11T05:44:42.155Z","service":"easymod-api","environment":"test","requestId":"Sentry","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ Redis RateLimit (DB 12) connected
+
+      at EventEmitter.log (src/config/redis.js:50:44)
+
+  console.log
+    ✅ Redis connected successfully
+
+      at EventEmitter.log (src/utils/redis-client.js:110:21)
+
+  console.log
+    ✅ Redis ready for commands
+
+      at EventEmitter.log (src/utils/redis-client.js:122:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:42.984Z","service":"easymod-api","environment":"test","requestId":"d53dc5f3-b157-4be8-9d0f-9959be7e5f69","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:43.506Z","service":"easymod-api","environment":"test","requestId":"d53dc5f3-b157-4be8-9d0f-9959be7e5f69","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":510,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:43.530Z","service":"easymod-api","environment":"test","requestId":"8cd0869a-d58a-4ea6-91e0-ec8fc51a4bff","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:44.018Z","service":"easymod-api","environment":"test","requestId":"8cd0869a-d58a-4ea6-91e0-ec8fc51a4bff","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":486,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:44.034Z","service":"easymod-api","environment":"test","requestId":"ddafed25-a53e-45c7-81a1-9e41407e89e6","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/sessions/sessions/revoke-all","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:44.094Z","service":"easymod-api","environment":"test","requestId":"ddafed25-a53e-45c7-81a1-9e41407e89e6","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/sessions/sessions/revoke-all","durationMs":39,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:44.540Z","service":"easymod-api","environment":"test","requestId":"e4fe9620-4a72-4902-93bc-8a99bcce76d0","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:44.963Z","service":"easymod-api","environment":"test","requestId":"e4fe9620-4a72-4902-93bc-8a99bcce76d0","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":419,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:44.978Z","service":"easymod-api","environment":"test","requestId":"36b78975-c347-41cd-8292-edefe95f5a05","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:45.429Z","service":"easymod-api","environment":"test","requestId":"36b78975-c347-41cd-8292-edefe95f5a05","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":446,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:45.439Z","service":"easymod-api","environment":"test","requestId":"8682cea5-c005-4086-9ecd-0e70becb9bd5","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/sessions/sessions/revoke-others","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:45.469Z","service":"easymod-api","environment":"test","requestId":"8682cea5-c005-4086-9ecd-0e70becb9bd5","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/sessions/sessions/revoke-others","durationMs":27,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:45.483Z","service":"easymod-api","environment":"test","requestId":"0d616176-1bc8-4cc9-ba49-e3ee1fa43e7d","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:45.511Z","service":"easymod-api","environment":"test","requestId":"0d616176-1bc8-4cc9-ba49-e3ee1fa43e7d","shop_id":null,"user_id":null,"statusCode":200,"method":"GET","path":"/api/auth/me","durationMs":22,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:45.522Z","service":"easymod-api","environment":"test","requestId":"62cb9831-bbfd-4518-8675-3f186f2b9d14","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:45.549Z","service":"easymod-api","environment":"test","requestId":"62cb9831-bbfd-4518-8675-3f186f2b9d14","shop_id":null,"user_id":null,"statusCode":200,"method":"GET","path":"/api/auth/me","durationMs":18,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:45.983Z","service":"easymod-api","environment":"test","requestId":"67edc587-6f11-4cef-9c8e-8e9b6076c8dd","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:46.404Z","service":"easymod-api","environment":"test","requestId":"67edc587-6f11-4cef-9c8e-8e9b6076c8dd","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":419,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:46.415Z","service":"easymod-api","environment":"test","requestId":"d36a5683-8436-4320-a048-e43bad0e627f","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/sessions/sessions","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:46.432Z","service":"easymod-api","environment":"test","requestId":"d36a5683-8436-4320-a048-e43bad0e627f","shop_id":null,"user_id":null,"statusCode":200,"method":"GET","path":"/api/auth/sessions/sessions","durationMs":13,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:47.085Z","service":"easymod-api","environment":"test","requestId":"1e4a5658-dd79-465e-95ae-775a3dd186a2","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:47.549Z","service":"easymod-api","environment":"test","requestId":"1e4a5658-dd79-465e-95ae-775a3dd186a2","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":461,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:47.557Z","service":"easymod-api","environment":"test","requestId":"c799fdeb-1b35-4ad2-a92e-40495ca735ce","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:48.036Z","service":"easymod-api","environment":"test","requestId":"c799fdeb-1b35-4ad2-a92e-40495ca735ce","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":476,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:48.046Z","service":"easymod-api","environment":"test","requestId":"e4c48114-1a5d-4a44-ba2a-053b1c405f8c","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/logout","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:48.068Z","service":"easymod-api","environment":"test","requestId":"e4c48114-1a5d-4a44-ba2a-053b1c405f8c","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/logout","durationMs":19,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:48.078Z","service":"easymod-api","environment":"test","requestId":"f529cad1-cc45-40f8-a6a0-61164ba239c8","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Invalid or expired refresh token","timestamp":"2026-12-11T05:44:48.111Z","service":"easymod-api","environment":"test","requestId":"f529cad1-cc45-40f8-a6a0-61164ba239c8","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Invalid or expired refresh token\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:890:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:48.117Z","service":"easymod-api","environment":"test","requestId":"f529cad1-cc45-40f8-a6a0-61164ba239c8","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":35,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:44:48.128Z","service":"easymod-api","environment":"test","requestId":"b524e2c7-7d67-46d8-b4c8-07759adcdfa1","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:44:48.147Z","service":"easymod-api","environment":"test","requestId":"b524e2c7-7d67-46d8-b4c8-07759adcdfa1","shop_id":null,"user_id":null,"statusCode":200,"method":"GET","path":"/api/auth/me","durationMs":15,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+(node:13480) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth-web-session.integration.test.js (14.17 s)
+  M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis)
+    ○ skipped two concurrent refreshes with the identical cookie: one wins, one 409s, no revocation
+    ○ skipped replaying an already-rotated token revokes all credentials, audits, and is surfaced with its own code
+    ○ skipped login-supersession is NOT replay: a fresh browser sign-in never revokes the new session
+    ○ skipped sequential single-client rotation keeps working (happy path)
+  M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)
+    × revoke-all kills access + refresh for EVERY browser immediately (1937 ms)
+    × revoke-others signs every other credential out and keeps the caller working (1450 ms)
+    × GET sessions reports the single-slot web model honestly (880 ms)
+    × logout blast radius is pinned: other browsers lose refresh now, access until expiry (1719 ms)
+  M01 web session — AUTH-01 account suspension enforcement (PostgreSQL + Redis)
+    ○ skipped web signin rejects a suspended account with 403 ACCOUNT_SUSPENDED and issues no cookies
+    ○ skipped native signin rejects a suspended account (shared resolver)
+    ○ skipped a suspended account cannot complete or restart a TOTP challenge
+    ○ skipped an in-flight web access token of a suspended account is refused at the perimeter
+    ○ skipped the web refresh cookie of a suspended account cannot rotate credentials
+    ○ skipped admin setUserStatus suspends immediately and reactivation restores sign-in
+
+  ● M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis) › revoke-all kills access + refresh for EVERY browser immediately
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: undefined
+
+    [0m [90m 271 |[39m                 [33m.[39m[36mset[39m([32m'Authorization'[39m[33m,[39m [32m`Bearer ${a.access}`[39m)[33m;[39m
+     [90m 272 |[39m         expect(res[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 273 |[39m         expect(res[33m.[39mbody[33m.[39mdata[33m.[39mweb_revoked)[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m     |[39m                                           [31m[1m^[22m[39m
+     [90m 274 |[39m
+     [90m 275 |[39m         [36mconst[39m bAccess [33m=[39m [36mawait[39m request(app)[33m.[39m[36mget[39m([32m'/api/auth/me'[39m)
+     [90m 276 |[39m             [33m.[39m[36mset[39m([32m'Authorization'[39m[33m,[39m [32m`Bearer ${b.access}`[39m)[33m;[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth-web-session.integration.test.js:273:43)
+
+  ● M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis) › revoke-others signs every other credential out and keeps the caller working
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 401
+    Received: 200
+
+    [0m [90m 318 |[39m         [36mconst[39m bAccess [33m=[39m [36mawait[39m request(app)[33m.[39m[36mget[39m([32m'/api/auth/me'[39m)
+     [90m 319 |[39m             [33m.[39m[36mset[39m([32m'Authorization'[39m[33m,[39m [32m`Bearer ${cookieValue(b, 'access_token')}`[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 320 |[39m         expect(bAccess[33m.[39mstatus)[33m.[39mtoBe([35m401[39m)[33m;[39m
+     [90m     |[39m                                [31m[1m^[22m[39m
+     [90m 321 |[39m         [36mconst[39m bRefresh [33m=[39m [36mawait[39m request(app)[33m.[39mpost([32m'/api/auth/refresh'[39m)
+     [90m 322 |[39m             [33m.[39m[36mset[39m([32m'Cookie'[39m[33m,[39m [[32m`refresh_token=${cookieValue(b, 'refresh_token')}`[39m])[33m;[39m
+     [90m 323 |[39m         expect(bRefresh[33m.[39mstatus)[33m.[39mtoBe([35m401[39m)[33m;[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth-web-session.integration.test.js:320:32)
+
+  ● M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis) › GET sessions reports the single-slot web model honestly
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "single_slot"
+    Received: undefined
+
+    [0m [90m 335 |[39m             [33m.[39m[36mset[39m([32m'Authorization'[39m[33m,[39m [32m`Bearer ${access}`[39m)[33m;[39m
+     [90m 336 |[39m         expect(res[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 337 |[39m         expect(res[33m.[39mbody[33m.[39mdata[33m.[39mwebSessionModel)[33m.[39mtoBe([32m'single_slot'[39m)[33m;[39m
+     [90m     |[39m                                               [31m[1m^[22m[39m
+     [90m 338 |[39m         [90m// Web tokens have no sid — nothing may falsely claim to be current.[39m
+     [90m 339 |[39m         expect((res[33m.[39mbody[33m.[39mdata[33m.[39msessions [33m||[39m [])[33m.[39mevery((s) [33m=>[39m s[33m.[39misCurrent [33m===[39m [36mfalse[39m))[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 340 |[39m     })[33m;[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth-web-session.integration.test.js:337:47)
+
+  ● M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis) › logout blast radius is pinned: other browsers lose refresh now, access until expiry
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 1
+    Received: 0
+
+    [0m [90m 362 |[39m             where[33m:[39m { action[33m:[39m [32m'USER_LOGOUT'[39m[33m,[39m user_id[33m:[39m fixture[33m.[39muser[33m.[39mid }[33m,[39m
+     [90m 363 |[39m         })[33m;[39m
+    [31m[1m>[22m[39m[90m 364 |[39m         expect(logoutAudit)[33m.[39mtoBe([35m1[39m)[33m;[39m
+     [90m     |[39m                             [31m[1m^[22m[39m
+     [90m 365 |[39m     })[33m;[39m
+     [90m 366 |[39m })[33m;[39m
+     [90m 367 |[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth-web-session.integration.test.js:364:29)
+
+Test Suites: 1 failed, 1 total
+Tests:       4 failed, 10 skipped, 14 total
+Snapshots:   0 total
+Time:        14.31 s, estimated 27 s
+Ran all test suites matching src/modules/auth/__tests__/auth-web-session.integration.test.js with tests matching "AUTH-02".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

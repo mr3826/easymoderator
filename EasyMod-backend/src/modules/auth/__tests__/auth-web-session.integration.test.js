@@ -226,6 +226,145 @@ describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL +
     });
 });
 
+describe('M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)', () => {
+    const userIds = [];
+    const shopIds = [];
+    const tenantIds = [];
+
+    const track = ({ user, shop, tenant }) => {
+        userIds.push(user.id);
+        shopIds.push(shop.id);
+        tenantIds.push(tenant.id);
+    };
+
+    afterAll(async () => {
+        await Session.destroy({ where: { user_id: { [Op.in]: userIds } } });
+        await AuditLog.destroy({ where: { user_id: { [Op.in]: userIds } } });
+        await UserShop.destroy({ where: { user_id: { [Op.in]: userIds } } });
+        await User.destroy({ where: { id: { [Op.in]: userIds } } });
+        await Shop.destroy({ where: { id: { [Op.in]: shopIds } } });
+        await Tenant.destroy({ where: { id: { [Op.in]: tenantIds } } });
+    });
+
+    async function twoBrowserSetup(label) {
+        const fixture = await makeUserWithShop(label);
+        track(fixture);
+        const a = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        const b = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(a.status).toBe(200);
+        expect(b.status).toBe(200);
+        return {
+            fixture,
+            a: { access: cookieValue(a, 'access_token'), refresh: cookieValue(a, 'refresh_token') },
+            b: { access: cookieValue(b, 'access_token'), refresh: cookieValue(b, 'refresh_token') },
+        };
+    }
+
+    test('revoke-all kills access + refresh for EVERY browser immediately', async () => {
+        const { fixture, a, b } = await twoBrowserSetup('revoke-all');
+
+        const res = await request(app)
+            .post('/api/auth/sessions/sessions/revoke-all')
+            .set('Cookie', [`access_token=${a.access}`, `refresh_token=${a.refresh}`])
+                .set('Authorization', `Bearer ${a.access}`);
+        expect(res.status).toBe(200);
+        expect(res.body.data.web_revoked).toBe(true);
+
+        const bAccess = await request(app).get('/api/auth/me')
+            .set('Authorization', `Bearer ${b.access}`);
+        expect(bAccess.status).toBe(401);
+
+        const bRefresh = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${b.refresh}`]);
+        expect(bRefresh.status).toBe(401);
+
+        const aRefresh = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${a.refresh}`]);
+        expect(aRefresh.status).toBe(401);
+
+        const refreshedUser = await User.findByPk(fixture.user.id);
+        expect(refreshedUser.token_version).toBe(fixture.user.token_version + 1);
+        expect(refreshedUser.refresh_token).toBeNull();
+
+        const audit = await AuditLog.findOne({
+            where: { action: 'FORCE_LOGOUT', user_id: fixture.user.id },
+        });
+        expect(audit?.metadata).toMatchObject({ web_revoked: true });
+    });
+
+    test('revoke-others signs every other credential out and keeps the caller working', async () => {
+        const fixture = await makeUserWithShop('revoke-others');
+        track(fixture);
+
+        const agentA = request.agent(app);
+        const signInA = await agentA.post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(signInA.status).toBe(200);
+        const b = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(b.status).toBe(200);
+
+        const res = await agentA.post('/api/auth/sessions/sessions/revoke-others').send({});
+        expect(res.status).toBe(200);
+
+        // Caller survives — fresh cookies were issued in this same response.
+        const meAgain = await agentA.get('/api/auth/me');
+        expect(meAgain.status).toBe(200);
+
+        // Browser B's access dies immediately (epoch bumped) and its refresh
+        // slot was cleared by the same invalidation.
+        const bAccess = await request(app).get('/api/auth/me')
+            .set('Authorization', `Bearer ${cookieValue(b, 'access_token')}`);
+        expect(bAccess.status).toBe(401);
+        const bRefresh = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${cookieValue(b, 'refresh_token')}`]);
+        expect(bRefresh.status).toBe(401);
+    });
+
+    test('GET sessions reports the single-slot web model honestly', async () => {
+        const fixture = await makeUserWithShop('sessions-list');
+        track(fixture);
+        const signIn = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        const access = cookieValue(signIn, 'access_token');
+
+        const res = await request(app)
+            .get('/api/auth/sessions/sessions')
+            .set('Authorization', `Bearer ${access}`);
+        expect(res.status).toBe(200);
+        expect(res.body.data.webSessionModel).toBe('single_slot');
+        // Web tokens have no sid — nothing may falsely claim to be current.
+        expect((res.body.data.sessions || []).every((s) => s.isCurrent === false)).toBe(true);
+    });
+
+    test('logout blast radius is pinned: other browsers lose refresh now, access until expiry', async () => {
+        // This documents the accepted Option-B single-slot semantics. If the
+        // founder approves per-browser web sessions (D-AUTH-04 option A),
+        // THIS test must change deliberately, not accidentally.
+        const { fixture, a, b } = await twoBrowserSetup('logout-pinned');
+
+        const logout = await request(app)
+            .post('/api/auth/logout')
+            .set('Authorization', `Bearer ${a.access}`);
+        expect(logout.status).toBe(200);
+
+        const bRefresh = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${b.refresh}`]);
+        expect(bRefresh.status).toBe(401);
+
+        const bAccess = await request(app).get('/api/auth/me')
+            .set('Authorization', `Bearer ${b.access}`);
+        expect(bAccess.status).toBe(200); // survives to its short expiry — documented
+
+        const logoutAudit = await AuditLog.count({
+            where: { action: 'USER_LOGOUT', user_id: fixture.user.id },
+        });
+        expect(logoutAudit).toBe(1);
+    });
+});
+
 describe('M01 web session — AUTH-01 account suspension enforcement (PostgreSQL + Redis)', () => {
     const userIds = [];
     const shopIds = [];
