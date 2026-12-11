@@ -526,4 +526,52 @@ describe('M01 web sessions — channel migration + per-session basics (real stor
             }
         });
     });
+    describe('M01 growth compatibility (T10)', () => {
+        test('a shop-less growth operator gets a web-sid session and the internal surface works end-to-end', async () => {
+            const suffix = uuidv4();
+            const user = await User.create({
+                email: `ws-growth-${suffix}@example.test`,
+                password: await hashPassword(PASSWORD),
+                full_name: 'Growth Op',
+                settings: {},
+            });
+            // Grant the internal role directly (the service bootstrap path
+            // requires GROWTH_BOOTSTRAP_ACTOR_EMAIL config that the disposable
+            // stack intentionally leaves unset).
+            const { GrowthOsUserRole } = require('../../entities');
+            await GrowthOsUserRole.create({
+                user_id: user.id,
+                role: 'SUPER_ADMIN',
+                is_active: true,
+                granted_by: user.id,
+                granted_at: new Date(),
+            });
+
+            try {
+                const res = await webSignIn(user.email);
+                expect(res.status).toBe(200);
+                const access = jwt.decode(cookieValue(res, 'access_token'));
+                expect(access.sid).toBeTruthy();
+                expect(access.shopId).toBeNull();
+                const row = await Session.findByPk(access.sid);
+                expect(row.channel).toBe('web');
+                expect(row.shop_id).toBeNull();
+
+                const session = await request(app)
+                    .get('/api/internal/growth-os/session')
+                    .set('Authorization', `Bearer ${cookieValue(res, 'access_token')}`);
+                expect(session.status).toBe(200);
+
+                const rot = await request(app).post('/api/auth/refresh')
+                    .set('Cookie', [`refresh_token=${cookieValue(res, 'refresh_token')}`]);
+                expect(rot.status).toBe(200);
+                expect(jwt.decode(cookieValue(rot, 'access_token')).sid).toBe(access.sid);
+            } finally {
+                await GrowthOsUserRole.destroy({ where: { user_id: user.id } });
+                await AuditLog.destroy({ where: { user_id: user.id } });
+                await Session.destroy({ where: { user_id: user.id } });
+                await User.destroy({ where: { id: user.id } });
+            }
+        });
+    });
 });
