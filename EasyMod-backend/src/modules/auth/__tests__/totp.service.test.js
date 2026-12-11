@@ -325,6 +325,68 @@ describe('TOTP Service Security', () => {
         });
     });
 
+    // ── M01 AUTH-20: dedicated key chain + lazy migration ─────────────────
+    describe('M01 AUTH-20 key chain', () => {
+        const savedDedicated = process.env.TOTP_ENCRYPTION_KEY;
+        afterEach(() => {
+            if (savedDedicated === undefined) delete process.env.TOTP_ENCRYPTION_KEY;
+            else process.env.TOTP_ENCRYPTION_KEY = savedDedicated;
+        });
+
+        it('decrypts a legacy APP_SECRET blob via the fallback chain (index > 0)', () => {
+            delete process.env.TOTP_ENCRYPTION_KEY;
+            const legacyBlob = totpService.encryptSecret('BASE32LEGACY');
+            process.env.TOTP_ENCRYPTION_KEY = 'dedicated-totp-key-at-least-32-chars!';
+
+            const { plaintext, legacyIndex } = totpService.decryptSecretDetailed(legacyBlob);
+            expect(plaintext).toBe('BASE32LEGACY');
+            expect(legacyIndex).toBeGreaterThan(0);
+        });
+
+        it('writes new blobs under the dedicated key (index 0)', () => {
+            process.env.TOTP_ENCRYPTION_KEY = 'dedicated-totp-key-at-least-32-chars!';
+            const blob = totpService.encryptSecret('BASE32NEW');
+            const { plaintext, legacyIndex } = totpService.decryptSecretDetailed(blob);
+            expect(plaintext).toBe('BASE32NEW');
+            expect(legacyIndex).toBe(0);
+        });
+
+        it('verifyTotpToken migrates a legacy secret to the dedicated key after a successful verification', async () => {
+            delete process.env.TOTP_ENCRYPTION_KEY;
+            const secret = await enableTestTotp();
+            const legacyStored = mockUser.settings.totp_secret;
+            process.env.TOTP_ENCRYPTION_KEY = 'dedicated-totp-key-at-least-32-chars!';
+
+            await expect(totpService.verifyTotpToken('user-1', currentTotpToken(secret)))
+                .resolves.toBe(true);
+
+            expect(mockUser.settings.totp_secret).not.toBe(legacyStored);
+            expect(totpService.decryptSecretDetailed(mockUser.settings.totp_secret).legacyIndex).toBe(0);
+        });
+
+        it('a blob no configured key can open fails closed with a clean service error', () => {
+            delete process.env.TOTP_ENCRYPTION_KEY;
+            const blob = totpService.encryptSecret('BASE32X');
+            // Corrupt the ciphertext so every derivation fails its auth-tag check.
+            const [iv, tag, enc] = blob.split(':');
+            const corrupted = [iv, tag, (enc[0] === 'a' ? 'b' : 'a') + enc.slice(1)].join(':');
+            expect(corrupted).not.toBe(blob);
+
+            expect(() => totpService.decryptSecretDetailed(corrupted))
+                .toThrow(expect.objectContaining({ code: 'TOTP_SECRET_UNREADABLE', status: 503 }));
+        });
+
+        it('without a dedicated key the historical derivation is unchanged', () => {
+            delete process.env.TOTP_ENCRYPTION_KEY;
+            const blob = totpService.encryptSecret('BASE32Y');
+            // Same APP_SECRET-derived key as before M01: round-trips at index 0.
+            expect(totpService.decryptSecretDetailed(blob)).toEqual({
+                plaintext: 'BASE32Y',
+                legacyIndex: 0,
+            });
+        });
+    });
+
     describe('TOTP Temp Token', () => {
         it('should save temp token with 5 minute TTL', async () => {
             const userId = 'user-1';
