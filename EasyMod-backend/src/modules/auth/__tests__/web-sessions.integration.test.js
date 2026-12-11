@@ -206,4 +206,133 @@ describe('M01 web sessions — channel migration + per-session basics (real stor
             }
         });
     });
+
+    // ── T6: per-session refresh — independence, CAS, grace, session-scoped replay ──
+    describe('M01 per-session web refresh', () => {
+        test('two independent browsers refresh without interfering (slot-model would kill B)', async () => {
+            const fixture = track(await makeUserWithShop('indep-browsers'));
+            const a = await webSignIn(fixture.user.email);
+            const b = await webSignIn(fixture.user.email);
+            expect(a.status).toBe(200);
+            expect(b.status).toBe(200);
+            const aSid = jwt.decode(cookieValue(a, 'access_token')).sid;
+            const bSid = jwt.decode(cookieValue(b, 'access_token')).sid;
+            expect(aSid).toBeTruthy();
+            expect(aSid).not.toBe(bSid);
+
+            const rotA = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(a, 'refresh_token')}`]);
+            expect(rotA.status).toBe(200);
+
+            const rotB = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(b, 'refresh_token')}`]);
+            expect(rotB.status).toBe(200);
+            expect(jwt.decode(cookieValue(rotB, 'access_token')).sid).toBe(bSid);
+
+            const after = await User.findByPk(fixture.user.id);
+            expect(after.token_version).toBe(fixture.user.token_version);
+        });
+
+        test('same-session concurrent refresh: one 200, one 409; stale-jar retry stays 409; winner survives; no revocation', async () => {
+            const fixture = track(await makeUserWithShop('same-session-race'));
+            const res = await webSignIn(fixture.user.email);
+            const stale = cookieValue(res, 'refresh_token');
+
+            const [first, second] = await Promise.all([
+                request(app).post('/api/auth/refresh').set('Cookie', [`refresh_token=${stale}`]),
+                request(app).post('/api/auth/refresh').set('Cookie', [`refresh_token=${stale}`]),
+            ]);
+            const winner = first.status === 200 ? first : second;
+            const loser = first.status === 200 ? second : first;
+            expect([winner.status, loser.status]).toEqual([200, 409]);
+            expect(loser.body.code).toBe('AUTH_REFRESH_CONFLICT');
+
+            const retry = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${stale}`]);
+            expect(retry.status).toBe(409);
+            expect(retry.body.code).toBe('AUTH_REFRESH_CONFLICT');
+
+            const follow = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(winner, 'refresh_token')}`]);
+            expect(follow.status).toBe(200);
+
+            const after = await User.findByPk(fixture.user.id);
+            expect(after.token_version).toBe(fixture.user.token_version);
+            const reuseAudit = await AuditLog.count({
+                where: { action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED', user_id: fixture.user.id },
+            });
+            expect(reuseAudit).toBe(0);
+        });
+
+        test('out-of-grace replay revokes ONLY that session; epoch intact; other browser survives; session-scoped audit', async () => {
+            const fixture = track(await makeUserWithShop('session-replay'));
+            const a = await webSignIn(fixture.user.email);
+            const b = await webSignIn(fixture.user.email);
+            const aSid = jwt.decode(cookieValue(a, 'access_token')).sid;
+            const stale = cookieValue(a, 'refresh_token');
+
+            const rotated = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${stale}`]);
+            expect(rotated.status).toBe(200);
+
+            const { getRedisClient } = require('../../../utils/redis-client');
+            const staleHash = crypto.createHash('sha256').update(stale).digest('hex');
+            await getRedisClient().setex(`refresh_prev:${aSid}`, 900, `${staleHash}|${Date.now() - 60_000}`);
+
+            const replay = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${stale}`]);
+            expect(replay.status).toBe(401);
+            expect(replay.body.code).toBe('AUTH_REFRESH_REPLAY_DETECTED');
+
+            const row = await Session.findByPk(aSid);
+            expect(row.is_active).toBe(false);
+            expect(row.metadata.deactivated_reason).toBe('refresh_token_reuse_detected');
+
+            const after = await User.findByPk(fixture.user.id);
+            expect(after.token_version).toBe(fixture.user.token_version);
+
+            const rotB = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(b, 'refresh_token')}`]);
+            expect(rotB.status).toBe(200);
+
+            const audit = await AuditLog.findOne({
+                where: { action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED', user_id: fixture.user.id },
+            });
+            expect(audit).not.toBeNull();
+            expect(audit.resource_id).toBe(aSid);
+            expect(JSON.stringify({ m: audit.metadata, o: audit.old_values, n: audit.new_values })).not.toMatch(/eyJ/);
+        });
+
+        test('web-sid refresh ignores the legacy slot entirely', async () => {
+            const fixture = track(await makeUserWithShop('sid-vs-slot'));
+            const res = await webSignIn(fixture.user.email);
+            await User.update({ refresh_token: null }, { where: { id: fixture.user.id } });
+
+            const rot = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(res, 'refresh_token')}`]);
+            expect(rot.status).toBe(200);
+        });
+
+        test('account-wide epoch kill beats per-session rows (password reset revokes web sessions)', async () => {
+            const fixture = track(await makeUserWithShop('reset-epoch'));
+            const res = await webSignIn(fixture.user.email);
+
+            const rawToken = crypto.randomBytes(32).toString('hex');
+            const { PasswordResetToken } = require('../../entities');
+            await PasswordResetToken.create({
+                user_id: fixture.user.id,
+                token_hash: crypto.createHash('sha256').update(rawToken).digest('hex'),
+                expires_at: new Date(Date.now() + 60_000),
+            });
+            const reset = await request(app).post('/api/auth/reset-password')
+                .send({ token: rawToken, password: 'Rotated-Pw2!' });
+            expect(reset.status).toBe(200);
+
+            const rot = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(res, 'refresh_token')}`]);
+            expect(rot.status).toBe(401);
+            const after = await User.findByPk(fixture.user.id);
+            expect(after.token_version).toBe(fixture.user.token_version + 1);
+        });
+    });
 });

@@ -9,4 +9,12 @@
  */
 const TERMS_VERSION = '2026-12-11';
 
-module.exports = { TERMS_VERSION };
+// ADR-0016 bounded migration: when WEB_SESSIONS_ENABLED is on, sid-less web
+// refresh tokens are accepted ONLY if issued before this moment (flag-ON
+// issuance always carries sid, so this exactly covers pre-flip browser
+// cookies). Refresh JWT/cookie life is 7 days, so no acceptable legacy token
+// can exist after 2027-01-08; the ledgered follow-up PR removes the fallback
+// branch then. Move this date only together with an actual flip-window change.
+const WEB_SESSIONS_LEGACY_CUTOVER_MS = Date.parse('2027-01-01T00:00:00Z');
+
+module.exports = { TERMS_VERSION, WEB_SESSIONS_LEGACY_CUTOVER_MS };

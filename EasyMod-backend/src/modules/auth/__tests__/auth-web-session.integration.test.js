@@ -59,6 +59,12 @@ async function makeUserWithShop(label, extraUserFields = {}) {
 }
 
 describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis)', () => {
+    // ADR-0016: this suite pins the BOUNDED LEGACY slot path (pre-cutover
+    // browsers). Per-session lineage scenarios live in
+    // web-sessions.integration.test.js and run with the flag on.
+    const configRef = require('../../../config/config');
+    beforeEach(() => { configRef.webSessionsEnabled = false; });
+    afterEach(() => { configRef.webSessionsEnabled = true; });
     const userIds = [];
     const shopIds = [];
     const tenantIds = [];
@@ -209,6 +215,40 @@ describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL +
             where: { action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED', user_id: fixture.user.id },
         });
         expect(reuseAudit).toBe(0);
+    });
+
+    // ADR-0016 restores the pin removed with the slot model's replacement:
+    // WHILE THE LEGACY FALLBACK WINDOW IS OPEN (this describe runs the flag
+    // off), sid-less logout semantics stay exactly as pinned by M01.
+    test('legacy logout blast radius stays pinned while the fallback window is open', async () => {
+        const fixture = await makeUserWithShop('logout-pinned-legacy');
+        track(fixture);
+        const aRes = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        const bRes = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(aRes.status).toBe(200);
+        expect(bRes.status).toBe(200);
+        const a = { access: cookieValue(aRes, 'access_token') };
+        const b = { access: cookieValue(bRes, 'access_token'), refresh: cookieValue(bRes, 'refresh_token') };
+
+        const logout = await request(app)
+            .post('/api/auth/logout')
+            .set('Authorization', `Bearer ${a.access}`);
+        expect(logout.status).toBe(200);
+
+        const bRefresh = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${b.refresh}`]);
+        expect(bRefresh.status).toBe(401);
+
+        const bAccess = await request(app).get('/api/auth/me')
+            .set('Authorization', `Bearer ${b.access}`);
+        expect(bAccess.status).toBe(200); // survives to its short expiry — documented
+
+        const logoutAudit = await AuditLog.count({
+            where: { action: 'USER_LOGOUT', user_id: fixture.user.id },
+        });
+        expect(logoutAudit).toBe(1);
     });
 
     test('sequential single-client rotation keeps working (happy path)', async () => {

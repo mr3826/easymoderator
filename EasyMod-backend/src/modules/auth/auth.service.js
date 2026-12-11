@@ -14,6 +14,7 @@ const cacheService = require('../../utils/cache.service');
 const { getOrigins, joinOrigin } = require('../../config/origins');
 const { getTemporaryPasswordState } = require('./temporary-password');
 const { invalidateUserSessions } = require('./session-invalidation.service');
+const { WEB_SESSIONS_LEGACY_CUTOVER_MS } = require('./auth.constants');
 const { findActiveMembership } = require('../../utils/active-membership');
 
 const RESET_TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
@@ -969,6 +970,160 @@ const resetPassword = async (rawToken, newPassword) => {
 };
 
 /**
+ * ADR-0016: per-session web refresh. Mirrors the proven native lineage model
+ * (row-stored SHA-256 hash + generation, compare-and-swap rotation) with the
+ * web-specific race accommodations: a per-session grace marker
+ * (refresh_prev:{sid}) keeps the documented same-browser stale-jar retry a
+ * benign 409 instead of a revocation, while an out-of-grace replay of a
+ * rotated token revokes ONLY that session lineage. Epoch (account-wide)
+ * invalidation remains owned by invalidateUserSessions callers.
+ */
+const validateWebSessionRefresh = async (refreshToken, decoded) => {
+    const { verifyRefreshToken: _verify } = require('../../utils/jwt.util');
+    void _verify;
+
+    if (decoded.chan !== 'web') {
+        // A native sid token presented to the web endpoint (or a forged-shape
+        // web token): the web path refuses it; native refresh is unaffected.
+        throw new AppError('Invalid or expired refresh token', 401);
+    }
+
+    const session = await Session.findByPk(decoded.sid);
+    if (!session || session.channel !== 'web' || session.user_id !== decoded.userId) {
+        throw new AppError('Session has been revoked. Please login again.', 401);
+    }
+    if (!session.is_active || new Date(session.expires_at).getTime() <= Date.now()) {
+        throw new AppError('Session has been revoked. Please login again.', 401);
+    }
+
+    const user = await User.findByPk(decoded.userId);
+    if (!user) {
+        throw new AppError('Invalid refresh token', 401);
+    }
+    if (user.is_active === false) {
+        throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+    }
+    if (decoded.tokenVersion !== user.token_version) {
+        throw new AppError('Invalid refresh token', 401);
+    }
+    if (getTemporaryPasswordState(user).required) {
+        throw new AppError('Invalid refresh token', 401);
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
+    const generation = Number(decoded.generation) || 0;
+    const isCurrent = tokenHash === session.refresh_token_hash && generation === session.refresh_token_generation;
+
+    if (!isCurrent) {
+        // Signed + current-epoch but not this row's current token: either the
+        // benign stale-jar retry of the just-rotated token (within grace) or
+        // a replay outside the grace window (revokes THIS session only).
+        let entry = null;
+        try {
+            const redis = getRedisClient();
+            if (redis) entry = await redis.get(`refresh_prev:${session.id}`);
+        } catch (_redisError) { /* detection best-effort */ }
+        const [prevHash, prevIssuedAt] = String(entry || '').split('|');
+        if (prevHash === tokenHash && Date.now() - Number(prevIssuedAt || 0) <= REFRESH_REPLAY_GRACE_MS) {
+            throw new AppError('Refresh already in progress. Please retry.', 409, 'AUTH_REFRESH_CONFLICT');
+        }
+        if (prevHash === tokenHash) {
+            try {
+                await session.update({
+                    is_active: false,
+                    metadata: {
+                        ...(session.metadata || {}),
+                        deactivated_reason: 'refresh_token_reuse_detected',
+                        deactivated_at: new Date().toISOString(),
+                    },
+                });
+            } catch (_updateError) { /* stale token is refused regardless */ }
+            const replayError = new AppError(
+                'Refresh token reuse detected. This session has been revoked.',
+                401,
+                'AUTH_REFRESH_REPLAY_DETECTED',
+            );
+            replayError.userId = user.id;
+            replayError.sid = session.id;
+            replayError.sessionScoped = true;
+            throw replayError;
+        }
+        throw new AppError('Invalid or expired refresh token', 401);
+    }
+
+    // Shop context is the ROW's — independent per browser session.
+    const selectedShopId = session.shop_id || null;
+    if (selectedShopId) {
+        const activeMembership = await findActiveMembership(user.id, selectedShopId);
+        if (!activeMembership) {
+            // Session-scoped: membership for THIS shop is gone. Deactivate the
+            // row; other sessions and the account epoch are untouched here —
+            // account-wide removal already routes through invalidateUserSessions.
+            try {
+                await session.update({
+                    is_active: false,
+                    metadata: {
+                        ...(session.metadata || {}),
+                        deactivated_reason: 'stale_shop_session',
+                        deactivated_at: new Date().toISOString(),
+                    },
+                });
+            } catch (_updateError) { /* refusal stands */ }
+            throw new AppError('Invalid or expired refresh token', 401);
+        }
+    } else {
+        const activeGrowthOsRole = await getActiveGrowthOsRole(user.id);
+        if (activeGrowthOsRole === undefined) {
+            throw new AppError('Unable to verify internal access role. Please retry.', 503, 'AUTH_ROLE_LOOKUP_UNAVAILABLE');
+        }
+        if (!activeGrowthOsRole && !isInitialGrowthBootstrapUser(user)) {
+            throw new AppError('No active shop session found. Please login again.', 401);
+        }
+    }
+
+    const nextGeneration = generation + 1;
+    const nextRefreshToken = generateRefreshToken({
+        userId: user.id,
+        shopId: selectedShopId,
+        tokenVersion: user.token_version,
+        mfaVerified: decoded.mfaVerified === true,
+        sid: session.id,
+        chan: 'web',
+        generation: nextGeneration,
+    });
+    const nextRefreshTokenHash = crypto.createHash('sha256').update(nextRefreshToken).digest('hex');
+    const [affected] = await Session.update(
+        { refresh_token_hash: nextRefreshTokenHash, refresh_token_generation: nextGeneration, last_activity_at: new Date() },
+        { where: { id: session.id, refresh_token_hash: tokenHash, refresh_token_generation: generation } },
+    );
+    if (affected === 0) {
+        throw new AppError('Refresh already in progress. Please retry.', 409, 'AUTH_REFRESH_CONFLICT');
+    }
+    try {
+        const redis = getRedisClient();
+        if (redis) await redis.setex(`refresh_prev:${session.id}`, 900, `${tokenHash}|${Date.now()}`);
+    } catch (_redisError) { /* marker best-effort */ }
+
+    const accessToken = generateAccessToken({
+        userId: user.id,
+        email: user.email,
+        shopId: selectedShopId,
+        tokenVersion: user.token_version,
+        mfaVerified: decoded.mfaVerified === true,
+        bootstrapOperator: isInitialGrowthBootstrapUser(user),
+        sid: session.id,
+        chan: 'web',
+    });
+
+    return {
+        accessToken,
+        refreshToken: nextRefreshToken,
+        userId: user.id,
+        shopId: selectedShopId,
+    };
+};
+
+/**
  * Validate refresh token and generate new access token
  */
 const clearStaleShopSession = async (user) => {
@@ -985,8 +1140,19 @@ const validateRefreshToken = async (refreshToken) => {
         // Verify refresh token
         const decoded = verifyRefreshToken(refreshToken);
 
+        // ADR-0016: web session tokens rotate through their OWN row lineage;
+        // they never consult the user-level slot (which pre-M01 could not be
+        // shared across browsers). Acceptance is flag-independent.
+        if (decoded.sid) return await validateWebSessionRefresh(refreshToken, decoded);
+
         // Find user
         const user = await User.findByPk(decoded.userId);
+        // ADR-0016 bounded migration: once web sessions are being issued, the
+        // sid-less slot path only serves cookies minted before the cutover.
+        if (config.webSessionsEnabled
+            && Number(decoded.iat) * 1000 >= WEB_SESSIONS_LEGACY_CUTOVER_MS) {
+            throw new AppError('Invalid refresh token', 401);
+        }
         if (!user || !user.refresh_token) {
             throw new AppError('Invalid refresh token', 401);
         }
