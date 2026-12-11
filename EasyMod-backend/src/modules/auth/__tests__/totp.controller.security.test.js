@@ -12,6 +12,7 @@ const mockUser = {
 jest.mock('../totp.service', () => ({
   consumeTempTokenDetails: jest.fn(),
   verifyTotpToken: jest.fn(),
+  disableTotp: jest.fn(),
 }));
 jest.mock('../auth.service', () => ({
   getTemporaryPasswordAuthData: jest.fn(() => null),
@@ -65,6 +66,40 @@ describe('TOTP shop-context security', () => {
     expect(generateAccessToken).toHaveBeenCalledWith(expect.objectContaining({ shopId: 'active-shop' }));
     expect(mockUser.update).toHaveBeenCalledWith({ last_logged_shop_id: 'active-shop' });
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it('M01 AUTH-10: refuses a disable request that omits the password', async () => {
+    const req = { user: { userId: mockUser.id }, body: { token: '123456' }, get: jest.fn() };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+
+    await controller.disable(req, res, next);
+
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 400 }));
+    expect(totpService.disableTotp).not.toHaveBeenCalled();
+  });
+
+  it('M01 AUTH-10: forwards the password for re-auth to the service', async () => {
+    totpService.disableTotp.mockResolvedValue({ disabled: true });
+    const req = { user: { userId: mockUser.id }, body: { token: '123456', password: 'hunter2!' }, get: jest.fn() };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+
+    await controller.disable(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(totpService.disableTotp).toHaveBeenCalledWith(mockUser.id, '123456', 'hunter2!');
+  });
+
+  it('M01 AUTH-10: refuses TOTP completion for an account suspended mid-challenge', async () => {
+    User.findByPk.mockResolvedValue({ ...mockUser, is_active: false });
+    const req = { body: { tempToken: 'temp-token', token: '123456' }, get: jest.fn() };
+    const res = { set: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+
+    await controller.verify(req, res, next);
+
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 401, code: 'ACCOUNT_SUSPENDED' }));
   });
 
   it('keeps a Growth OS user out of merchant sessions even with an old membership', async () => {

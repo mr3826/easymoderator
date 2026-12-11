@@ -163,15 +163,17 @@ const verify = async (req, res, next) => {
 
 /**
  * POST /auth/2fa/disable
- * Disable 2FA after verifying the current token.
- * Body: { token }
+ * Disable 2FA after verifying the current token and the account password.
+ * Body: { token, password }
  */
 const disable = async (req, res, next) => {
     try {
         const { userId } = req.user;
-        const { token } = req.body;
+        const { token, password } = req.body;
         if (!token) throw new AppError('token is required', 400);
-        const result = await totpService.disableTotp(userId, String(token));
+        // M01 AUTH-10: password re-auth is mandatory to strip MFA.
+        if (!password) throw new AppError('password is required', 400);
+        const result = await totpService.disableTotp(userId, String(token), String(password));
         res.status(200).json({ success: true, data: result });
     } catch (error) {
         next(error);

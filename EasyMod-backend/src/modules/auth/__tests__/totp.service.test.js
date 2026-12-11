@@ -53,11 +53,22 @@ const mockUser = {
     id: 'user-1',
     email: 'test@example.com',
     settings: {},
+    password: 'valid-hash:correct-horse',
     update: jest.fn(function(data) {
         this.settings = { ...this.settings, ...data.settings };
         return Promise.resolve();
     })
 };
+
+const mockComparePassword = jest.fn(async (candidate, stored) => stored === `valid-hash:${candidate}`);
+jest.mock('src/utils/password.util', () => ({
+    comparePassword: (...args) => mockComparePassword(...args),
+}));
+
+const mockAuditLog = jest.fn(async () => {});
+jest.mock('src/modules/audit/audit.service', () => ({
+    logOperation: (...args) => mockAuditLog(...args),
+}));
 
 jest.mock('src/modules/entities', () => ({
     User: {
@@ -216,7 +227,8 @@ describe('TOTP Service Security', () => {
             const secret = await enableTestTotp();
             const token = currentTotpToken(secret);
 
-            await expect(totpService.disableTotp('user-1', token)).resolves.toEqual({ disabled: true });
+            await expect(totpService.disableTotp('user-1', token, 'correct-horse'))
+                .resolves.toEqual({ disabled: true });
 
             expect(mockUser.update).toHaveBeenLastCalledWith(
                 expect.objectContaining({
@@ -231,6 +243,85 @@ describe('TOTP Service Security', () => {
             expect(mockInvalidateUserSessions).toHaveBeenCalledWith('user-1', {
                 transaction: mockTransaction,
             });
+        });
+    });
+
+    // ── M01 AUTH-10 engineering slice ──────────────────────────────────────
+    describe('M01 enable hardening (replay claim + session invalidation)', () => {
+        it('refuses to enroll with an already-claimed code (deterministic replay window)', async () => {
+            const { secret } = await totpService.generateTotpSecret('user-1');
+            const pending = mockUser.settings.totp_pending;
+            const token = currentTotpToken(secret);
+
+            await expect(totpService.enableTotp('user-1', token)).resolves.toEqual({ enabled: true });
+
+            // Restore a pending setup that carries the SAME secret: without an
+            // enrollment replay claim this second presentation would enroll
+            // again; with the claim the already-used code is refused.
+            mockUser.settings = { ...mockUser.settings, totp_enabled: false, totp_pending: pending };
+            await expect(totpService.enableTotp('user-1', token))
+                .rejects.toThrow(/already used/);
+        });
+
+        it('routes enable through invalidateUserSessions in the caller transaction and audits it', async () => {
+            const { secret } = await totpService.generateTotpSecret('user-1');
+            const token = currentTotpToken(secret);
+
+            await totpService.enableTotp('user-1', token);
+
+            expect(mockInvalidateUserSessions).toHaveBeenCalledWith('user-1', {
+                transaction: mockTransaction,
+            });
+            expect(mockAuditLog).toHaveBeenCalledWith(
+                expect.objectContaining({ action: 'TOTP_ENABLED', resourceType: 'USER' }),
+                expect.anything(),
+            );
+            expect(mockUser.settings.totp_enabled).toBe(true);
+        });
+
+        it('enable no longer just nulls the refresh slot without bumping the revocation epoch', async () => {
+            const { secret } = await totpService.generateTotpSecret('user-1');
+            const token = currentTotpToken(secret);
+
+            await totpService.enableTotp('user-1', token);
+
+            const lastUpdate = mockUser.update.mock.calls.at(-1)[0];
+            expect(lastUpdate.refresh_token).toBeUndefined();
+        });
+    });
+
+    describe('M01 disable requires password re-auth', () => {
+        it('refuses a disable that carries only a valid TOTP code', async () => {
+            const secret = await enableTestTotp();
+            const token = currentTotpToken(secret);
+
+            await expect(totpService.disableTotp('user-1', token, 'wrong-password'))
+                .rejects.toMatchObject({ status: 401, code: 'AUTH_INVALID_CURRENT_PASSWORD' });
+            expect(mockUser.settings.totp_enabled).toBe(true);
+            expect(mockInvalidateUserSessions).not.toHaveBeenCalled();
+        });
+
+        it('refuses a disable with no password at all', async () => {
+            const secret = await enableTestTotp();
+            const token = currentTotpToken(secret);
+
+            await expect(totpService.disableTotp('user-1', token))
+                .rejects.toMatchObject({ status: 401, code: 'AUTH_INVALID_CURRENT_PASSWORD' });
+        });
+
+        it('accepts password + code and still invalidates sessions and audits', async () => {
+            const secret = await enableTestTotp();
+            const token = currentTotpToken(secret);
+
+            await expect(totpService.disableTotp('user-1', token, 'correct-horse'))
+                .resolves.toEqual({ disabled: true });
+            expect(mockInvalidateUserSessions).toHaveBeenCalledWith('user-1', {
+                transaction: mockTransaction,
+            });
+            expect(mockAuditLog).toHaveBeenCalledWith(
+                expect.objectContaining({ action: 'TOTP_DISABLED', resourceType: 'USER' }),
+                expect.anything(),
+            );
         });
     });
 

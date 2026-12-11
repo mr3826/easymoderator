@@ -321,8 +321,11 @@ const generateTotpSecret = async (userId) => {
  * @param {string} userId
  * @param {string} token - 6-digit code from authenticator
  */
-const enableTotp = async (userId, token) => {
-    const user = await User.findByPk(userId);
+const enableTotp = async (userId, token) => sequelize.transaction(async (transaction) => {
+    const user = await User.findByPk(userId, {
+        transaction,
+        lock: transaction.LOCK?.UPDATE,
+    });
     if (!user) throw new AppError('User not found', 404);
 
     const settings = user.settings || {};
@@ -331,18 +334,45 @@ const enableTotp = async (userId, token) => {
     const secret = decryptSecret(settings.totp_pending);
     if (!verifyTotp(secret, token)) throw new AppError('Invalid TOTP token', 400);
 
+    // M01 AUTH-10: enrollment presentations are replay-guarded like every
+    // other TOTP use (fail-closed in production/staging via the shared
+    // helper). The claim is namespaced to enrollment so enrolling does not
+    // burn the code the very next LOGIN step may still legitimately show —
+    // login verification keeps its own independent claim under {userId}.
+    if (!(await claimTokenUsed(`enable:${userId}`, String(token)))) {
+        throw new AppError('TOTP token already used. Please wait for the next code.', 400);
+    }
+
     await user.update({
         settings: {
             ...settings,
             totp_secret: settings.totp_pending,
             totp_pending: null,
             totp_enabled: true
-        },
-        refresh_token: null
-    });
+        }
+    }, { transaction });
+
+    // M01 AUTH-10: enabling MFA is a credential-state change. Clearing only
+    // the refresh slot left every previously issued access token (still
+    // carrying mfaVerified:false) valid until expiry. Route the change through
+    // the shared strict invalidation service so the revocation epoch bumps and
+    // the cache is confirmed inside this same transaction (fail-closed 503).
+    await invalidateUserSessions(userId, { transaction });
+
+    try {
+        const auditService = require('../audit/audit.service');
+        await auditService.logOperation({
+            userId,
+            shopId: user.last_logged_shop_id || null,
+            action: 'TOTP_ENABLED',
+            resourceType: 'USER',
+            resourceId: userId,
+            metadata: { timestamp: new Date().toISOString() },
+        }, { transaction });
+    } catch (_) { /* audit is best-effort secondary evidence here */ }
 
     return { enabled: true };
-};
+});
 
 /**
  * Verify a TOTP token (used during login step 2).
@@ -370,11 +400,13 @@ const verifyTotpToken = async (userId, token) => {
 };
 
 /**
- * Disable 2FA after verifying the current token.
+ * Disable 2FA after verifying the current token AND the account password.
  * @param {string} userId
  * @param {string} token
+ * @param {string} password - re-auth factor (M01 AUTH-10): an unlocked laptop
+ * plus a forwarded authenticator code must not be enough to strip MFA.
  */
-const disableTotp = async (userId, token) => {
+const disableTotp = async (userId, token, password) => {
     return sequelize.transaction(async (transaction) => {
         const user = await User.findByPk(userId, {
             transaction,
@@ -385,6 +417,17 @@ const disableTotp = async (userId, token) => {
         const settings = user.settings || {};
         if (!settings.totp_enabled || !settings.totp_secret) {
             throw new AppError('2FA is not currently enabled', 400);
+        }
+
+        // M01 AUTH-10: password re-auth first, so a wrong-password probe never
+        // consumes TOTP replay-protection state.
+        const { comparePassword } = require('../../utils/password.util');
+        if (!password || !(await comparePassword(String(password), user.password))) {
+            throw new AppError(
+                'Current password is required to disable two-factor authentication.',
+                401,
+                'AUTH_INVALID_CURRENT_PASSWORD',
+            );
         }
 
         const secret = decryptSecret(settings.totp_secret);
@@ -402,6 +445,18 @@ const disableTotp = async (userId, token) => {
         // Rotate the token generation and clear refresh/session credentials in
         // the same transaction as the MFA setting change.
         await invalidateUserSessions(userId, { transaction });
+
+        try {
+            const auditService = require('../audit/audit.service');
+            await auditService.logOperation({
+                userId,
+                shopId: user.last_logged_shop_id || null,
+                action: 'TOTP_DISABLED',
+                resourceType: 'USER',
+                resourceId: userId,
+                metadata: { timestamp: new Date().toISOString() },
+            }, { transaction });
+        } catch (_) { /* audit is best-effort secondary evidence here */ }
 
         return { disabled: true };
     });

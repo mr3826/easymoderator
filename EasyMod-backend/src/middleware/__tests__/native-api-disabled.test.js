@@ -19,12 +19,16 @@ process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test-access-se
 jest.mock('src/utils/cache.service', () => ({
     get: jest.fn(async () => null),
     set: jest.fn(async () => true),
+    // M01 AUTH-11 perimeter helper: see native-sid-revocation.test.js.
+    getForShop: jest.fn(async () => 'active'),
+    setForShop: jest.fn(async () => true),
 }));
 
 const mockUserShopFindOne = jest.fn(async () => ({ id: 'membership-1' }));
 jest.mock('src/modules/entities', () => ({
     User: { findByPk: jest.fn(async () => ({ id: 'user-1', token_version: 1 })) },
     UserShop: { findOne: (...args) => mockUserShopFindOne(...args) },
+    Subscription: { findOne: jest.fn(async () => ({ status: 'active' })) },
 }));
 
 jest.mock('src/modules/auth/auth.service', () => ({
