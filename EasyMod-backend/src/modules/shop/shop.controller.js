@@ -867,3 +867,79 @@ module.exports = {
     getAIDiagnostics,
     getShopPlanCode,
 };
+/**
+ * POST /api/shop/switch — ADR-0016 (M01 D-AUTH-04): switch the CURRENT web
+ * session's shop context. Tenant-safe (explicit target membership check),
+ * per-session (other browsers keep their own rows), refresh lineage NOT
+ * rotated (only the access token is re-issued). Sid-less legacy callers get
+ * the historical user-level last_logged_shop_id update instead.
+ */
+module.exports.switchShop = async (req, res, next) => {
+    try {
+        const { shopId } = req.body;
+        const { findActiveMembership } = require('../../utils/active-membership');
+        const membership = await findActiveMembership(req.user.userId, shopId);
+        if (!membership) {
+            throw new AppError('You do not have active access to that shop.', 403);
+        }
+
+        const { generateAccessToken } = require('../../utils/jwt.util');
+        const { setAccessCookie } = require('../../utils/auth-cookies');
+        const Session = require('../auth/session.entity');
+        const { User } = require('../entities');
+        const dbUser = await User.findByPk(req.user.userId, {
+            attributes: ['id', 'email', 'token_version'],
+        });
+        if (!dbUser || dbUser.is_active === false) {
+            throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+        }
+
+        let sid = null;
+        let chan = null;
+        if (req.user.sid) {
+            const session = await Session.findByPk(req.user.sid);
+            if (
+                session
+                && session.channel === 'web'
+                && session.user_id === req.user.userId
+                && session.is_active
+                && new Date(session.expires_at).getTime() > Date.now()
+            ) {
+                await session.update({ shop_id: shopId, last_activity_at: new Date() });
+                sid = session.id;
+                chan = 'web';
+            }
+        }
+
+        if (!sid) {
+            // Legacy sid-less web session: keep the historical user-level
+            // context switch (bounded migration path; next sign-in upgrades).
+            await User.update({ last_logged_shop_id: shopId }, { where: { id: req.user.userId } });
+        }
+
+        const accessToken = generateAccessToken({
+            userId: req.user.userId,
+            email: dbUser.email,
+            shopId,
+            tokenVersion: dbUser.token_version,
+            mfaVerified: req.user.mfaVerified === true,
+            bootstrapOperator: req.user.bootstrapOperator === true,
+            ...(sid ? { sid, chan } : {}),
+        });
+        setAccessCookie(res, accessToken, req);
+
+        res.json({
+            success: true,
+            data: {
+                currentShop: {
+                    id: membership.shop?.id ?? shopId,
+                    unique_code: membership.shop?.unique_code,
+                    shop_name: membership.shop?.shop_name ?? membership.shop?.name,
+                    role: membership.role,
+                },
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+};

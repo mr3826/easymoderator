@@ -96,6 +96,12 @@ const setAuthCookies = (res, accessToken, refreshToken, req) => {
     }
 };
 
+// ADR-0016: shop switch reissues the ACCESS token while deliberately
+// leaving the session's refresh cookie (and lineage) untouched.
+const setAccessCookie = (res, accessToken, req) => {
+    res.cookie('access_token', accessToken, COOKIE_OPTIONS_ACCESS(req));
+};
+
 const clearCookie = (res, name, path, req) => {
     const baseOptions = { path };
     res.clearCookie(name, baseOptions);
@@ -135,6 +141,7 @@ const clearAuthCookies = (res, req) => {
 
 module.exports = {
     setAuthCookies,
+    setAccessCookie,
     clearAuthCookies,
     resolveCookieDomain
 };

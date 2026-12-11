@@ -46,6 +46,16 @@ router.post('/update', verifyShopAccess, requireOwner, shopUpdateValidator, shop
 // POST /shop/delete - Delete shop
 router.post('/delete', shopGetValidator, shopController.deleteShop);
 
+// ADR-0016: per-session shop context switch (web). recoveryAuthenticate so a
+// stale current-shop claim can never BLOCK switching to a shop the user CAN
+// access; the handler enforces target membership itself.
+router.post(
+  '/switch',
+  recoveryAuthenticate,
+  validate({ body: Joi.object({ shopId: Joi.string().uuid().required() }).unknown(false) }),
+  shopController.switchShop,
+);
+
 // POST /shop/add-user - Add user to shop
 router.post('/add-user', addUserValidator, shopController.addUserToShop);
 

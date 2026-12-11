@@ -425,4 +425,105 @@ describe('M01 web sessions — channel migration + per-session basics (real stor
             expect(after.token_version).toBe(dbUser.token_version);
         });
     });
+    describe('M01 shop switch (T9)', () => {
+        async function addSecondShop(fixture, label) {
+            const { v4: u4 } = require('uuid');
+            const shop2 = await Shop.create({
+                unique_code: `W2${u4()}`.slice(0, 20),
+                tenant_id: fixture.tenant.id,
+                shop_name: `Second ${label}`,
+                name: `Second ${label}`,
+                is_active: true,
+            });
+            (fixture.extraShops = fixture.extraShops || []).push(shop2);
+            await UserShop.create({ user_id: fixture.user.id, shop_id: shop2.id, role: 'owner', is_active: true });
+            return shop2;
+        }
+
+        test('switch rebinds the session row, reissues access in the new shop, keeps the same refresh (not rotated); old-shop token refused immediately', async () => {
+            const fixture = track(await makeUserWithShop('switch-rebind'));
+            const shop2 = await addSecondShop(fixture, 'switch');
+            const a = await webSignIn(fixture.user.email);
+            const oldAccess = cookieValue(a, 'access_token');
+            const sid = jwt.decode(oldAccess).sid;
+            const refreshA = cookieValue(a, 'refresh_token');
+
+            const sw = await request(app)
+                .post('/api/shop/switch')
+                .set('Authorization', `Bearer ${oldAccess}`)
+                .send({ shopId: shop2.id });
+            expect(sw.status).toBe(200);
+            expect(sw.body.data.currentShop.id).toBe(shop2.id);
+
+            const newAccess = cookieValue(sw, 'access_token');
+            expect(jwt.decode(newAccess).shopId).toBe(shop2.id);
+            expect(jwt.decode(newAccess).sid).toBe(sid);
+            // refresh NOT rotated on switch
+            expect(cookieValue(sw, 'refresh_token')).toBeNull();
+
+            const row = await Session.findByPk(sid);
+            expect(row.shop_id).toBe(shop2.id);
+
+            const stale = await request(app).get('/api/auth/me')
+                .set('Authorization', `Bearer ${oldAccess}`);
+            expect(stale.status).toBe(401);
+
+            const rot = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${refreshA}`]);
+            expect(rot.status).toBe(200);
+            expect(jwt.decode(cookieValue(rot, 'access_token')).shopId).toBe(shop2.id);
+        });
+
+        test('switch to a non-member shop is refused', async () => {
+            const fixture = track(await makeUserWithShop('switch-deny'));
+            const other = track(await makeUserWithShop('switch-other-owner'));
+            const a = await webSignIn(fixture.user.email);
+            const sw = await request(app)
+                .post('/api/shop/switch')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+                .send({ shopId: other.shop.id });
+            expect(sw.status).toBe(403);
+            const row = await Session.findByPk(jwt.decode(cookieValue(a, 'access_token')).sid);
+            expect(row.shop_id).toBe(fixture.shop.id);
+        });
+
+        test('browser A switching shops never moves browser B off its own shop', async () => {
+            const fixture = track(await makeUserWithShop('switch-isolate'));
+            const shop2 = await addSecondShop(fixture, 'isolate');
+            const a = await webSignIn(fixture.user.email);
+            const b = await webSignIn(fixture.user.email);
+            const bSid = jwt.decode(cookieValue(b, 'access_token')).sid;
+
+            await request(app)
+                .post('/api/shop/switch')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+                .send({ shopId: shop2.id });
+
+            const bRow = await Session.findByPk(bSid);
+            expect(bRow.shop_id).toBe(fixture.shop.id);
+            const bRot = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${cookieValue(b, 'refresh_token')}`]);
+            expect(jwt.decode(cookieValue(bRot, 'access_token')).shopId).toBe(fixture.shop.id);
+        });
+
+        test('legacy sid-less caller switch updates the user-level context and reissues sid-less', async () => {
+            const fixture = track(await makeUserWithShop('switch-legacy'));
+            const shop2 = await addSecondShop(fixture, 'legacy');
+            config.webSessionsEnabled = false;
+            try {
+                const a = await webSignIn(fixture.user.email);
+                expect(jwt.decode(cookieValue(a, 'access_token')).sid).toBeUndefined();
+                const sw = await request(app)
+                    .post('/api/shop/switch')
+                    .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+                    .send({ shopId: shop2.id });
+                expect(sw.status).toBe(200);
+                const dbUser = await User.findByPk(fixture.user.id);
+                expect(dbUser.last_logged_shop_id).toBe(shop2.id);
+                expect(jwt.decode(cookieValue(sw, 'access_token')).sid).toBeUndefined();
+            } finally {
+                config.webSessionsEnabled = true;
+            }
+        });
+    });
 });
