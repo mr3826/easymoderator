@@ -62,6 +62,10 @@ function validatePhone(phone, format = 'BD_MOBILE') {
  * Normalize phone number to standard format (01XXX)
  * 
  * Converts phone numbers with +88 prefix or 88 prefix to 01XXX format.
+ * M12 D5 (SF-10): additive input tolerance — Bangla digits (০-৯) are
+ * transliterated and common formatting separators (spaces, dashes, dots,
+ * parentheses) are stripped before normalization. Previously-valid inputs
+ * normalize exactly as before; storage stays canonical 01XXXXXXXXX.
  * 
  * @param {string} phone - Phone number to normalize
  * @returns {string|null} Normalized phone (01XXX format) or null if invalid
@@ -70,15 +74,24 @@ function validatePhone(phone, format = 'BD_MOBILE') {
  * normalizePhone('01712345678'); // '01712345678'
  * normalizePhone('+8801712345678'); // '01712345678'
  * normalizePhone('8801712345678'); // '01712345678'
+ * normalizePhone('০১৭১২৩৪৫৬৭৮'); // '01712345678'
  * normalizePhone(null); // null
  */
+const BENGALI_DIGITS = '০১২৩৪৫৬৭৮৯';
+
 function normalizePhone(phone) {
   if (!phone || typeof phone !== 'string') {
     return null;
   }
 
+  // M12 D5: transliterate Bangla digits, then drop formatting separators.
+  let normalized = phone
+    .trim()
+    .replace(/[০-৯]/g, (digit) => String(BENGALI_DIGITS.indexOf(digit)))
+    .replace(/[\s().-]/g, '');
+
   // Strip leading + (handles +8801...)
-  let normalized = phone.replace(/^\+/, '');
+  normalized = normalized.replace(/^\+/, '');
 
   // Strip Bangladesh country code prefix (88 followed by 01...)
   // '8801712345678' → '01712345678'

@@ -155,6 +155,38 @@ describe('storefront COD order authority', () => {
         expect(validSelection).toHaveBeenCalled();
     });
 
+    test('reserves storefront order usage in the order transaction before commit', async () => {
+        mockProduct.findAll.mockResolvedValue([{
+            id: 'product-a', shop_id: 'shop-a', name: 'T-Shirt', price: '75.00',
+            quantity: 10, track_quantity: true, is_active: true, in_stock: true,
+            decrement: jest.fn().mockResolvedValue(true),
+        }]);
+        mockProductVariant.findAll.mockResolvedValue([]);
+
+        const transaction = transactionFactory();
+        sequelize.transaction.mockResolvedValue(transaction);
+
+        const result = await orderService.createStorefrontCodOrder('shop-a', requestData({
+            items: [{ product_id: 'product-a', quantity: 1, variant_id: null }],
+        }), 'checkout-key-usage-0001', {
+            payloadHash: HASH_A,
+            validateSelection: validSelection,
+        });
+
+        expect(mockSubscriptionService.trackUsage).toHaveBeenCalledWith(
+            'shop-a',
+            'orders',
+            1,
+            'checkout-key-usage-0001',
+            { resourceId: result.id },
+            { transaction },
+        );
+        expect(result.usage_transaction_id).toBe('usage-1');
+        expect(result.save).toHaveBeenCalledWith({ transaction });
+        expect(mockSubscriptionService.checkOrderLimit).toHaveBeenCalledTimes(1);
+        expect(transaction.commit).toHaveBeenCalledTimes(1);
+    });
+
     test('rejects invalid catalog price and client cannot replace the live value', async () => {
         const product = {
             id: 'product-a', shop_id: 'shop-a', name: 'Bad Catalog Product', price: 'not-a-price',

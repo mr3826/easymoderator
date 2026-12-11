@@ -25,6 +25,7 @@ vi.mock('../../../features/auth/AuthProvider', () => ({
     currentShop: { id: 'shop-a', shop_name: 'Shop A' },
     logout: vi.fn(),
   }),
+  useOptionalAuth: () => ({ currentShop: { id: 'shop-a', shop_name: 'Shop A' } }),
 }))
 vi.mock('../BillingStandingBanner', () => ({ default: () => null }))
 vi.mock('../InstallPrompt', () => ({ default: () => null }))
@@ -53,6 +54,7 @@ vi.mock('@/api/domains/meta-channels', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/domains/meta-channels')>()),
    listMetaChannels: vi.fn()
 }))
+vi.mock('@/api/domains/addons', () => ({ getShopAddons: vi.fn(async () => ({ addons: [] })) }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 
 function rail(): HTMLElement {

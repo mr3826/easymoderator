@@ -2,8 +2,10 @@ import { httpClient } from "@/shared/lib/http/client";
 import type { ApiResponse } from "../types/common";
 
 export interface StorefrontSettings {
-  delivery_fee: number | string;
-  delivery_note?: string | null;
+  /** null restores the merchant's area/zone pricing (M12 D8 flat-fee toggle). */
+  delivery_fee: number | string | null;
+  delivery_note: string;
+  [key: string]: unknown;
 }
 
 export interface StorefrontSelectedProduct {
@@ -157,7 +159,6 @@ export interface StorefrontCheckoutPayload {
 }
 
 export interface StorefrontCheckoutResult {
-  order_id: string;
   order_number: string;
   total: number;
   payment_status: "unpaid";
@@ -201,7 +202,7 @@ export async function updateStorefront(payload: {
 }
 
 export async function updateStorefrontSettings(payload: {
-  delivery_fee: number;
+  delivery_fee: number | null;
   delivery_note: string;
 }): Promise<void> {
   await httpClient.put("/api/storefront/manage/settings", payload);
@@ -224,7 +225,7 @@ export async function unpublishStorefront(): Promise<void> {
 export async function getPublicStorefront(slug: string): Promise<StorefrontDetails> {
   const response = await httpClient.get<ApiResponse<StorefrontDetails> | StorefrontDetails>(
     `/api/storefront/public/${encodeURIComponent(slug)}`,
-    httpClient.skipShopIdConfig(),
+    httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);
 }
@@ -232,7 +233,7 @@ export async function getPublicStorefront(slug: string): Promise<StorefrontDetai
 export async function getPublicStorefrontProducts(slug: string): Promise<StorefrontPublicProduct[]> {
   const response = await httpClient.get<ApiResponse<StorefrontPublicProduct[]> | StorefrontPublicProduct[]>(
     `/api/storefront/public/${encodeURIComponent(slug)}/products`,
-    httpClient.skipShopIdConfig(),
+    httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);
 }
@@ -247,7 +248,7 @@ export async function createStorefrontCheckout(
   >(
     `/api/storefront/public/${encodeURIComponent(slug)}/checkout`,
     payload,
-    httpClient.skipShopIdConfig({ headers: { "Idempotency-Key": idempotencyKey } }),
+    httpClient.skipShopIdConfig({ headers: { "Idempotency-Key": idempotencyKey }, __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);
 }
@@ -259,7 +260,7 @@ export async function createStorefrontQuote(
   const response = await httpClient.post<ApiResponse<StorefrontQuote> | StorefrontQuote>(
     `/api/storefront/public/${encodeURIComponent(slug)}/quote`,
     payload,
-    httpClient.skipShopIdConfig(),
+    httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);
 }
@@ -267,7 +268,7 @@ export async function createStorefrontQuote(
 export async function getStorefrontMessagingHandoff(slug: string): Promise<StorefrontMessagingHandoff> {
   const response = await httpClient.get<ApiResponse<StorefrontMessagingHandoff> | StorefrontMessagingHandoff>(
     `/api/storefront/public/${encodeURIComponent(slug)}/handoff`,
-    httpClient.skipShopIdConfig(),
+    httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);
 }
@@ -280,7 +281,7 @@ export async function resolveStorefrontHandoffContext(
     ApiResponse<{ restored: boolean }> | { restored: boolean }
   >(
     `/api/storefront/public/${encodeURIComponent(slug)}/handoff/${encodeURIComponent(code)}`,
-    httpClient.skipShopIdConfig(),
+    httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);
 }
@@ -288,7 +289,7 @@ export async function resolveStorefrontHandoffContext(
 export async function getStorefrontReceipt(token: string): Promise<StorefrontReceiptView> {
   const response = await httpClient.get<ApiResponse<StorefrontReceiptView> | StorefrontReceiptView>(
     `/api/storefront/public/receipt/${encodeURIComponent(token)}`,
-    httpClient.skipShopIdConfig(),
+    httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);
 }
@@ -304,8 +305,15 @@ export async function recordStorefrontJourneyEvents(
   await httpClient.post(
     `/api/storefront/public/${encodeURIComponent(slug)}/events`,
     payload,
-    httpClient.skipShopIdConfig(),
+    httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
+}
+
+export interface StorefrontCampaignStats {
+  campaign_ref: string;
+  orders: number;
+  delivered_orders: number;
+  delivered_revenue_bdt: number;
 }
 
 export interface StorefrontMerchantStats {
@@ -319,11 +327,31 @@ export interface StorefrontMerchantStats {
   delivered_orders: number;
   delivered_revenue_bdt: number;
   campaign_refs: string[];
+  /** M12 D12: per-campaign breakdown from committed order metadata. */
+  campaigns?: StorefrontCampaignStats[];
 }
 
-export async function getStorefrontStats(): Promise<StorefrontMerchantStats> {
+export async function getStorefrontStats(days = 7): Promise<StorefrontMerchantStats> {
   const response = await httpClient.get<ApiResponse<StorefrontMerchantStats> | StorefrontMerchantStats>(
-    "/api/storefront/manage/stats",
+    `/api/storefront/manage/stats?days=${encodeURIComponent(days)}`,
+  );
+  return unwrap(response.data);
+}
+
+/**
+ * M12 D3b: recover a committed checkout by its idempotency key after a reload
+ * or lost response. The key is the capability; the server binds it to the slug's
+ * shop and resolves the committed order even after unpublish. 404 when unknown.
+ */
+export async function getStorefrontCheckoutStatus(
+  slug: string,
+  key: string,
+): Promise<StorefrontCheckoutResult> {
+  const response = await httpClient.get<
+    ApiResponse<StorefrontCheckoutResult> | StorefrontCheckoutResult
+  >(
+    `/api/storefront/public/${encodeURIComponent(slug)}/checkout-status/${encodeURIComponent(key)}`,
+    httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);
 }

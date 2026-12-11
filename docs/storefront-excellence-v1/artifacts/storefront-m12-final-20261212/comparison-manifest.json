@@ -1,0 +1,1054 @@
+{
+  "generatedAt": "2026-12-12T20:37:29.880Z",
+  "finalDirectory": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212",
+  "baselineDirectory": "docs/storefront-excellence-v1/artifacts/storefront-baseline-20261212",
+  "axeScopes": [
+    "full-page",
+    ".em-storefront"
+  ],
+  "baselineAvailable": [
+    "buyer-catalog-bn-390x844.png",
+    "buyer-deep-link-bn-390x844.png",
+    "buyer-checkout-bn-390x844.png",
+    "buyer-checkout-bn-1440x900.png",
+    "buyer-order-confirmed-bn-1440x900.png",
+    "buyer-receipt-bn-1440x900.png"
+  ],
+  "baselineMissing": [
+    "buyer-catalog-bn-1440x900.png"
+  ],
+  "merchantBaselineAvailable": false,
+  "caveats": [
+    "baselineAvailable is computed with fs.existsSync against the baseline directory, not hardcoded (reviewer A3).",
+    "Only 6 baseline PNGs exist; buyer-catalog-bn-1440x900 and every 320/768/1024 and all merchant baseline captures are missing, so those final states are after-only comparisons.",
+    "The previous set storefront-m12-after-20261212 is SUPERSEDED: it was captured before the final receipt-contract (order_id removal) and readiness-i18n review fixes.",
+    "Baseline captures ran axe full-page only; final captures record both full-page and .em-storefront scopes so baseline full-page numbers remain comparable (reviewer P0-2).",
+    "Baseline checkout/order-confirmed/receipt predate the review-fix funnel (no order_id contract, no server-quote review+confirm step); pairs are honest before/after, not like-for-like UI states.",
+    "All screens run on synthetic mock fixtures (fake tokens, fake phone); no real PII or tokens."
+  ],
+  "after": [
+    {
+      "name": "buyer-catalog-bn-320x844",
+      "viewport": {
+        "width": 320,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-catalog-bn-320x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 320,
+        "documentScrollWidth": 320,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-320x844",
+      "viewport": {
+        "width": 320,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-detail-bn-320x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 320,
+        "documentScrollWidth": 320,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-catalog-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-catalog-bn-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-detail-bn-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-catalog-bn-768x900",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-catalog-bn-768x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 768,
+        "documentScrollWidth": 768,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-768x900",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-detail-bn-768x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 768,
+        "documentScrollWidth": 768,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-catalog-bn-1024x900",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-catalog-bn-1024x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1024,
+        "documentScrollWidth": 1024,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-1024x900",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-detail-bn-1024x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1024,
+        "documentScrollWidth": 1024,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-catalog-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-catalog-bn-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-detail-bn-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-cart-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-cart-bn-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-cart-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-cart-bn-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-checkout-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-checkout-bn-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-checkout-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-checkout-bn-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-checkout-error-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-checkout-error-bn-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-checkout-error-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-checkout-error-bn-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-order-confirmed-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-order-confirmed-bn-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-order-confirmed-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-order-confirmed-bn-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-receipt-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-receipt-bn-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-receipt-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-receipt-bn-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-stale-cart-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-stale-cart-bn-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-stale-cart-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-stale-cart-bn-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-editor-en-320x844",
+      "viewport": {
+        "width": 320,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-editor-en-320x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 320,
+        "documentScrollWidth": 320,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-editor-en-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-editor-en-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-editor-en-768x900",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-editor-en-768x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 768,
+        "documentScrollWidth": 768,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-editor-en-1024x900",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-editor-en-1024x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1024,
+        "documentScrollWidth": 1024,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-editor-en-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-editor-en-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-slug-confirm-en-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-slug-confirm-en-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-slug-confirm-en-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-slug-confirm-en-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-stats-en-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-stats-en-390x844.png",
+      "screenshotMode": "element",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-stats-en-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-stats-en-1440x900.png",
+      "screenshotMode": "element",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-preview-en-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-preview-en-390x844.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-preview-en-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-preview-en-1440x900.png",
+      "screenshotMode": "fullPage",
+      "axe": {
+        "scopes": [
+          "full-page",
+          ".em-storefront"
+        ],
+        "fullPage": {
+          "violations": 0,
+          "details": []
+        },
+        "scoped": {
+          "violations": 0,
+          "details": []
+        }
+      },
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    }
+  ]
+}

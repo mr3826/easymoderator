@@ -11,12 +11,16 @@ const mockStorefrontProduct = {
 };
 const mockStorefrontReceipt = { findOne: jest.fn(), create: jest.fn() };
 const mockHandoffRef = { findOne: jest.fn(), create: jest.fn(), update: jest.fn() };
-const mockShop = { findByPk: jest.fn() };
+const mockShop = { findByPk: jest.fn(), findOne: jest.fn() };
+const mockSubscription = { findOne: jest.fn() };
+const mockShopAddon = { findOne: jest.fn() };
+const mockShopPilotFeatures = { findOne: jest.fn() };
 const mockProduct = { findAll: jest.fn() };
 const mockProductVariant = { findAll: jest.fn() };
 const mockConversation = { findByPk: jest.fn() };
 const mockMetaChannel = { findOne: jest.fn() };
 const mockCustomer = { findByPk: jest.fn() };
+const mockOrderFindOne = jest.fn();
 const mockOrderFindAll = jest.fn();
 const mockCreateStorefrontCodOrder = jest.fn();
 const mockGetShopZoneCharges = jest.fn();
@@ -31,12 +35,15 @@ jest.mock('./storefront.entity', () => ({
 }));
 jest.mock('../entities', () => ({
     Shop: mockShop,
+    Subscription: mockSubscription,
+    ShopAddon: mockShopAddon,
+    ShopPilotFeatures: mockShopPilotFeatures,
     Product: mockProduct,
     ProductVariant: mockProductVariant,
     Conversation: mockConversation,
     MetaChannel: mockMetaChannel,
     Customer: mockCustomer,
-    Order: { findOne: jest.fn(), findAll: mockOrderFindAll },
+    Order: { findOne: mockOrderFindOne, findAll: mockOrderFindAll },
 }));
 jest.mock('../order/order.service', () => ({ createStorefrontCodOrder: mockCreateStorefrontCodOrder }));
 jest.mock('../delivery/delivery-zones.service', () => ({
@@ -75,7 +82,7 @@ const storefrontB = {
     description: null, logo_url: null, settings: { delivery_fee: 0 }, is_published: true,
 };
 const products = [
-    { id: PRODUCT_A, shop_id: 'shop-a', name: 'A Product', price: '100.00', is_active: true, in_stock: true, sku: 'PRIVATE-A', quantity: 9, image_url: 'https://cdn.example/a.jpg' },
+    { id: PRODUCT_A, shop_id: 'shop-a', name: 'A Product', price: '100.00', is_active: true, in_stock: true, track_quantity: true, sku: 'PRIVATE-A', quantity: 9, image_url: 'https://cdn.example/a.jpg' },
     { id: PRODUCT_B, shop_id: 'shop-b', name: 'B Product', price: '200.00', is_active: true, in_stock: true, sku: 'PRIVATE-B', quantity: 5 },
     { id: PRODUCT_A_VARIANT, shop_id: 'shop-a', name: 'Variant Product', price: '50.00', is_active: true, in_stock: true, track_quantity: true, cost_price: 20, internal_note: 'PRIVATE-NOTE' },
 ];
@@ -100,11 +107,40 @@ const validCheckout = (overrides = {}) => ({
     },
     consent: true,
     items: [{ product_id: PRODUCT_A, quantity: 1 }],
+    // M12 D2: new checkouts carry the buyer-confirmed server quote total
+    // (100 product + 40 flat delivery for storefrontA).
+    expected_total: 140,
+    ...overrides,
+});
+
+// The committed-order snapshot the order core returns (M12 D2: the checkout
+// summary is built from THIS, never from the pre-transaction quote).
+const committedOrderSnapshot = (overrides = {}) => ({
+    id: 'order-1',
+    order_number: 'ORD-1',
+    shop_id: 'shop-a',
+    total: 140,
+    subtotal: 100,
+    delivery_fee: 40,
+    delivery_zone: null,
+    payment_status: 'unpaid',
+    order_status: 'confirmed',
+    channel: 'storefront',
+    items: [{
+        product_id: PRODUCT_A, variant_id: null, variant_name: null,
+        productName: 'A Product', product_name: 'A Product', name: 'A Product',
+        name_bn: 'এ প্রোডাক্ট', option_name: null, option_value: null,
+        quantity: 1, price: 100, total: 100,
+    }],
+    metadata: { storefront: { storefront_id: 'store-a', idempotency_payload_hash: 'c'.repeat(64) } },
     ...overrides,
 });
 
 beforeEach(() => {
     jest.clearAllMocks();
+    // M12 D1: receipt issuance encrypts under CHANNEL_ENCRYPTION_KEY.
+    process.env.CHANNEL_ENCRYPTION_KEY = 'a'.repeat(64);
+    delete process.env.CHANNEL_ENCRYPTION_KEY_PREVIOUS;
     storefrontA.slug = 'shop-a-71c3';
     storefrontA.title = 'A Shop';
     storefrontA.is_published = true;
@@ -112,6 +148,7 @@ beforeEach(() => {
     mockRecordFunnelEvent.mockResolvedValue({ id: 'audit-funnel-1' });
     mockAuditLog.findAll.mockResolvedValue([]);
     mockOrderFindAll.mockResolvedValue([]);
+    mockOrderFindOne.mockResolvedValue(null);
     mockHandoffRef.update.mockResolvedValue([1]);
     mockStorefrontReceipt.findOne.mockResolvedValue(null);
     mockStorefrontReceipt.create.mockResolvedValue({ id: 'receipt-1' });
@@ -143,6 +180,10 @@ beforeEach(() => {
             && (!where.is_published || storefront.is_published)) || null;
     });
     mockShop.findByPk.mockImplementation(async (shopId) => ({ id: shopId, is_active: true }));
+    mockShop.findOne.mockImplementation(async ({ where }) => ({ id: where.id, is_active: true }));
+    mockSubscription.findOne.mockResolvedValue({ id: 'subscription-a', status: 'active' });
+    mockShopPilotFeatures.findOne.mockResolvedValue({ shop_id: 'shop-a', storefront: true });
+    mockShopAddon.findOne.mockResolvedValue({ id: 'addon-a', enabled: true });
     mockStorefrontProduct.findAll.mockImplementation(async ({ where }) => selections[where.storefront_id] || []);
     mockProduct.findAll.mockImplementation(async ({ where }) => products.filter((product) =>
         product.shop_id === where.shop_id
@@ -153,7 +194,14 @@ beforeEach(() => {
         && productIdsIn(where.product_id).includes(variant.product_id)));
     mockCreateStorefrontCodOrder.mockImplementation(async (_shopId, orderData, _key, options) => {
         await options.validateSelection({ transaction: { LOCK: { UPDATE: 'UPDATE' } }, items: orderData.items });
-        return { id: 'order-1', order_number: 'ORD-1', total: 140, payment_status: 'unpaid', order_status: 'confirmed' };
+        return committedOrderSnapshot({
+            metadata: {
+                storefront: {
+                    ...orderData.metadata.storefront,
+                    storefront_id: 'store-a',
+                },
+            },
+        });
     });
 });
 
@@ -174,11 +222,11 @@ describe('Storefront service', () => {
 
         expect(catalogA.map((product) => product.id)).toEqual([PRODUCT_A, PRODUCT_A_VARIANT]);
         expect(catalogB.map((product) => product.id)).toEqual([PRODUCT_B]);
-        expect(catalogA[0]).toEqual(expect.objectContaining({ id: PRODUCT_A, price: 100, available: null }));
+        expect(catalogA[0]).toEqual(expect.objectContaining({ id: PRODUCT_A, price: 100, quantity: 9, available: true }));
         expect(catalogA[0]).not.toHaveProperty('sku');
-        expect(catalogA[0]).not.toHaveProperty('quantity');
+        expect(catalogB[0]).toHaveProperty('quantity', null);
         expect(catalogA[1].variants).toEqual([
-            { id: VARIANT_A1, option_name: 'Size', option_value: 'M', price: 75, available: true },
+            { id: VARIANT_A1, option_name: 'Size', option_value: 'M', price: 75, quantity: 2, available: true },
         ]);
         // Stage E honesty + Stage K allowlist: unknown stays null, and merchant-
         // private catalog fields never reach the public serialization.
@@ -253,9 +301,11 @@ describe('Storefront service', () => {
         expect(options.validateSelection).toEqual(expect.any(Function));
         expect(gate).toHaveBeenCalledWith('shop-a');
         expect(result).toEqual(expect.objectContaining({
-            order_id: 'order-1', order_number: 'ORD-1', total: 140,
+            order_number: 'ORD-1', total: 140,
             payment_status: 'unpaid', order_status: 'confirmed', payment_method: 'COD',
         }));
+        // M12 privacy: the public checkout payload carries no orders-table PK.
+        expect(result).not.toHaveProperty('order_id');
         expect(result.summary).toEqual(expect.objectContaining({
             subtotal: 100, delivery_fee: 40, total: 140, currency: 'BDT',
             items: [expect.objectContaining({ name: 'A Product', quantity: 1, unit_price: 100, line_total: 100 })],
@@ -264,13 +314,195 @@ describe('Storefront service', () => {
         expect(result.receipt_path).toBe(`/store/shop-a-71c3/receipt/${result.receipt_token}`);
         expect(JSON.stringify(result)).not.toMatch(/Rina Buyer|01712345678|Dhanmondi/);
 
-        // Idempotent replay: same storefront + same payload derives the same
-        // receipt link, so a buyer who retries after a dropped connection
-        // keeps one durable receipt instead of losing the token.
-        const replay = await service.checkout(storefront, validCheckout({
+        // M12 SF-01: a DELIBERATE repeat purchase (new idempotency key, same
+        // payload) is a distinct committed order and must get a DISTINCT
+        // receipt link — the old payload-HMAC derivation collided here and
+        // handed the second buyer a link to the FIRST order.
+        const repeat = await service.checkout(storefront, validCheckout({
             items: [{ product_id: PRODUCT_A, quantity: 1, price: 0.01 }],
         }), 'checkout-key-000003', gate);
-        expect(replay.receipt_token).toBe(result.receipt_token);
+        expect(repeat.receipt_token).toMatch(/^[A-Za-z0-9_-]{32,64}$/);
+        expect(repeat.receipt_token).not.toBe(result.receipt_token);
+    });
+
+    test('M12 D3a: a committed-order replay resolves before gate/quote and returns the ORIGINAL receipt token', async () => {
+        const storefront = await service.getPublicStorefrontRecord(storefrontA.slug);
+        const gate = jest.fn().mockResolvedValue(true);
+        const first = await service.checkout(storefront, validCheckout(), 'checkout-key-replay-01', gate);
+
+        // The committed order now exists for this key. Simulate the catalog
+        // having changed after commit: the quote would throw, but the replay
+        // must resolve BEFORE gate/quote and still return the same receipt.
+        const storedHash = mockCreateStorefrontCodOrder.mock.calls[0][3].payloadHash;
+        mockOrderFindOne.mockResolvedValue(committedOrderSnapshot({
+            idempotency_key: 'checkout-key-replay-01',
+            metadata: { storefront: { storefront_id: 'store-a', idempotency_payload_hash: storedHash } },
+        }));
+        mockStorefrontReceipt.findOne.mockResolvedValue({
+            id: 'receipt-1',
+            token_hash: 'unused-in-replay',
+            token_encrypted: require('./storefront-receipt-cipher').encryptToken(first.receipt_token),
+        });
+        mockProduct.findAll.mockResolvedValue([]); // catalog gone — quote would fail
+
+        const replay = await service.checkout(storefront, validCheckout(), 'checkout-key-replay-01', gate);
+        expect(replay.order_number).toBe('ORD-1');
+        expect(replay.receipt_token).toBe(first.receipt_token);
+        expect(mockCreateStorefrontCodOrder).toHaveBeenCalledTimes(1); // no second order
+        expect(gate).toHaveBeenCalledTimes(1); // replay bypassed the gate
+    });
+
+    test('M12 D3a: a replay with a DIFFERENT payload under the same key is rejected before quoting', async () => {
+        const storefront = await service.getPublicStorefrontRecord(storefrontA.slug);
+        await service.checkout(storefront, validCheckout(), 'checkout-key-replay-02', jest.fn());
+        const storedHash = mockCreateStorefrontCodOrder.mock.calls[0][3].payloadHash;
+        mockOrderFindOne.mockResolvedValue(committedOrderSnapshot({
+            metadata: { storefront: { storefront_id: 'store-a', idempotency_payload_hash: storedHash } },
+        }));
+
+        await expect(service.checkout(storefront, validCheckout({
+            items: [{ product_id: PRODUCT_A, quantity: 2 }],
+            expected_total: 240,
+        }), 'checkout-key-replay-02', jest.fn())).rejects.toMatchObject({
+            status: 409, code: 'IDEMPOTENCY_KEY_REUSED',
+        });
+        expect(mockCreateStorefrontCodOrder).toHaveBeenCalledTimes(1);
+    });
+
+    test('legacy replay without expected_total validates the committed snapshot and preserves normalized phone retries', async () => {
+        const storefront = await service.getPublicStorefrontRecord(storefrontA.slug);
+        const { expected_total: _ignored, ...legacyPayload } = validCheckout({
+            customer_phone: '+8801712345678',
+            campaign_ref: 'spring-live',
+        });
+        mockOrderFindOne.mockResolvedValue(committedOrderSnapshot({
+            customer_name: 'Rina Buyer',
+            customer_phone: '01712345678',
+            delivery_address: legacyPayload.delivery_address,
+            metadata: { storefront: { storefront_id: 'store-a', campaign_ref: 'spring-live' } },
+        }));
+        const gate = jest.fn().mockResolvedValue(true);
+
+        const replay = await service.checkout(storefront, legacyPayload, 'checkout-key-legacy-valid', gate);
+
+        expect(replay.order_number).toBe('ORD-1');
+        expect(mockCreateStorefrontCodOrder).not.toHaveBeenCalled();
+        expect(gate).not.toHaveBeenCalled();
+    });
+
+    test('legacy replay without expected_total rejects changed snapshot, attribution, and handoff fields', async () => {
+        const storefront = await service.getPublicStorefrontRecord(storefrontA.slug);
+        const { expected_total: _ignored, ...legacyPayload } = validCheckout({ campaign_ref: 'spring-live' });
+        const committedBase = {
+            customer_name: 'Rina Buyer',
+            customer_phone: '01712345678',
+            delivery_address: legacyPayload.delivery_address,
+            metadata: { storefront: { storefront_id: 'store-a', campaign_ref: 'spring-live' } },
+        };
+        const scenarios = [
+            ['items', { items: [{ product_id: PRODUCT_A, quantity: 2 }] }],
+            ['customer name', { customer_name: 'Another Buyer' }],
+            ['normalized phone', { customer_phone: '01812345678' }],
+            ['delivery address', { delivery_address: { ...legacyPayload.delivery_address, street_address: 'House 8, Road 2, Dhanmondi' } }],
+            ['campaign attribution', { campaign_ref: 'another-campaign' }],
+            ['handoff context', { ctx: 'A-valid-ctx_0123456789' }, {
+                storefront: { storefront_id: 'store-a', campaign_ref: 'spring-live', ctx_hash: 'original-context-hash' },
+            }],
+            ['verified handoff', {}, {
+                storefront: {
+                    storefront_id: 'store-a', campaign_ref: 'spring-live', handoff: 'verified_conversation_ref',
+                },
+            }],
+        ];
+
+        for (const [label, payloadOverride, metadataOverride] of scenarios) {
+            mockOrderFindOne.mockResolvedValue(committedOrderSnapshot({
+                ...committedBase,
+                ...(metadataOverride ? { metadata: metadataOverride } : {}),
+            }));
+            await expect(service.checkout(storefront, { ...legacyPayload, ...payloadOverride }, `checkout-key-legacy-${label.replace(/\s/g, '-')}`, jest.fn()))
+                .rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
+        }
+        expect(mockCreateStorefrontCodOrder).not.toHaveBeenCalled();
+    });
+
+    test('M12 D2/SF-06: a new checkout without the buyer-confirmed total is rejected', async () => {
+        const storefront = await service.getPublicStorefrontRecord(storefrontA.slug);
+        const { expected_total: _ignored, ...withoutTotal } = validCheckout();
+
+        await expect(service.checkout(storefront, withoutTotal, 'checkout-key-no-total-1', jest.fn()))
+            .rejects.toMatchObject({ status: 400, code: 'CHECKOUT_TOTAL_REQUIRED' });
+        expect(mockCreateStorefrontCodOrder).not.toHaveBeenCalled();
+    });
+
+    test('M12 D4/SF-04: a shop suspended between quote and commit blocks the order inside the transaction', async () => {
+        const storefront = await service.getPublicStorefrontRecord(storefrontA.slug);
+        mockShop.findOne.mockResolvedValue({ id: 'shop-a', is_active: false });
+
+        // The guard runs INSIDE the order core's transaction (the mock invokes
+        // validateSelection the same way): the core is entered, but the throw
+        // rolls the transaction back — the real-DB lane proves no order row.
+        await expect(service.checkout(storefront, validCheckout(), 'checkout-key-suspended-1', jest.fn()))
+            .rejects.toMatchObject({ status: 409, code: 'SHOP_SUSPENDED' });
+        expect(mockCreateStorefrontCodOrder).toHaveBeenCalledTimes(1);
+        expect(mockShop.findOne).toHaveBeenCalledWith(expect.objectContaining({
+            transaction: expect.objectContaining({ LOCK: { UPDATE: 'UPDATE' } }),
+            lock: 'UPDATE',
+        }));
+    });
+
+    test('M12 D5/SF-10: +88 and Bangla-digit phones normalize to canonical before hashing and customer lookup', async () => {
+        const storefront = await service.getPublicStorefrontRecord(storefrontA.slug);
+
+        await service.checkout(storefront, validCheckout({
+            customer_phone: '+8801712345678',
+        }), 'checkout-key-phone-88-1', jest.fn());
+        expect(mockCreateStorefrontCodOrder.mock.calls[0][1].customer_phone).toBe('01712345678');
+
+        await service.checkout(storefront, validCheckout({
+            customer_phone: '০১৭১২৩৪৫৬৭৮',
+        }), 'checkout-key-phone-bn-1', jest.fn());
+        expect(mockCreateStorefrontCodOrder.mock.calls[1][1].customer_phone).toBe('01712345678');
+
+        await expect(service.checkout(storefront, validCheckout({
+            customer_phone: '12345',
+        }), 'checkout-key-phone-bad-1', jest.fn())).rejects.toMatchObject({
+            status: 400, code: 'INVALID_CUSTOMER_PHONE',
+        });
+    });
+
+    test('M12 D1: a failed receipt write yields a null receipt, never a falsely valid link', async () => {
+        const storefront = await service.getPublicStorefrontRecord(storefrontA.slug);
+        mockStorefrontReceipt.create.mockRejectedValue(new Error('storage down'));
+
+        const result = await service.checkout(storefront, validCheckout(), 'checkout-key-receipt-fail-1', jest.fn());
+        expect(result.order_number).toBe('ORD-1'); // the order stays committed
+        expect(result.receipt_token).toBeNull();
+        expect(result.receipt_path).toBeNull();
+        expect(result.summary.total).toBe(140); // honest in-page summary survives
+    });
+
+    test('M12 D3b: checkout-status resolves the committed order by key and never crosses shops', async () => {
+        mockStorefront.findOne.mockImplementation(async ({ where }) => {
+            if (where.slug === 'shop-a-71c3') return storefrontA;
+            return null;
+        });
+        mockOrderFindOne.mockResolvedValue(committedOrderSnapshot({ idempotency_key: 'checkout-key-status-01' }));
+
+        const status = await service.getCheckoutStatus('shop-a-71c3', 'checkout-key-status-01');
+        expect(status.order_number).toBe('ORD-1');
+        // M12 privacy: the checkout-status payload carries no orders-table PK.
+        expect(status).not.toHaveProperty('order_id');
+        expect(status.summary.total).toBe(140);
+        expect(mockOrderFindOne).toHaveBeenCalledWith(expect.objectContaining({
+            where: { shop_id: 'shop-a', idempotency_key: 'checkout-key-status-01' },
+        }));
+
+        mockOrderFindOne.mockResolvedValue(null);
+        await expect(service.getCheckoutStatus('shop-a-71c3', 'checkout-key-status-02'))
+            .rejects.toMatchObject({ status: 404, code: 'CHECKOUT_NOT_FOUND' });
+        await expect(service.getCheckoutStatus('unknown-shop', 'checkout-key-status-01'))
+            .rejects.toMatchObject({ status: 404, code: 'CHECKOUT_NOT_FOUND' });
     });
 
     test('derives the legacy courier area from upazila when checkout clients omit area', async () => {
@@ -597,9 +829,54 @@ describe('Commerce OS receipts, handoff and journey events', () => {
         expect(receipt).toEqual(expect.objectContaining({
             order_number: 'ORD-77', order_status: 'confirmed', payment_status: 'unpaid',
             subtotal: 100, delivery_fee: 40, total: 140, store_title: 'A Shop',
-            items: [{ name: 'A Product', variant_name: null, quantity: 1, unit_price: 100, line_total: 100 }],
+            // M12 SF-17: the projection carries Bangla + structured variant
+            // fields (null on legacy snapshots; variant_name maps best-effort).
+            items: [{
+                name: 'A Product', name_bn: null, variant_name: null,
+                option_name: null, option_value: null,
+                quantity: 1, unit_price: 100, line_total: 100,
+            }],
         }));
+        expect(receipt).not.toHaveProperty('order_id');
+        expect(receipt).not.toHaveProperty('shop_id');
+        expect(receipt).not.toHaveProperty('metadata');
         expect(JSON.stringify(receipt)).not.toMatch(/Rina Buyer|01712345678|customer_phone|Dhanmondi/);
+    });
+
+    test('M12 SF-17: legacy variant_name strings map to option_name/option_value on receipts', async () => {
+        mockStorefrontReceipt.findOne.mockResolvedValue({
+            order: {
+                id: 'order-legacy', order_number: 'ORD-LEGACY', order_status: 'confirmed', payment_status: 'unpaid',
+                fulfillment_status: 'unfulfilled', channel: 'storefront', shop_id: 'shop-a', created_at: '2026-12-03T10:00:00.000Z',
+                items: JSON.stringify([{
+                    productName: 'Polo Shirt', variant_name: 'Size: L',
+                    name_bn: 'পোলো শার্ট', option_name: 'Size', option_value: 'L',
+                    quantity: 1, price: 850, total: 850,
+                }]),
+                subtotal: 850, delivery_fee: 50, total: 900,
+                metadata: { storefront: { slug: 'shop-a-71c3', storefront_id: 'store-a' } },
+            },
+        });
+
+        const receipt = await service.getReceipt('a-receipt-token-0000000000000000000000');
+        expect(receipt.items[0]).toEqual(expect.objectContaining({
+            name: 'Polo Shirt', name_bn: 'পোলো শার্ট', option_name: 'Size', option_value: 'L',
+        }));
+
+        // A legacy row WITHOUT the structured fields still maps variant_name.
+        mockStorefrontReceipt.findOne.mockResolvedValue({
+            order: {
+                id: 'order-legacy-2', order_number: 'ORD-LEGACY-2', order_status: 'confirmed', payment_status: 'unpaid',
+                fulfillment_status: 'unfulfilled', channel: 'storefront', shop_id: 'shop-a', created_at: '2026-12-03T10:00:00.000Z',
+                items: JSON.stringify([{ productName: 'Polo Shirt', variant_name: 'Size: L', quantity: 1, price: 850, total: 850 }]),
+                subtotal: 850, delivery_fee: 50, total: 900,
+                metadata: { storefront: { slug: 'shop-a-71c3', storefront_id: 'store-a' } },
+            },
+        });
+        const legacyReceipt = await service.getReceipt('a-receipt-token-0000000000000000000000');
+        expect(legacyReceipt.items[0]).toEqual(expect.objectContaining({
+            name_bn: null, option_name: 'Size', option_value: 'L',
+        }));
     });
 
     test('receipt lookup rejects malformed tokens, unknown hashes and non-storefront orders', async () => {
@@ -652,6 +929,7 @@ describe('Commerce OS receipts, handoff and journey events', () => {
         const stats = await service.getMerchantStats('shop-a', 7);
 
         expect(stats).toEqual(expect.objectContaining({
+            days: 7,
             visits: 2,
             handoff_copies: 1,
             orders: 3,
@@ -659,7 +937,16 @@ describe('Commerce OS receipts, handoff and journey events', () => {
             delivered_orders: 1,
             delivered_revenue_bdt: 1450,
             campaign_refs: ['night-1203'],
+            // M12 D12: per-campaign breakdown from committed order metadata;
+            // delivered revenue only from delivered orders.
+            campaigns: [{ campaign_ref: 'night-1203', orders: 2, delivered_orders: 1, delivered_revenue_bdt: 1450 }],
         }));
+
+        // M12 SF-14: the response reports the ACTUAL requested window.
+        const monthly = await service.getMerchantStats('shop-a', 30);
+        expect(monthly.days).toBe(30);
+        const clamped = await service.getMerchantStats('shop-a', 500);
+        expect(clamped.days).toBe(90);
     });
 
     test('public checkout events cannot forge an order milestone', () => {

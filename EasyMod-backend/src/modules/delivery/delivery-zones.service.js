@@ -82,9 +82,24 @@ const toCharge = (value, fallback) => {
  * Load the shop's configured zone charges from the delivery settings authority.
  * Mirrors order-session-standalone.getShopDeliveryZones so both channels price
  * the same shop identically.
+ *
+ * M12 D2: an optional transaction lets storefront checkout re-resolve the
+ * delivery charge INSIDE the order transaction against the same settings
+ * snapshot the commit will use. An optional preloaded `shop` (review F7) avoids
+ * re-reading a row the caller already loaded and locked in-tx. Callers without
+ * these options keep the exact previous behavior.
  */
-const getShopZoneCharges = async (shopId) => {
-    const shop = await Shop.findByPk(shopId, { attributes: ['id', 'settings'] });
+const getShopZoneCharges = async (shopId, { transaction, shop: preloadedShop } = {}) => {
+    let shop = preloadedShop;
+    if (!shop) {
+        const query = { attributes: ['id', 'settings'] };
+        if (transaction) {
+            query.transaction = transaction;
+            const sharedLock = transaction.LOCK?.SHARE || transaction.LOCK?.UPDATE;
+            if (sharedLock) query.lock = sharedLock;
+        }
+        shop = await Shop.findByPk(shopId, query);
+    }
     const areaPricing = shop?.settings?.delivery?.area_pricing;
     const defaultCharge = toCharge(shop?.settings?.delivery?.default_delivery_charge, null);
 

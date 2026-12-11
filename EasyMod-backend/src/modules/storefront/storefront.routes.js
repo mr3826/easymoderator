@@ -34,6 +34,7 @@ const ROUTE_CONTRACT = Object.freeze([
     'GET /public/:slug/handoff',
     'GET /public/:slug/handoff/:code',
     'POST /public/:slug/checkout',
+    'GET /public/:slug/checkout-status/:key',
 ]);
 
 function buildRateLimitStore(prefix) {
@@ -135,6 +136,16 @@ const receiptLookupLimiter = rateLimit({
     store: buildRateLimitStore('rl:storefront-receipt:'),
     passOnStoreError: false,
 });
+// M12 D3b: checkout-status probing is the same abuse class as receipt-token
+// guessing — same budget, its own Redis prefix so the two never share state.
+const checkoutStatusLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: buildRateLimitStore('rl:storefront-checkout-status:'),
+    passOnStoreError: false,
+});
 
 function createStorefrontRouter(gateDependencies = {}) {
     const router = express.Router();
@@ -182,6 +193,11 @@ function createStorefrontRouter(gateDependencies = {}) {
     router.get('/public/:slug/handoff', publicIpLimiter, publicBrowseLimiter, validate(validator.slug), resolvePublishedStorefront, controller.getMessagingHandoff);
     router.get('/public/:slug/handoff/:code', publicIpLimiter, publicBrowseLimiter, validate(validator.handoffContext), resolvePublishedStorefront, controller.getHandoffContext);
     router.post('/public/:slug/checkout', publicIpLimiter, publicCheckoutLimiter, validate(validator.checkout), resolvePublishedStorefront, controller.checkout);
+    // M12 D3b: committed-order recovery deliberately does NOT resolve the
+    // PUBLISHED storefront — a retry/reload resolves its own committed order
+    // even after unpublish (same contract as receipt lookup). The unguessable
+    // key is the capability; the service binds it to this slug's shop.
+    router.get('/public/:slug/checkout-status/:key', publicIpLimiter, checkoutStatusLimiter, validate(validator.checkoutStatus), controller.getCheckoutStatus);
     return router;
 }
 

@@ -20,33 +20,11 @@
  */
 
 const crypto = require('crypto');
+const { getKeys } = require('./channel-encryption-key');
 
 const VERSION = 'v1';
 const ALGORITHM = 'aes-256-gcm';
 const AAD = Buffer.from('meta-webhook-payload');
-
-let _cachedKeys = null;
-let _cachedKeyEnv = null;
-
-function deriveKey(raw) {
-    return /^[a-f0-9]{64}$/i.test(raw)
-        ? Buffer.from(raw, 'hex')
-        : crypto.createHash('sha256').update(raw).digest();
-}
-
-function getKeys() {
-    const primary = process.env.CHANNEL_ENCRYPTION_KEY;
-    if (!primary) throw new Error('CHANNEL_ENCRYPTION_KEY is not set');
-    const previous = String(process.env.CHANNEL_ENCRYPTION_KEY_PREVIOUS || '')
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean);
-    const envValue = [primary, ...previous].join(',');
-    if (_cachedKeys && envValue === _cachedKeyEnv) return _cachedKeys;
-    _cachedKeys = [...new Set([primary, ...previous])].map(deriveKey);
-    _cachedKeyEnv = envValue;
-    return _cachedKeys;
-}
 
 /**
  * @param {object} value JSON-serialisable event body.
