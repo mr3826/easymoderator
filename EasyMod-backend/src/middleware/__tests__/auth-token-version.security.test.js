@@ -81,16 +81,70 @@ describe('access-token revocation state', () => {
             tokenVersion: 0,
             exp: 123,
         });
-        mockUserFindByPk.mockResolvedValue({ token_version: 0 });
+        mockUserFindByPk.mockResolvedValue({ token_version: 0, is_active: true });
 
         const { error, req } = await runAuthenticate();
 
         expect(error).toBeUndefined();
         expect(mockUserFindByPk).toHaveBeenCalledWith('user-1', {
-            attributes: ['token_version'],
+            attributes: ['token_version', 'is_active'],
         });
         expect(req.user).toMatchObject({ userId: 'user-1', shopId: 'shop-1' });
         expect(req.user.mfaVerified).toBe(false);
+    });
+
+    test('M01 AUTH-01: a suspended account is refused at the perimeter and seeds both cache entries in one read', async () => {
+        mockVerifyAccessToken.mockReturnValue({
+            userId: 'user-1',
+            shopId: 'shop-1',
+            email: 'owner@example.test',
+            tokenVersion: 0,
+            exp: 123,
+        });
+        mockUserFindByPk.mockResolvedValue({ token_version: 0, is_active: false });
+
+        const { error } = await runAuthenticate();
+
+        expect(error).toMatchObject({ status: 401, code: 'ACCOUNT_SUSPENDED' });
+        expect(mockUserFindByPk).toHaveBeenCalledTimes(1);
+        expect(mockCacheSet).toHaveBeenCalledWith('user:user-1:active', 'suspended', 60);
+    });
+
+    test('M01 AUTH-01: a cached suspension is enforced without a second DB read', async () => {
+        mockVerifyAccessToken.mockReturnValue({
+            userId: 'user-1',
+            shopId: 'shop-1',
+            email: 'owner@example.test',
+            tokenVersion: 0,
+            exp: 123,
+        });
+        mockCacheGet.mockImplementation(async (key) => {
+            if (key === 'user:user-1:token_version') return 0;
+            if (key === 'user:user-1:active') return 'suspended';
+            return null;
+        });
+
+        const { error } = await runAuthenticate();
+
+        expect(error).toMatchObject({ status: 401, code: 'ACCOUNT_SUSPENDED' });
+        expect(mockUserFindByPk).not.toHaveBeenCalled();
+    });
+
+    test('M01 AUTH-01: the parallel active-cache key never disturbs the token_version cache value shape', async () => {
+        mockVerifyAccessToken.mockReturnValue({
+            userId: 'user-1',
+            shopId: 'shop-1',
+            email: 'owner@example.test',
+            tokenVersion: 4,
+            exp: 123,
+        });
+        mockUserFindByPk.mockResolvedValue({ token_version: 4, is_active: true });
+
+        const { error } = await runAuthenticate();
+
+        expect(error).toBeUndefined();
+        expect(mockCacheSet).toHaveBeenCalledWith('user:user-1:token_version', 4, 60);
+        expect(mockCacheSet).toHaveBeenCalledWith('user:user-1:active', 'active', 60);
     });
 
     test('rejects a signed token after its shop membership is deactivated', async () => {

@@ -73,6 +73,11 @@ const verify = async (req, res, next) => {
             }],
         });
         if (!user) throw new AppError('User not found', 404);
+        // M01 AUTH-01: a suspension placed while a challenge was in flight
+        // must block completion, not just issuance.
+        if (user.is_active === false) {
+            throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+        }
         if (Number(user.token_version) !== challenge.tokenVersion) {
             throw new AppError('Invalid or expired session. Please login again.', 401);
         }

@@ -386,6 +386,14 @@ const resolveAuthenticatedUser = async (email, password) => {
     // Successful login — clear any failed attempt counters
     await clearFailedLogins(email);
 
+    // M01 AUTH-01: an account-level suspension must stop credential issuance
+    // before any challenge or session state is created. Checked after the
+    // password comparison so the response cannot be used as an existence
+    // oracle beyond what a wrong-password attempt already reveals.
+    if (user.is_active === false) {
+        throw new AppError('This account is suspended. Contact support.', 403, 'ACCOUNT_SUSPENDED');
+    }
+
     const activeGrowthOsRole = await getActiveGrowthOsRole(user.id);
     if (activeGrowthOsRole === undefined) {
         throw new AppError('Unable to verify internal access role. Please retry.', 503, 'AUTH_ROLE_LOOKUP_UNAVAILABLE');
@@ -719,6 +727,10 @@ const validateRefreshToken = async (refreshToken) => {
         if (!user || !user.refresh_token) {
             throw new AppError('Invalid refresh token', 401);
         }
+        // M01 AUTH-01: a suspended account may not extend its credentials.
+        if (user.is_active === false) {
+            throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+        }
 
         // Reject if token was issued before a password reset (tokenVersion mismatch)
         if (decoded.tokenVersion !== user.token_version) {
@@ -790,7 +802,14 @@ const validateRefreshToken = async (refreshToken) => {
             shopId: user.last_logged_shop_id,
         };
     } catch (error) {
-        if (error?.code === 'AUTH_ROLE_LOOKUP_UNAVAILABLE') throw error;
+        // Revocation-state errors must surface with their own code so clients
+        // (and the audit trail) can tell suspension/conflict from a plain bad
+        // token. Everything else keeps the single generic 401.
+        if (error?.code === 'AUTH_ROLE_LOOKUP_UNAVAILABLE'
+            || error?.code === 'ACCOUNT_SUSPENDED'
+            || error?.code === 'AUTH_REFRESH_CONFLICT') {
+            throw error;
+        }
         throw new AppError('Invalid or expired refresh token', 401);
     }
 };

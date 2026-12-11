@@ -140,20 +140,37 @@ const authenticateRequest = async (
         if (!Number.isInteger(decoded.tokenVersion) || decoded.tokenVersion < 0) {
             throw new AppError('Token is missing required revocation state. Please login again.', 401);
         }
+        // M01 AUTH-01: account suspension is enforced at the perimeter too, so
+        // a suspended user cannot keep calling protected endpoints with an
+        // access token issued before the suspension. The active flag rides a
+        // PARALLEL 60 s cache key — the token_version cache value shape is a
+        // contract of invalidateUserSessions' strict read-back and must not
+        // change. A single DB read seeds whichever of the two entries missed.
         const tvCacheKey = `user:${decoded.userId}:token_version`;
+        const activeCacheKey = `user:${decoded.userId}:active`;
         let dbTokenVersion = await cacheService.get(tvCacheKey);
-        if (dbTokenVersion === null) {
+        let cachedActive = await cacheService.get(activeCacheKey);
+        if (dbTokenVersion === null || cachedActive === null) {
             const user = await User.findByPk(decoded.userId, {
-                attributes: ['token_version']
+                attributes: ['token_version', 'is_active']
             });
             if (!user) {
                 throw new AppError('Token has been invalidated. Please login again.', 401);
             }
-            dbTokenVersion = user.token_version;
-            await cacheService.set(tvCacheKey, dbTokenVersion, 60);
+            if (dbTokenVersion === null) {
+                dbTokenVersion = user.token_version;
+                await cacheService.set(tvCacheKey, dbTokenVersion, 60);
+            }
+            if (cachedActive === null) {
+                cachedActive = user.is_active === false ? 'suspended' : 'active';
+                await cacheService.set(activeCacheKey, cachedActive, 60);
+            }
         }
         if (dbTokenVersion !== decoded.tokenVersion) {
             throw new AppError('Token has been invalidated. Please login again.', 401);
+        }
+        if (cachedActive === 'suspended') {
+            throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
         }
 
         // 4b. ADR M-004: additive branch, only reached for tokens carrying a
