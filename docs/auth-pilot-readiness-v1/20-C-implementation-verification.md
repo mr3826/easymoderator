@@ -102,6 +102,20 @@ No database migrations. No new dependencies. No response-shape changes (native f
 # perf baseline                      node scripts/auth-perf-baseline.js                          → C-verification/perf-baseline.*
 ```
 
+## 4b. WS-A2 (ADR-0016) verification — branch feat/independent-web-sessions-20261211
+| Scenario | Result | Where |
+|---|---|---|
+| Two independent browsers refresh/logout independently | PASS | web-sessions.integration.test.js |
+| Same-session concurrent refresh + stale-jar retry (409, no revocation) | PASS | web-sessions.integration.test.js |
+| Out-of-grace replay revokes ONLY its session (epoch intact, other browser survives, session-scoped audit) | PASS | web-sessions.integration.test.js |
+| Session-scoped logout + revoke-others; revoke-all stays account-wide | PASS | web-sessions.integration.test.js |
+| Web-sid refresh ignores legacy slot; reset/suspend epoch kill all sessions | PASS | web-sessions.integration.test.js |
+| Cross-tenant shop switch (rebind + immediate old-token refusal + per-browser isolation + legacy path) | PASS | web-sessions.integration.test.js |
+| Growth operator web-sid session end-to-end (shopless, /session + refresh) | PASS | web-sessions.integration.test.js |
+| Native: fixtures unchanged, web rows refused by native ops, native integration 38/38 | PASS | run-native-integration.sh + verify-native-auth-fixture-shape |
+| Legacy slot path (flag off): M01 AUTH-02/03/25/26 semantics unchanged | PASS | auth-web-session.integration.test.js |
+| Channel migration DDL (default native, partial index, idempotent, reversible; real-DB verified) | PASS | migration unit + web-sessions integration |
+
 ## 5. Independent review + A6 findings
 Appended after Phase 4 (attestation block below placeholder).
 

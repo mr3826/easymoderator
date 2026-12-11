@@ -8,6 +8,7 @@ Every decision below is PRODUCT POLICY or a deploy action. None blocks pilot ENG
 - **Recommendation:** Option B as shipped — pilot-appropriate; ~7 prod users; repo's most protected invariant ("web tokens carry no sid") untouched.
 - **Alternative (A):** per-browser sessions on `user_sessions` reusing native lineage — 4–6 days, rewrites that invariant + shared native session cap, needs mobile contract re-proof. B's primitives are A's building blocks; no rework cost to defer.
 - **Blocks pilot engineering closure?** No.
+- **RESOLVED — founder approved Option A (2026-12-11/12).** Independent per-browser web sessions implemented on `user_sessions` (channel partition, ADR-0016). Migration as approved: flag-gated gradual (`WEB_SESSIONS_ENABLED` gates issuance only; acceptance unconditional), dual-write + cutover-bounded legacy fallback (no forced re-login), removal PR ledgered after cutover+7d. Rollback floor = the channel-aware image; rolling back past it after the flip forces browser re-auth (~7 users, accepted). Ops follow-ups: deploy this build (flag OFF), later flip the flag in a founder window, and set `TOTP_ENCRYPTION_KEY` (D-AUTH-20) in the same or an earlier window.
 
 ## D-AUTH-06 — Account ownership verification / activation
 - **Current:** no email/phone verification exists; `is_verified` is dead; signup → instant full access (only the AUTH-01 admin suspension lever, now real).
