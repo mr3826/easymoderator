@@ -17,6 +17,10 @@ const { getRedisClient } = require('../../utils/redis-client');
 
 const SESSION_PREFIX = 'session:';
 const MAX_CONCURRENT_SESSIONS = 3; // Configurable limit for concurrent sessions
+// M01 D-AUTH-04 (ADR-0016): browser sessions live on the same table under a
+// separate channel budget — a merchant opening many browsers can never evict
+// a phone, and vice versa. Generous for the pilot; independent by design.
+const MAX_WEB_SESSIONS = 10;
 
 /**
  * Generate device fingerprint from request headers
@@ -49,25 +53,28 @@ const getLocationFromIP = (ip) => {
 /**
  * Create a new session for user
  */
-const createSession = async (user, shopId, req) => {
+const createSession = async (user, shopId, req, { channel = 'native' } = {}) => {
     const transaction = await sequelize.transaction();
     
     try {
-        // Check existing active sessions count
+        // Check existing active sessions count — PER CHANNEL (ADR-0016)
+        const cap = channel === 'web' ? MAX_WEB_SESSIONS : MAX_CONCURRENT_SESSIONS;
         const activeSessionsCount = await Session.count({
             where: {
                 user_id: user.id,
+                channel,
                 is_active: true,
                 expires_at: { [Op.gt]: new Date() }
             },
             transaction
         });
 
-        // If user has reached max sessions, deactivate oldest one
-        if (activeSessionsCount >= MAX_CONCURRENT_SESSIONS) {
+        // If this channel reached its cap, deactivate its oldest session
+        if (activeSessionsCount >= cap) {
             const oldestSession = await Session.findOne({
                 where: {
                     user_id: user.id,
+                    channel,
                     is_active: true,
                     expires_at: { [Op.gt]: new Date() }
                 },
@@ -101,6 +108,7 @@ const createSession = async (user, shopId, req) => {
         const session = await Session.create({
             user_id: user.id,
             shop_id: shopId,
+            channel,
             session_token: sessionToken,
             device_fingerprint: deviceFingerprint,
             user_agent: req.get('User-Agent'),
@@ -112,7 +120,8 @@ const createSession = async (user, shopId, req) => {
             metadata: {
                 device_type: detectDeviceType(req.get('User-Agent')),
                 os: detectOS(req.get('User-Agent')),
-                browser: detectBrowser(req.get('User-Agent'))
+                browser: detectBrowser(req.get('User-Agent')),
+                channel // ADR-0016: also visible to old-code row readers via metadata
             }
         }, { transaction });
 
@@ -237,7 +246,7 @@ const getUserSessions = async (userId) => {
         attributes: [
             'id', 'session_token', 'device_fingerprint', 'user_agent',
             'ip_address', 'location', 'created_at', 'last_activity_at',
-            'expires_at', 'metadata', 'is_active'
+            'expires_at', 'metadata', 'is_active', 'channel', 'shop_id'
         ]
     });
 
@@ -252,6 +261,8 @@ const getUserSessions = async (userId) => {
         expiresAt: session.expires_at,
         isActive: session.is_active,
         metadata: session.metadata,
+        channel: session.channel,
+        shopId: session.shop_id,
         isCurrent: false // Will be set by caller
     }));
 };
