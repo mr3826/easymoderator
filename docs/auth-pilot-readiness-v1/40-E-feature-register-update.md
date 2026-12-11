@@ -16,7 +16,7 @@ Accepted by: —  (pending founder UAT)
 | AUTH-01 | Account suspension enforcement | CLOSED (fixed+verified) | is_active enforced at signin/refresh/native/TOTP/perimeter + audited admin suspension API; RED/GREEN on real PG16/Redis7 (evidence/AUTH-01-*) |
 | AUTH-02 | Web session revocation effectiveness | CLOSED (fixed+verified) | revoke-all/others now truly invalidate (strict fail-closed); isCurrent real; logout semantics pinned + audited (evidence/AUTH-02-*) |
 | AUTH-03 | Concurrent refresh / rotation | CLOSED (fixed+verified) | CAS rotation, 409 contract + client retry, conservative replay revocation, jti uniqueness (evidence/AUTH-03-*) |
-| AUTH-04 | Multi-device session contract | ENGINEERING CLOSED / decision open | Option B shipped (per-cookie shop context, honest single-slot); Option A costed → D-AUTH-04 |
+| AUTH-04 | Multi-device session contract | CLOSED (fixed+verified) | Option A implemented per founder decision (ADR-0016): channel-aware web sessions on user_sessions, per-session CAS refresh + grace + session-scoped replay revocation, session-scoped logout/revoke-others, per-channel caps (native 3 / web 10), working POST /api/shop/switch; flag-gated migration (WEB_SESSIONS_ENABLED), dual-write, cutover-bounded legacy fallback with ledgered removal PR |
 | AUTH-05 | Signup consistency / post-commit | CLOSED (fixed+verified) | never rolls back committed txn; degraded-success honest w/ audit+alert (evidence/AUTH-05-*) |
 | AUTH-06 | Account ownership / activation | DECISION PENDING | no verification exists (verified); activation options → D-AUTH-06; pilot gate: founder-controlled cohort |
 | AUTH-07 | Redis outage / security degradation | VERIFIED EXISTING | fail-closed matrix documented (Deliverable C §redis); bounded accepted: blacklist loss on Redis restart ≤15m; limiter init fallback unreachable in prod |
@@ -39,6 +39,6 @@ Accepted by: —  (pending founder UAT)
 | AUTH-24 | Dead auth mechanisms cleanup | DEFERRED (post-pilot) | non-use evidence recorded; no runtime effect |
 
 Pilot gates owned by this module (founder): UAT of signup→signin→2FA→refresh→
-logout/revoke flows on deployed build; decisions D-AUTH-04/06/09/10/15/16/20;
+logout/revoke flows on deployed build; decisions D-AUTH-06/09/10/15/16/20 (D-AUTH-04 RESOLVED — Option A shipped, flag-gated rollout pending founder window);
 deploy window with TOTP key set (D-AUTH-20) BEFORE any secret rotation.
 ```

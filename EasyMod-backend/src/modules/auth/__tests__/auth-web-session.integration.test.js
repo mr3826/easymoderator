@@ -59,6 +59,12 @@ async function makeUserWithShop(label, extraUserFields = {}) {
 }
 
 describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis)', () => {
+    // ADR-0016: this suite pins the BOUNDED LEGACY slot path (pre-cutover
+    // browsers). Per-session lineage scenarios live in
+    // web-sessions.integration.test.js and run with the flag on.
+    const configRef = require('../../../config/config');
+    beforeEach(() => { configRef.webSessionsEnabled = false; });
+    afterEach(() => { configRef.webSessionsEnabled = true; });
     const userIds = [];
     const shopIds = [];
     const tenantIds = [];
@@ -209,6 +215,92 @@ describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL +
             where: { action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED', user_id: fixture.user.id },
         });
         expect(reuseAudit).toBe(0);
+    });
+
+    // ADR-0016 restores the pin removed with the slot model's replacement:
+    // WHILE THE LEGACY FALLBACK WINDOW IS OPEN (this describe runs the flag
+    // off), sid-less logout semantics stay exactly as pinned by M01.
+    test('legacy logout blast radius stays pinned while the fallback window is open', async () => {
+        const fixture = await makeUserWithShop('logout-pinned-legacy');
+        track(fixture);
+        const aRes = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        const bRes = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(aRes.status).toBe(200);
+        expect(bRes.status).toBe(200);
+        const a = { access: cookieValue(aRes, 'access_token') };
+        const b = { access: cookieValue(bRes, 'access_token'), refresh: cookieValue(bRes, 'refresh_token') };
+
+        const logout = await request(app)
+            .post('/api/auth/logout')
+            .set('Authorization', `Bearer ${a.access}`);
+        expect(logout.status).toBe(200);
+
+        const bRefresh = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${b.refresh}`]);
+        expect(bRefresh.status).toBe(401);
+
+        const bAccess = await request(app).get('/api/auth/me')
+            .set('Authorization', `Bearer ${b.access}`);
+        expect(bAccess.status).toBe(200); // survives to its short expiry — documented
+
+        const logoutAudit = await AuditLog.count({
+            where: { action: 'USER_LOGOUT', user_id: fixture.user.id },
+        });
+        expect(logoutAudit).toBe(1);
+    });
+
+    test('WS-02 legacy: switch then refresh lands in the NEW shop', async () => {
+        const fixture = await makeUserWithShop('legacy-switch-revert');
+        track(fixture);
+        const { v4: u4 } = require('uuid');
+        const shop2 = await Shop.create({
+            unique_code: `L2${u4()}`.slice(0, 20), tenant_id: fixture.tenant.id,
+            shop_name: 'Legacy B', name: 'Legacy B', is_active: true,
+        });
+        shopIds.push(shop2.id);
+        await UserShop.create({ user_id: fixture.user.id, shop_id: shop2.id, role: 'owner', is_active: true });
+
+        const jwtLib = require('jsonwebtoken');
+        const a = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(jwtLib.decode(cookieValue(a, 'access_token')).sid).toBeUndefined();
+
+        const sw = await request(app)
+            .post('/api/shop/switch')
+            .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+            .send({ shopId: shop2.id });
+        expect(sw.status).toBe(200);
+
+        const rot = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${cookieValue(sw, 'refresh_token') || cookieValue(a, 'refresh_token')}`]);
+        expect(rot.status).toBe(200);
+        expect(jwtLib.decode(cookieValue(rot, 'access_token')).shopId).toBe(shop2.id);
+    });
+
+    test('WS-11 legacy revoke-others still bumps epoch and reissues for the caller', async () => {
+        const fixture = await makeUserWithShop('legacy-revoke-others');
+        track(fixture);
+        const agentA = request.agent(app);
+        await agentA.post('/api/auth/signin').send({ email: fixture.user.email, password: PASSWORD });
+        const b = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+
+        const res = await agentA.post('/api/auth/sessions/sessions/revoke-others').send({});
+        expect(res.status).toBe(200);
+
+        const after = await User.findByPk(fixture.user.id);
+        expect(after.token_version).toBe(fixture.user.token_version + 1); // epoch kill retained
+
+        const bAccess = await request(app).get('/api/auth/me')
+            .set('Authorization', `Bearer ${cookieValue(b, 'access_token')}`);
+        expect(bAccess.status).toBe(401);
+
+        const meAgain = await agentA.get('/api/auth/me');
+        expect(meAgain.status).toBe(200);
+        const rot = await agentA.post('/api/auth/refresh');
+        expect(rot.status).toBe(200);
     });
 
     test('sequential single-client rotation keeps working (happy path)', async () => {
@@ -398,7 +490,9 @@ describe('M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)', (
         expect(bRefresh.status).toBe(401);
     });
 
-    test('GET sessions reports the single-slot web model honestly', async () => {
+    test('GET sessions reports the per-session web model with an honest isCurrent', async () => {
+        // ADR-0016: issuance now creates a channel-web row for the signing-in
+        // browser; the listing shows it as current via the token's own sid.
         const fixture = await makeUserWithShop('sessions-list');
         track(fixture);
         const signIn = await request(app).post('/api/auth/signin')
@@ -409,35 +503,13 @@ describe('M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)', (
             .get('/api/auth/sessions/sessions')
             .set('Authorization', `Bearer ${access}`);
         expect(res.status).toBe(200);
-        expect(res.body.data.webSessionModel).toBe('single_slot');
-        // Web tokens have no sid — nothing may falsely claim to be current.
-        expect((res.body.data.sessions || []).every((s) => s.isCurrent === false)).toBe(true);
+        expect(res.body.data.webSessionModel).toBe('per_session');
+        const jwt = require('jsonwebtoken');
+        const current = jwt.decode(access);
+        const listed = res.body.data.sessions.find((s) => s.id === current.sid);
+        expect(listed).toMatchObject({ isCurrent: true, channel: 'web' });
     });
 
-    test('logout blast radius is pinned: other browsers lose refresh now, access until expiry', async () => {
-        // This documents the accepted Option-B single-slot semantics. If the
-        // founder approves per-browser web sessions (D-AUTH-04 option A),
-        // THIS test must change deliberately, not accidentally.
-        const { fixture, a, b } = await twoBrowserSetup('logout-pinned');
-
-        const logout = await request(app)
-            .post('/api/auth/logout')
-            .set('Authorization', `Bearer ${a.access}`);
-        expect(logout.status).toBe(200);
-
-        const bRefresh = await request(app).post('/api/auth/refresh')
-            .set('Cookie', [`refresh_token=${b.refresh}`]);
-        expect(bRefresh.status).toBe(401);
-
-        const bAccess = await request(app).get('/api/auth/me')
-            .set('Authorization', `Bearer ${b.access}`);
-        expect(bAccess.status).toBe(200); // survives to its short expiry — documented
-
-        const logoutAudit = await AuditLog.count({
-            where: { action: 'USER_LOGOUT', user_id: fixture.user.id },
-        });
-        expect(logoutAudit).toBe(1);
-    });
     test('M01 AUTH-05: signup creates one consistent account and the issued cookies refresh end-to-end', async () => {
         const { v4: uuidv4 } = require('uuid');
         const email = `m01-signup-${uuidv4()}@example.test`;

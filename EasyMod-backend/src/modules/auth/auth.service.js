@@ -1,4 +1,4 @@
-const { User, Shop, UserShop, Tenant, PasswordResetToken } = require('../entities');
+const { User, Shop, UserShop, Tenant, PasswordResetToken, Session } = require('../entities');
 const { Op } = require('sequelize');
 const { hashPassword, comparePassword } = require('../../utils/password.util');
 const { generateAccessToken, generateRefreshToken } = require('../../utils/jwt.util');
@@ -14,6 +14,7 @@ const cacheService = require('../../utils/cache.service');
 const { getOrigins, joinOrigin } = require('../../config/origins');
 const { getTemporaryPasswordState } = require('./temporary-password');
 const { invalidateUserSessions } = require('./session-invalidation.service');
+const { WEB_SESSIONS_LEGACY_CUTOVER_MS } = require('./auth.constants');
 const { findActiveMembership } = require('../../utils/active-membership');
 
 const RESET_TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
@@ -203,7 +204,7 @@ const generateUniqueShopCode = async () => {
 /**
  * Create user with first shop
  */
-const createUserWithShop = async (userData) => {
+const createUserWithShop = async (userData, req = null) => {
     if (!Object.prototype.hasOwnProperty.call(userData, 'accepted_terms') || userData.accepted_terms !== true) {
         throw new AppError('You must accept the terms and conditions', 400);
     }
@@ -292,6 +293,7 @@ const createUserWithShop = async (userData) => {
         const postCommit = async (label, fn) => {
             try {
                 await fn();
+                return { failed: false };
             } catch (error) {
                 degraded.push(label);
                 try {
@@ -300,11 +302,25 @@ const createUserWithShop = async (userData) => {
                         userId: user.id, step: label, reason: error.message,
                     });
                 } catch (_) { /* logging never blocks signup */ }
+                return { failed: true };
             }
         };
 
         // Set the first shop as last logged shop
         await postCommit('last_logged_shop', () => user.update({ last_logged_shop_id: shop.id }));
+
+        // ADR-0016: provision the browser's own session row BEFORE signing,
+        // degradable like every other post-commit step (AUTH-05): a row
+        // failure yields a legacy-shaped pair, never a failed signup.
+        let webSid = null;
+        if (config.webSessionsEnabled && req) {
+            await postCommit('web_session', async () => {
+                const sessionService = require('./session.service');
+                const created = await sessionService.createSession(user, shop.id, req, { channel: 'web' });
+                webSid = created.sessionId;
+            });
+        }
+        const sessionClaims = webSid ? { sid: webSid, chan: 'web' } : {};
 
         // Generate tokens with shopId and token_version included
         const accessToken = generateAccessToken({
@@ -313,16 +329,33 @@ const createUserWithShop = async (userData) => {
             shopId: shop.id,
             tokenVersion: user.token_version,
             mfaVerified: false,
+            ...sessionClaims,
         });
         const refreshToken = generateRefreshToken({
             userId: user.id,
-            shopId: shop.id, // M01 AUTH-04 (Option B): per-cookie shop context
+            shopId: shop.id, // M01 AUTH-04: per-cookie shop context
             tokenVersion: user.token_version,
             mfaVerified: false,
+            ...(webSid ? { ...sessionClaims, generation: 1 } : {}),
         });
 
         // Hash and save refresh token using SHA-256 (not bcrypt - too expensive for high-entropy tokens)
         const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
+        if (webSid) {
+            const lineage = await postCommit('session_lineage', () => Session.update(
+                { refresh_token_hash: hashedRefreshToken, refresh_token_generation: 1 },
+                { where: { id: webSid } },
+            ));
+            if (lineage && lineage.failed) {
+                // A7 WS-07: a row we cannot finish provisioning must not linger
+                // claiming a live lineage — deactivate it (the issued sid then
+                // fails closed at refresh time, and the login stays honest).
+                await Session.update(
+                    { is_active: false, metadata: { deactivated_reason: 'lineage_write_failed' } },
+                    { where: { id: webSid } },
+                ).catch(() => {});
+            }
+        }
         await postCommit('refresh_slot', () => user.update({ refresh_token: hashedRefreshToken }));
 
         if (degraded.length) {
@@ -597,16 +630,27 @@ const resolveAuthenticatedUser = async (email, password) => {
 };
 
 /**
- * M01 AUTH-02/AUTH-08: the single web credential issuance path. Signs the
- * access + refresh pair, writes the SHA-256 slot, and returns the raw pair so
+ * M01 AUTH-02/AUTH-08 as extended by ADR-0016: the shared web credential
+ * issuance path. Creates a channel-web session row (degradable) when
+ * WEB_SESSIONS_ENABLED and a request context are present, bakes sid/chan/
+ * generation claims, writes the SHA-256 slot (dual-write during the bounded
+ * legacy window), clears the legacy rotation marker, and returns the pair so
  * every caller (signin, 2FA verify, revoke-others reissue) produces the same
- * claim shape. Behavior is identical to the inline block it replaces in
- * authenticateUser.
+ * claim shape. Signup keeps its own degradable post-commit block (AUTH-05)
+ * with identical claim semantics.
  */
+const sessionMetaFor = async (sid) => {
+    try {
+        const row = await Session.findByPk(sid, { attributes: ['metadata'] });
+        return row?.metadata || {};
+    } catch (_) { return {}; }
+};
+
 const issueWebTokenPair = async (user, shopId, {
     mfaVerified = false,
     bootstrapOperator = false,
     temporaryPasswordAuthData = null,
+    req = null,
 } = {}) => {
     const temporaryClaims = temporaryPasswordAuthData
         ? {
@@ -614,46 +658,106 @@ const issueWebTokenPair = async (user, shopId, {
             temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
         }
         : {};
+
+    // ADR-0016: create the channel-web session row FIRST so the lineage
+    // claims are baked into both tokens. Row creation is degradable: a
+    // failure yields a legacy-shaped (sid-less) pair — the login still
+    // succeeds, and the next signin can complete the upgrade.
+    let sid = null;
+    if (config.webSessionsEnabled && req) {
+        // BOTH the row creation and its initial lineage-hash write are one
+        // guarded step: a partial row (no hash) would make the session's
+        // FIRST refresh look like replay, so an incomplete upgrade falls
+        // back to a fully legacy pair instead.
+        try {
+            const sessionService = require('./session.service');
+            const created = await sessionService.createSession(user, shopId ?? null, req, { channel: 'web' });
+            const probeToken = 'provisional';
+            const [updated] = await Session.update(
+                { refresh_token_hash: crypto.createHash('sha256').update(probeToken).digest('hex'), refresh_token_generation: 1 },
+                { where: { id: created.sessionId } },
+            );
+            if (updated < 1) throw new Error('session row not updatable');
+            sid = created.sessionId;
+        } catch (error) {
+            sid = null;
+            try {
+                const { createLogger } = require('../../utils/structured-logger');
+                createLogger('auth').error('Web session creation failed; issued legacy pair', {
+                    userId: user.id, reason: error.message,
+                });
+            } catch (_) { /* never block login on logging */ }
+        }
+    }
+
+    const sessionClaims = sid ? { sid, chan: 'web' } : {};
     const accessToken = generateAccessToken({
         userId: user.id,
         email: user.email,
-        shopId,
-        tokenVersion: user.token_version,
-        mfaVerified,
-        bootstrapOperator,
-        ...temporaryClaims,
-    });
-    const refreshToken = generateRefreshToken({
-        userId: user.id,
-        // M01 AUTH-04 (Option B): the web refresh token carries the browser's
-        // own shop context so a switch in one browser does not drag another
-        // browser's next refresh to a different shop. Legacy cookies without
-        // this claim fall back to last_logged_shop_id (see validateRefreshToken).
         shopId: shopId ?? null,
         tokenVersion: user.token_version,
         mfaVerified,
         bootstrapOperator,
+        ...sessionClaims,
+        ...temporaryClaims,
+    });
+    const refreshToken = generateRefreshToken({
+        userId: user.id,
+        // M01 AUTH-04 (Option B/A): the web refresh token carries the
+        // browser's own shop context; legacy sid-less cookies fall back to
+        // last_logged_shop_id (see validateRefreshToken).
+        shopId: shopId ?? null,
+        tokenVersion: user.token_version,
+        mfaVerified,
+        bootstrapOperator,
+        ...(sid ? { ...sessionClaims, generation: 1 } : {}),
         ...temporaryClaims,
     });
 
     const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
+
+    if (sid) {
+        // A7 WS-06: if the real lineage hash cannot be written the session is
+        // unusable — deactivate the row (no orphan counting toward the cap)
+        // and fail the login honestly rather than issue a doomed pair.
+        let written = 0;
+        try {
+            [written] = await Session.update(
+                { refresh_token_hash: hashedRefreshToken },
+                { where: { id: sid, refresh_token_generation: 1 } },
+            );
+        } catch (_updateError) {
+            written = 0;
+        }
+        if (written < 1) {
+            await Session.update(
+                { is_active: false, metadata: { ...(sessionMetaFor(sid) || {}), deactivated_reason: 'lineage_write_failed' } },
+                { where: { id: sid } },
+            ).catch(() => {});
+            throw new AppError('Session service is temporarily unavailable. Please retry.', 503, 'AUTH_SESSION_INVALIDATION_UNAVAILABLE');
+        }
+    }
+
+    // D1 dual-write (ADR-0016): the user-level slot STAYS populated while the
+    // bounded legacy window is open — native integration invariant tests and
+    // pre-flip browsers depend on it. Vestigial once the fallback is removed.
     await user.update({ refresh_token: hashedRefreshToken });
 
     // A6 AUTH-26: a fresh login supersedes the rotation lineage; clear the
-    // replay marker so an OLD token presented later is benign supersession,
-    // not a false replay revocation of the new session.
+    // (user-keyed, legacy-path) replay marker so an OLD token presented later
+    // is benign supersession, not a false replay revocation.
     try {
         const redis = getRedisClient();
         if (redis) await redis.del(`refresh_prev:${user.id}`);
     } catch (_) { /* marker hygiene best-effort */ }
 
-    return { accessToken, refreshToken };
+    return { accessToken, refreshToken, sid };
 };
 
 /**
  * Authenticate user (with lockout check)
  */
-const authenticateUser = async (email, password) => {
+const authenticateUser = async (email, password, req = null) => {
     const resolved = await resolveAuthenticatedUser(email, password);
     if (resolved.requires2fa) {
         return resolved;
@@ -664,6 +768,7 @@ const authenticateUser = async (email, password) => {
         mfaVerified: false,
         bootstrapOperator: isInitialGrowthBootstrapUser(user),
         temporaryPasswordAuthData,
+        req,
     });
 
     // Get the logged shop details
@@ -898,6 +1003,160 @@ const resetPassword = async (rawToken, newPassword) => {
 };
 
 /**
+ * ADR-0016: per-session web refresh. Mirrors the proven native lineage model
+ * (row-stored SHA-256 hash + generation, compare-and-swap rotation) with the
+ * web-specific race accommodations: a per-session grace marker
+ * (refresh_prev:{sid}) keeps the documented same-browser stale-jar retry a
+ * benign 409 instead of a revocation, while an out-of-grace replay of a
+ * rotated token revokes ONLY that session lineage. Epoch (account-wide)
+ * invalidation remains owned by invalidateUserSessions callers.
+ */
+const validateWebSessionRefresh = async (refreshToken, decoded) => {
+    const { verifyRefreshToken: _verify } = require('../../utils/jwt.util');
+    void _verify;
+
+    if (decoded.chan !== 'web') {
+        // A native sid token presented to the web endpoint (or a forged-shape
+        // web token): the web path refuses it; native refresh is unaffected.
+        throw new AppError('Invalid or expired refresh token', 401);
+    }
+
+    const session = await Session.findByPk(decoded.sid);
+    if (!session || session.channel !== 'web' || session.user_id !== decoded.userId) {
+        throw new AppError('Session has been revoked. Please login again.', 401);
+    }
+    if (!session.is_active || new Date(session.expires_at).getTime() <= Date.now()) {
+        throw new AppError('Session has been revoked. Please login again.', 401);
+    }
+
+    const user = await User.findByPk(decoded.userId);
+    if (!user) {
+        throw new AppError('Invalid refresh token', 401);
+    }
+    if (user.is_active === false) {
+        throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+    }
+    if (decoded.tokenVersion !== user.token_version) {
+        throw new AppError('Invalid refresh token', 401);
+    }
+    if (getTemporaryPasswordState(user).required) {
+        throw new AppError('Invalid refresh token', 401);
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
+    const generation = Number(decoded.generation) || 0;
+    const isCurrent = tokenHash === session.refresh_token_hash && generation === session.refresh_token_generation;
+
+    if (!isCurrent) {
+        // Signed + current-epoch but not this row's current token: either the
+        // benign stale-jar retry of the just-rotated token (within grace) or
+        // a replay outside the grace window (revokes THIS session only).
+        let entry = null;
+        try {
+            const redis = getRedisClient();
+            if (redis) entry = await redis.get(`refresh_prev:${session.id}`);
+        } catch (_redisError) { /* detection best-effort */ }
+        const [prevHash, prevIssuedAt] = String(entry || '').split('|');
+        if (prevHash === tokenHash && Date.now() - Number(prevIssuedAt || 0) <= REFRESH_REPLAY_GRACE_MS) {
+            throw new AppError('Refresh already in progress. Please retry.', 409, 'AUTH_REFRESH_CONFLICT');
+        }
+        if (prevHash === tokenHash) {
+            try {
+                await session.update({
+                    is_active: false,
+                    metadata: {
+                        ...(session.metadata || {}),
+                        deactivated_reason: 'refresh_token_reuse_detected',
+                        deactivated_at: new Date().toISOString(),
+                    },
+                });
+            } catch (_updateError) { /* stale token is refused regardless */ }
+            const replayError = new AppError(
+                'Refresh token reuse detected. This session has been revoked.',
+                401,
+                'AUTH_REFRESH_REPLAY_DETECTED',
+            );
+            replayError.userId = user.id;
+            replayError.sid = session.id;
+            replayError.sessionScoped = true;
+            throw replayError;
+        }
+        throw new AppError('Invalid or expired refresh token', 401);
+    }
+
+    // Shop context is the ROW's — independent per browser session.
+    const selectedShopId = session.shop_id || null;
+    if (selectedShopId) {
+        const activeMembership = await findActiveMembership(user.id, selectedShopId);
+        if (!activeMembership) {
+            // Session-scoped: membership for THIS shop is gone. Deactivate the
+            // row; other sessions and the account epoch are untouched here —
+            // account-wide removal already routes through invalidateUserSessions.
+            try {
+                await session.update({
+                    is_active: false,
+                    metadata: {
+                        ...(session.metadata || {}),
+                        deactivated_reason: 'stale_shop_session',
+                        deactivated_at: new Date().toISOString(),
+                    },
+                });
+            } catch (_updateError) { /* refusal stands */ }
+            throw new AppError('Invalid or expired refresh token', 401);
+        }
+    } else {
+        const activeGrowthOsRole = await getActiveGrowthOsRole(user.id);
+        if (activeGrowthOsRole === undefined) {
+            throw new AppError('Unable to verify internal access role. Please retry.', 503, 'AUTH_ROLE_LOOKUP_UNAVAILABLE');
+        }
+        if (!activeGrowthOsRole && !isInitialGrowthBootstrapUser(user)) {
+            throw new AppError('No active shop session found. Please login again.', 401);
+        }
+    }
+
+    const nextGeneration = generation + 1;
+    const nextRefreshToken = generateRefreshToken({
+        userId: user.id,
+        shopId: selectedShopId,
+        tokenVersion: user.token_version,
+        mfaVerified: decoded.mfaVerified === true,
+        sid: session.id,
+        chan: 'web',
+        generation: nextGeneration,
+    });
+    const nextRefreshTokenHash = crypto.createHash('sha256').update(nextRefreshToken).digest('hex');
+    const [affected] = await Session.update(
+        { refresh_token_hash: nextRefreshTokenHash, refresh_token_generation: nextGeneration, last_activity_at: new Date() },
+        { where: { id: session.id, refresh_token_hash: tokenHash, refresh_token_generation: generation } },
+    );
+    if (affected === 0) {
+        throw new AppError('Refresh already in progress. Please retry.', 409, 'AUTH_REFRESH_CONFLICT');
+    }
+    try {
+        const redis = getRedisClient();
+        if (redis) await redis.setex(`refresh_prev:${session.id}`, 900, `${tokenHash}|${Date.now()}`);
+    } catch (_redisError) { /* marker best-effort */ }
+
+    const accessToken = generateAccessToken({
+        userId: user.id,
+        email: user.email,
+        shopId: selectedShopId,
+        tokenVersion: user.token_version,
+        mfaVerified: decoded.mfaVerified === true,
+        bootstrapOperator: isInitialGrowthBootstrapUser(user),
+        sid: session.id,
+        chan: 'web',
+    });
+
+    return {
+        accessToken,
+        refreshToken: nextRefreshToken,
+        userId: user.id,
+        shopId: selectedShopId,
+    };
+};
+
+/**
  * Validate refresh token and generate new access token
  */
 const clearStaleShopSession = async (user) => {
@@ -914,8 +1173,19 @@ const validateRefreshToken = async (refreshToken) => {
         // Verify refresh token
         const decoded = verifyRefreshToken(refreshToken);
 
+        // ADR-0016: web session tokens rotate through their OWN row lineage;
+        // they never consult the user-level slot (which pre-M01 could not be
+        // shared across browsers). Acceptance is flag-independent.
+        if (decoded.sid) return await validateWebSessionRefresh(refreshToken, decoded);
+
         // Find user
         const user = await User.findByPk(decoded.userId);
+        // ADR-0016 bounded migration: once web sessions are being issued, the
+        // sid-less slot path only serves cookies minted before the cutover.
+        if (config.webSessionsEnabled
+            && (!Number.isFinite(Number(decoded.iat)) || Number(decoded.iat) * 1000 >= WEB_SESSIONS_LEGACY_CUTOVER_MS)) {
+            throw new AppError('Invalid refresh token', 401);
+        }
         if (!user || !user.refresh_token) {
             throw new AppError('Invalid refresh token', 401);
         }
@@ -1173,27 +1443,47 @@ const logoutUser = async (accessToken, decoded) => {
     // Blacklist the access token so it cannot be reused (digest key — AUTH-14)
     await blacklistToken(accessToken, decoded);
 
-    // Clear the stored refresh token for this user.
-    // M01 AUTH-02 documented contract (Option B single slot): the web refresh
-    // slot is user-level, so logging out in one browser ends the refresh for
-    // every browser; already-issued access tokens remain valid until expiry
-    // (15 min in production). "Revoke all devices" (session APIs) is the
-    // operation that kills everything immediately via invalidateUserSessions.
-    const user = await User.findByPk(decoded.userId);
-    if (user) {
-        await user.update({ refresh_token: null });
+    // ADR-0016: a web SESSION token logs out exactly its own lineage — the
+    // channel-web row is deactivated and the shared legacy slot is left for
+    // the browser sessions still living in it. Sid-less (legacy/pre-cutover)
+    // logins keep the historical slot-null semantics, whose user-level blast
+    // radius stays documented until the fallback's ledgered removal.
+    // Account-wide kill remains invalidateUserSessions (revoke-all / reset /
+    // suspension).
+    if (decoded.sid) {
         try {
-            const auditService = require('../audit/audit.service');
-            await auditService.logOperation({
-                userId: decoded.userId,
-                shopId: decoded.shopId ?? null,
-                action: 'USER_LOGOUT',
-                resourceType: 'USER',
-                resourceId: decoded.userId,
-                metadata: { timestamp: new Date().toISOString() },
-            });
-        } catch (_) { /* audit never blocks logout */ }
+            const sessionService = require('./session.service');
+            await sessionService.revokeSession(decoded.userId, decoded.sid);
+        } catch (error) {
+            // Row revocation failing must not leave a half-logged-out session
+            // looking successful: fail closed.
+            throw new AppError(
+                'Logout could not be completed. Please retry.',
+                503,
+                'AUTH_SESSION_INVALIDATION_UNAVAILABLE',
+            );
+        }
+    } else {
+        const user = await User.findByPk(decoded.userId);
+        if (user) {
+            await user.update({ refresh_token: null });
+        }
     }
+
+    try {
+        const auditService = require('../audit/audit.service');
+        await auditService.logOperation({
+            userId: decoded.userId,
+            shopId: decoded.shopId ?? null,
+            action: 'USER_LOGOUT',
+            resourceType: 'USER',
+            resourceId: decoded.userId,
+            metadata: {
+                timestamp: new Date().toISOString(),
+                session_scoped: Boolean(decoded.sid),
+            },
+        });
+    } catch (_) { /* audit never blocks logout */ }
 };
 
 module.exports = {

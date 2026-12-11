@@ -156,7 +156,38 @@ jest.mock('src/modules/entities', () => ({
         update: jest.fn(),
         destroy: jest.fn(),
         create: jest.fn(),
+    },
+    // ADR-0016: issueWebTokenPair pre-writes/probes the session row via the
+    // entities index.
+    Session: {
+        update: jest.fn(async () => [1]),
+        // ADR-0016: issued web tokens carry sid; middleware probes the row.
+        findByPk: jest.fn(async () => ({
+            id: 'sid-web-1', user_id: 'user-1', shop_id: 'shop-1',
+            is_active: true, expires_at: new Date(Date.now() + 60_000), channel: 'web',
+        })),
+        findOne: jest.fn(),
+        create: jest.fn(),
     }
+}));
+
+// ADR-0016: web signins now provision a channel-web session. Mock the two
+// session modules the auth path touches (middleware imports session.entity
+// DIRECTLY, not through the entities index).
+jest.mock('src/modules/auth/session.service', () => ({
+    createSession: jest.fn(async () => ({ sessionId: 'sid-web-1' })),
+    revokeSession: jest.fn(async () => true),
+    revokeOtherSessions: jest.fn(async () => 0),
+    getUserSessions: jest.fn(async () => []),
+    MAX_CONCURRENT_SESSIONS: 3,
+    MAX_WEB_SESSIONS: 10,
+}));
+jest.mock('src/modules/auth/session.entity', () => ({
+    findByPk: jest.fn(async () => ({
+        id: 'sid-web-1', user_id: 'user-1', shop_id: 'shop-1',
+        is_active: true, expires_at: new Date(Date.now() + 60_000), channel: 'web',
+    })),
+    update: jest.fn(async () => [1]),
 }));
 
 jest.mock('src/utils/password.util', () => ({
@@ -214,7 +245,7 @@ describe('Auth Security Fixes', () => {
                 .send({ email: 'test@example.com', password: 'correct-password' });
 
             expect(loginRes.status).toBe(200);
-            const cookies = loginRes.headers['set-cookie'];
+            const cookies = loginRes.headers['set-cookie'] || (() => { throw new Error(`NO COOKIES status=${loginRes.status} body=${JSON.stringify(loginRes.body).slice(0,300)}`); })();
             const accessToken = cookies.find(c => c.startsWith('access_token='))?.split(';')[0]?.replace('access_token=', '');
             expect(cookies.some(c => c.startsWith('refresh_token=') && c.includes('Path=/'))).toBe(true);
 

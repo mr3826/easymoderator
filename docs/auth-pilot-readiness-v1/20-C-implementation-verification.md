@@ -102,6 +102,40 @@ No database migrations. No new dependencies. No response-shape changes (native f
 # perf baseline                      node scripts/auth-perf-baseline.js                          → C-verification/perf-baseline.*
 ```
 
+## 4b. WS-A2 (ADR-0016) verification — branch feat/independent-web-sessions-20261211
+| Scenario | Result | Where |
+|---|---|---|
+| Two independent browsers refresh/logout independently | PASS | web-sessions.integration.test.js |
+| Same-session concurrent refresh + stale-jar retry (409, no revocation) | PASS | web-sessions.integration.test.js |
+| Out-of-grace replay revokes ONLY its session (epoch intact, other browser survives, session-scoped audit) | PASS | web-sessions.integration.test.js |
+| Session-scoped logout + revoke-others; revoke-all stays account-wide | PASS | web-sessions.integration.test.js |
+| Web-sid refresh ignores legacy slot; reset/suspend epoch kill all sessions | PASS | web-sessions.integration.test.js |
+| Cross-tenant shop switch (rebind + immediate old-token refusal + per-browser isolation + legacy path) | PASS | web-sessions.integration.test.js |
+| Growth operator web-sid session end-to-end (shopless, /session + refresh) | PASS | web-sessions.integration.test.js |
+| Native: fixtures unchanged, web rows refused by native ops, native integration 38/38 | PASS | run-native-integration.sh + verify-native-auth-fixture-shape |
+| Legacy slot path (flag off): M01 AUTH-02/03/25/26 semantics unchanged | PASS | auth-web-session.integration.test.js |
+| Channel migration DDL (default native, partial index, idempotent, reversible; real-DB verified) | PASS | migration unit + web-sessions integration |
+
+## 5b. A7 independent review (independent web sessions, D-AUTH-04 Option A)
+```
+Reviewer: fresh general-purpose agent, model opus, zero implementer context
+Diff reviewed: 355176a5..844eff6b (11 commits) + fix pass a58fa6cc; full src diff read hunk-by-hunk
+Date: 2026-12-12
+Methods: 9-claim verify-or-break charter, cross-channel forged-token probes, cutover
+signing probes, revocation-scope attacks, caps/eviction + concurrent-signin race,
+15 suites re-run (373 unit + 108 integration tests green) + full test:security
+(61/1059) + native fixture-shape guard, PR#380 guard-by-guard non-weakening diff audit.
+Verdicts: claims 1,3,4,6,7,8,9 CONFIRMED; claim 2 CONFIRMED with minors; claim 5
+(switch/escape) BROKEN on two sub-claims -> WS-01/WS-03 (+ WS-02 legacy revert).
+New findings: WS-01/02/03 (Important) fixed RED->GREEN in a58fa6cc; WS-04/05/06/07/08/10
+(minors) fixed same commit; WS-09 deferred (bounded cap-overshoot race, self-correcting,
+advisory lock not warranted at pilot scale); WS-11 honesty/coverage nits fixed.
+No Critical. No PR#380 weakening found (blacklist/jwt.util/session-invalidation zero-diff,
+TOTP service zero-diff, legacy slot CAS + user-keyed grace byte-identical, native shapes
+guard-clean).
+Overall: no unresolved pilot-blocking issue after the fix pass.
+```
+
 ## 5. Independent review + A6 findings
 Appended after Phase 4 (attestation block below placeholder).
 

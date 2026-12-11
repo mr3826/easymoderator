@@ -194,22 +194,28 @@ const authenticateRequest = async (
             }
         }
 
-        // 4b. ADR M-004: additive branch, only reached for tokens carrying a
-        // `sid` claim (native-issued tokens). Every web-issued token has no
-        // `sid` claim and skips this block entirely — proven by
-        // auth-token-version.security.test.js and native-sid-revocation.test.js.
+        // 4b. ADR M-004 as amended by ADR-0016 (M01 D-AUTH-04): the sid
+        // branch is CHANNEL-AWARE. Native tokens (no chan claim, row
+        // channel native/absent) keep the M-004/M-010 treatment exactly —
+        // including the MOBILE_API_ENABLED gate BEFORE any session lookup.
+        // Web session tokens (row.channel='web' + chan:'web' claim) use the
+        // same liveness/binding checks but retain the full web method
+        // surface and fall through to the shared web membership 403 below.
+        // Sid-less web tokens (legacy/pre-flip cookies) skip the branch
+        // entirely, exactly as proven by auth-token-version.security.test.js
+        // and native-sid-revocation.test.js (both must stay green).
         let shopMembershipVerified = false;
         let activeMembership = null;
         if (decoded.sid) {
-            // ADR M-010 rollback: with MOBILE_API_ENABLED off, the native
-            // sign-in/refresh routes 404 and so must every native token already
-            // issued — including on the order/conversation detail reads, which
-            // live outside the flag-gated routers. Web tokens carry no sid.
-            if (!config.mobileApiEnabled) {
+            // ADR M-010 rollback stays native-only (claim-based so the check
+            // remains pre-lookup for native tokens; a signed chan:'web'
+            // claim is cross-checked against the row below before it gains
+            // anything).
+            if (!config.mobileApiEnabled && decoded.chan !== 'web') {
                 throw new AppError('Mobile access is not available. Please login again.', 401, 'NATIVE_API_DISABLED');
             }
             const session = await Session.findByPk(decoded.sid, {
-                attributes: ['id', 'user_id', 'shop_id', 'is_active', 'expires_at'],
+                attributes: ['id', 'user_id', 'shop_id', 'is_active', 'expires_at', 'channel'],
             });
             if (!hasUnexpiredSession(session)) {
                 throw new AppError('Session has been revoked. Please login again.', 401);
@@ -223,9 +229,18 @@ const authenticateRequest = async (
                 throw new AppError('Session has been revoked. Please login again.', 401);
             }
 
+            // ADR-0016 cross-check: the row's channel is authoritative and
+            // must agree with the token's chan claim. A mismatch means the
+            // token does not describe a consistent session lineage — refuse.
+            const isWebSession = session.channel === 'web';
+            if (isWebSession !== (decoded.chan === 'web')) {
+                throw new AppError('Session has been revoked. Please login again.', 401);
+            }
+
+            if (!isWebSession) {
             // Native tokens are read-only everywhere except their dedicated
             // auth/session routes and permitted mobile write routes when enabled.
-            // Web tokens have no sid and retain all existing mutation privileges.
+            // Web session tokens skip this perimeter entirely (ADR-0016).
             const isPermittedInboxWrite = Boolean(config.mobileInboxWritesEnabled)
                 && req.method === 'POST'
                 && isNativeInboxWriteRoute(req);
@@ -263,6 +278,7 @@ const authenticateRequest = async (
                 }
                 activeMembership = membership;
                 shopMembershipVerified = true;
+            }
             }
         }
 
@@ -395,6 +411,9 @@ const SUSPENSION_EXEMPT_PREFIXES = [
     '/api/payment-methods',
     '/api/commercial',
     '/api/admin',
+    // A7 WS-03: escaping a suspended shop into a healthy one is
+    // itself an escape hatch; the handler re-verifies membership.
+    '/api/shop/switch',
 ];
 
 const subscriptionSuspendedError = () => new AppError(

@@ -34,7 +34,7 @@ const auditAuthEvent = async (req, { action, userId = null, shopId = null, code 
  */
 const signup = async (req, res, next) => {
     try {
-        const result = await authService.createUserWithShop(req.body);
+        const result = await authService.createUserWithShop(req.body, req);
 
         // Prevent session fixation: regenerate session ID after successful authentication
         if (req.session && typeof req.session.regenerate === 'function') {
@@ -71,7 +71,7 @@ const signup = async (req, res, next) => {
 const signin = async (req, res, next) => {
     try {
         const { email, password } = req.body;
-        const result = await authService.authenticateUser(email, password);
+        const result = await authService.authenticateUser(email, password, req);
 
         // Prevent session fixation: regenerate session ID after successful authentication
         if (req.session && typeof req.session.regenerate === 'function') {
@@ -185,9 +185,12 @@ const refresh = async (req, res, next) => {
                     userId: error.userId ?? null,
                     shopId: null,
                     action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED',
-                    resourceType: 'USER',
-                    resourceId: error.userId ?? 'unknown',
+                    resourceType: error.sessionScoped ? 'USER_SESSION' : 'USER',
+                    // Session-scoped replays name the SESSION; a legacy-slot
+                    // replay (account-wide invalidation) names the user.
+                    resourceId: error.sessionScoped ? (error.sid ?? 'unknown') : (error.userId ?? 'unknown'),
                     metadata: {
+                        session_scoped: error.sessionScoped === true,
                         ip_address: req.ip,
                         user_agent: req.get('User-Agent'),
                         timestamp: new Date().toISOString()
@@ -195,8 +198,10 @@ const refresh = async (req, res, next) => {
                 });
                 const { opsAlert } = require('../../utils/ops-alert');
                 await opsAlert('Web refresh-token replay revoked a session', {
-                    detail: 'Rotation-replay detected on /api/auth/refresh; all credentials for the user were invalidated.',
-                    context: { ip: req.ip },
+                    detail: error.sessionScoped
+                        ? 'Rotation-replay detected on /api/auth/refresh; only the affected web session was revoked — other sessions and the account epoch are intact.'
+                        : 'Rotation-replay detected on the legacy web refresh path; all credentials for the user were invalidated.',
+                    context: { ip: req.ip, sid: error.sid ?? null },
                 });
             }
         } catch (auditError) {
