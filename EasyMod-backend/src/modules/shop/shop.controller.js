@@ -888,7 +888,7 @@ module.exports.switchShop = async (req, res, next) => {
         const Session = require('../auth/session.entity');
         const { User } = require('../entities');
         const dbUser = await User.findByPk(req.user.userId, {
-            attributes: ['id', 'email', 'token_version'],
+            attributes: ['id', 'email', 'token_version', 'is_active'],
         });
         if (!dbUser || dbUser.is_active === false) {
             throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
@@ -917,16 +917,33 @@ module.exports.switchShop = async (req, res, next) => {
             await User.update({ last_logged_shop_id: shopId }, { where: { id: req.user.userId } });
         }
 
-        const accessToken = generateAccessToken({
-            userId: req.user.userId,
-            email: dbUser.email,
-            shopId,
-            tokenVersion: dbUser.token_version,
-            mfaVerified: req.user.mfaVerified === true,
-            bootstrapOperator: req.user.bootstrapOperator === true,
-            ...(sid ? { sid, chan } : {}),
-        });
-        setAccessCookie(res, accessToken, req);
+        if (!sid) {
+            // A7 WS-02: a legacy sid-less caller gets a FULL new pair (the old
+            // refresh cookie still names the previous shop, and the refresh
+            // path prefers the claim) — rotating here keeps the switch durable
+            // across the next refresh. With issuance on, the helper also
+            // upgrades the caller to a real session row.
+            const { issueWebTokenPair } = require('../auth/auth.service');
+            const { setAuthCookies } = require('../../utils/auth-cookies');
+            const pair = await issueWebTokenPair(dbUser, shopId, {
+                mfaVerified: req.user.mfaVerified === true,
+                bootstrapOperator: req.user.bootstrapOperator === true,
+                req,
+            });
+            setAuthCookies(res, pair.accessToken, pair.refreshToken, req);
+        } else {
+            const accessToken = generateAccessToken({
+                userId: req.user.userId,
+                email: dbUser.email,
+                shopId,
+                tokenVersion: dbUser.token_version,
+                mfaVerified: req.user.mfaVerified === true,
+                bootstrapOperator: req.user.bootstrapOperator === true,
+                sid,
+                chan,
+            });
+            setAccessCookie(res, accessToken, req);
+        }
 
         res.json({
             success: true,

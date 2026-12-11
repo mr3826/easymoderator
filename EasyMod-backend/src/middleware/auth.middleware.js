@@ -411,6 +411,9 @@ const SUSPENSION_EXEMPT_PREFIXES = [
     '/api/payment-methods',
     '/api/commercial',
     '/api/admin',
+    // A7 WS-03: escaping a suspended shop into a healthy one is
+    // itself an escape hatch; the handler re-verifies membership.
+    '/api/shop/switch',
 ];
 
 const subscriptionSuspendedError = () => new AppError(

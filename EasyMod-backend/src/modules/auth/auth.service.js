@@ -293,6 +293,7 @@ const createUserWithShop = async (userData, req = null) => {
         const postCommit = async (label, fn) => {
             try {
                 await fn();
+                return { failed: false };
             } catch (error) {
                 degraded.push(label);
                 try {
@@ -301,6 +302,7 @@ const createUserWithShop = async (userData, req = null) => {
                         userId: user.id, step: label, reason: error.message,
                     });
                 } catch (_) { /* logging never blocks signup */ }
+                return { failed: true };
             }
         };
 
@@ -340,10 +342,19 @@ const createUserWithShop = async (userData, req = null) => {
         // Hash and save refresh token using SHA-256 (not bcrypt - too expensive for high-entropy tokens)
         const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
         if (webSid) {
-            await postCommit('session_lineage', () => Session.update(
+            const lineage = await postCommit('session_lineage', () => Session.update(
                 { refresh_token_hash: hashedRefreshToken, refresh_token_generation: 1 },
                 { where: { id: webSid } },
             ));
+            if (lineage && lineage.failed) {
+                // A7 WS-07: a row we cannot finish provisioning must not linger
+                // claiming a live lineage — deactivate it (the issued sid then
+                // fails closed at refresh time, and the login stays honest).
+                await Session.update(
+                    { is_active: false, metadata: { deactivated_reason: 'lineage_write_failed' } },
+                    { where: { id: webSid } },
+                ).catch(() => {});
+            }
         }
         await postCommit('refresh_slot', () => user.update({ refresh_token: hashedRefreshToken }));
 
@@ -628,6 +639,13 @@ const resolveAuthenticatedUser = async (email, password) => {
  * claim shape. Signup keeps its own degradable post-commit block (AUTH-05)
  * with identical claim semantics.
  */
+const sessionMetaFor = async (sid) => {
+    try {
+        const row = await Session.findByPk(sid, { attributes: ['metadata'] });
+        return row?.metadata || {};
+    } catch (_) { return {}; }
+};
+
 const issueWebTokenPair = async (user, shopId, {
     mfaVerified = false,
     bootstrapOperator = false,
@@ -699,10 +717,25 @@ const issueWebTokenPair = async (user, shopId, {
     const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
 
     if (sid) {
-        await Session.update(
-            { refresh_token_hash: hashedRefreshToken },
-            { where: { id: sid, refresh_token_generation: 1 } },
-        );
+        // A7 WS-06: if the real lineage hash cannot be written the session is
+        // unusable — deactivate the row (no orphan counting toward the cap)
+        // and fail the login honestly rather than issue a doomed pair.
+        let written = 0;
+        try {
+            [written] = await Session.update(
+                { refresh_token_hash: hashedRefreshToken },
+                { where: { id: sid, refresh_token_generation: 1 } },
+            );
+        } catch (_updateError) {
+            written = 0;
+        }
+        if (written < 1) {
+            await Session.update(
+                { is_active: false, metadata: { ...(sessionMetaFor(sid) || {}), deactivated_reason: 'lineage_write_failed' } },
+                { where: { id: sid } },
+            ).catch(() => {});
+            throw new AppError('Session service is temporarily unavailable. Please retry.', 503, 'AUTH_SESSION_INVALIDATION_UNAVAILABLE');
+        }
     }
 
     // D1 dual-write (ADR-0016): the user-level slot STAYS populated while the
@@ -1150,7 +1183,7 @@ const validateRefreshToken = async (refreshToken) => {
         // ADR-0016 bounded migration: once web sessions are being issued, the
         // sid-less slot path only serves cookies minted before the cutover.
         if (config.webSessionsEnabled
-            && Number(decoded.iat) * 1000 >= WEB_SESSIONS_LEGACY_CUTOVER_MS) {
+            && (!Number.isFinite(Number(decoded.iat)) || Number(decoded.iat) * 1000 >= WEB_SESSIONS_LEGACY_CUTOVER_MS)) {
             throw new AppError('Invalid refresh token', 401);
         }
         if (!user || !user.refresh_token) {

@@ -251,6 +251,58 @@ describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL +
         expect(logoutAudit).toBe(1);
     });
 
+    test('WS-02 legacy: switch then refresh lands in the NEW shop', async () => {
+        const fixture = await makeUserWithShop('legacy-switch-revert');
+        track(fixture);
+        const { v4: u4 } = require('uuid');
+        const shop2 = await Shop.create({
+            unique_code: `L2${u4()}`.slice(0, 20), tenant_id: fixture.tenant.id,
+            shop_name: 'Legacy B', name: 'Legacy B', is_active: true,
+        });
+        shopIds.push(shop2.id);
+        await UserShop.create({ user_id: fixture.user.id, shop_id: shop2.id, role: 'owner', is_active: true });
+
+        const jwtLib = require('jsonwebtoken');
+        const a = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(jwtLib.decode(cookieValue(a, 'access_token')).sid).toBeUndefined();
+
+        const sw = await request(app)
+            .post('/api/shop/switch')
+            .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+            .send({ shopId: shop2.id });
+        expect(sw.status).toBe(200);
+
+        const rot = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${cookieValue(sw, 'refresh_token') || cookieValue(a, 'refresh_token')}`]);
+        expect(rot.status).toBe(200);
+        expect(jwtLib.decode(cookieValue(rot, 'access_token')).shopId).toBe(shop2.id);
+    });
+
+    test('WS-11 legacy revoke-others still bumps epoch and reissues for the caller', async () => {
+        const fixture = await makeUserWithShop('legacy-revoke-others');
+        track(fixture);
+        const agentA = request.agent(app);
+        await agentA.post('/api/auth/signin').send({ email: fixture.user.email, password: PASSWORD });
+        const b = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+
+        const res = await agentA.post('/api/auth/sessions/sessions/revoke-others').send({});
+        expect(res.status).toBe(200);
+
+        const after = await User.findByPk(fixture.user.id);
+        expect(after.token_version).toBe(fixture.user.token_version + 1); // epoch kill retained
+
+        const bAccess = await request(app).get('/api/auth/me')
+            .set('Authorization', `Bearer ${cookieValue(b, 'access_token')}`);
+        expect(bAccess.status).toBe(401);
+
+        const meAgain = await agentA.get('/api/auth/me');
+        expect(meAgain.status).toBe(200);
+        const rot = await agentA.post('/api/auth/refresh');
+        expect(rot.status).toBe(200);
+    });
+
     test('sequential single-client rotation keeps working (happy path)', async () => {
         const agent = request.agent(app);
         const fixture = await makeUserWithShop('cas-happy');

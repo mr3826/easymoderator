@@ -28,7 +28,11 @@ const getSessions = async (req, res, next) => {
             success: true,
             data: {
                 sessions: sessionsWithCurrent,
-                maxSessions: sessionService.MAX_CONCURRENT_SESSIONS,
+                maxSessions: req.user.sid ? sessionService.MAX_WEB_SESSIONS : sessionService.MAX_CONCURRENT_SESSIONS,
+                maxSessionsByChannel: {
+                    native: sessionService.MAX_CONCURRENT_SESSIONS,
+                    web: sessionService.MAX_WEB_SESSIONS,
+                },
                 activeCount: sessions.length,
                 webSessionModel: config.webSessionsEnabled ? 'per_session' : 'single_slot'
             }
@@ -67,7 +71,9 @@ const revokeSession = async (req, res, next) => {
  */
 const revokeOtherSessions = async (req, res, next) => {
     try {
-        const currentSessionId = req.body.currentSessionId || req.user.sid || null;
+        // A7 WS-05: a session caller's identity IS its token sid — the body
+        // override is ignored so a client cannot shield (or self-evict) rows.
+        const currentSessionId = req.user.sid || req.body.currentSessionId || null;
 
         if (req.user.sid) {
             // ADR-0016: caller has a web session row — deactivate every OTHER

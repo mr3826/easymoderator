@@ -384,5 +384,6 @@ module.exports = {
     getUserSessions,
     revokeSession,
     revokeOtherSessions,
-    MAX_CONCURRENT_SESSIONS
+    MAX_CONCURRENT_SESSIONS,
+    MAX_WEB_SESSIONS
 };

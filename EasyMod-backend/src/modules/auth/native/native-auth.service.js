@@ -466,6 +466,13 @@ const logout = async (req, refreshToken = req.body?.refresh_token) => {
         throw new AppError('This endpoint requires a native session token or refresh_token.', 400);
     }
 
+    // ADR-0016 / A7 WS-08: proof-less native logout must not act on a
+    // web-channel row — same refusal semantics as the other native ops.
+    const row = await Session.findByPk(sid);
+    if (!row || row.channel === 'web') {
+        throw new AppError('This endpoint requires a native session token or refresh_token.', 401);
+    }
+
     if (token) {
         await authService.blacklistToken(token, req.user);
     }

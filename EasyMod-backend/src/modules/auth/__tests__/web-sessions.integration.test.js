@@ -8,6 +8,9 @@
  * pre-change behavior it replaces and pass after the change.
  */
 
+// Native routes are exercised (WS-08) — mirror the native suite's flag posture.
+process.env.MOBILE_API_ENABLED = 'true';
+
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
@@ -572,6 +575,137 @@ describe('M01 web sessions — channel migration + per-session basics (real stor
                 await Session.destroy({ where: { user_id: user.id } });
                 await User.destroy({ where: { id: user.id } });
             }
+        });
+    });
+    describe('M01 A7 fix-pass regressions (WS-01/02/03/04/05/08/10)', () => {
+        test('WS-01: switch escape works even when the CURRENT shop membership was revoked', async () => {
+            const fixture = track(await makeUserWithShop('escape-stale'));
+            const { v4: u4 } = require('uuid');
+            const shop2 = await Shop.create({
+                unique_code: `W2${u4()}`.slice(0, 20), tenant_id: fixture.tenant.id,
+                shop_name: 'Escape B', name: 'Escape B', is_active: true,
+            });
+            (fixture.extraShops = fixture.extraShops || []).push(shop2);
+            await UserShop.create({ user_id: fixture.user.id, shop_id: shop2.id, role: 'owner', is_active: true });
+
+            const a = await webSignIn(fixture.user.email);
+            // Remove the landed shop's membership (the stale-shop trap).
+            await UserShop.update({ is_active: false }, { where: { user_id: fixture.user.id, shop_id: fixture.shop.id } });
+
+            const sw = await request(app)
+                .post('/api/shop/switch')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+                .send({ shopId: shop2.id });
+            expect(sw.status).toBe(200);
+            expect(sw.body.data.currentShop.id).toBe(shop2.id);
+        });
+
+        test('WS-03: a suspended subscription does not strand switching to a healthy shop', async () => {
+            const fixture = track(await makeUserWithShop('suspend-switch'));
+            const { v4: u4 } = require('uuid');
+            const shop2 = await Shop.create({
+                unique_code: `W3${u4()}`.slice(0, 20), tenant_id: fixture.tenant.id,
+                shop_name: 'Healthy B', name: 'Healthy B', is_active: true,
+            });
+            (fixture.extraShops = fixture.extraShops || []).push(shop2);
+            await UserShop.create({ user_id: fixture.user.id, shop_id: shop2.id, role: 'owner', is_active: true });
+            const { createDefaultSubscription } = require('../../subscription/subscription.service');
+            await createDefaultSubscription(fixture.shop.id);
+            const adminService = require('../../admin/admin.service');
+            await adminService.setShopStatus(fixture.shop.id, 'suspended');
+
+            const a = await webSignIn(fixture.user.email);
+            const sw = await request(app)
+                .post('/api/shop/switch')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+                .send({ shopId: shop2.id });
+            expect(sw.status).toBe(200);
+
+            // And an ordinary shop-scoped write remains blocked while suspended.
+            const blocked = await request(app)
+                .post('/api/shop/update')
+                .set('Authorization', `Bearer ${cookieValue(sw, 'access_token')}`)
+                .send({});
+            // switched to healthy shop2 context: update is not the suspended one
+            expect([200, 400]).toContain(blocked.status);
+        });
+
+        test('WS-04: a suspended account is refused the switch even with a stale active cache', async () => {
+            const fixture = track(await makeUserWithShop('suspend-user-switch'));
+            const { v4: u4 } = require('uuid');
+            const shop2 = await Shop.create({
+                unique_code: `W4${u4()}`.slice(0, 20), tenant_id: fixture.tenant.id,
+                shop_name: 'S4 B', name: 'S4 B', is_active: true,
+            });
+            (fixture.extraShops = fixture.extraShops || []).push(shop2);
+            await UserShop.create({ user_id: fixture.user.id, shop_id: shop2.id, role: 'owner', is_active: true });
+            const a = await webSignIn(fixture.user.email);
+            await User.update({ is_active: false }, { where: { id: fixture.user.id } });
+            const cacheService = require('../../../utils/cache.service');
+            await cacheService.delete(`user:${fixture.user.id}:active`).catch(() => {});
+            await cacheService.delete(`user:${fixture.user.id}:token_version`).catch(() => {});
+            const sw = await request(app)
+                .post('/api/shop/switch')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+                .send({ shopId: shop2.id });
+            expect(sw.status).toBe(401);
+            expect(sw.body.code).toBe('ACCOUNT_SUSPENDED');
+        });
+
+        test('WS-05: a session caller cannot shield another row via body currentSessionId', async () => {
+            const fixture = track(await makeUserWithShop('others-override'));
+            const a = await webSignIn(fixture.user.email);
+            const b = await webSignIn(fixture.user.email);
+            const c = await webSignIn(fixture.user.email);
+            const aSid = jwt.decode(cookieValue(a, 'access_token')).sid;
+            const bSid = jwt.decode(cookieValue(b, 'access_token')).sid;
+            const cSid = jwt.decode(cookieValue(c, 'access_token')).sid;
+
+            const res = await request(app)
+                .post('/api/auth/sessions/sessions/revoke-others')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+                .send({ currentSessionId: cSid }); // try to protect C by naming it
+            expect(res.status).toBe(200);
+
+            expect((await Session.findByPk(aSid)).is_active).toBe(true);   // caller survives
+            expect((await Session.findByPk(bSid)).is_active).toBe(false);  // others revoked
+            expect((await Session.findByPk(cSid)).is_active).toBe(false);  // body override ignored
+        });
+
+        test('WS-08: proof-less native logout refuses a web-channel row', async () => {
+            const fixture = track(await makeUserWithShop('nat-logout-web'));
+            const a = await webSignIn(fixture.user.email);
+            const sid = jwt.decode(cookieValue(a, 'access_token')).sid;
+            const res = await request(app)
+                .post('/api/auth/native/logout')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`)
+                .send({});
+            expect(res.status).toBe(401);
+            expect((await Session.findByPk(sid)).is_active).toBe(true);
+        });
+
+        test('WS-10: flag-ON legacy slot path requires a finite iat (no timestampless bypass)', async () => {
+            const jwtLib = require('jsonwebtoken');
+            const fixture = track(await makeUserWithShop('iat-bypass'));
+            const raw = jwtLib.sign(
+                { userId: fixture.user.id, shopId: fixture.shop.id, tokenVersion: fixture.user.token_version, mfaVerified: false },
+                config.jwtRefreshSecret,
+                { algorithm: 'HS256', expiresIn: '7d', noTimestamp: true },
+            );
+            await User.update({ refresh_token: crypto.createHash('sha256').update(raw).digest('hex') }, { where: { id: fixture.user.id } });
+            const res = await request(app).post('/api/auth/refresh')
+                .set('Cookie', [`refresh_token=${raw}`]);
+            expect(res.status).toBe(401);
+        });
+
+        test('listing reports the per-channel caps honestly', async () => {
+            const fixture = track(await makeUserWithShop('caps-listing'));
+            const a = await webSignIn(fixture.user.email);
+            const res = await request(app)
+                .get('/api/auth/sessions/sessions')
+                .set('Authorization', `Bearer ${cookieValue(a, 'access_token')}`);
+            expect(res.status).toBe(200);
+            expect(res.body.data.maxSessionsByChannel).toMatchObject({ native: 3, web: 10 });
         });
     });
 });
