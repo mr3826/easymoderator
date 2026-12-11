@@ -56,7 +56,10 @@ const parseDurationMs = (value, fallbackMs) => {
     if (!match) return fallbackMs;
     const n = Number(match[1]);
     if (!Number.isFinite(n) || n <= 0) return fallbackMs;
-    const unitMs = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[(match[2] || 'ms').toLowerCase()];
+    // A6 AUTH-30: a unit-less expiry means SECONDS, matching jsonwebtoken's
+    // own interpretation of expiresIn numbers — otherwise cookie and JWT
+    // lifetimes silently disagree for bare-number configs.
+    const unitMs = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[(match[2] || 's').toLowerCase()];
     return n * unitMs;
 };
 

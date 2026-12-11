@@ -139,7 +139,16 @@ describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL +
 
         // The marker (refresh_prev) is set synchronously after the winning
         // rotation; replay of the stale token now names a just-rotated
-        // credential.
+        // credential. Within the 5 s benign-race grace (A6 AUTH-25) this is a
+        // 409; a theft replay arrives LATER — backdate the marker to test the
+        // revocation branch.
+        const backdate = (hash) => {
+            const { getRedisClient } = require('../../../utils/redis-client');
+            return getRedisClient().setex(`refresh_prev:${fixture.user.id}`, 900, `${hash}|${Date.now() - 60_000}`);
+        };
+        const crypto = require('crypto');
+        await backdate(crypto.createHash('sha256').update(stale).digest('hex'));
+
         const replay = await request(app)
             .post('/api/auth/refresh')
             .set('Cookie', [`refresh_token=${stale}`]);
@@ -223,6 +232,72 @@ describe('M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL +
             expect(nextCookie).not.toBe(cookie);
             cookie = nextCookie;
         }
+    });
+
+    // A6 AUTH-25: the loser of a concurrent refresh retries BEFORE the
+    // browser jar has processed the winner's Set-Cookie. That stale retry
+    // must stay a benign conflict — never a global revocation.
+    test('loser retry with a still-stale jar cookie after a 409 does NOT revoke the winner session', async () => {
+        const { fixture, refreshCookie } = await signInRaw('cas-race-retry');
+
+        const [first, second] = await Promise.all([
+            request(app).post('/api/auth/refresh').set('Cookie', [`refresh_token=${refreshCookie}`]),
+            request(app).post('/api/auth/refresh').set('Cookie', [`refresh_token=${refreshCookie}`]),
+        ]);
+        const winner = first.status === 200 ? first : second;
+        const loser = first.status === 200 ? second : first;
+        expect(winner.status).toBe(200);
+        expect(loser.status).toBe(409);
+
+        // The loser retries with the SAME stale cookie (jar not yet updated).
+        const retry = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${refreshCookie}`]);
+        expect(retry.status).toBe(409);
+        expect(retry.body.code).toBe('AUTH_REFRESH_CONFLICT');
+        expect(retry.body.code).not.toBe('AUTH_REFRESH_REPLAY_DETECTED');
+
+        // No revocation happened: epoch intact, winner's cookie still rotates.
+        const after = await User.findByPk(fixture.user.id);
+        expect(after.token_version).toBe(fixture.user.token_version);
+        const followUp = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${cookieValue(winner, 'refresh_token')}`]);
+        expect(followUp.status).toBe(200);
+        const reuseAudit = await AuditLog.count({
+            where: { action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED', user_id: fixture.user.id },
+        });
+        expect(reuseAudit).toBe(0);
+    });
+
+    // A6 AUTH-26: a fresh login supersedes the slot; replaying the old token
+    // afterwards must stay benign (supersession is NOT replay) and must never
+    // revoke the NEW session.
+    test('replaying a pre-login token after a fresh sign-in is benign, not replay', async () => {
+        const { fixture, refreshCookie: oldCookie } = await signInRaw('supersede-replay');
+        const rotated = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${oldCookie}`]);
+        expect(rotated.status).toBe(200);
+
+        const newLogin = await request(app)
+            .post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(newLogin.status).toBe(200);
+        const newCookie = cookieValue(newLogin, 'refresh_token');
+
+        const replay = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${oldCookie}`]);
+        expect(replay.status).toBe(401);
+        expect(replay.body.code).not.toBe('AUTH_REFRESH_REPLAY_DETECTED');
+
+        const after = await User.findByPk(fixture.user.id);
+        expect(after.token_version).toBe(fixture.user.token_version);
+        const survivor = await request(app)
+            .post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${newCookie}`]);
+        expect(survivor.status).toBe(200);
     });
 });
 

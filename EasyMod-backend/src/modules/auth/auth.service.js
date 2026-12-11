@@ -17,6 +17,9 @@ const { invalidateUserSessions } = require('./session-invalidation.service');
 const { findActiveMembership } = require('../../utils/active-membership');
 
 const RESET_TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
+// A6 AUTH-25: window in which a just-rotated token replaying is treated as
+// the benign concurrent-refresh race (409) rather than credential theft.
+const REFRESH_REPLAY_GRACE_MS = 5000;
 
 const getTemporaryPasswordAuthData = (user) => {
     const state = getTemporaryPasswordState(user);
@@ -636,6 +639,14 @@ const issueWebTokenPair = async (user, shopId, {
     const hashedRefreshToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
     await user.update({ refresh_token: hashedRefreshToken });
 
+    // A6 AUTH-26: a fresh login supersedes the rotation lineage; clear the
+    // replay marker so an OLD token presented later is benign supersession,
+    // not a false replay revocation of the new session.
+    try {
+        const redis = getRedisClient();
+        if (redis) await redis.del(`refresh_prev:${user.id}`);
+    } catch (_) { /* marker hygiene best-effort */ }
+
     return { accessToken, refreshToken };
 };
 
@@ -753,7 +764,7 @@ const requestPasswordReset = async (email) => {
         await new Promise(r => setTimeout(r, 200 + Math.random() * 300));
         // userFound lets the controller record PASSWORD_RESET_REQUESTED only
         // for real accounts; the HTTP response is identical either way.
-        return { sent: false, userFound: false };
+        return { sent: false, userFound: false, userId: null };
     }
 
     // Invalidate any existing unused tokens for this user
@@ -807,10 +818,10 @@ const requestPasswordReset = async (email) => {
                 context: { userId: user.id },
             });
         } catch (_) { /* alert failure never blocks the flow */ }
-        return { sent: false, userFound: true };
+        return { sent: false, userFound: true, userId: user.id };
     }
 
-    return { sent: true, userFound: true };
+    return { sent: true, userFound: true, userId: user.id };
 };
 
 /**
@@ -937,11 +948,27 @@ const validateRefreshToken = async (refreshToken) => {
             // just-issued credential, so every credential for the user is
             // revoked and the controller audits + alerts it. Redis absence
             // degrades detection (plain 401), never availability.
-            let previousHash = null;
+            let previousEntry = null;
             try {
                 const redis = getRedisClient();
-                if (redis) previousHash = await redis.get(`refresh_prev:${user.id}`);
+                if (redis) previousEntry = await redis.get(`refresh_prev:${user.id}`);
             } catch (_redisError) { /* detection best-effort */ }
+            // A6 AUTH-25: the loser of a concurrent refresh retries with its
+            // stale cookie BEFORE the browser jar applied the winner's
+            // Set-Cookie. Within a short grace window that is the documented
+            // benign race — answer 409 again (the client stops after one
+            // retry; no credential leaks) instead of revoking every device on
+            // a false theft signal. A marker match OUTSIDE the grace window is
+            // a genuine replay of a rotated credential and still revokes.
+            const [previousHash, previousIssuedAt] = String(previousEntry || '').split('|');
+            if (previousHash === tokenHash
+                && Date.now() - Number(previousIssuedAt || 0) <= REFRESH_REPLAY_GRACE_MS) {
+                throw new AppError(
+                    'Refresh already in progress. Please retry.',
+                    409,
+                    'AUTH_REFRESH_CONFLICT',
+                );
+            }
             if (previousHash === tokenHash) {
                 try {
                     await invalidateUserSessions(user.id);
@@ -1030,7 +1057,7 @@ const validateRefreshToken = async (refreshToken) => {
         // Best-effort — a Redis miss only narrows the detection window.
         try {
             const redis = getRedisClient();
-            if (redis) await redis.setex(`refresh_prev:${user.id}`, 900, tokenHash);
+            if (redis) await redis.setex(`refresh_prev:${user.id}`, 900, `${tokenHash}|${Date.now()}`);
         } catch (_redisError) { /* marker best-effort */ }
 
         // Generate new access token with shopId and token_version

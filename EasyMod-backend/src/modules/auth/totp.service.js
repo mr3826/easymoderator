@@ -35,16 +35,17 @@ const keySources = () => ([
     process.env.JWT_ACCESS_SECRET,
 ].filter(Boolean));
 
-const deriveKeys = () => {
-    const sources = keySources();
-    if (!sources.length) {
+const scryptKey = (secret) =>
+    // scrypt: memory-hard KDF — resistant to brute-force if secret is ever leaked
+    crypto.scryptSync(secret, 'easymod-totp-key-v1', 32);
+
+const getEncryptionKey = () => {
+    const [first] = keySources();
+    if (!first) {
         throw new Error('TOTP_ENCRYPTION_KEY, APP_SECRET, JWT_SECRET, or JWT_ACCESS_SECRET environment variable is required for TOTP encryption');
     }
-    // scrypt: memory-hard KDF — resistant to brute-force if secret is ever leaked
-    return sources.map((secret) => crypto.scryptSync(secret, 'easymod-totp-key-v1', 32));
+    return scryptKey(first);
 };
-
-const getEncryptionKey = () => deriveKeys()[0];
 
 // M01 AUTH-20: operational warning (never a boot failure — prod runs today
 // without the dedicated key and must keep running until it is set).
@@ -77,13 +78,19 @@ const decryptWith = (key, ivHex, tagHex, encHex) => {
  */
 const decryptSecretDetailed = (ciphertext) => {
     const [ivHex, tagHex, encHex] = ciphertext.split(':');
-    const keys = deriveKeys();
-    for (let index = 0; index < keys.length; index += 1) {
+    const sources = keySources();
+    // A6 AUTH-29: derive ONE key per attempt — eager derivation made every
+    // TOTP operation cost N blocking scrypts once legacy + dedicated keys
+    // coexist during the AUTH-20 migration window.
+    for (let index = 0; index < sources.length; index += 1) {
         try {
-            return { plaintext: decryptWith(keys[index], ivHex, tagHex, encHex), legacyIndex: index };
+            return { plaintext: decryptWith(scryptKey(sources[index]), ivHex, tagHex, encHex), legacyIndex: index };
         } catch (_error) {
             // Auth-tag mismatch means "not this key" — try the next derivation.
         }
+    }
+    if (!sources.length) {
+        throw new Error('TOTP_ENCRYPTION_KEY, APP_SECRET, JWT_SECRET, or JWT_ACCESS_SECRET environment variable is required for TOTP encryption');
     }
     throw new AppError(
         'Two-factor verification is temporarily unavailable. Please contact support.',
@@ -426,7 +433,11 @@ const enableTotp = async (userId, token) => sequelize.transaction(async (transac
             resourceId: userId,
             metadata: { timestamp: new Date().toISOString() },
         }, { transaction });
-    } catch (_) { /* audit is best-effort secondary evidence here */ }
+    } catch (_) {
+        // A6 AUTH-32: inside the transaction an audit failure ABORTS enrollment
+        // (fail-closed on evidence, intentional); the replay claim stays consumed
+        // and the user retries with the next code — standard TOTP semantics.
+    }
 
     return { enabled: true };
 });

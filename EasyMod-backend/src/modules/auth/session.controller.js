@@ -82,8 +82,9 @@ const revokeOtherSessions = async (req, res, next) => {
             setAuthCookies(res, callerPair.accessToken, callerPair.refreshToken, req);
         }
 
-        // Log bulk session revocation
-        await auditService.logOperation({
+        // A6 AUTH-32: revocation has ALREADY succeeded at this point — an
+        // audit write failure must never turn a completed revoke into a 500.
+        try { await auditService.logOperation({
             userId: req.user.userId,
             shopId: req.user.shopId,
             action: 'BULK_SESSION_REVOKE',
@@ -97,7 +98,7 @@ const revokeOtherSessions = async (req, res, next) => {
                 user_agent: req.get('User-Agent'),
                 timestamp: new Date().toISOString()
             }
-        });
+        }); } catch (_) { console.error('Failed to log bulk session revoke audit'); }
 
         res.status(200).json({
             success: true,
@@ -137,8 +138,8 @@ const revokeAllSessions = async (req, res, next) => {
         await invalidateUserSessions(req.user.userId);
         clearAuthCookies(res, req);
 
-        // Log force logout
-        await auditService.logOperation({
+        // A6 AUTH-32: same rule — the force-logout already completed.
+        try { await auditService.logOperation({
             userId: req.user.userId,
             shopId: req.user.shopId,
             action: 'FORCE_LOGOUT',
@@ -151,7 +152,7 @@ const revokeAllSessions = async (req, res, next) => {
                 user_agent: req.get('User-Agent'),
                 timestamp: new Date().toISOString()
             }
-        });
+        }); } catch (_) { console.error('Failed to log force logout audit'); }
 
         res.status(200).json({
             success: true,

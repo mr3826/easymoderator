@@ -106,7 +106,9 @@ const signin = async (req, res, next) => {
         // already avoids user-existence leakage; the audit stays PII-free.
         await auditAuthEvent(req, {
             action: 'SIGNIN_FAILED',
-            code: error?.code || `HTTP_${error?.status || 500}`,
+            code: (error?.code && error.code !== 'INTERNAL_ERROR')
+                ? error.code
+                : `HTTP_${error?.status || 500}`,
         });
         next(error);
     }
@@ -256,7 +258,10 @@ const forgotPassword = async (req, res, next) => {
         // Only real accounts produce an audit trail (no existence leak in the
         // response; the trail itself stores no email, only the ip).
         if (outcome && outcome.userFound) {
-            await auditAuthEvent(req, { action: 'PASSWORD_RESET_REQUESTED' });
+            await auditAuthEvent(req, {
+                action: 'PASSWORD_RESET_REQUESTED',
+                userId: outcome.userId ?? null,
+            });
         }
 
         res.status(200).json({

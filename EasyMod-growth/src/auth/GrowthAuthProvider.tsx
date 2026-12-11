@@ -59,6 +59,8 @@ export function GrowthAuthProvider({ children }: { children: ReactNode }) {
       await growthApi.refresh();
     } catch (refreshError) {
       if (!(refreshError instanceof ApiError) || refreshError.status !== 409) throw refreshError;
+      // A6 AUTH-25: brief delay so the winner's cookie reaches the jar first.
+      await new Promise((resolve) => setTimeout(resolve, 250));
       await growthApi.refresh();
     }
   }, []);

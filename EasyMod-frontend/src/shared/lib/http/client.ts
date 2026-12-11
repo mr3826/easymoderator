@@ -461,6 +461,11 @@ class HttpClient {
       // the normalized shape as statusCode, not on error.response.
       const statusCode = (error as { statusCode?: number })?.statusCode;
       if (statusCode !== 409) throw error;
+      // A6 AUTH-25: give the winner's Set-Cookie a moment to land in the
+      // shared jar before retrying, so the retry presents the rotated token
+      // instead of re-presenting the stale one. Even if it still races, the
+      // backend's grace window answers 409 — never a revocation.
+      await new Promise((resolve) => setTimeout(resolve, 250));
       await this.client.post('/api/auth/refresh', {});
     }
     this.accessToken = null; // Tokens are in httpOnly cookies
