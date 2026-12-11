@@ -336,6 +336,42 @@ describe('Auth API', () => {
             expect(tx.commit).not.toHaveBeenCalled();
         });
 
+        // ── M01 AUTH-13: 72-byte password ceiling at every new-credential entry ──
+        it('validators reject >72-byte new passwords at signup, reset, and change; boundary passes', async () => {
+            const { signupValidator, resetPasswordValidator, changePasswordValidator } = require('../auth.validator');
+            const base = {
+                email: 'longpw@example.test',
+                full_name: 'Long',
+                accepted_terms: true,
+            };
+
+            await expect(signupValidator.validateAsync({
+                ...base, password: 'A'.repeat(70) + 'Zx9!', // 74 bytes
+            })).rejects.toThrow(/too long|72 bytes/i);
+
+            await expect(signupValidator.validateAsync({
+                ...base, password: 'আ'.repeat(23) + 'A!1', // exactly 72 bytes (69+3)
+            })).resolves.toBeTruthy();
+
+            await expect(signupValidator.validateAsync({
+                ...base, password: 'আ'.repeat(24) + 'Zx9!', // 75 bytes
+            })).rejects.toThrow(/too long|72 bytes/i);
+
+            await expect(resetPasswordValidator.validateAsync({
+                token: 't', password: 'Aa1!' + 'x'.repeat(69), // 73 bytes, other classes fine
+            })).rejects.toThrow(/too long|72 bytes/i);
+
+            await expect(changePasswordValidator.validateAsync({
+                currentPassword: 'Legacy-Short-1!', newPassword: 'Aa1!' + 'x'.repeat(69),
+            })).rejects.toThrow(/too long|72 bytes/i);
+
+            // currentPassword keeps NO cap: legacy >72-byte credentials must
+            // still be verifiable for the change flow.
+            await expect(changePasswordValidator.validateAsync({
+                currentPassword: 'আ'.repeat(30), newPassword: 'Fresh-Short-1!',
+            })).resolves.toBeTruthy();
+        });
+
         it('forwards landing source/offer attribution to signup_completed and the CRM lead', async () => {
             const funnel = require('src/modules/analytics/funnel-events.service');
             const crm = require('src/modules/analytics/crm-leads.service');

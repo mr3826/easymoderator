@@ -16,6 +16,7 @@ export interface SignupValidationMessages extends SigninValidationMessages {
   passwordLowercase: string;
   passwordDigit: string;
   passwordSpecial: string;
+  passwordMaxBytes: string;
   termsRequired: string;
 }
 
@@ -36,6 +37,7 @@ const DEFAULT_SIGNUP_MESSAGES: SignupValidationMessages = {
   passwordLowercase: "Password must contain at least one lowercase letter",
   passwordDigit: "Password must contain at least one number",
   passwordSpecial: "Password must contain at least one special character",
+  passwordMaxBytes: "Password is too long (max 72 bytes — about 24 Bangla characters)",
   termsRequired: "You must accept the terms and conditions",
 };
 
@@ -76,7 +78,9 @@ export function createSignupSchema(messages: SignupValidationMessages = DEFAULT_
       .regex(/[A-Z]/, messages.passwordUppercase)
       .regex(/[a-z]/, messages.passwordLowercase)
       .regex(/[0-9]/, messages.passwordDigit)
-      .regex(/[^A-Za-z0-9]/, messages.passwordSpecial),
+      .regex(/[^A-Za-z0-9]/, messages.passwordSpecial)
+      // M01 AUTH-13: UTF-8 byte cap mirrors the API (bcrypt 72-byte truncation).
+      .refine((v) => new TextEncoder().encode(v).length <= 72, messages.passwordMaxBytes),
     acceptedTerms: z.boolean().refine((value) => value === true, {
       message: messages.termsRequired,
     }),

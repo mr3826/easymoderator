@@ -1,0 +1,87 @@
+(node:14788) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25212) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth.test.js (10.079 s)
+  ● Console
+
+    console.log
+      ✅ BullMQ queue handles initialized
+
+      at QueueManager.log [as initializeQueues] (src/jobs/queue-manager.js:102:17)
+
+  ● Auth API › POST /api/auth/signup › validators reject >72-byte new passwords at signup, reset, and change; boundary passes
+
+    expect(received).rejects.toThrow(expected)
+
+    Expected pattern: /too long|72 bytes/i
+    Received message: "\"shop_name\" is not allowed"
+
+    [0m [90m 349 |[39m             [36mawait[39m expect(signupValidator[33m.[39mvalidateAsync({
+     [90m 350 |[39m                 [33m...[39mbase[33m,[39m password[33m:[39m [32m'A'[39m[33m.[39mrepeat([35m70[39m) [33m+[39m [32m'Zx9!'[39m[33m,[39m [90m// 74 bytes[39m
+    [31m[1m>[22m[39m[90m 351 |[39m             }))[33m.[39mrejects[33m.[39mtoThrow([35m/too long|72 bytes/i[39m)[33m;[39m
+     [90m     |[39m                         [31m[1m^[22m[39m
+     [90m 352 |[39m
+     [90m 353 |[39m             [36mawait[39m expect(signupValidator[33m.[39mvalidateAsync({
+     [90m 354 |[39m                 [33m...[39mbase[33m,[39m password[33m:[39m [32m'আ'[39m[33m.[39mrepeat([35m23[39m) [33m+[39m [32m'Zx9!'[39m[33m,[39m [90m// exactly 72 bytes[39m[0m
+
+      at Object.toThrow (node_modules/expect/build/index.js:2155:20)
+      at Object.toThrow (src/modules/auth/__tests__/auth.test.js:351:25)
+
+Test Suites: 1 failed, 1 skipped, 1 of 2 total
+Tests:       1 failed, 36 skipped, 37 total
+Snapshots:   0 total
+Time:        11.799 s
+Ran all test suites matching src/utils/__tests__/password.util.test.js|auth.test.js with tests matching "72-byte".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?
+(node:27184) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/utils/__tests__/password.util.test.js
+  password byte-budget guard (M01 AUTH-13)
+    × rejects new passwords longer than 72 UTF-8 bytes (609 ms)
+    × rejects multibyte passwords over the budget (Bangla: 25 chars = 75 bytes) (537 ms)
+    √ accepts exactly 72 bytes (23 Bangla chars = 69 bytes + 3 ASCII) (649 ms)
+    √ comparison of legacy over-budget candidates is UNCHANGED (no throw, library truncation applies) (13 ms)
+
+  ● password byte-budget guard (M01 AUTH-13) › rejects new passwords longer than 72 UTF-8 bytes
+
+    expect(received).rejects.toMatchObject()
+
+    Received promise resolved instead of rejected
+    Resolved to value: "$2b$12$QQCnDafL3cRJbhOo4J3QL.hJzImzylW85ZEvs.nsLRnpyxSxvQUja"
+
+    [0m [90m 13 |[39m describe([32m'password byte-budget guard (M01 AUTH-13)'[39m[33m,[39m () [33m=>[39m {
+     [90m 14 |[39m     it([32m'rejects new passwords longer than 72 UTF-8 bytes'[39m[33m,[39m [36masync[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 15 |[39m         [36mawait[39m expect(hashPassword([32m'A'[39m[33m.[39mrepeat([35m73[39m)))
+     [90m    |[39m               [31m[1m^[22m[39m
+     [90m 16 |[39m             [33m.[39mrejects[33m.[39mtoMatchObject({ status[33m:[39m [35m400[39m[33m,[39m code[33m:[39m [32m'AUTH_PASSWORD_TOO_LONG'[39m })[33m;[39m
+     [90m 17 |[39m     })[33m;[39m
+     [90m 18 |[39m[0m
+
+      at expect (node_modules/expect/build/index.js:2116:15)
+      at Object.expect (src/utils/__tests__/password.util.test.js:15:15)
+
+  ● password byte-budget guard (M01 AUTH-13) › rejects multibyte passwords over the budget (Bangla: 25 chars = 75 bytes)
+
+    expect(received).rejects.toMatchObject()
+
+    Received promise resolved instead of rejected
+    Resolved to value: "$2b$12$LioWDwyuqw17dWfxeSZpSOZtrpeWnd9OheEe5JiAdaMitQ7SPE01i"
+
+    [0m [90m 18 |[39m
+     [90m 19 |[39m     it([32m'rejects multibyte passwords over the budget (Bangla: 25 chars = 75 bytes)'[39m[33m,[39m [36masync[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 20 |[39m         [36mawait[39m expect(hashPassword([32m'আ'[39m[33m.[39mrepeat([35m25[39m)))
+     [90m    |[39m               [31m[1m^[22m[39m
+     [90m 21 |[39m             [33m.[39mrejects[33m.[39mtoMatchObject({ status[33m:[39m [35m400[39m[33m,[39m code[33m:[39m [32m'AUTH_PASSWORD_TOO_LONG'[39m })[33m;[39m
+     [90m 22 |[39m     })[33m;[39m
+     [90m 23 |[39m[0m
+
+      at expect (node_modules/expect/build/index.js:2116:15)
+      at Object.expect (src/utils/__tests__/password.util.test.js:20:15)
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 2 passed, 4 total
+Snapshots:   0 total
+Time:        2.787 s
+Ran all test suites matching src/utils/__tests__/password.util.test.js.
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

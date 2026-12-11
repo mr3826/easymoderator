@@ -50,6 +50,7 @@ export default function Signup() {
     passwordLowercase: t("publicFunnel.validation.passwordLowercase"),
     passwordDigit: t("publicFunnel.validation.passwordDigit"),
     passwordSpecial: t("publicFunnel.validation.passwordSpecial"),
+    passwordMaxBytes: t("publicFunnel.validation.passwordMaxBytes"),
     termsRequired: t("publicFunnel.validation.termsRequired"),
   }), [t]);
 

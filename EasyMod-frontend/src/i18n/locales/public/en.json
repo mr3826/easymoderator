@@ -566,6 +566,7 @@
       "passwordMin": "Use at least 8 characters.",
       "passwordRequired": "Password is required.",
       "passwordSpecial": "Add at least one special character.",
+      "passwordMaxBytes": "Password is too long (max 72 bytes — about 24 Bangla characters). Shorten it slightly.",
       "passwordUppercase": "Add at least one uppercase letter.",
       "phoneInvalid": "Enter a valid 11-digit mobile number (01XXXXXXXXX)",
       "phoneRequired": "Mobile number is required",
