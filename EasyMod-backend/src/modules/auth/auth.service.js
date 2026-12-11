@@ -132,6 +132,29 @@ const recordFailedLogin = async (email) => {
         await redis.setex(`${LOGIN_LOCKOUT_PREFIX}${email}`, lockSeconds, '1');
         await redis.setex(countKey, lockSeconds * 2, String(lockCount + 1));
         await redis.del(key);
+
+        // M01 AUTH-17: lockouts are operator-visible. The account is named by
+        // a SHA-256 fragment only — no email PII enters the audit/log/alert
+        // path — and this is deliberately NOT tied to any credential.
+        const subjectRef = crypto.createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 16);
+        try {
+            const auditService = require('../audit/audit.service');
+            await auditService.logOperation({
+                userId: null,
+                shopId: null,
+                action: 'ACCOUNT_LOCKED',
+                resourceType: 'LOGIN_SUBJECT',
+                resourceId: subjectRef,
+                newValues: { lockout_minutes: Math.round(lockSeconds / 60), lock_count: lockCount + 1 },
+                metadata: { timestamp: new Date().toISOString() },
+            });
+            const { opsAlert } = require('../../utils/ops-alert');
+            await opsAlert('Account lockout engaged after repeated failed logins', {
+                detail: `subject ${subjectRef} locked for ${Math.round(lockSeconds / 60)} min`,
+                level: 'warning',
+                context: { subjectRef },
+            });
+        } catch (_) { /* observability must never break the lockout itself */ }
     }
 };
 
@@ -728,7 +751,9 @@ const requestPasswordReset = async (email) => {
     if (!user) {
         // Simulate email-send latency to prevent timing-based email enumeration
         await new Promise(r => setTimeout(r, 200 + Math.random() * 300));
-        return { sent: false };
+        // userFound lets the controller record PASSWORD_RESET_REQUESTED only
+        // for real accounts; the HTTP response is identical either way.
+        return { sent: false, userFound: false };
     }
 
     // Invalidate any existing unused tokens for this user
@@ -782,10 +807,10 @@ const requestPasswordReset = async (email) => {
                 context: { userId: user.id },
             });
         } catch (_) { /* alert failure never blocks the flow */ }
-        return { sent: false };
+        return { sent: false, userFound: true };
     }
 
-    return { sent: true };
+    return { sent: true, userFound: true };
 };
 
 /**
@@ -797,6 +822,7 @@ const resetPassword = async (rawToken, newPassword) => {
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const hashedPassword = await hashPassword(newPassword);
 
+    let resetUserId = null;
     const t = await sequelize.transaction();
     try {
         const record = await PasswordResetToken.findOne({
@@ -811,6 +837,7 @@ const resetPassword = async (rawToken, newPassword) => {
         if (!record) {
             throw new AppError('Invalid or expired reset token', 400);
         }
+        resetUserId = record.user_id;
 
         // The conditional UPDATE is the one-time claim. Two concurrent
         // requests may both read the unused row, but only one can change it
@@ -856,7 +883,7 @@ const resetPassword = async (rawToken, newPassword) => {
         throw err;
     }
 
-    return { success: true };
+    return { success: true, userId: resetUserId };
 };
 
 /**

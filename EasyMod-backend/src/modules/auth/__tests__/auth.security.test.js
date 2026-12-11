@@ -329,7 +329,7 @@ describe('Auth Security Fixes', () => {
                 const authService = require('../auth.service');
                 const result = await authService.requestPasswordReset('test@example.com');
 
-                expect(result).toEqual({ sent: false });
+                expect(result).toMatchObject({ sent: false, userFound: true });
                 expect(logSpy).toHaveBeenCalledWith(expect.objectContaining({
                     action: 'PASSWORD_RESET_EMAIL_FAILED',
                 }));
@@ -379,6 +379,108 @@ describe('Auth Security Fixes', () => {
 
             expect(res.status).toBe(503);
             expect(mockTransaction.rollback).toHaveBeenCalled();
+        });
+    });
+
+    // ============================================================================
+    // 8c. M01 AUTH-17: authentication events produce redacted audit evidence
+    // ============================================================================
+    describe('M01 AUTH-17 auth audit events', () => {
+        const AuditService = require('src/modules/audit/audit.service');
+        const opsAlertModule = require('src/utils/ops-alert');
+        let logSpy, alertSpy;
+
+        beforeEach(() => {
+            logSpy = jest.spyOn(AuditService, 'logOperation').mockResolvedValue(undefined);
+            alertSpy = jest.spyOn(opsAlertModule, 'opsAlert').mockResolvedValue(undefined);
+        });
+        afterEach(() => {
+            logSpy.mockRestore();
+            alertSpy.mockRestore();
+        });
+
+        const actions = () => logSpy.mock.calls.map(([payload]) => payload.action);
+
+        it('records SIGNIN_SUCCESS without any credential material on success', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            const res = await request(app)
+                .post('/api/auth/signin')
+                .send({ email: 'test@example.com', password: 'correct-password' });
+            expect(res.status).toBe(200);
+            expect(actions()).toContain('SIGNIN_SUCCESS');
+            const successCall = logSpy.mock.calls
+                .map(([payload]) => payload)
+                .find((payload) => payload.action === 'SIGNIN_SUCCESS');
+            const serialized = JSON.stringify(successCall);
+            expect(serialized).not.toMatch(/correct-password/i);
+            expect(serialized).not.toMatch(/eyJ/);
+        });
+
+        it('records SIGNIN_FAILED with a code (not message content) on rejection', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            const res = await request(app)
+                .post('/api/auth/signin')
+                .send({ email: 'test@example.com', password: 'wrong-password' });
+            expect(res.status).toBe(401);
+            expect(actions()).toContain('SIGNIN_FAILED');
+            const failCall = logSpy.mock.calls
+                .map(([payload]) => payload)
+                .find((payload) => payload.action === 'SIGNIN_FAILED');
+            expect(failCall.metadata.code).toBeTruthy();
+            expect(JSON.stringify(failCall)).not.toMatch(/wrong-password|test@example\.com/i);
+        });
+
+        it('engages ACCOUNT_LOCKED audit + ops alert when the attempt threshold trips', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+                await request(app)
+                    .post('/api/auth/signin')
+                    .send({ email: 'lockme@example.test', password: 'wrong-password' });
+            }
+            expect(actions()).toContain('ACCOUNT_LOCKED');
+            expect(alertSpy).toHaveBeenCalledWith(
+                expect.stringContaining('lockout'),
+                expect.anything(),
+            );
+            // The next attempt must be rate-limited (429), proving the lockout
+            // actually took effect alongside the audit.
+            const lockedRes = await request(app)
+                .post('/api/auth/signin')
+                .send({ email: 'lockme@example.test', password: 'correct-password' });
+            expect(lockedRes.status).toBe(429);
+        });
+
+        it('records PASSWORD_RESET_REQUESTED only for existing accounts, and COMPLETED on success', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            PasswordResetToken.create.mockResolvedValue({});
+            const forgot = await request(app)
+                .post('/api/auth/forgot-password')
+                .send({ email: 'test@example.com' });
+            expect(forgot.status).toBe(200);
+            expect(actions()).toContain('PASSWORD_RESET_REQUESTED');
+
+            // Unknown email: generic 200, NO requested-audit.
+            logSpy.mockClear();
+            User.findOne.mockResolvedValueOnce(null);
+            const unknown = await request(app)
+                .post('/api/auth/forgot-password')
+                .send({ email: 'ghost@example.test' });
+            expect(unknown.status).toBe(200);
+            expect(actions()).not.toContain('PASSWORD_RESET_REQUESTED');
+
+            logSpy.mockClear();
+            PasswordResetToken.findOne.mockResolvedValue({ id: 'r17', user_id: mockUser.id });
+            PasswordResetToken.update.mockResolvedValue([1]);
+            User.findByPk.mockResolvedValue(mockUser);
+            mockUser.update.mockResolvedValue(undefined);
+            const reset = await request(app)
+                .post('/api/auth/reset-password')
+                .send({ token: 'raw', password: 'New-password-123!' });
+            expect(reset.status).toBe(200);
+            const completed = logSpy.mock.calls
+                .map(([payload]) => payload)
+                .find((payload) => payload.action === 'PASSWORD_RESET_COMPLETED');
+            expect(completed.userId).toBe(mockUser.id);
         });
     });
 
