@@ -48,6 +48,13 @@ const mockCacheService = {
         return true;
     }),
     deleteForShop: jest.fn(async (shopId, key) => mockCacheStore.delete(`${shopId}:${key}`)),
+    // M01: strict variants required by invalidateUserSessions (the reset and
+    // revoke flows route through it now).
+    setStrict: jest.fn(async (key, value) => { mockCacheStore.set(key, value); return true; }),
+    getStrict: jest.fn(async (key) => {
+        if (!mockCacheStore.has(key)) throw new Error('strict read-back miss');
+        return mockCacheStore.get(key);
+    }),
 };
 jest.mock('src/utils/cache.service', () => mockCacheService);
 
@@ -163,7 +170,9 @@ jest.mock('src/utils/structured-logger', () => ({
 }));
 
 jest.mock('src/utils/email.service', () => ({
-    sendEmail: jest.fn(() => Promise.resolve())
+    // M01 AUTH-08: sendEmail resolves a result object ({sent,error}) instead
+    // of throwing; the reset flow must inspect it.
+    sendEmail: jest.fn(() => Promise.resolve({ sent: true }))
 }));
 
 const { User, PasswordResetToken, UserShop, GrowthOsUserRole } = require('src/modules/entities');
@@ -234,7 +243,14 @@ describe('Auth Security Fixes', () => {
                 expect.objectContaining({ refresh_token: null, token_version: expect.anything() }),
                 expect.objectContaining({ transaction: expect.any(Object) }),
             );
-            expect(mockCacheService.delete).toHaveBeenCalledWith(`user:${mockUser.id}:token_version`);
+            // M01 AUTH-08: invalidation now runs through invalidateUserSessions —
+            // a STRICT cache write confirmed by read-back inside the transaction,
+            // not a fire-and-forget delete.
+            expect(mockCacheService.setStrict).toHaveBeenCalledWith(
+                `user:${mockUser.id}:token_version`,
+                2,
+                60,
+            );
 
             // 3. Try to use the old access token - should be rejected
             User.findByPk.mockResolvedValue(mockUser);
@@ -273,7 +289,9 @@ describe('Auth Security Fixes', () => {
 
             expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
             expect(PasswordResetToken.update).toHaveBeenCalledTimes(2);
-            expect(mockUser.update).toHaveBeenCalledTimes(1);
+            // M01 AUTH-08: exactly one winner mutates state, and it does so in
+            // two transactional steps (password update + shared invalidation).
+            expect(mockUser.update).toHaveBeenCalledTimes(2);
         });
 
         it('should allow access with new token after password reset', async () => {
@@ -289,6 +307,180 @@ describe('Auth Security Fixes', () => {
             const cookies = loginRes.headers['set-cookie'];
             expect(cookies).toBeDefined();
             expect(cookies.some(c => c.includes('access_token='))).toBe(true);
+        });
+    });
+
+    // ============================================================================
+    // 1b. M01 AUTH-08: honest email signal + fail-closed invalidation
+    // ============================================================================
+    describe('M01 AUTH-08 reset email honesty and strict invalidation', () => {
+        const emailService = require('src/utils/email.service');
+
+        it('audits + alerts and reports sent:false when the provider rejects the reset email', async () => {
+            const AuditService = require('src/modules/audit/audit.service');
+            const opsAlertModule = require('src/utils/ops-alert');
+            const logSpy = jest.spyOn(AuditService, 'logOperation').mockResolvedValue(undefined);
+            const alertSpy = jest.spyOn(opsAlertModule, 'opsAlert').mockResolvedValue(undefined);
+            User.findOne.mockResolvedValue(mockUser);
+            PasswordResetToken.create.mockResolvedValue({});
+            emailService.sendEmail.mockResolvedValueOnce({ sent: false, error: 'provider rejected' });
+
+            try {
+                const authService = require('../auth.service');
+                const result = await authService.requestPasswordReset('test@example.com');
+
+                expect(result).toMatchObject({ sent: false, userFound: true });
+                expect(logSpy).toHaveBeenCalledWith(expect.objectContaining({
+                    action: 'PASSWORD_RESET_EMAIL_FAILED',
+                }));
+                expect(alertSpy).toHaveBeenCalledWith(
+                    expect.stringContaining('Password reset email'),
+                    expect.anything(),
+                );
+            } finally {
+                logSpy.mockRestore();
+                alertSpy.mockRestore();
+            }
+        });
+
+        it('keeps the HTTP response generically successful despite delivery failure (anti-enumeration)', async () => {
+            const AuditService = require('src/modules/audit/audit.service');
+            const opsAlertModule = require('src/utils/ops-alert');
+            const logSpy = jest.spyOn(AuditService, 'logOperation').mockResolvedValue(undefined);
+            const alertSpy = jest.spyOn(opsAlertModule, 'opsAlert').mockResolvedValue(undefined);
+            User.findOne.mockResolvedValue(mockUser);
+            PasswordResetToken.create.mockResolvedValue({});
+            emailService.sendEmail.mockResolvedValueOnce({ sent: false, error: 'down' });
+
+            try {
+                const res = await request(app)
+                    .post('/api/auth/forgot-password')
+                    .send({ email: 'test@example.com' });
+
+                expect(res.status).toBe(200);
+                expect(res.body.message).toMatch(/If an account exists/i);
+            } finally {
+                logSpy.mockRestore();
+                alertSpy.mockRestore();
+            }
+        });
+
+        it('fails closed (503 + rollback) when the strict revocation cache cannot be confirmed', async () => {
+            const resetRecord = { id: 'reset-strict', user_id: mockUser.id };
+            PasswordResetToken.findOne.mockResolvedValue(resetRecord);
+            PasswordResetToken.update.mockResolvedValue([1]);
+            User.findByPk.mockResolvedValue(mockUser);
+            mockUser.update.mockResolvedValue(undefined);
+            mockCacheService.setStrict.mockResolvedValueOnce(false); // write unconfirmed
+
+            const res = await request(app)
+                .post('/api/auth/reset-password')
+                .send({ token: 'raw', password: 'New-password-123!' });
+
+            expect(res.status).toBe(503);
+            expect(mockTransaction.rollback).toHaveBeenCalled();
+        });
+    });
+
+    // ============================================================================
+    // 8c. M01 AUTH-17: authentication events produce redacted audit evidence
+    // ============================================================================
+    describe('M01 AUTH-17 auth audit events', () => {
+        const AuditService = require('src/modules/audit/audit.service');
+        const opsAlertModule = require('src/utils/ops-alert');
+        let logSpy, alertSpy;
+
+        beforeEach(() => {
+            logSpy = jest.spyOn(AuditService, 'logOperation').mockResolvedValue(undefined);
+            alertSpy = jest.spyOn(opsAlertModule, 'opsAlert').mockResolvedValue(undefined);
+        });
+        afterEach(() => {
+            logSpy.mockRestore();
+            alertSpy.mockRestore();
+        });
+
+        const actions = () => logSpy.mock.calls.map(([payload]) => payload.action);
+
+        it('records SIGNIN_SUCCESS without any credential material on success', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            const res = await request(app)
+                .post('/api/auth/signin')
+                .send({ email: 'test@example.com', password: 'correct-password' });
+            expect(res.status).toBe(200);
+            expect(actions()).toContain('SIGNIN_SUCCESS');
+            const successCall = logSpy.mock.calls
+                .map(([payload]) => payload)
+                .find((payload) => payload.action === 'SIGNIN_SUCCESS');
+            const serialized = JSON.stringify(successCall);
+            expect(serialized).not.toMatch(/correct-password/i);
+            expect(serialized).not.toMatch(/eyJ/);
+        });
+
+        it('records SIGNIN_FAILED with a code (not message content) on rejection', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            const res = await request(app)
+                .post('/api/auth/signin')
+                .send({ email: 'test@example.com', password: 'wrong-password' });
+            expect(res.status).toBe(401);
+            expect(actions()).toContain('SIGNIN_FAILED');
+            const failCall = logSpy.mock.calls
+                .map(([payload]) => payload)
+                .find((payload) => payload.action === 'SIGNIN_FAILED');
+            expect(failCall.metadata.code).toBeTruthy();
+            expect(JSON.stringify(failCall)).not.toMatch(/wrong-password|test@example\.com/i);
+        });
+
+        it('engages ACCOUNT_LOCKED audit + ops alert when the attempt threshold trips', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+                await request(app)
+                    .post('/api/auth/signin')
+                    .send({ email: 'lockme@example.test', password: 'wrong-password' });
+            }
+            expect(actions()).toContain('ACCOUNT_LOCKED');
+            expect(alertSpy).toHaveBeenCalledWith(
+                expect.stringContaining('lockout'),
+                expect.anything(),
+            );
+            // The next attempt must be rate-limited (429), proving the lockout
+            // actually took effect alongside the audit.
+            const lockedRes = await request(app)
+                .post('/api/auth/signin')
+                .send({ email: 'lockme@example.test', password: 'correct-password' });
+            expect(lockedRes.status).toBe(429);
+        });
+
+        it('records PASSWORD_RESET_REQUESTED only for existing accounts, and COMPLETED on success', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            PasswordResetToken.create.mockResolvedValue({});
+            const forgot = await request(app)
+                .post('/api/auth/forgot-password')
+                .send({ email: 'test@example.com' });
+            expect(forgot.status).toBe(200);
+            expect(actions()).toContain('PASSWORD_RESET_REQUESTED');
+
+            // Unknown email: generic 200, NO requested-audit.
+            logSpy.mockClear();
+            User.findOne.mockResolvedValueOnce(null);
+            const unknown = await request(app)
+                .post('/api/auth/forgot-password')
+                .send({ email: 'ghost@example.test' });
+            expect(unknown.status).toBe(200);
+            expect(actions()).not.toContain('PASSWORD_RESET_REQUESTED');
+
+            logSpy.mockClear();
+            PasswordResetToken.findOne.mockResolvedValue({ id: 'r17', user_id: mockUser.id });
+            PasswordResetToken.update.mockResolvedValue([1]);
+            User.findByPk.mockResolvedValue(mockUser);
+            mockUser.update.mockResolvedValue(undefined);
+            const reset = await request(app)
+                .post('/api/auth/reset-password')
+                .send({ token: 'raw', password: 'New-password-123!' });
+            expect(reset.status).toBe(200);
+            const completed = logSpy.mock.calls
+                .map(([payload]) => payload)
+                .find((payload) => payload.action === 'PASSWORD_RESET_COMPLETED');
+            expect(completed.userId).toBe(mockUser.id);
         });
     });
 
@@ -486,6 +678,53 @@ describe('Auth Security Fixes', () => {
                 // Cookies should have empty values or be cleared
                 expect(clearCookies.some(c => c.includes('access_token='))).toBe(true);
             }
+        });
+    });
+
+    // ============================================================================
+    // 8b. M01 AUTH-14: blacklist keys must not carry reusable credentials
+    // ============================================================================
+    describe('Token Blacklist - digest keys (M01 AUTH-14)', () => {
+        const authService = require('../auth.service');
+        const crypto = require('crypto');
+
+        it('stores only a SHA-256 digest key after logout — never the raw JWT', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            const loginRes = await request(app)
+                .post('/api/auth/signin')
+                .send({ email: 'test@example.com', password: 'correct-password' });
+            const accessToken = (loginRes.headers['set-cookie'] || [])
+                .find((c) => c.startsWith('access_token='))
+                ?.split(';')[0]?.replace('access_token=', '');
+            expect(accessToken).toBeTruthy();
+            User.findByPk.mockResolvedValue(mockUser);
+
+            const logoutRes = await request(app)
+                .post('/api/auth/logout')
+                .set('Authorization', `Bearer ${accessToken}`);
+            expect(logoutRes.status).toBe(200);
+
+            const blacklistKeys = Object.keys(redisStore).filter((k) => k.startsWith('token_blacklist:'));
+            expect(blacklistKeys.length).toBeGreaterThan(0);
+            expect(blacklistKeys.every((k) => /^[a-z_]+:[a-f0-9]{64}$/.test(k))).toBe(true);
+            const digest = crypto.createHash('sha256').update(accessToken).digest('hex');
+            expect(blacklistKeys).toContain(`token_blacklist:${digest}`);
+        });
+
+        it('still honours a legacy raw-key entry during the transition window', async () => {
+            const fakeToken = 'legacy.raw.jwt-value';
+            redisStore[`token_blacklist:${fakeToken}`] = '1';
+            await expect(authService.isTokenBlacklisted(fakeToken)).resolves.toBe(true);
+            delete redisStore[`token_blacklist:${fakeToken}`];
+        });
+
+        it('recognises the digest key as authoritative', async () => {
+            const token = 'fresh.token.value';
+            const digest = crypto.createHash('sha256').update(token).digest('hex');
+            redisStore[`token_blacklist:${digest}`] = '1';
+            await expect(authService.isTokenBlacklisted(token)).resolves.toBe(true);
+            await expect(authService.isTokenBlacklisted('never.blacklisted.token')).resolves.toBe(false);
+            delete redisStore[`token_blacklist:${digest}`];
         });
     });
 

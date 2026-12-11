@@ -53,11 +53,22 @@ const mockUser = {
     id: 'user-1',
     email: 'test@example.com',
     settings: {},
+    password: 'valid-hash:correct-horse',
     update: jest.fn(function(data) {
         this.settings = { ...this.settings, ...data.settings };
         return Promise.resolve();
     })
 };
+
+const mockComparePassword = jest.fn(async (candidate, stored) => stored === `valid-hash:${candidate}`);
+jest.mock('src/utils/password.util', () => ({
+    comparePassword: (...args) => mockComparePassword(...args),
+}));
+
+const mockAuditLog = jest.fn(async () => {});
+jest.mock('src/modules/audit/audit.service', () => ({
+    logOperation: (...args) => mockAuditLog(...args),
+}));
 
 jest.mock('src/modules/entities', () => ({
     User: {
@@ -216,7 +227,8 @@ describe('TOTP Service Security', () => {
             const secret = await enableTestTotp();
             const token = currentTotpToken(secret);
 
-            await expect(totpService.disableTotp('user-1', token)).resolves.toEqual({ disabled: true });
+            await expect(totpService.disableTotp('user-1', token, 'correct-horse'))
+                .resolves.toEqual({ disabled: true });
 
             expect(mockUser.update).toHaveBeenLastCalledWith(
                 expect.objectContaining({
@@ -230,6 +242,147 @@ describe('TOTP Service Security', () => {
             );
             expect(mockInvalidateUserSessions).toHaveBeenCalledWith('user-1', {
                 transaction: mockTransaction,
+            });
+        });
+    });
+
+    // ── M01 AUTH-10 engineering slice ──────────────────────────────────────
+    describe('M01 enable hardening (replay claim + session invalidation)', () => {
+        it('refuses to enroll with an already-claimed code (deterministic replay window)', async () => {
+            const { secret } = await totpService.generateTotpSecret('user-1');
+            const pending = mockUser.settings.totp_pending;
+            const token = currentTotpToken(secret);
+
+            await expect(totpService.enableTotp('user-1', token)).resolves.toEqual({ enabled: true });
+
+            // Restore a pending setup that carries the SAME secret: without an
+            // enrollment replay claim this second presentation would enroll
+            // again; with the claim the already-used code is refused.
+            mockUser.settings = { ...mockUser.settings, totp_enabled: false, totp_pending: pending };
+            await expect(totpService.enableTotp('user-1', token))
+                .rejects.toThrow(/already used/);
+        });
+
+        it('routes enable through invalidateUserSessions in the caller transaction and audits it', async () => {
+            const { secret } = await totpService.generateTotpSecret('user-1');
+            const token = currentTotpToken(secret);
+
+            await totpService.enableTotp('user-1', token);
+
+            expect(mockInvalidateUserSessions).toHaveBeenCalledWith('user-1', {
+                transaction: mockTransaction,
+            });
+            expect(mockAuditLog).toHaveBeenCalledWith(
+                expect.objectContaining({ action: 'TOTP_ENABLED', resourceType: 'USER' }),
+                expect.anything(),
+            );
+            expect(mockUser.settings.totp_enabled).toBe(true);
+        });
+
+        it('enable no longer just nulls the refresh slot without bumping the revocation epoch', async () => {
+            const { secret } = await totpService.generateTotpSecret('user-1');
+            const token = currentTotpToken(secret);
+
+            await totpService.enableTotp('user-1', token);
+
+            const lastUpdate = mockUser.update.mock.calls.at(-1)[0];
+            expect(lastUpdate.refresh_token).toBeUndefined();
+        });
+    });
+
+    describe('M01 disable requires password re-auth', () => {
+        it('refuses a disable that carries only a valid TOTP code', async () => {
+            const secret = await enableTestTotp();
+            const token = currentTotpToken(secret);
+
+            await expect(totpService.disableTotp('user-1', token, 'wrong-password'))
+                .rejects.toMatchObject({ status: 401, code: 'AUTH_INVALID_CURRENT_PASSWORD' });
+            expect(mockUser.settings.totp_enabled).toBe(true);
+            expect(mockInvalidateUserSessions).not.toHaveBeenCalled();
+        });
+
+        it('refuses a disable with no password at all', async () => {
+            const secret = await enableTestTotp();
+            const token = currentTotpToken(secret);
+
+            await expect(totpService.disableTotp('user-1', token))
+                .rejects.toMatchObject({ status: 401, code: 'AUTH_INVALID_CURRENT_PASSWORD' });
+        });
+
+        it('accepts password + code and still invalidates sessions and audits', async () => {
+            const secret = await enableTestTotp();
+            const token = currentTotpToken(secret);
+
+            await expect(totpService.disableTotp('user-1', token, 'correct-horse'))
+                .resolves.toEqual({ disabled: true });
+            expect(mockInvalidateUserSessions).toHaveBeenCalledWith('user-1', {
+                transaction: mockTransaction,
+            });
+            expect(mockAuditLog).toHaveBeenCalledWith(
+                expect.objectContaining({ action: 'TOTP_DISABLED', resourceType: 'USER' }),
+                expect.anything(),
+            );
+        });
+    });
+
+    // ── M01 AUTH-20: dedicated key chain + lazy migration ─────────────────
+    describe('M01 AUTH-20 key chain', () => {
+        const savedDedicated = process.env.TOTP_ENCRYPTION_KEY;
+        afterEach(() => {
+            if (savedDedicated === undefined) delete process.env.TOTP_ENCRYPTION_KEY;
+            else process.env.TOTP_ENCRYPTION_KEY = savedDedicated;
+        });
+
+        it('decrypts a legacy APP_SECRET blob via the fallback chain (index > 0)', () => {
+            delete process.env.TOTP_ENCRYPTION_KEY;
+            const legacyBlob = totpService.encryptSecret('BASE32LEGACY');
+            process.env.TOTP_ENCRYPTION_KEY = 'dedicated-totp-key-at-least-32-chars!';
+
+            const { plaintext, legacyIndex } = totpService.decryptSecretDetailed(legacyBlob);
+            expect(plaintext).toBe('BASE32LEGACY');
+            expect(legacyIndex).toBeGreaterThan(0);
+        });
+
+        it('writes new blobs under the dedicated key (index 0)', () => {
+            process.env.TOTP_ENCRYPTION_KEY = 'dedicated-totp-key-at-least-32-chars!';
+            const blob = totpService.encryptSecret('BASE32NEW');
+            const { plaintext, legacyIndex } = totpService.decryptSecretDetailed(blob);
+            expect(plaintext).toBe('BASE32NEW');
+            expect(legacyIndex).toBe(0);
+        });
+
+        it('verifyTotpToken migrates a legacy secret to the dedicated key after a successful verification', async () => {
+            delete process.env.TOTP_ENCRYPTION_KEY;
+            const secret = await enableTestTotp();
+            const legacyStored = mockUser.settings.totp_secret;
+            process.env.TOTP_ENCRYPTION_KEY = 'dedicated-totp-key-at-least-32-chars!';
+
+            await expect(totpService.verifyTotpToken('user-1', currentTotpToken(secret)))
+                .resolves.toBe(true);
+
+            expect(mockUser.settings.totp_secret).not.toBe(legacyStored);
+            expect(totpService.decryptSecretDetailed(mockUser.settings.totp_secret).legacyIndex).toBe(0);
+        });
+
+        it('a blob no configured key can open fails closed with a clean service error', () => {
+            delete process.env.TOTP_ENCRYPTION_KEY;
+            const blob = totpService.encryptSecret('BASE32X');
+            // Corrupt the ciphertext so every derivation fails its auth-tag check.
+            const [iv, tag, enc] = blob.split(':');
+            const corrupted = [iv, tag, (enc[0] === 'a' ? 'b' : 'a') + enc.slice(1)].join(':');
+            expect(corrupted).not.toBe(blob);
+
+            expect(() => totpService.decryptSecretDetailed(corrupted))
+                .toThrow(expect.objectContaining({ code: 'TOTP_SECRET_UNREADABLE', status: 503 }));
+        });
+
+        it('without a dedicated key the historical derivation is unchanged', () => {
+            delete process.env.TOTP_ENCRYPTION_KEY;
+            const blob = totpService.encryptSecret('BASE32Y');
+            // Same APP_SECRET-derived key as before M01: round-trips at index 0.
+            expect(totpService.decryptSecretDetailed(blob)).toEqual({
+                plaintext: 'BASE32Y',
+                legacyIndex: 0,
             });
         });
     });

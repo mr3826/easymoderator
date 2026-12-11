@@ -206,6 +206,11 @@ const verifyTwoFactor = async ({ tempToken, token }, req) => {
 
     const user = await User.findByPk(userId);
     if (!user) throw new AppError('User not found', 404);
+    // M01 AUTH-01: a suspension placed while a challenge was in flight must
+    // block completion, not just issuance.
+    if (user.is_active === false) {
+        throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+    }
     if (Number(user.token_version) !== challenge.tokenVersion) {
         throw new AppError('Invalid or expired session. Please login again.', 401);
     }
@@ -303,6 +308,10 @@ const refresh = async (refreshTokenBody, req) => {
     // refreshing (ADR M-004).
     const user = await User.findByPk(userId);
     if (!user) throw new AppError('Invalid or expired refresh token', 401);
+    // M01 AUTH-01: a suspended account cannot extend native credentials.
+    if (user.is_active === false) {
+        throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+    }
     if (user.token_version !== decoded.tokenVersion) {
         throw new AppError('Invalid or expired refresh token', 401);
     }

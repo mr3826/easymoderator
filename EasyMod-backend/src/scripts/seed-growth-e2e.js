@@ -522,4 +522,9 @@ main()
   })
   .finally(async () => {
     await sequelize.close().catch(() => {});
+    // M01: enableTotp now uses the revocation cache + replay-claim clients, so
+    // the seed must close BOTH Redis stacks or the process never exits and the
+    // browser-E2E runner hangs waiting for it (CI 30-min timeout).
+    try { await require('../utils/redis-client').closeRedis?.(); } catch (_) { /* teardown best-effort */ }
+    try { await require('../config/redis').closeAllRedis?.(); } catch (_) { /* teardown best-effort */ }
   });

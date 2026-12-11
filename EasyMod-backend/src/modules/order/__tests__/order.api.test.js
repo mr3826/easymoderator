@@ -134,7 +134,10 @@ jest.mock('src/modules/entities', () => ({
     },
     PartnerBillingAdjustment: { findOne: jest.fn(), create: jest.fn() },
     Campaign: { findOne: jest.fn(), findAll: jest.fn(), create: jest.fn() },
-    PushSubscription: { create: jest.fn(), findOne: jest.fn(), destroy: jest.fn() }
+    PushSubscription: { create: jest.fn(), findOne: jest.fn(), destroy: jest.fn() },
+    // M01 AUTH-11: the auth perimeter reads subscription status for shop-scoped
+    // writes; this suite's fixtures are active shops.
+    Subscription: { findOne: jest.fn().mockResolvedValue({ status: 'active' }) }
 }));
 
 const jwt = require('jsonwebtoken');

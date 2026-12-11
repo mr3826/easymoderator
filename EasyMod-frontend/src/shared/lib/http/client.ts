@@ -448,7 +448,26 @@ class HttpClient {
   }
 
   async refreshAuthToken(): Promise<void> {
-    await this.client.post('/api/auth/refresh', {});
+    // M01 AUTH-03: the backend rotates the shared web refresh slot with an
+    // atomic compare-and-swap; a 409 AUTH_REFRESH_CONFLICT means another tab
+    // (or window) won the race and its Set-Cookie already updated the shared
+    // browser jar. Retrying once immediately reads the winner's cookie and
+    // succeeds — a benign cross-tab race must never sign the user out. Any
+    // other failure (or a second 409) stays definitive.
+    try {
+      await this.client.post('/api/auth/refresh', {});
+    } catch (error) {
+      // normalizeApiError replaces the AxiosError — the HTTP code lives on
+      // the normalized shape as statusCode, not on error.response.
+      const statusCode = (error as { statusCode?: number })?.statusCode;
+      if (statusCode !== 409) throw error;
+      // A6 AUTH-25: give the winner's Set-Cookie a moment to land in the
+      // shared jar before retrying, so the retry presents the rotated token
+      // instead of re-presenting the stale one. Even if it still races, the
+      // backend's grace window answers 409 — never a revocation.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await this.client.post('/api/auth/refresh', {});
+    }
     this.accessToken = null; // Tokens are in httpOnly cookies
   }
 

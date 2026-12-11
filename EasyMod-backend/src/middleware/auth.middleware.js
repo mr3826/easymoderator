@@ -140,20 +140,58 @@ const authenticateRequest = async (
         if (!Number.isInteger(decoded.tokenVersion) || decoded.tokenVersion < 0) {
             throw new AppError('Token is missing required revocation state. Please login again.', 401);
         }
+        // M01 AUTH-01: account suspension is enforced at the perimeter too, so
+        // a suspended user cannot keep calling protected endpoints with an
+        // access token issued before the suspension. The active flag rides a
+        // PARALLEL 60 s cache key — the token_version cache value shape is a
+        // contract of invalidateUserSessions' strict read-back and must not
+        // change. A single DB read seeds whichever of the two entries missed.
         const tvCacheKey = `user:${decoded.userId}:token_version`;
+        const activeCacheKey = `user:${decoded.userId}:active`;
         let dbTokenVersion = await cacheService.get(tvCacheKey);
-        if (dbTokenVersion === null) {
+        let cachedActive = await cacheService.get(activeCacheKey);
+        if (dbTokenVersion === null || cachedActive === null) {
             const user = await User.findByPk(decoded.userId, {
-                attributes: ['token_version']
+                attributes: ['token_version', 'is_active']
             });
             if (!user) {
                 throw new AppError('Token has been invalidated. Please login again.', 401);
             }
-            dbTokenVersion = user.token_version;
-            await cacheService.set(tvCacheKey, dbTokenVersion, 60);
+            if (dbTokenVersion === null) {
+                dbTokenVersion = user.token_version;
+                await cacheService.set(tvCacheKey, dbTokenVersion, 60);
+            }
+            if (cachedActive === null) {
+                cachedActive = user.is_active === false ? 'suspended' : 'active';
+                await cacheService.set(activeCacheKey, cachedActive, 60);
+            }
         }
         if (dbTokenVersion !== decoded.tokenVersion) {
             throw new AppError('Token has been invalidated. Please login again.', 401);
+        }
+        if (cachedActive === 'suspended') {
+            throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+        }
+
+        // M01 AUTH-11: a suspended subscription must actually suspend the
+        // shop. Reads stay reachable (the app shell and the billing page must
+        // render so the merchant can self-serve out); shop-scoped writes on
+        // non-exempt surfaces get the 402. Other payment states (past_due,
+        // trial_expired, cancelled) are NOT perimeter states — their own
+        // feature gates already own them. Status reads fail closed (503).
+        if (decoded.shopId
+            && !allowPasswordChange
+            && !SAFE_METHODS.has(req.method || 'GET')
+            && !SUSPENSION_EXEMPT_PREFIXES.some((prefix) => requestPath(req).startsWith(prefix))) {
+            let subscriptionStatus;
+            try {
+                subscriptionStatus = await getShopSubscriptionStatusCached(decoded.shopId);
+            } catch (_err) {
+                throw new AppError('Subscription status is temporarily unavailable. Please retry.', 503);
+            }
+            if (subscriptionStatus === 'suspended') {
+                throw subscriptionSuspendedError();
+            }
         }
 
         // 4b. ADR M-004: additive branch, only reached for tokens carrying a
@@ -323,9 +361,51 @@ const authenticateForPasswordChange = (req, res, next) => authenticateRequest(
     { allowPasswordChange: true },
 );
 
+const SUBSCRIPTION_STATUS_CACHE_KEY = 'subscription:status';
+
 /**
- * Block API access for suspended shops.
- * Caches subscription status for 60 seconds to avoid a DB hit on every request.
+ * M01 AUTH-11: single cached read of a shop's subscription status shared by
+ * the mounted-perimeter enforcement (inside authenticate) and the exported
+ * middleware. Errors propagate — callers must fail closed, never treat an
+ * unavailable store as proof the shop is active.
+ */
+const getShopSubscriptionStatusCached = async (shopId) => {
+    let status = await cacheService.getForShop(shopId, SUBSCRIPTION_STATUS_CACHE_KEY);
+    if (status === null) {
+        // Lazy-require to avoid circular dependency at module load time
+        const { Subscription } = require('../modules/entities');
+        const subscription = await Subscription.findOne({
+            where: { shop_id: shopId },
+            attributes: ['status'],
+        });
+        status = subscription?.status || 'active';
+        await cacheService.setForShop(shopId, SUBSCRIPTION_STATUS_CACHE_KEY, status, 60);
+    }
+    return status;
+};
+
+// Paths that must stay reachable even while a shop's subscription is
+// suspended: resolving the suspension itself (billing surfaces), the auth
+// lifecycle (logout, refresh, shop switch), and the admin panel. Everything
+// else with a shop-scoped write gets the 402.
+const SUSPENSION_EXEMPT_PREFIXES = [
+    '/api/auth',
+    '/api/subscription',
+    '/api/payment',
+    '/api/payment-methods',
+    '/api/commercial',
+    '/api/admin',
+];
+
+const subscriptionSuspendedError = () => new AppError(
+    'Your subscription is suspended due to an unpaid invoice. Please visit Billing to resolve.',
+    402,
+);
+
+/**
+ * Block API access for suspended shops (route-mounted variant; the perimeter
+ * default lives inside authenticateRequest so every authenticated shop
+ * surface inherits it without per-router wiring).
  * Fails closed on DB/cache errors so an unavailable authorization store cannot
  * silently restore access to a suspended shop.
  */
@@ -334,25 +414,9 @@ const checkSubscriptionStatus = async (req, res, next) => {
         const shopId = req.user?.shopId;
         if (!shopId) return next();
 
-        const cacheKey = 'subscription:status';
-        let status = await cacheService.getForShop(shopId, cacheKey);
-
-        if (status === null) {
-            // Lazy-require to avoid circular dependency at module load time
-            const { Subscription } = require('../modules/entities');
-            const subscription = await Subscription.findOne({
-                where: { shop_id: shopId },
-                attributes: ['status']
-            });
-            status = subscription?.status || 'active';
-            await cacheService.setForShop(shopId, cacheKey, status, 60);
-        }
-
+        const status = await getShopSubscriptionStatusCached(shopId);
         if (status === 'suspended') {
-            return next(new AppError(
-                'Your subscription is suspended due to an unpaid invoice. Please visit Billing to resolve.',
-                402
-            ));
+            return next(subscriptionSuspendedError());
         }
 
         next();

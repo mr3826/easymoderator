@@ -1,0 +1,49 @@
+(node:15968) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/middleware/__tests__/webhook-signature.middleware.test.js
+  getWebhookSecret (AUTH-19)
+    × resolves the env secret and ignores a client-supplied x-webhook-secret header (7 ms)
+    × returns null when no env secret is configured, even with a client header
+    √ returns null for an unknown webhook type with no env secret and no header (1 ms)
+
+  ● getWebhookSecret (AUTH-19) › resolves the env secret and ignores a client-supplied x-webhook-secret header
+
+    expect(received).resolves.toBe(expected) // Object.is equality
+
+    Expected: "server-side-secret"
+    Received: "attacker-supplied-secret"
+
+    [0m [90m 19 |[39m     process[33m.[39menv[[33mENV_KEY[39m] [33m=[39m [32m'server-side-secret'[39m[33m;[39m
+     [90m 20 |[39m     [36mconst[39m req [33m=[39m { headers[33m:[39m { [32m'x-webhook-secret'[39m[33m:[39m [32m'attacker-supplied-secret'[39m } }[33m;[39m
+    [31m[1m>[22m[39m[90m 21 |[39m     [36mawait[39m expect(getWebhookSecret(req[33m,[39m [32m'incoming'[39m))[33m.[39mresolves[33m.[39mtoBe([32m'server-side-secret'[39m)[33m;[39m
+     [90m    |[39m                                                              [31m[1m^[22m[39m
+     [90m 22 |[39m   })[33m;[39m
+     [90m 23 |[39m
+     [90m 24 |[39m   it([32m'returns null when no env secret is configured, even with a client header'[39m[33m,[39m [36masync[39m () [33m=>[39m {[0m
+
+      at Object.toBe (node_modules/expect/build/index.js:2140:20)
+      at Object.toBe (src/middleware/__tests__/webhook-signature.middleware.test.js:21:62)
+
+  ● getWebhookSecret (AUTH-19) › returns null when no env secret is configured, even with a client header
+
+    expect(received).resolves.toBeNull()
+
+    Received: "attacker-supplied-secret"
+
+    [0m [90m 25 |[39m     [36mdelete[39m process[33m.[39menv[[33mENV_KEY[39m][33m;[39m
+     [90m 26 |[39m     [36mconst[39m req [33m=[39m { headers[33m:[39m { [32m'x-webhook-secret'[39m[33m:[39m [32m'attacker-supplied-secret'[39m } }[33m;[39m
+    [31m[1m>[22m[39m[90m 27 |[39m     [36mawait[39m expect(getWebhookSecret(req[33m,[39m [32m'incoming'[39m))[33m.[39mresolves[33m.[39mtoBeNull()[33m;[39m
+     [90m    |[39m                                                              [31m[1m^[22m[39m
+     [90m 28 |[39m   })[33m;[39m
+     [90m 29 |[39m
+     [90m 30 |[39m   it([32m'returns null for an unknown webhook type with no env secret and no header'[39m[33m,[39m [36masync[39m () [33m=>[39m {[0m
+
+      at Object.toBeNull (node_modules/expect/build/index.js:2140:20)
+      at Object.toBeNull (src/middleware/__tests__/webhook-signature.middleware.test.js:27:62)
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 1 passed, 3 total
+Snapshots:   0 total
+Time:        3.987 s
+Ran all test suites matching src/middleware/__tests__/webhook-signature.middleware.test.js.
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

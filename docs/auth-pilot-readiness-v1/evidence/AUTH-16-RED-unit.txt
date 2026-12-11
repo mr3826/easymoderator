@@ -1,0 +1,71 @@
+  console.log
+    ✅ BullMQ queue handles initialized
+
+      at QueueManager.log [as initializeQueues] (src/jobs/queue-manager.js:102:17)
+
+(node:23712) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth.test.js (9.57 s)
+  Auth API
+    POST /api/auth/signup
+      × persists durable terms acceptance (version + timestamp + association) inside the signup transaction (7 ms)
+      ○ skipped creates the delivered-order MERCHANT subscription in the signup transaction
+      ○ skipped never rolls back a committed transaction when post-commit persistence fails; signup still returns credentials and records degraded state
+      ○ skipped still rolls back and rethrows the ORIGINAL error when the transaction fails before commit
+      ○ skipped validators reject >72-byte new passwords at signup, reset, and change; boundary passes
+      ○ skipped forwards landing source/offer attribution to signup_completed and the CRM lead
+      ○ skipped keeps historical attribution defaults when source/offer are absent
+      ○ skipped rejects non-slug signup source/offer at the validator
+      ○ skipped should return 400 when email is missing
+      ○ skipped should return 400 when password is too short
+      ○ skipped should reject signup without explicit terms consent before creating an account
+      ○ skipped should reject an explicit false terms value before creating an account
+      ○ skipped should require a boolean consent value
+      ○ skipped should reject prototype-polluted consent fields before creating an account
+      ○ skipped should not inherit consent from a polluted global object prototype
+    POST /api/auth/signin
+      ○ skipped should return 401 for invalid credentials
+      ○ skipped should return 200 and set httpOnly cookies on valid login
+      ○ skipped allows only the marked initial operator to authenticate without a shop
+      ○ skipped continues to reject an unmarked shop-less account
+      ○ skipped rejects an unmarked shop-less account with 403 even when TOTP is enabled (no pre-boundary challenge)
+      ○ skipped filters inactive shop memberships without excluding shop-less Growth users
+      ○ skipped should return 400 when email is missing
+      ○ skipped allows a valid temporary password only into the forced-change flow
+      ○ skipped rejects a temporary password after its expiry
+      ○ skipped changes the temporary password, clears its state, and revokes the temporary session
+    Account Lockout
+      ○ skipped should lock account after 5 failed attempts
+    POST /api/auth/logout
+      ○ skipped should return 401 without a token
+      ○ skipped should return 200 and blacklist token on valid logout
+      ○ skipped should reject requests with a blacklisted token
+    POST /api/auth/refresh
+      ○ skipped should return 400 when refresh_token is missing
+      ○ skipped should work with refresh_token from httpOnly cookie only
+      ○ skipped fails closed when the Growth role store is unavailable for a bootstrap refresh
+    Token Version - Password Reset Invalidation
+      ○ skipped should reject token with mismatched token_version
+    2FA Security
+      ○ skipped should rate limit 2FA verify attempts
+
+  ● Auth API › POST /api/auth/signup › persists durable terms acceptance (version + timestamp + association) inside the signup transaction
+
+    TypeError: Cannot read properties of undefined (reading 'terms_acceptance')
+
+    [0m [90m 293 |[39m
+     [90m 294 |[39m                 [36mconst[39m createArg [33m=[39m [33mUser[39m[33m.[39mcreate[33m.[39mmock[33m.[39mcalls[33m.[39mat([33m-[39m[35m1[39m)[[35m0[39m][33m;[39m
+    [31m[1m>[22m[39m[90m 295 |[39m                 expect(createArg[33m.[39msettings[33m.[39mterms_acceptance)[33m.[39mtoMatchObject({
+     [90m     |[39m                                           [31m[1m^[22m[39m
+     [90m 296 |[39m                     version[33m:[39m expect[33m.[39many([33mString[39m)[33m,[39m
+     [90m 297 |[39m                     source[33m:[39m [32m'signup_form'[39m[33m,[39m
+     [90m 298 |[39m                 })[33m;[39m[0m
+
+      at Object.terms_acceptance (src/modules/auth/__tests__/auth.test.js:295:43)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 33 skipped, 34 total
+Snapshots:   0 total
+Time:        10.857 s
+Ran all test suites matching src/modules/auth/__tests__/auth.test.js with tests matching "durable terms acceptance".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

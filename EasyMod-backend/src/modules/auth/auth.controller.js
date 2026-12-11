@@ -2,6 +2,31 @@ const authService = require('./auth.service');
 const { AppError } = require('../../utils/AppError');
 const { setAuthCookies, clearAuthCookies } = require('../../utils/auth-cookies');
 
+/**
+ * M01 AUTH-17: authentication events become durable, redacted audit evidence.
+ * Metadata carries only ip/user-agent/timestamp and an ERROR CODE — never
+ * credentials, emails beyond the existing user reference, or raw errors.
+ * Observability failures never alter the auth outcome.
+ */
+const auditAuthEvent = async (req, { action, userId = null, shopId = null, code = null }) => {
+    try {
+        const auditService = require('../audit/audit.service');
+        await auditService.logOperation({
+            userId,
+            shopId: shopId ?? null,
+            action,
+            resourceType: 'USER',
+            resourceId: userId ?? 'unknown',
+            metadata: {
+                code,
+                ip_address: req.ip,
+                user_agent: req.get('User-Agent'),
+                timestamp: new Date().toISOString(),
+            },
+        });
+    } catch (_) { /* audit is best-effort */ }
+};
+
 // ── Controllers ────────────────────────────────────────────────────────
 
 /**
@@ -22,6 +47,12 @@ const signup = async (req, res, next) => {
         setAuthCookies(res, result.accessToken, result.refreshToken, req);
 
         const { accessToken, refreshToken, ...safeResult } = result;
+
+        await auditAuthEvent(req, {
+            action: 'SIGNUP_COMPLETED',
+            userId: result.user?.id ?? null,
+            shopId: result.currentShop?.id ?? null,
+        });
 
         res.set('Cache-Control', 'no-store');
         res.status(201).json({
@@ -54,6 +85,16 @@ const signin = async (req, res, next) => {
 
         const { accessToken, refreshToken, ...safeResult } = result;
 
+        if (result.user?.id) {
+            await auditAuthEvent(req, {
+                action: 'SIGNIN_SUCCESS',
+                userId: result.user.id,
+                shopId: result.currentShop?.id ?? null,
+            });
+        } else if (result.requires2fa) {
+            await auditAuthEvent(req, { action: 'SIGNIN_MFA_CHALLENGE_ISSUED' });
+        }
+
         res.set('Cache-Control', 'no-store');
         res.status(200).json({
             success: true,
@@ -61,6 +102,14 @@ const signin = async (req, res, next) => {
             data: safeResult
         });
     } catch (error) {
+        // M01 AUTH-17: failures are observable by CODE only. The generic 401
+        // already avoids user-existence leakage; the audit stays PII-free.
+        await auditAuthEvent(req, {
+            action: 'SIGNIN_FAILED',
+            code: (error?.code && error.code !== 'INTERNAL_ERROR')
+                ? error.code
+                : `HTTP_${error?.status || 500}`,
+        });
         next(error);
     }
 };
@@ -110,10 +159,16 @@ const refresh = async (req, res, next) => {
         // Log failed refresh attempts for security monitoring
         const auditService = require('../audit/audit.service');
         try {
+            // M01 AUTH-03: a CAS conflict is benign concurrency, not an
+            // attack — record it distinctly so TOKEN_REFRESH_FAILED keeps its
+            // signal value and the 409 never reads as a revocation event.
+            const action = error?.code === 'AUTH_REFRESH_CONFLICT'
+                ? 'TOKEN_REFRESH_CONFLICT'
+                : 'TOKEN_REFRESH_FAILED';
             await auditService.logOperation({
                 userId: null,
                 shopId: null,
-                action: 'TOKEN_REFRESH_FAILED',
+                action,
                 resourceType: 'USER',
                 resourceId: 'unknown',
                 metadata: {
@@ -123,11 +178,32 @@ const refresh = async (req, res, next) => {
                     timestamp: new Date().toISOString()
                 }
             });
+            if (error?.code === 'AUTH_REFRESH_REPLAY_DETECTED') {
+                // The service already revoked every credential for the user;
+                // this is the operator-facing trail + alert (no token material).
+                await auditService.logOperation({
+                    userId: error.userId ?? null,
+                    shopId: null,
+                    action: 'WEB_REFRESH_TOKEN_REUSE_DETECTED',
+                    resourceType: 'USER',
+                    resourceId: error.userId ?? 'unknown',
+                    metadata: {
+                        ip_address: req.ip,
+                        user_agent: req.get('User-Agent'),
+                        timestamp: new Date().toISOString()
+                    }
+                });
+                const { opsAlert } = require('../../utils/ops-alert');
+                await opsAlert('Web refresh-token replay revoked a session', {
+                    detail: 'Rotation-replay detected on /api/auth/refresh; all credentials for the user were invalidated.',
+                    context: { ip: req.ip },
+                });
+            }
         } catch (auditError) {
             // Don't let audit logging failures break the main flow
             console.error('Failed to log token refresh audit:', auditError);
         }
-        
+
         next(error);
     }
 };
@@ -177,7 +253,16 @@ const logout = async (req, res, next) => {
 const forgotPassword = async (req, res, next) => {
     try {
         const { email } = req.body;
-        await authService.requestPasswordReset(email);
+        const outcome = await authService.requestPasswordReset(email);
+
+        // Only real accounts produce an audit trail (no existence leak in the
+        // response; the trail itself stores no email, only the ip).
+        if (outcome && outcome.userFound) {
+            await auditAuthEvent(req, {
+                action: 'PASSWORD_RESET_REQUESTED',
+                userId: outcome.userId ?? null,
+            });
+        }
 
         res.status(200).json({
             success: true,
@@ -194,7 +279,12 @@ const forgotPassword = async (req, res, next) => {
 const resetPassword = async (req, res, next) => {
     try {
         const { token, password } = req.body;
-        await authService.resetPassword(token, password);
+        const outcome = await authService.resetPassword(token, password);
+
+        await auditAuthEvent(req, {
+            action: 'PASSWORD_RESET_COMPLETED',
+            userId: outcome?.userId ?? null,
+        });
 
         res.status(200).json({
             success: true,

@@ -1,0 +1,728 @@
+  console.log
+    🔴 Redis clients initialised (real ioredis)
+
+      at Object.log (src/config/redis.js:67:13)
+
+  console.log
+    {"level":"WARN","message":"VAPID keys not configured — web push disabled","timestamp":"2026-12-11T08:24:43.103Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"FIREBASE_SERVICE_ACCOUNT_JSON not set — FCM mobile push disabled","timestamp":"2026-12-11T08:24:43.136Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ BullMQ queue handles initialized
+
+      at QueueManager.log [as initializeQueues] (src/jobs/queue-manager.js:102:17)
+
+  console.log
+    ✅ Session store: Redis
+
+      at log (src/middleware/session.middleware.js:34:17)
+
+  console.log
+    {"level":"INFO","message":"[Sentry] SENTRY_DSN not set — error tracking disabled","timestamp":"2026-12-11T08:24:44.440Z","service":"easymod-api","environment":"test","requestId":"Sentry","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ Redis RateLimit (DB 12) connected
+
+      at EventEmitter.log (src/config/redis.js:50:44)
+
+  console.log
+    ✅ Redis connected successfully
+
+      at EventEmitter.log (src/utils/redis-client.js:110:21)
+
+  console.log
+    ✅ Redis ready for commands
+
+      at EventEmitter.log (src/utils/redis-client.js:122:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:45.330Z","service":"easymod-api","environment":"test","requestId":"c9aae70d-0d89-4b03-bd92-1e75c2e36f5a","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:45.899Z","service":"easymod-api","environment":"test","requestId":"c9aae70d-0d89-4b03-bd92-1e75c2e36f5a","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":557,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:45.929Z","service":"easymod-api","environment":"test","requestId":"6e13d7ca-0191-4a52-946f-ef8aa85b0612","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:45.950Z","service":"easymod-api","environment":"test","requestId":"a14083e8-9d4d-495b-85ee-89b01de0b05b","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Refresh already in progress. Please retry.","timestamp":"2026-12-11T08:24:46.027Z","service":"easymod-api","environment":"test","requestId":"a14083e8-9d4d-495b-85ee-89b01de0b05b","shop_id":null,"user_id":null,"name":"AppError","status":409,"code":"AUTH_REFRESH_CONFLICT","details":{},"stack":"AppError: Refresh already in progress. Please retry.\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:963:19)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:46.038Z","service":"easymod-api","environment":"test","requestId":"a14083e8-9d4d-495b-85ee-89b01de0b05b","shop_id":null,"user_id":null,"statusCode":409,"method":"POST","path":"/api/auth/refresh","durationMs":82,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:46.043Z","service":"easymod-api","environment":"test","requestId":"6e13d7ca-0191-4a52-946f-ef8aa85b0612","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":100,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:46.065Z","service":"easymod-api","environment":"test","requestId":"a5f8d8c4-a2bc-4f69-a8fa-6a43313b188e","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:46.105Z","service":"easymod-api","environment":"test","requestId":"a5f8d8c4-a2bc-4f69-a8fa-6a43313b188e","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":33,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:46.119Z","service":"easymod-api","environment":"test","requestId":"ca3d2f90-6304-41a8-add1-588dfc7df9a9","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Invalid or expired refresh token","timestamp":"2026-12-11T08:24:46.144Z","service":"easymod-api","environment":"test","requestId":"ca3d2f90-6304-41a8-add1-588dfc7df9a9","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Invalid or expired refresh token\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:1002:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:46.148Z","service":"easymod-api","environment":"test","requestId":"ca3d2f90-6304-41a8-add1-588dfc7df9a9","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":21,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:46.868Z","service":"easymod-api","environment":"test","requestId":"6b3988a9-0600-42fb-8321-447d492913bd","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:47.407Z","service":"easymod-api","environment":"test","requestId":"6b3988a9-0600-42fb-8321-447d492913bd","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":537,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:47.421Z","service":"easymod-api","environment":"test","requestId":"8c1ed012-d727-4bf0-b860-1f014e8aca76","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:47.450Z","service":"easymod-api","environment":"test","requestId":"8c1ed012-d727-4bf0-b860-1f014e8aca76","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":24,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:47.461Z","service":"easymod-api","environment":"test","requestId":"2f445e7c-1761-4d56-afc4-c8580e29033b","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ Redis Cache (DB 11) connected
+
+      at EventEmitter.log (src/config/redis.js:50:44)
+
+  console.error
+    [OPS-ALERT] Web refresh-token replay revoked a session — Rotation-replay detected on /api/auth/refresh; all credentials for the user were invalidated.
+
+    [0m [90m 72 |[39m [36masync[39m [36mfunction[39m opsAlert(title[33m,[39m { detail [33m=[39m [32m''[39m[33m,[39m level [33m=[39m [32m'error'[39m[33m,[39m context [33m=[39m {} } [33m=[39m {}) {
+     [90m 73 |[39m     [36mconst[39m line [33m=[39m detail [33m?[39m [32m`${title} — ${detail}`[39m [33m:[39m title[33m;[39m
+    [31m[1m>[22m[39m[90m 74 |[39m     [36mif[39m (level [33m===[39m [32m'error'[39m) console[33m.[39merror([32m`[OPS-ALERT] ${line}`[39m)[33m;[39m
+     [90m    |[39m                                    [31m[1m^[22m[39m
+     [90m 75 |[39m     [36melse[39m console[33m.[39mwarn([32m`[OPS-ALERT] ${line}`[39m)[33m;[39m
+     [90m 76 |[39m
+     [90m 77 |[39m     [36mif[39m ([33m![39mshouldFanOut(title[33m,[39m [33mDate[39m[33m.[39mnow())) [36mreturn[39m[33m;[39m[0m
+
+      at error (src/utils/ops-alert.js:74:36)
+      at opsAlert (src/modules/auth/auth.controller.js:148:23)
+
+  console.log
+    {"level":"WARN","message":"Refresh token reuse detected. This session has been revoked.","timestamp":"2026-12-11T08:24:47.528Z","service":"easymod-api","environment":"test","requestId":"2f445e7c-1761-4d56-afc4-c8580e29033b","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"AUTH_REFRESH_REPLAY_DETECTED","details":{},"stack":"AppError: Refresh token reuse detected. This session has been revoked.\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:893:37)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:47.531Z","service":"easymod-api","environment":"test","requestId":"2f445e7c-1761-4d56-afc4-c8580e29033b","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":64,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:47.545Z","service":"easymod-api","environment":"test","requestId":"e67d30e5-0622-4c9c-872b-178fb76d3f6e","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Invalid or expired refresh token","timestamp":"2026-12-11T08:24:47.564Z","service":"easymod-api","environment":"test","requestId":"e67d30e5-0622-4c9c-872b-178fb76d3f6e","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Invalid or expired refresh token\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:1002:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:47.566Z","service":"easymod-api","environment":"test","requestId":"e67d30e5-0622-4c9c-872b-178fb76d3f6e","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":14,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:48.174Z","service":"easymod-api","environment":"test","requestId":"e940e7ed-932b-4bc1-b2c7-0f32cc1d4d5b","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:48.702Z","service":"easymod-api","environment":"test","requestId":"e940e7ed-932b-4bc1-b2c7-0f32cc1d4d5b","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":525,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:48.715Z","service":"easymod-api","environment":"test","requestId":"22fd4296-f716-41df-b607-c51f464c704d","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:49.256Z","service":"easymod-api","environment":"test","requestId":"22fd4296-f716-41df-b607-c51f464c704d","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":538,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:49.267Z","service":"easymod-api","environment":"test","requestId":"c24af841-1d97-4be7-9ffd-3d2cc41754e5","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Invalid or expired refresh token","timestamp":"2026-12-11T08:24:49.288Z","service":"easymod-api","environment":"test","requestId":"c24af841-1d97-4be7-9ffd-3d2cc41754e5","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Invalid or expired refresh token\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:1002:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:49.290Z","service":"easymod-api","environment":"test","requestId":"c24af841-1d97-4be7-9ffd-3d2cc41754e5","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":16,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:49.303Z","service":"easymod-api","environment":"test","requestId":"d2aa792c-d0af-4d56-a733-c43042f7515e","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:49.333Z","service":"easymod-api","environment":"test","requestId":"d2aa792c-d0af-4d56-a733-c43042f7515e","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":24,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:49.873Z","service":"easymod-api","environment":"test","requestId":"a570c6c6-088d-49ac-b4c5-192dce9bdae7","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:50.348Z","service":"easymod-api","environment":"test","requestId":"a570c6c6-088d-49ac-b4c5-192dce9bdae7","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":472,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:50.357Z","service":"easymod-api","environment":"test","requestId":"d2795f10-49fc-4f5b-887a-db9783b2ead7","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:50.385Z","service":"easymod-api","environment":"test","requestId":"d2795f10-49fc-4f5b-887a-db9783b2ead7","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":24,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:50.394Z","service":"easymod-api","environment":"test","requestId":"6773f0cf-d171-4e9a-9164-c510170a10e6","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:50.421Z","service":"easymod-api","environment":"test","requestId":"6773f0cf-d171-4e9a-9164-c510170a10e6","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":20,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:50.430Z","service":"easymod-api","environment":"test","requestId":"29060a66-93f8-4027-91d5-bebba6543c1d","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:50.456Z","service":"easymod-api","environment":"test","requestId":"29060a66-93f8-4027-91d5-bebba6543c1d","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":21,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:51.263Z","service":"easymod-api","environment":"test","requestId":"ac7bfd01-0306-4c31-9586-b4225c2c0242","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:51.883Z","service":"easymod-api","environment":"test","requestId":"ac7bfd01-0306-4c31-9586-b4225c2c0242","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":615,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:51.893Z","service":"easymod-api","environment":"test","requestId":"0c4e433d-cc66-4c30-a56f-b44c2f57e0a6","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:52.469Z","service":"easymod-api","environment":"test","requestId":"0c4e433d-cc66-4c30-a56f-b44c2f57e0a6","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":572,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:52.480Z","service":"easymod-api","environment":"test","requestId":"c3f7bf03-993e-43c3-9a7c-6ef7d9c96071","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/sessions/sessions/revoke-all","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:52.539Z","service":"easymod-api","environment":"test","requestId":"c3f7bf03-993e-43c3-9a7c-6ef7d9c96071","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/sessions/sessions/revoke-all","durationMs":54,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:52.553Z","service":"easymod-api","environment":"test","requestId":"c090858b-5086-4590-a1d2-f740f494349f","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Token has been invalidated. Please login again.","timestamp":"2026-12-11T08:24:52.575Z","service":"easymod-api","environment":"test","requestId":"c090858b-5086-4590-a1d2-f740f494349f","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Token has been invalidated. Please login again.\n    at authenticateRequest (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\middleware\\auth.middleware.js:170:19)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)","method":"GET","url":"/api/auth/me","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:52.582Z","service":"easymod-api","environment":"test","requestId":"c090858b-5086-4590-a1d2-f740f494349f","shop_id":null,"user_id":null,"statusCode":401,"method":"GET","path":"/api/auth/me","durationMs":25,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:52.591Z","service":"easymod-api","environment":"test","requestId":"0d14a55d-3e5d-49e3-9721-894975329cff","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Invalid or expired refresh token","timestamp":"2026-12-11T08:24:52.607Z","service":"easymod-api","environment":"test","requestId":"0d14a55d-3e5d-49e3-9721-894975329cff","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Invalid or expired refresh token\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:1002:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:52.609Z","service":"easymod-api","environment":"test","requestId":"0d14a55d-3e5d-49e3-9721-894975329cff","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":11,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:52.621Z","service":"easymod-api","environment":"test","requestId":"173eb450-45e0-45dd-bbde-330bbbf9c8ca","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Invalid or expired refresh token","timestamp":"2026-12-11T08:24:52.642Z","service":"easymod-api","environment":"test","requestId":"173eb450-45e0-45dd-bbde-330bbbf9c8ca","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Invalid or expired refresh token\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:1002:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:52.645Z","service":"easymod-api","environment":"test","requestId":"173eb450-45e0-45dd-bbde-330bbbf9c8ca","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":17,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:53.238Z","service":"easymod-api","environment":"test","requestId":"04c052dc-08fb-4074-8cd4-71aa62da62bf","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:53.714Z","service":"easymod-api","environment":"test","requestId":"04c052dc-08fb-4074-8cd4-71aa62da62bf","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":474,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:53.723Z","service":"easymod-api","environment":"test","requestId":"521e9ecf-8d0f-41f8-9ea4-3e0e2cf6043d","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:54.191Z","service":"easymod-api","environment":"test","requestId":"521e9ecf-8d0f-41f8-9ea4-3e0e2cf6043d","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":466,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:54.203Z","service":"easymod-api","environment":"test","requestId":"61b38242-7105-4147-a431-c3a316b8b87d","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/sessions/sessions/revoke-others","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:54.267Z","service":"easymod-api","environment":"test","requestId":"61b38242-7105-4147-a431-c3a316b8b87d","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/sessions/sessions/revoke-others","durationMs":62,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:54.278Z","service":"easymod-api","environment":"test","requestId":"5d0ecf92-4436-4cef-b584-51304e683426","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:54.309Z","service":"easymod-api","environment":"test","requestId":"5d0ecf92-4436-4cef-b584-51304e683426","shop_id":null,"user_id":null,"statusCode":200,"method":"GET","path":"/api/auth/me","durationMs":24,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:54.321Z","service":"easymod-api","environment":"test","requestId":"b0760906-06e6-40e8-aeb0-66ab6e8e11f0","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Token has been invalidated. Please login again.","timestamp":"2026-12-11T08:24:54.337Z","service":"easymod-api","environment":"test","requestId":"b0760906-06e6-40e8-aeb0-66ab6e8e11f0","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Token has been invalidated. Please login again.\n    at authenticateRequest (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\middleware\\auth.middleware.js:170:19)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)","method":"GET","url":"/api/auth/me","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:54.340Z","service":"easymod-api","environment":"test","requestId":"b0760906-06e6-40e8-aeb0-66ab6e8e11f0","shop_id":null,"user_id":null,"statusCode":401,"method":"GET","path":"/api/auth/me","durationMs":13,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:54.350Z","service":"easymod-api","environment":"test","requestId":"9d3388f6-5d16-4e5c-adee-9c3c48bc25c4","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Invalid or expired refresh token","timestamp":"2026-12-11T08:24:54.367Z","service":"easymod-api","environment":"test","requestId":"9d3388f6-5d16-4e5c-adee-9c3c48bc25c4","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Invalid or expired refresh token\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:1002:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:54.371Z","service":"easymod-api","environment":"test","requestId":"9d3388f6-5d16-4e5c-adee-9c3c48bc25c4","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":14,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:54.855Z","service":"easymod-api","environment":"test","requestId":"3170a225-c0e2-4d45-9fe9-87734addd7e8","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:55.477Z","service":"easymod-api","environment":"test","requestId":"3170a225-c0e2-4d45-9fe9-87734addd7e8","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":619,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:55.486Z","service":"easymod-api","environment":"test","requestId":"795bab1e-77bc-4163-837d-e1556180fa52","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/sessions/sessions","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:55.513Z","service":"easymod-api","environment":"test","requestId":"795bab1e-77bc-4163-837d-e1556180fa52","shop_id":null,"user_id":null,"statusCode":200,"method":"GET","path":"/api/auth/sessions/sessions","durationMs":22,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:55.978Z","service":"easymod-api","environment":"test","requestId":"496a1404-4804-4f4c-b53d-5df97248429c","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:56.521Z","service":"easymod-api","environment":"test","requestId":"496a1404-4804-4f4c-b53d-5df97248429c","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":541,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:56.530Z","service":"easymod-api","environment":"test","requestId":"b24809ea-4e2f-45ae-9629-c43247b979ba","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:57.149Z","service":"easymod-api","environment":"test","requestId":"b24809ea-4e2f-45ae-9629-c43247b979ba","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":616,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:57.158Z","service":"easymod-api","environment":"test","requestId":"fad57462-4171-44c9-b7f0-b637aeb1ffbb","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/logout","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:57.203Z","service":"easymod-api","environment":"test","requestId":"fad57462-4171-44c9-b7f0-b637aeb1ffbb","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/logout","durationMs":36,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:57.215Z","service":"easymod-api","environment":"test","requestId":"eae31457-ee96-46da-8af7-e12447d4f84d","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Invalid or expired refresh token","timestamp":"2026-12-11T08:24:57.237Z","service":"easymod-api","environment":"test","requestId":"eae31457-ee96-46da-8af7-e12447d4f84d","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Invalid or expired refresh token\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:1002:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:57.240Z","service":"easymod-api","environment":"test","requestId":"eae31457-ee96-46da-8af7-e12447d4f84d","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":17,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:57.271Z","service":"easymod-api","environment":"test","requestId":"1f0829f5-a4cf-4122-b937-246fec3b0954","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:57.338Z","service":"easymod-api","environment":"test","requestId":"1f0829f5-a4cf-4122-b937-246fec3b0954","shop_id":null,"user_id":null,"statusCode":200,"method":"GET","path":"/api/auth/me","durationMs":49,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:57.361Z","service":"easymod-api","environment":"test","requestId":"a1c4b52f-424a-4568-a996-de80e5ab2781","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signup","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:58.122Z","service":"easymod-api","environment":"test","requestId":"a1c4b52f-424a-4568-a996-de80e5ab2781","shop_id":null,"user_id":null,"statusCode":201,"method":"POST","path":"/api/auth/signup","durationMs":756,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:58.138Z","service":"easymod-api","environment":"test","requestId":"366c8f0d-c14b-4b23-b5da-b12583f6b6d0","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:58.173Z","service":"easymod-api","environment":"test","requestId":"366c8f0d-c14b-4b23-b5da-b12583f6b6d0","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":28,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:58.186Z","service":"easymod-api","environment":"test","requestId":"b91befbc-733f-4e21-a0b1-0318412e4007","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signup","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"User with this email already exists","timestamp":"2026-12-11T08:24:58.200Z","service":"easymod-api","environment":"test","requestId":"b91befbc-733f-4e21-a0b1-0318412e4007","shop_id":null,"user_id":null,"name":"AppError","status":400,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: User with this email already exists\n    at Object.createUserWithShop (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:193:19)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at signup (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:12:24)","method":"POST","url":"/api/auth/signup","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:58.202Z","service":"easymod-api","environment":"test","requestId":"b91befbc-733f-4e21-a0b1-0318412e4007","shop_id":null,"user_id":null,"statusCode":400,"method":"POST","path":"/api/auth/signup","durationMs":13,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:58.726Z","service":"easymod-api","environment":"test","requestId":"e87a963f-3793-4f6e-9b1e-298bf035cb0b","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:59.285Z","service":"easymod-api","environment":"test","requestId":"e87a963f-3793-4f6e-9b1e-298bf035cb0b","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":556,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:59.300Z","service":"easymod-api","environment":"test","requestId":"7078e1fd-94cd-4636-bd9f-472190c1664c","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:59.331Z","service":"easymod-api","environment":"test","requestId":"7078e1fd-94cd-4636-bd9f-472190c1664c","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":23,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:24:59.348Z","service":"easymod-api","environment":"test","requestId":"8e3d380f-c93d-4d58-947b-95b1be5a25a9","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:24:59.375Z","service":"easymod-api","environment":"test","requestId":"8e3d380f-c93d-4d58-947b-95b1be5a25a9","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":21,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:00.118Z","service":"easymod-api","environment":"test","requestId":"f8c3ceef-0819-4bbd-a027-fc69779bdb42","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"This account is suspended. Contact support.","timestamp":"2026-12-11T08:25:00.564Z","service":"easymod-api","environment":"test","requestId":"f8c3ceef-0819-4bbd-a027-fc69779bdb42","shop_id":null,"user_id":null,"name":"AppError","status":403,"code":"ACCOUNT_SUSPENDED","details":{},"stack":"AppError: This account is suspended. Contact support.\n    at resolveAuthenticatedUser (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:468:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at Object.authenticateUser (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:590:22)\n    at signin (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:43:24)","method":"POST","url":"/api/auth/signin","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:00.566Z","service":"easymod-api","environment":"test","requestId":"f8c3ceef-0819-4bbd-a027-fc69779bdb42","shop_id":null,"user_id":null,"statusCode":403,"method":"POST","path":"/api/auth/signin","durationMs":445,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:01.430Z","service":"easymod-api","environment":"test","requestId":"8df5f77d-88d4-4e2a-8146-84dc55e83aaf","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/native/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"This account is suspended. Contact support.","timestamp":"2026-12-11T08:25:02.031Z","service":"easymod-api","environment":"test","requestId":"8df5f77d-88d4-4e2a-8146-84dc55e83aaf","shop_id":null,"user_id":null,"name":"AppError","status":403,"code":"ACCOUNT_SUSPENDED","details":{},"stack":"AppError: This account is suspended. Contact support.\n    at Object.resolveAuthenticatedUser (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:468:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at Object.signin (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\native\\native-auth.service.js:151:22)\n    at signin (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\native\\native-auth.controller.js:12:24)","method":"POST","url":"/api/auth/native/signin","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:02.032Z","service":"easymod-api","environment":"test","requestId":"8df5f77d-88d4-4e2a-8146-84dc55e83aaf","shop_id":null,"user_id":null,"statusCode":403,"method":"POST","path":"/api/auth/native/signin","durationMs":598,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:02.777Z","service":"easymod-api","environment":"test","requestId":"49ad04d1-e891-4736-86c9-7ea558cfe573","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:03.366Z","service":"easymod-api","environment":"test","requestId":"49ad04d1-e891-4736-86c9-7ea558cfe573","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":587,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:03.383Z","service":"easymod-api","environment":"test","requestId":"5919cd83-4f71-4dd0-923a-223e2ee3b436","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"This account is suspended. Contact support.","timestamp":"2026-12-11T08:25:03.886Z","service":"easymod-api","environment":"test","requestId":"5919cd83-4f71-4dd0-923a-223e2ee3b436","shop_id":null,"user_id":null,"name":"AppError","status":403,"code":"ACCOUNT_SUSPENDED","details":{},"stack":"AppError: This account is suspended. Contact support.\n    at resolveAuthenticatedUser (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:468:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at Object.authenticateUser (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:590:22)\n    at signin (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:43:24)","method":"POST","url":"/api/auth/signin","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:03.889Z","service":"easymod-api","environment":"test","requestId":"5919cd83-4f71-4dd0-923a-223e2ee3b436","shop_id":null,"user_id":null,"statusCode":403,"method":"POST","path":"/api/auth/signin","durationMs":503,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:04.401Z","service":"easymod-api","environment":"test","requestId":"1062da17-8c11-42c3-9cc4-16380fd9f640","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:04.884Z","service":"easymod-api","environment":"test","requestId":"1062da17-8c11-42c3-9cc4-16380fd9f640","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":481,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:04.902Z","service":"easymod-api","environment":"test","requestId":"a5cc2550-d5e7-4f4f-8e51-3dac44c60818","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"This account is suspended. Contact support.","timestamp":"2026-12-11T08:25:04.925Z","service":"easymod-api","environment":"test","requestId":"a5cc2550-d5e7-4f4f-8e51-3dac44c60818","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"ACCOUNT_SUSPENDED","details":{},"stack":"AppError: This account is suspended. Contact support.\n    at authenticateRequest (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\middleware\\auth.middleware.js:173:19)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)","method":"GET","url":"/api/auth/me","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:04.927Z","service":"easymod-api","environment":"test","requestId":"a5cc2550-d5e7-4f4f-8e51-3dac44c60818","shop_id":null,"user_id":null,"statusCode":401,"method":"GET","path":"/api/auth/me","durationMs":18,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:05.429Z","service":"easymod-api","environment":"test","requestId":"f84feedb-1743-4a8e-8d4e-ae33f8987f04","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:05.924Z","service":"easymod-api","environment":"test","requestId":"f84feedb-1743-4a8e-8d4e-ae33f8987f04","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":492,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:05.935Z","service":"easymod-api","environment":"test","requestId":"00a0a40a-c8ea-4741-9bcc-d2ceff62bd19","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"This account is suspended. Contact support.","timestamp":"2026-12-11T08:25:05.953Z","service":"easymod-api","environment":"test","requestId":"00a0a40a-c8ea-4741-9bcc-d2ceff62bd19","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"ACCOUNT_SUSPENDED","details":{},"stack":"AppError: This account is suspended. Contact support.\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:853:19)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:79:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:05.956Z","service":"easymod-api","environment":"test","requestId":"00a0a40a-c8ea-4741-9bcc-d2ceff62bd19","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":15,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:06.488Z","service":"easymod-api","environment":"test","requestId":"8e607a94-fbc0-4d9d-a10b-f834db7478a9","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:06.956Z","service":"easymod-api","environment":"test","requestId":"8e607a94-fbc0-4d9d-a10b-f834db7478a9","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":464,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:06.992Z","service":"easymod-api","environment":"test","requestId":"a2a96c6e-cf12-4651-836d-95bdc81a503b","shop_id":null,"user_id":null,"method":"GET","path":"/api/auth/me","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Token has been invalidated. Please login again.","timestamp":"2026-12-11T08:25:07.013Z","service":"easymod-api","environment":"test","requestId":"a2a96c6e-cf12-4651-836d-95bdc81a503b","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"INTERNAL_ERROR","details":{},"stack":"AppError: Token has been invalidated. Please login again.\n    at authenticateRequest (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\middleware\\auth.middleware.js:170:19)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)","method":"GET","url":"/api/auth/me","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:07.015Z","service":"easymod-api","environment":"test","requestId":"a2a96c6e-cf12-4651-836d-95bdc81a503b","shop_id":null,"user_id":null,"statusCode":401,"method":"GET","path":"/api/auth/me","durationMs":18,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:07.027Z","service":"easymod-api","environment":"test","requestId":"40539a60-0a7c-4209-8100-722b7d28576d","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"This account is suspended. Contact support.","timestamp":"2026-12-11T08:25:07.528Z","service":"easymod-api","environment":"test","requestId":"40539a60-0a7c-4209-8100-722b7d28576d","shop_id":null,"user_id":null,"name":"AppError","status":403,"code":"ACCOUNT_SUSPENDED","details":{},"stack":"AppError: This account is suspended. Contact support.\n    at resolveAuthenticatedUser (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:468:15)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at Object.authenticateUser (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:590:22)\n    at signin (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:43:24)","method":"POST","url":"/api/auth/signin","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:07.530Z","service":"easymod-api","environment":"test","requestId":"40539a60-0a7c-4209-8100-722b7d28576d","shop_id":null,"user_id":null,"statusCode":403,"method":"POST","path":"/api/auth/signin","durationMs":500,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T08:25:07.558Z","service":"easymod-api","environment":"test","requestId":"3dee9102-ad5b-4b34-8eab-5db896f0a74d","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T08:25:08.019Z","service":"easymod-api","environment":"test","requestId":"3dee9102-ad5b-4b34-8eab-5db896f0a74d","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":457,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+(node:27356) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS src/modules/auth/__tests__/auth-web-session.integration.test.js (33.823 s)
+  M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis)
+    √ two concurrent refreshes with the identical cookie: one wins, one 409s, no revocation (1716 ms)
+    √ replaying an already-rotated token revokes all credentials, audits, and is surfaced with its own code (1411 ms)
+    √ login-supersession is NOT replay: a fresh browser sign-in never revokes the new session (1762 ms)
+    √ sequential single-client rotation keeps working (happy path) (1114 ms)
+  M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)
+    √ revoke-all kills access + refresh for EVERY browser immediately (1957 ms)
+    √ revoke-others signs every other credential out and keeps the caller working (1716 ms)
+    √ GET sessions reports the single-slot web model honestly (1143 ms)
+    √ logout blast radius is pinned: other browsers lose refresh now, access until expiry (1833 ms)
+    √ M01 AUTH-05: signup creates one consistent account and the issued cookies refresh end-to-end (881 ms)
+    √ M01 AUTH-04: a shop switch in one browser does not drag another browser refresh context (1144 ms)
+  M01 web session — AUTH-01 account suspension enforcement (PostgreSQL + Redis)
+    √ web signin rejects a suspended account with 403 ACCOUNT_SUSPENDED and issues no cookies (1141 ms)
+    √ native signin rejects a suspended account (shared resolver) (1468 ms)
+    √ a suspended account cannot complete or restart a TOTP challenge (1856 ms)
+    √ an in-flight web access token of a suspended account is refused at the perimeter (1035 ms)
+    √ the web refresh cookie of a suspended account cannot rotate credentials (1030 ms)
+    √ admin setUserStatus suspends immediately and reactivation restores sign-in (2066 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       16 passed, 16 total
+Snapshots:   0 total
+Time:        33.987 s
+Ran all test suites matching src/modules/auth/__tests__/auth-web-session.integration.test.js.
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

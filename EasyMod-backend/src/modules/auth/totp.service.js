@@ -17,14 +17,41 @@ const { invalidateUserSessions } = require('./session-invalidation.service');
 
 // ── Encryption helpers ──────────────────────────────────────────────────────
 
-const getEncryptionKey = () => {
-    const secret = process.env.APP_SECRET || process.env.JWT_SECRET || process.env.JWT_ACCESS_SECRET;
-    if (!secret) {
-        throw new Error('APP_SECRET, JWT_SECRET, or JWT_ACCESS_SECRET environment variable is required for TOTP encryption');
-    }
+// M01 AUTH-20: TOTP encryption used to derive its key from the same secret
+// that signs access tokens (APP_SECRET → JWT_SECRET → JWT_ACCESS_SECRET
+// fallback). Rotating that signing secret silently made every stored TOTP
+// secret undecryptable — an MFA lockout with no recovery path. The key chain
+// now prefers a DEDICATED TOTP_ENCRYPTION_KEY while still accepting every
+// legacy derivation for decryption (write-amplitudes-free migration): a
+// secret decrypted through a legacy fallback is re-encrypted under the
+// dedicated key on next successful use. When the dedicated key is unset the
+// behavior is byte-identical to the historical one.
+
+/** Ordered key sources: dedicated first, then every legacy derivation. */
+const keySources = () => ([
+    process.env.TOTP_ENCRYPTION_KEY,
+    process.env.APP_SECRET,
+    process.env.JWT_SECRET,
+    process.env.JWT_ACCESS_SECRET,
+].filter(Boolean));
+
+const scryptKey = (secret) =>
     // scrypt: memory-hard KDF — resistant to brute-force if secret is ever leaked
-    return crypto.scryptSync(secret, 'easymod-totp-key-v1', 32);
+    crypto.scryptSync(secret, 'easymod-totp-key-v1', 32);
+
+const getEncryptionKey = () => {
+    const [first] = keySources();
+    if (!first) {
+        throw new Error('TOTP_ENCRYPTION_KEY, APP_SECRET, JWT_SECRET, or JWT_ACCESS_SECRET environment variable is required for TOTP encryption');
+    }
+    return scryptKey(first);
 };
+
+// M01 AUTH-20: operational warning (never a boot failure — prod runs today
+// without the dedicated key and must keep running until it is set).
+if (config.env === 'production' && !process.env.TOTP_ENCRYPTION_KEY) {
+    console.warn('M01 AUTH-20: no dedicated TOTP_ENCRYPTION_KEY is set. TOTP secrets currently derive from APP_SECRET/JWT signing secrets — set TOTP_ENCRYPTION_KEY and allow the lazy re-encryption window BEFORE rotating those signing secrets, or enrolled users lose MFA with no recovery path.');
+}
 
 const encryptSecret = (plaintext) => {
     const key = getEncryptionKey();
@@ -35,9 +62,7 @@ const encryptSecret = (plaintext) => {
     return [iv.toString('hex'), tag.toString('hex'), encrypted.toString('hex')].join(':');
 };
 
-const decryptSecret = (ciphertext) => {
-    const [ivHex, tagHex, encHex] = ciphertext.split(':');
-    const key = getEncryptionKey();
+const decryptWith = (key, ivHex, tagHex, encHex) => {
     const iv = Buffer.from(ivHex, 'hex');
     const tag = Buffer.from(tagHex, 'hex');
     const enc = Buffer.from(encHex, 'hex');
@@ -45,6 +70,39 @@ const decryptSecret = (ciphertext) => {
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
 };
+
+/**
+ * @returns {{ plaintext: string, legacyIndex: number }} legacyIndex is the
+ * position in the key chain that succeeded (>0 means written by a retired
+ * derivation and eligible for lazy re-encryption).
+ */
+const decryptSecretDetailed = (ciphertext) => {
+    const [ivHex, tagHex, encHex] = ciphertext.split(':');
+    const sources = keySources();
+    // A6 AUTH-29: derive ONE key per attempt — eager derivation made every
+    // TOTP operation cost N blocking scrypts once legacy + dedicated keys
+    // coexist during the AUTH-20 migration window.
+    for (let index = 0; index < sources.length; index += 1) {
+        try {
+            return { plaintext: decryptWith(scryptKey(sources[index]), ivHex, tagHex, encHex), legacyIndex: index };
+        } catch (_error) {
+            // Auth-tag mismatch means "not this key" — try the next derivation.
+        }
+    }
+    if (!sources.length) {
+        throw new Error('TOTP_ENCRYPTION_KEY, APP_SECRET, JWT_SECRET, or JWT_ACCESS_SECRET environment variable is required for TOTP encryption');
+    }
+    throw new AppError(
+        'Two-factor verification is temporarily unavailable. Please contact support.',
+        503,
+        'TOTP_SECRET_UNREADABLE',
+    );
+};
+
+const decryptSecret = (ciphertext) => decryptSecretDetailed(ciphertext).plaintext;
+
+/** True when a dedicated key is configured — the migration target. */
+const dedicatedKeyConfigured = () => Boolean(process.env.TOTP_ENCRYPTION_KEY);
 
 // ── HOTP / TOTP core ───────────────────────────────────────────────────────
 
@@ -321,28 +379,68 @@ const generateTotpSecret = async (userId) => {
  * @param {string} userId
  * @param {string} token - 6-digit code from authenticator
  */
-const enableTotp = async (userId, token) => {
-    const user = await User.findByPk(userId);
+const enableTotp = async (userId, token) => sequelize.transaction(async (transaction) => {
+    const user = await User.findByPk(userId, {
+        transaction,
+        lock: transaction.LOCK?.UPDATE,
+    });
     if (!user) throw new AppError('User not found', 404);
 
     const settings = user.settings || {};
     if (!settings.totp_pending) throw new AppError('No TOTP setup in progress. Call /2fa/setup first.', 400);
 
-    const secret = decryptSecret(settings.totp_pending);
+    const { plaintext: secret, legacyIndex } = decryptSecretDetailed(settings.totp_pending);
     if (!verifyTotp(secret, token)) throw new AppError('Invalid TOTP token', 400);
+
+    // M01 AUTH-20: enrollment is the migration point — when a dedicated key
+    // is configured, activate under it instead of carrying the legacy blob.
+    const activeSecretBlob = (legacyIndex > 0 && dedicatedKeyConfigured())
+        ? encryptSecret(secret)
+        : settings.totp_pending;
+
+    // M01 AUTH-10: enrollment presentations are replay-guarded like every
+    // other TOTP use (fail-closed in production/staging via the shared
+    // helper). The claim is namespaced to enrollment so enrolling does not
+    // burn the code the very next LOGIN step may still legitimately show —
+    // login verification keeps its own independent claim under {userId}.
+    if (!(await claimTokenUsed(`enable:${userId}`, String(token)))) {
+        throw new AppError('TOTP token already used. Please wait for the next code.', 400);
+    }
 
     await user.update({
         settings: {
             ...settings,
-            totp_secret: settings.totp_pending,
+            totp_secret: activeSecretBlob,
             totp_pending: null,
             totp_enabled: true
-        },
-        refresh_token: null
-    });
+        }
+    }, { transaction });
+
+    // M01 AUTH-10: enabling MFA is a credential-state change. Clearing only
+    // the refresh slot left every previously issued access token (still
+    // carrying mfaVerified:false) valid until expiry. Route the change through
+    // the shared strict invalidation service so the revocation epoch bumps and
+    // the cache is confirmed inside this same transaction (fail-closed 503).
+    await invalidateUserSessions(userId, { transaction });
+
+    try {
+        const auditService = require('../audit/audit.service');
+        await auditService.logOperation({
+            userId,
+            shopId: user.last_logged_shop_id || null,
+            action: 'TOTP_ENABLED',
+            resourceType: 'USER',
+            resourceId: userId,
+            metadata: { timestamp: new Date().toISOString() },
+        }, { transaction });
+    } catch (_) {
+        // A6 AUTH-32: inside the transaction an audit failure ABORTS enrollment
+        // (fail-closed on evidence, intentional); the replay claim stays consumed
+        // and the user retries with the next code — standard TOTP semantics.
+    }
 
     return { enabled: true };
-};
+});
 
 /**
  * Verify a TOTP token (used during login step 2).
@@ -359,22 +457,36 @@ const verifyTotpToken = async (userId, token) => {
         throw new AppError('2FA is not enabled for this account', 400);
     }
 
-    const secret = decryptSecret(settings.totp_secret);
+    const { plaintext: secret, legacyIndex } = decryptSecretDetailed(settings.totp_secret);
     if (!verifyTotp(secret, token)) throw new AppError('Invalid TOTP token', 400);
 
     if (!(await claimTokenUsed(userId, token))) {
         throw new AppError('TOTP token already used. Please wait for the next code.', 400);
     }
 
+    // M01 AUTH-20: lazy migration — a blob written under a legacy derivation
+    // is rewritten under the dedicated key after a successful verification.
+    // Failure to re-encrypt must never block the login that already proved
+    // the factor; the next successful use retries.
+    if (legacyIndex > 0 && dedicatedKeyConfigured()) {
+        try {
+            await user.update({
+                settings: { ...settings, totp_secret: encryptSecret(secret) },
+            });
+        } catch (_error) { /* best-effort migration */ }
+    }
+
     return true;
 };
 
 /**
- * Disable 2FA after verifying the current token.
+ * Disable 2FA after verifying the current token AND the account password.
  * @param {string} userId
  * @param {string} token
+ * @param {string} password - re-auth factor (M01 AUTH-10): an unlocked laptop
+ * plus a forwarded authenticator code must not be enough to strip MFA.
  */
-const disableTotp = async (userId, token) => {
+const disableTotp = async (userId, token, password) => {
     return sequelize.transaction(async (transaction) => {
         const user = await User.findByPk(userId, {
             transaction,
@@ -385,6 +497,17 @@ const disableTotp = async (userId, token) => {
         const settings = user.settings || {};
         if (!settings.totp_enabled || !settings.totp_secret) {
             throw new AppError('2FA is not currently enabled', 400);
+        }
+
+        // M01 AUTH-10: password re-auth first, so a wrong-password probe never
+        // consumes TOTP replay-protection state.
+        const { comparePassword } = require('../../utils/password.util');
+        if (!password || !(await comparePassword(String(password), user.password))) {
+            throw new AppError(
+                'Current password is required to disable two-factor authentication.',
+                401,
+                'AUTH_INVALID_CURRENT_PASSWORD',
+            );
         }
 
         const secret = decryptSecret(settings.totp_secret);
@@ -403,6 +526,18 @@ const disableTotp = async (userId, token) => {
         // the same transaction as the MFA setting change.
         await invalidateUserSessions(userId, { transaction });
 
+        try {
+            const auditService = require('../audit/audit.service');
+            await auditService.logOperation({
+                userId,
+                shopId: user.last_logged_shop_id || null,
+                action: 'TOTP_DISABLED',
+                resourceType: 'USER',
+                resourceId: userId,
+                metadata: { timestamp: new Date().toISOString() },
+            }, { transaction });
+        } catch (_) { /* audit is best-effort secondary evidence here */ }
+
         return { disabled: true };
     });
 };
@@ -416,8 +551,12 @@ module.exports = {
     consumeTempToken,
     consumeTempTokenDetails,
     // Exported for tests only: replay protection can only be asserted with a
-    // code that actually verifies, and computing one any other way would mean a
-    // second TOTP implementation in the test, free to agree with itself while
-    // disagreeing with this one.
-    hotp
+    // code that actually verifies, and computing one any other way would mean
+    // a second TOTP implementation in the test, free to agree with itself
+    // while disagreeing with this one.
+    hotp,
+    // M01 AUTH-20: exported for contract tests of the key-chain migration.
+    encryptSecret,
+    decryptSecretDetailed,
+    dedicatedKeyConfigured,
 };
