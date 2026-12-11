@@ -389,6 +389,17 @@ describe('M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)', (
         const membership = await UserShop.findOne({ where: { user_id: userId, shop_id: shopId } });
         expect(membership).toMatchObject({ role: 'owner', is_active: true });
 
+        // M01 AUTH-16: consent evidence persisted with the account.
+        const stored = await User.findByPk(userId, { attributes: ['settings'] });
+        expect(stored.settings.terms_acceptance).toMatchObject({
+            version: require('../auth.constants').TERMS_VERSION,
+            source: 'signup_form',
+        });
+        const consentAudit = await AuditLog.findOne({
+            where: { action: 'TERMS_ACCEPTED', user_id: userId },
+        });
+        expect(consentAudit).not.toBeNull();
+
         // Duplicate email signup is a clean conflict, not a partial state.
         const dup = await request(app)
             .post('/api/auth/signup')

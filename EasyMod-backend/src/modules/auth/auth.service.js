@@ -196,12 +196,27 @@ const createUserWithShop = async (userData) => {
         // Hash password
         const hashedPassword = await hashPassword(password);
 
+        // M01 AUTH-16: consent is EVIDENCE, not just validation. The version,
+        // timestamp, and account association are persisted inside the signup
+        // transaction (JSONB settings — no schema change), so the record can
+        // never disagree with account existence. A TERMS_ACCEPTED audit row
+        // (below, after commit) is secondary trail.
+        const { TERMS_VERSION } = require('./auth.constants');
+        const termsAcceptedAt = new Date().toISOString();
+
         // Create user
         const user = await User.create({
             email,
             password: hashedPassword,
             full_name,
-            phone
+            phone,
+            settings: {
+                terms_acceptance: {
+                    version: TERMS_VERSION,
+                    accepted_at: termsAcceptedAt,
+                    source: 'signup_form',
+                },
+            },
         }, { transaction });
 
         const tenantName = shop_name || full_name || email.split('@')[0] || 'Default Tenant';
@@ -350,6 +365,24 @@ const createUserWithShop = async (userData) => {
                 })
                 .catch(() => {});
         } catch (_) { /* lead/funnel logging must never block signup */ }
+
+        try {
+            // Secondary consent trail; the durable record is the settings row.
+            const auditService = require('../audit/audit.service');
+            await auditService.logOperation({
+                userId: user.id,
+                shopId: shop.id,
+                action: 'TERMS_ACCEPTED',
+                resourceType: 'USER',
+                resourceId: user.id,
+                newValues: {
+                    terms_version: TERMS_VERSION,
+                    accepted_at: termsAcceptedAt,
+                    source: attributionSource,
+                },
+                metadata: { timestamp: termsAcceptedAt },
+            });
+        } catch (_) { /* audit never blocks signup */ }
 
         return {
             user: userResponse,

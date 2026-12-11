@@ -263,6 +263,52 @@ describe('Auth API', () => {
             }), expect.objectContaining({ transaction: expect.any(Object) }));
         });
 
+        // M01 AUTH-16: consent evidence is persisted, not just validated.
+        it('persists durable terms acceptance (version + timestamp + association) inside the signup transaction', async () => {
+            const user = {
+                ...mockUser,
+                id: 'consent-user',
+                email: 'consent@example.test',
+                update: jest.fn(() => Promise.resolve()),
+            };
+            const shop = { id: 'consent-shop', unique_code: 'CON1', shop_name: 'C', name: 'C' };
+            User.findOne.mockResolvedValueOnce(null);
+            User.create.mockResolvedValueOnce(user);
+            Tenant.create.mockResolvedValueOnce({ id: 'consent-tenant' });
+            Shop.findOne.mockResolvedValue(null);
+            Shop.create.mockResolvedValueOnce(shop);
+            UserShop.create.mockResolvedValueOnce({});
+            Subscription.create.mockResolvedValueOnce({ id: 'consent-sub' });
+            const AuditService = require('src/modules/audit/audit.service');
+            const logSpy = jest.spyOn(AuditService, 'logOperation').mockResolvedValue(undefined);
+
+            try {
+                await authService.createUserWithShop({
+                    email: user.email,
+                    password: 'correct-password',
+                    full_name: 'Consent',
+                    shop_name: 'C',
+                    accepted_terms: true,
+                });
+
+                const createArg = User.create.mock.calls.at(-1)[0];
+                expect(createArg.settings.terms_acceptance).toMatchObject({
+                    version: expect.any(String),
+                    source: 'signup_form',
+                });
+                expect(Date.parse(createArg.settings.terms_acceptance.accepted_at)).not.toBeNaN();
+                expect(createArg.settings.terms_acceptance.version).toBe(require('../auth.constants').TERMS_VERSION);
+
+                expect(logSpy).toHaveBeenCalledWith(expect.objectContaining({
+                    action: 'TERMS_ACCEPTED',
+                    resourceType: 'USER',
+                    resourceId: 'consent-user',
+                }));
+            } finally {
+                logSpy.mockRestore();
+            }
+        });
+
         // ── M01 AUTH-05: post-commit failures never roll back a committed tx ──
         it('never rolls back a committed transaction when post-commit persistence fails; signup still returns credentials and records degraded state', async () => {
             const AuditService = require('src/modules/audit/audit.service');
