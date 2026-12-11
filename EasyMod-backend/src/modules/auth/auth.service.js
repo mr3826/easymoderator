@@ -40,6 +40,14 @@ const getTemporaryPasswordAuthData = (user) => {
 const TOKEN_BLACKLIST_PREFIX = 'token_blacklist:';
 
 /**
+ * M01 AUTH-14: the blacklist key is a SHA-256 digest of the token, never the
+ * raw JWT. Anyone able to read Redis keys (or a log/telemetry leak of keys)
+ * must not obtain a still-reusable credential.
+ */
+const blacklistKeyFor = (token) =>
+    `${TOKEN_BLACKLIST_PREFIX}${crypto.createHash('sha256').update(token).digest('hex')}`;
+
+/**
  * Blacklist a JWT so it can no longer be used.
  * TTL is set to the token's remaining lifetime.
  */
@@ -49,18 +57,24 @@ const blacklistToken = async (token, decoded) => {
 
     const now = Math.floor(Date.now() / 1000);
     const ttl = decoded.exp ? Math.max(300, decoded.exp - now) : 300;
-    await redis.setex(`${TOKEN_BLACKLIST_PREFIX}${token}`, ttl, '1');
+    await redis.setex(blacklistKeyFor(token), ttl, '1');
 };
 
 /**
  * Check whether a token has been blacklisted.
+ * Dual-read (M01 transition): digest first; a pre-deploy legacy raw-key
+ * entry still revokes until it expires on its own (≤ token lifetime). Keep
+ * the legacy read for at least 30 days after deploy — tracked in the M01
+ * closure ledger as a follow-up removal item.
  */
 const isTokenBlacklisted = async (token) => {
     const redis = getRedisClient();
     if (!redis) return false;
 
-    const result = await redis.get(`${TOKEN_BLACKLIST_PREFIX}${token}`);
-    return result === '1';
+    const digestHit = await redis.get(blacklistKeyFor(token));
+    if (digestHit === '1') return true;
+    const legacyHit = await redis.get(`${TOKEN_BLACKLIST_PREFIX}${token}`);
+    return legacyHit === '1';
 };
 
 // ── Account lockout (Redis) ────────────────────────────────────────────

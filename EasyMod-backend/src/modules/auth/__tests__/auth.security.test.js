@@ -490,6 +490,53 @@ describe('Auth Security Fixes', () => {
     });
 
     // ============================================================================
+    // 8b. M01 AUTH-14: blacklist keys must not carry reusable credentials
+    // ============================================================================
+    describe('Token Blacklist - digest keys (M01 AUTH-14)', () => {
+        const authService = require('../auth.service');
+        const crypto = require('crypto');
+
+        it('stores only a SHA-256 digest key after logout — never the raw JWT', async () => {
+            User.findOne.mockResolvedValue(mockUser);
+            const loginRes = await request(app)
+                .post('/api/auth/signin')
+                .send({ email: 'test@example.com', password: 'correct-password' });
+            const accessToken = (loginRes.headers['set-cookie'] || [])
+                .find((c) => c.startsWith('access_token='))
+                ?.split(';')[0]?.replace('access_token=', '');
+            expect(accessToken).toBeTruthy();
+            User.findByPk.mockResolvedValue(mockUser);
+
+            const logoutRes = await request(app)
+                .post('/api/auth/logout')
+                .set('Authorization', `Bearer ${accessToken}`);
+            expect(logoutRes.status).toBe(200);
+
+            const blacklistKeys = Object.keys(redisStore).filter((k) => k.startsWith('token_blacklist:'));
+            expect(blacklistKeys.length).toBeGreaterThan(0);
+            expect(blacklistKeys.every((k) => /^[a-z_]+:[a-f0-9]{64}$/.test(k))).toBe(true);
+            const digest = crypto.createHash('sha256').update(accessToken).digest('hex');
+            expect(blacklistKeys).toContain(`token_blacklist:${digest}`);
+        });
+
+        it('still honours a legacy raw-key entry during the transition window', async () => {
+            const fakeToken = 'legacy.raw.jwt-value';
+            redisStore[`token_blacklist:${fakeToken}`] = '1';
+            await expect(authService.isTokenBlacklisted(fakeToken)).resolves.toBe(true);
+            delete redisStore[`token_blacklist:${fakeToken}`];
+        });
+
+        it('recognises the digest key as authoritative', async () => {
+            const token = 'fresh.token.value';
+            const digest = crypto.createHash('sha256').update(token).digest('hex');
+            redisStore[`token_blacklist:${digest}`] = '1';
+            await expect(authService.isTokenBlacklisted(token)).resolves.toBe(true);
+            await expect(authService.isTokenBlacklisted('never.blacklisted.token')).resolves.toBe(false);
+            delete redisStore[`token_blacklist:${digest}`];
+        });
+    });
+
+    // ============================================================================
     // 8. Token Blacklist TTL Fix
     // ============================================================================
     describe('Token Blacklist - TTL Calculation', () => {
