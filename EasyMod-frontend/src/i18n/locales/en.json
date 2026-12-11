@@ -218,9 +218,10 @@
     "todayQueue": "Today's Queue"
   },
   "billingStanding": {
-    "dismiss": "Dismiss billing notice",
-    "manage": "View billing",
-    "title": "Billing standing"
+    "overdueBody": "New courier bookings and automated AI replies are paused until the overdue bill is paid. Your manual inbox and full history remain available.",
+    "overdueTitle": "Billing overdue — automation paused",
+    "payCta": "Pay now",
+    "unavailable": "We could not check your billing status just now. Nothing on your account changed."
   },
   "categories": {
     "addCategory": "Add Category",
@@ -899,6 +900,9 @@
       "uncertain": "{{provider}} coverage could not be confirmed for this address. You can still book."
     },
     "errors": {
+      "billingAction": "Open billing",
+      "billingOverdue": "Your bill is overdue, so new courier bookings are paused. Pay now to continue booking.",
+      "billingUnavailable": "We could not verify your billing status, so booking is paused. Try again shortly.",
       "bookingFailed": "Failed to book courier. Check your courier credentials in Settings.",
       "fieldsRequired": "Please fill in all required fields"
     },
@@ -2519,8 +2523,11 @@
       "triggerKeywordsPlaceholder": "e.g. complain, refund"
     },
     "automation": {
+      "aiPausedNotice": "Automated AI replies are paused for this shop's subscription state.",
       "backToChannels": "Back to channels",
       "billingManage": "View billing",
+      "billingPausedNotice": "Automated AI replies are paused while billing is overdue. They resume after payment.",
+      "billingStatusUnknown": "The subscription status behind automated AI replies could not be verified right now. Nothing has changed.",
       "billingStandingTitle": "Billing and automation",
       "capabilityTitle": "What each mode can do",
       "confidencePillLabel": "Confidence",

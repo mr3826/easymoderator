@@ -74,6 +74,7 @@ const KNOWN_PATHS = new Set([
     '/api/notifications/in-app', '/api/notifications/telegram', '/api/shop/business-info',
     '/api/shop/ai-settings', '/api/conversation', '/api/conversation/events', '/api/templates',
     '/api/inbox/actions', '/api/channels/meta', '/api/audit', '/api/commercial/claims',
+    '/api/commercial/billing-standing',
     '/api/public/commercial-contract',
     '/api/order/counts', '/api/conversation/needs-reply-count',
     '/api/product/stock-exceptions', '/api/shop/delivery/readiness',
@@ -169,6 +170,7 @@ async function setupRoutes(page: Page, options: FixtureOptions = {}) {
                 : [];
             return route.fulfill({ json: json({ surface, locale: 'en', contractVersion: '1.0.0', registryHash, decisions }) });
         }
+        if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }) });
         if (path === '/api/public/commercial-contract') {
             return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: `sha256:${'b'.repeat(64)}` }) });
         }

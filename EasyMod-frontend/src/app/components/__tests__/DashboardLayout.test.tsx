@@ -51,7 +51,7 @@ vi.mock('../../../features/auth/AuthProvider', () => ({
   }),
 }))
 
-vi.mock('../BillingStandingBanner', () => ({ default: () => null }))
+
 vi.mock('../InstallPrompt', () => ({ default: () => null }))
 vi.mock('../BrandLogo', () => ({ default: () => <span>EasyModerator</span> }))
 vi.mock('../LanguageToggle', () => ({ default: () => null }))

@@ -335,7 +335,6 @@ const createManualOrder = asyncHandler(async (req, res) => {
         channel: 'mobile_manual',
         order_status: requestedOrderStatus,
         payment_status: 'pending',
-        fulfillment_status: 'pending',
         payment_method: req.body?.payment_method || 'cod',
         items: items.map((it) => ({
             product_id: it.product_id || it.id,

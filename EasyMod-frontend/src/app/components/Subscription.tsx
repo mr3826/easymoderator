@@ -9,7 +9,7 @@ import {
   ReceiptText,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { motion, MotionConfig } from "motion/react";
@@ -29,6 +29,7 @@ import {
   type InvoiceBillingLine,
 } from "@/api/domains/subscription";
 import { useCommercialContract } from "@/api/domains/commercialContract";
+import { BILLING_STANDING_ROOT_KEY, useBillingStanding } from "@/api/domains/billingStanding";
 import type { Invoice } from "@/api/types/subscription";
 import { buildApiUrl, isBkashEnabled } from "@/app/lib/config";
 import { formatBdt, formatBdtBn } from "@/shared/contracts/commercial-contract";
@@ -113,6 +114,16 @@ export default function Subscription() {
   const bkashEnabled = isBkashEnabled();
   const contractQuery = useCommercialContract();
   const contract = contractQuery.data ?? null;
+  // Authoritative tenant standing; a failed read renders a neutral note —
+  // never this page claiming overdue (or clear) it cannot prove.
+  const queryClient = useQueryClient();
+  const standingQuery = useBillingStanding();
+  const scrollToFirstOutstanding = () => {
+    const reduced = typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("subscription-invoices")
+      ?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  };
 
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [invoicesLoading, setInvoicesLoading] = useState(true);
@@ -184,6 +195,9 @@ export default function Subscription() {
     try {
       await completeInvoicePayment(invoiceId, paymentId);
       setSuccess(t("subscription.invoicePaymentSuccess"));
+      // Settlement seam: the standing read is the live fact — refresh every
+      // ['billing-standing'] entry the moment the invoice is confirmed paid.
+      await queryClient.invalidateQueries({ queryKey: BILLING_STANDING_ROOT_KEY });
       await loadInvoices();
     } catch (paymentError) {
       setError(getErrorMessage(paymentError, t("subscription.paymentVerifyFailed")));
@@ -254,6 +268,29 @@ export default function Subscription() {
 
       {error && <div role="alert" className="rounded-xl border border-em-danger-700/20 bg-em-danger-100 p-4 text-sm text-em-danger-700">{error}</div>}
       {success && <div role="status" className="rounded-xl border border-em-success-700/20 bg-em-success-100 p-4 text-sm text-em-success-700">{success}</div>}
+
+      {/* Precedence: the latest VERIFICATION state wins over cached data. After
+          a settlement the ['billing-standing'] refetch may fail while stale
+          overdue data remains — isError must collapse the alert to the neutral
+          note, or a paid bill keeps demanding payment. Verified overdue →
+          alert; verified clear → nothing; unreadable → neutral. */}
+      {standingQuery.isError ? (
+        <div role="status" data-testid="billing-standing-unavailable" className="rounded-xl border border-em-border bg-em-bg-muted/70 p-3 text-sm text-em-text-secondary">
+          {t("billingStanding.unavailable")}
+        </div>
+      ) : standingQuery.data?.overdue === true ? (
+        <div role="alert" data-testid="billing-standing-overdue" className="rounded-xl border border-em-warning-700/30 bg-em-warning-100 p-4 text-sm text-em-warning-700">
+          <p className="font-semibold">{t("billingStanding.overdueTitle")}</p>
+          <p className="mt-1">{t("billingStanding.overdueBody")}</p>
+          <button
+            type="button"
+            onClick={scrollToFirstOutstanding}
+            className="mt-2 inline-flex min-h-11 items-center font-semibold underline"
+          >
+            {t("billingStanding.payCta")}
+          </button>
+        </div>
+      ) : null}
 
       <ClaimProvider surface="subscription">
         <Card className="mb-6 overflow-hidden border-em-border bg-em-bg-surface">
@@ -372,7 +409,7 @@ export default function Subscription() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card id="subscription-invoices">
         <CardHeader>
           <h2 className="text-lg font-semibold text-em-text-primary">{t("subscription.invoicesTitle")}</h2>
           {/* Pay entry relocated from the retired header band to the section

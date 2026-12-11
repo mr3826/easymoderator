@@ -6,6 +6,7 @@ import { apiClient } from "@/api";
 import type { ShopAISettings } from "@/api/types/dashboard";
 import { normalizeAiReplyMode } from "@/api/types/conversation";
 import type { TelegramNotificationStatus } from "@/api/types/notification";
+import { useBillingStanding } from "@/api/domains/billingStanding";
 import { fadeUp } from "@/lib/motion";
 import { authService } from "../lib/auth";
 import AISettingsForm from "./AISettingsForm";
@@ -24,6 +25,33 @@ const FOCUS_RING =
 
 const PILL_CLASS =
   "em-tabular whitespace-nowrap rounded-full border border-em-border bg-em-bg-muted px-3 py-1 text-xs font-medium text-em-text-secondary";
+
+/**
+ * What the automation section may HONESTLY say about AI pause, from two
+ * independent authorities (never a new one):
+ *  - billing_ai_state: the subscription-status display predicate (blocked /
+ *    active / unknown — unknown = no row or unreadable, where the worker's own
+ *    guard fails OPEN, so a pause cannot be claimed);
+ *  - the tenant billing-standing read: the only proof of VERIFIED overdue.
+ * An overdue-specific sentence renders only when AI is blocked AND overdue is
+ * verified; blocked without proof gets the accurate non-payment copy; unknown
+ * renders neither "paused" nor "clear".
+ */
+export type AiBillingDisplay = "overdue" | "paused" | "unknown" | "none";
+
+export function resolveAiBillingDisplay(
+  state: ShopAISettings["billing_ai_state"],
+  aiActive: ShopAISettings["billing_ai_active"],
+  standing: { overdue?: boolean } | null | undefined,
+): AiBillingDisplay {
+  // Legacy payloads without the tri-state: a false boolean conflated blocked
+  // with unknown, so it resolves to 'unknown', never a billing cause; a
+  // payload with no billing info at all stays 'none' (nothing is claimed).
+  const effective = state ?? (aiActive === undefined ? undefined : aiActive ? "active" : "unknown");
+  if (effective === "unknown") return "unknown";
+  if (effective !== "blocked") return "none";
+  return standing?.overdue === true ? "overdue" : "paused";
+}
 
 /**
  * Business automation defaults (ADR-0013 §9).
@@ -82,10 +110,17 @@ export default function BusinessAutomationDefaults() {
   }, [load]);
 
   // Adopt the persisted settings so the header pills never describe a mode the
-  // server has already replaced. The form keeps its own copy.
+  // server has already replaced. The form keeps its own copy. The PUT echo
+  // carries no billing fields — keep the last known values so the AI-status
+  // notice never flips to a guessed state on every save.
   const handleSaveAISettings = async (data: ShopAISettings) => {
     const persisted = await apiClient.updateShopAISettings(data);
-    setAiSettings(persisted && Object.keys(persisted).length > 0 ? persisted : data);
+    const next: ShopAISettings = persisted && Object.keys(persisted).length > 0 ? persisted : data;
+    setAiSettings({
+      ...next,
+      billing_ai_active: next.billing_ai_active ?? aiSettings?.billing_ai_active,
+      billing_ai_state: next.billing_ai_state ?? aiSettings?.billing_ai_state,
+    });
     return persisted;
   };
 
@@ -96,6 +131,16 @@ export default function BusinessAutomationDefaults() {
   // and rejects AUTO writes (409 EMERGENCY_STOP_ACTIVE), so the editor is
   // disabled until the owner resumes it from the card below.
   const emergencyStopActive = aiSettings?.emergency_stop?.active === true;
+  // Two-source honest display (see resolveAiBillingDisplay): the subscription
+  // predicate decides WHETHER AI is blocked; the billing-standing read is the
+  // only thing that can name OVERDUE as the cause.
+  const standingQuery = useBillingStanding();
+  const aiBillingDisplay = resolveAiBillingDisplay(
+    aiSettings?.billing_ai_state,
+    aiSettings?.billing_ai_active,
+    standingQuery.isError ? null : standingQuery.data,
+  );
+  const billingPaused = aiBillingDisplay === "overdue" || aiBillingDisplay === "paused";
   const mode = normalizeAiReplyMode(aiSettings?.automation_mode);
   const ready = !isLoading && !loadError && aiSettings !== null;
 
@@ -129,12 +174,30 @@ export default function BusinessAutomationDefaults() {
             <div className="space-y-6">
               <section
                 data-testid="automation-billing-standing"
+                data-paused={billingPaused ? "true" : "false"}
                 aria-labelledby="automation-billing-title"
-                className="rounded-xl border border-em-sunlight-600/30 bg-em-sunlight-100 p-4 text-sm text-em-text-primary"
+                className={`rounded-xl border p-4 text-sm ${billingPaused
+                  ? "border-em-warning-700/30 bg-em-warning-100 text-em-warning-700"
+                  : "border-em-sunlight-600/30 bg-em-sunlight-100 text-em-text-primary"}`}
               >
                 <h2 id="automation-billing-title" className="text-sm font-semibold">
                   {t("manageShop.automation.billingStandingTitle")}
                 </h2>
+                {aiBillingDisplay === "overdue" && (
+                  <p role="alert" data-testid="automation-billing-paused" data-overdue="true" className="mt-1">
+                    {t("manageShop.automation.billingPausedNotice")}
+                  </p>
+                )}
+                {aiBillingDisplay === "paused" && (
+                  <p role="alert" data-testid="automation-billing-paused" data-overdue="false" className="mt-1">
+                    {t("manageShop.automation.aiPausedNotice")}
+                  </p>
+                )}
+                {aiBillingDisplay === "unknown" && (
+                  <p role="status" data-testid="automation-billing-unknown" className="mt-1">
+                    {t("manageShop.automation.billingStatusUnknown")}
+                  </p>
+                )}
                 <p className="mt-1">
                   <Claim id="billing.overdue_policy" surface="subscription" />
                 </p>

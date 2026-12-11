@@ -16,6 +16,7 @@ import FirstTimeSetupDashboard from "./FirstTimeSetupDashboard";
 import { useSetupStatus } from "@/app/lib/useSetupStatus";
 import { authService } from "../lib/auth";
 import { useDashboardData } from "./dashboard/useDashboardData";
+import { useBillingStanding } from "@/api/domains/billingStanding";
 import {
   buildWorkGroups,
   buildWorkItems,
@@ -76,6 +77,14 @@ export default function Dashboard() {
     refreshCourierSnapshot,
     refreshAll,
   } = useDashboardData(pulseEnabled);
+
+  // D8: ONE dominant billing signal, tenant-scoped; unreadable → neutral.
+  const billingStandingQuery = useBillingStanding();
+  const billingStanding = billingStandingQuery.isPending || billingStandingQuery.isPaused
+    ? undefined
+    : billingStandingQuery.isError
+      ? null
+      : billingStandingQuery.data;
 
   const locale = i18n?.language === "bn" ? "bn-BD" : "en-BD";
   const formatCurrency = useCallback((value: number) =>
@@ -273,6 +282,7 @@ export default function Dashboard() {
                 stockExceptions={pulseData.stockExceptions}
                 deliveryExceptionCount={pulseData.worklistNeedsActionCount}
                 cashPosition={pulseData.cashPosition}
+                billingStanding={billingStanding}
                 formatCount={formatCount}
                 formatCurrency={formatCurrency}
               />

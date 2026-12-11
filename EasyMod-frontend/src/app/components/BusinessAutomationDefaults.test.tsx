@@ -43,6 +43,16 @@ vi.mock('@/app/lib/auth', () => ({
   },
 }));
 
+// Billing standing read (overdue authority): controlled per test; clear by
+// default. The component combines it with the subscription tri-state — an
+// overdue-specific sentence may only render when BOTH prove it.
+const { mockUseBillingStanding } = vi.hoisted(() => ({ mockUseBillingStanding: vi.fn() }));
+vi.mock('@/api/domains/billingStanding', () => ({
+  useBillingStanding: mockUseBillingStanding,
+  billingStandingQueryKey: (shopId: string | null) => ['billing-standing', shopId],
+  BILLING_STANDING_ROOT_KEY: ['billing-standing'],
+}));
+
 vi.mock('@/api/domains/commercialContract', () => {
   const decision = (claimId: string, textKey: string) => ({
     claimId,
@@ -134,6 +144,11 @@ const mockAISettings = {
   },
 };
 
+const STANDING = (overdue: boolean) => ({
+  overdue, contractVersion: '1.0.0', dueDays: 7,
+  payUrl: 'https://app.easymoderator.test/subscription', claimId: 'billing.overdue_policy',
+});
+
 const renderPage = () =>
   render(
     <MemoryRouter>
@@ -147,6 +162,7 @@ describe('BusinessAutomationDefaults', () => {
     mockGetTelegramStatus.mockReset().mockResolvedValue({ status: 'connected', connected: true });
     mockUpdateShopAISettings.mockReset().mockResolvedValue(mockAISettings);
     mockGetCurrentShop.mockReset().mockReturnValue({ role: 'owner' });
+    mockUseBillingStanding.mockReset().mockReturnValue({ data: STANDING(false), isPending: false, isError: false });
   });
 
   it('hosts the existing reply-settings form (ai-reply-mode kept)', async () => {
@@ -175,6 +191,85 @@ describe('BusinessAutomationDefaults', () => {
         screen.getByText(/If a bill is overdue, new courier bookings are blocked/i),
       ).toBeInTheDocument();
     });
+  });
+
+  it('renders no pause/unknown notice for an active subscription (verified clear)', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_active: true, billing_ai_state: 'active' });
+    renderPage();
+
+    await screen.findByText(/If a bill is overdue, new courier bookings are blocked/i);
+    expect(screen.queryByTestId('automation-billing-paused')).toBeNull();
+    expect(screen.queryByTestId('automation-billing-unknown')).toBeNull();
+  });
+
+  it('overdue-specific copy needs BOTH a blocked subscription AND verified overdue standing', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_state: 'blocked', billing_ai_active: false });
+    mockUseBillingStanding.mockReturnValue({ data: STANDING(true), isPending: false, isError: false });
+    renderPage();
+
+    const notice = await screen.findByTestId('automation-billing-paused');
+    expect(notice).toHaveAttribute('data-overdue', 'true');
+    expect(notice).toHaveTextContent(/paused while billing is overdue/i);
+  });
+
+  it('a blocked subscription WITHOUT verified overdue renders accurate non-payment copy', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_state: 'blocked', billing_ai_active: false });
+    renderPage();
+
+    const notice = await screen.findByTestId('automation-billing-paused');
+    expect(notice).toHaveAttribute('data-overdue', 'false');
+    expect(notice).toHaveTextContent(/paused for this shop's subscription state/i);
+    expect(notice).not.toHaveTextContent(/overdue/i);
+  });
+
+  it('a blocked subscription with an unreadable standing never claims overdue either', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_state: 'blocked', billing_ai_active: false });
+    mockUseBillingStanding.mockReturnValue({ data: undefined, isPending: false, isError: true });
+    renderPage();
+
+    const notice = await screen.findByTestId('automation-billing-paused');
+    expect(notice).toHaveAttribute('data-overdue', 'false');
+    expect(notice).not.toHaveTextContent(/overdue/i);
+  });
+
+  it('an unknown subscription state renders neutral copy, not paused and not active', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_state: 'unknown', billing_ai_active: false });
+    renderPage();
+
+    const notice = await screen.findByTestId('automation-billing-unknown');
+    expect(notice).toHaveTextContent(/could not be verified right now/i);
+    expect(notice).not.toHaveTextContent(/overdue/i);
+    expect(screen.queryByTestId('automation-billing-paused')).toBeNull();
+  });
+
+  it('legacy payloads (no billing_ai_state) with billing_ai_active false resolve to unknown, never a billing cause', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_active: false });
+    renderPage();
+
+    const notice = await screen.findByTestId('automation-billing-unknown');
+    expect(notice).not.toHaveTextContent(/overdue/i);
+    expect(screen.queryByTestId('automation-billing-paused')).toBeNull();
+  });
+
+  it('keeps the known billing_ai_state when the PUT echo omits it', async () => {
+    mockGetShopAISettings.mockResolvedValue({ ...mockAISettings, billing_ai_state: 'blocked', billing_ai_active: false });
+    mockUseBillingStanding.mockReturnValue({ data: STANDING(true), isPending: false, isError: false });
+    let resolvePut: (value: unknown) => void = () => undefined;
+    mockUpdateShopAISettings.mockReturnValue(
+      new Promise((resolve) => { resolvePut = resolve; }),
+    );
+    renderPage();
+    await screen.findByTestId('automation-billing-paused');
+
+    fireEvent.click(screen.getByTestId('ai-reply-mode-auto'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+    await waitFor(() => expect(mockUpdateShopAISettings).toHaveBeenCalledTimes(1));
+    // The PUT response mirrors the saved settings WITHOUT the billing fields.
+    resolvePut({ ...mockAISettings, automation_mode: 'AUTO', auto_reply_enabled: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Merging the prior known state keeps the notice honest after save.
+    expect(screen.getByTestId('automation-billing-paused')).toHaveAttribute('data-overdue', 'true');
   });
 
   it('renders AUTO/DRAFT capability copy from the claim registry', async () => {

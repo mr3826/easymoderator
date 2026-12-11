@@ -182,6 +182,7 @@ function isKnownApiPath(path: string): boolean {
     '/api/channels/meta',
     '/api/audit',
     '/api/commercial/claims',
+    '/api/commercial/billing-standing',
     '/api/public/commercial-contract',
     // A6 W3: Phase 1 shell/dashboard read sources (D1 badges, D6 chip, D7).
     '/api/order/counts',
@@ -507,9 +508,10 @@ async function setupRoutes(page: Page, options: RouteOptions = {}): Promise<Rout
         return route.fulfill(jsonResponse({ id: 'audit-1' }, 201));
       }
 
-      // ADR-0011: the authenticated dashboard mounts the billing-standing banner,
-      // whose ClaimProvider evaluates claims for the usage-banner surface. An
-      // empty decision set is fail-closed: the banner renders nothing.
+      // ADR-0011: authenticated surfaces mount ClaimProviders (the shell banner
+      // is retired; standing is per-surface), so claim evaluation and the public
+      // contract are fetched with the app chrome. An empty decision set is
+      // fail-closed: no claim copy renders.
       //
       // The inbox's AI controls (draft suggestion, "AI is replying", Take over)
       // are gated by useSubscriptionFeatures, which now resolves the
@@ -552,6 +554,7 @@ async function setupRoutes(page: Page, options: RouteOptions = {}): Promise<Rout
           decisions,
         }));
       }
+      if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill(jsonResponse({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }));
 
       // The dashboard also resolves the public commercial contract (terms/price).
       if (path === '/api/public/commercial-contract' && method === 'GET') {

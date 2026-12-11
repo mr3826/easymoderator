@@ -22,6 +22,11 @@ const {
 } = require('./claim.registry');
 const claimGate = require('./claim-gate.service');
 const commercialQuery = require('./commercial-query.service');
+const {
+    hasOverdueBalance,
+    billingPayUrl,
+    OVERDUE_CLAIM_ID,
+} = require('./billing-standing.service');
 const { AppError } = require('../../utils/AppError');
 
 const DEFAULT_LOCALE = 'bn';
@@ -147,9 +152,46 @@ async function getBillingLines(req, res, next) {
     }
 }
 
+/**
+ * GET /api/commercial/billing-standing
+ * Read-only tenant standing derived from the booking-enforcement predicate
+ * (hasOverdueBalance) — one truth, no drift. Never reports false-clear on an
+ * evaluation failure: AppErrors pass through, anything else becomes a 503.
+ * No amounts, no PII — the fields are fixed by the merchant contract shape.
+ */
+async function getBillingStanding(req, res, next) {
+    try {
+        const shopId = requireShopId(req);
+        let overdue;
+        try {
+            overdue = await hasOverdueBalance(shopId);
+        } catch (error) {
+            if (error instanceof AppError) throw error;
+            throw new AppError(
+                'Billing standing could not be evaluated.',
+                503,
+                'BILLING_STANDING_UNAVAILABLE',
+            );
+        }
+        res.json({
+            success: true,
+            data: {
+                overdue,
+                contractVersion: COMMERCIAL_CONTRACT_VERSION,
+                dueDays: COMMERCIAL_CONTRACT.dueDays,
+                payUrl: billingPayUrl(),
+                claimId: OVERDUE_CLAIM_ID,
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
 module.exports = {
     merchantClaimDescriptors,
     getContract,
     getClaims,
     getBillingLines,
+    getBillingStanding,
 };

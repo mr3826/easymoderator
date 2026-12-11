@@ -981,11 +981,18 @@ describe('Commerce journey (contextual-commerce) — J10 one coherent multilingu
         );
         const summaryText = summaryRows.map((r) => r.content).join('\n');
         expect(summaryText).toMatch(/Denim Jeans · 32 x2 — ৳2580/);
+        // §5-revised: the summary ships Confirm/Edit/Cancel chips on the same
+        // turn — the copy must name the taps (confirmEligible no longer gates
+        // the option line).
+        expect(summaryText).toMatch(/pick an option below|নিচের অপশন/u);
 
         // Mission §5 integration: a quantity SELF-CORRECTION at the summary
         // ("না, ২টা না, একটা" = one, not two) edits the right line, re-renders,
         // and creates zero orders by itself.
+        const beforeEdit = await aiMessageIds(J.thread);
         await runInbound(J.thread, 'না, ২টা না, একটা');
+        const editReply = await newAiMessage(J.thread, beforeEdit);
+        expect(editReply.content).toMatch(/pick an option below|নিচের অপশন/u);
         session = await sessionFor();
         expect(session.current_step).toBe('ORDER_SUMMARY');
         expect(session.step_data.cart.map((l) => l.quantity)).toEqual([1, 1]);

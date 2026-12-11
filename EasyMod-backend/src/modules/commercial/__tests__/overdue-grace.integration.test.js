@@ -23,7 +23,7 @@ const {
     Conversation,
 } = require('../../entities');
 const orderService = require('../../order/order.service');
-const { assertBookingAllowed } = require('../billing-standing.service');
+const { assertBookingAllowed, hasOverdueBalance } = require('../billing-standing.service');
 const { isAiActive } = require('../../subscription/subscription.access');
 const { syncSchema, truncateAll } = require('../../../../tests/meta-e2e/fixtures');
 
@@ -146,6 +146,10 @@ describe('A7 overdue grace on PostgreSQL', () => {
                 code: 'BILLING_OVERDUE_BOOKING_BLOCKED',
             });
 
+        // Standing predicate (shared by the read endpoint and booking gate)
+        // reports the same overdue truth — one predicate, no drift.
+        await expect(hasOverdueBalance(shop.id)).resolves.toBe(true);
+
         // Automated replies are paused by the suspended subscription status
         // (the failed-payment reconciler is what sets it; this test pins the
         // access predicate C5 depends on).
@@ -172,6 +176,7 @@ describe('A7 overdue grace on PostgreSQL', () => {
         await subscription.reload();
 
         await expect(assertBookingAllowed(shop.id)).resolves.toBe(true);
+        await expect(hasOverdueBalance(shop.id)).resolves.toBe(false);
         expect(isAiActive(subscription)).toBe(true);
     });
 });

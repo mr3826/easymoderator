@@ -156,7 +156,7 @@ describe('A8 commercial tenant scope on PostgreSQL', () => {
         await sequelize.close();
     });
 
-    it('rejects a token whose shop claim the user is not a member of (403 on all three surfaces)', async () => {
+    it('rejects a token whose shop claim the user is not a member of (403 on all four surfaces)', async () => {
         // Shop-B user, token claiming shop A. Membership re-check fails before
         // any controller code runs.
         const forged = tokenFor(userB, shopA.id);
@@ -168,6 +168,9 @@ describe('A8 commercial tenant scope on PostgreSQL', () => {
             .set('Authorization', `Bearer ${forged}`)
             .expect(403);
         await request(app).get(`/api/commercial/billing-lines?invoiceId=${invoiceA.id}`)
+            .set('Authorization', `Bearer ${forged}`)
+            .expect(403);
+        await request(app).get('/api/commercial/billing-standing')
             .set('Authorization', `Bearer ${forged}`)
             .expect(403);
     });
@@ -237,5 +240,36 @@ describe('A8 commercial tenant scope on PostgreSQL', () => {
             .set('X-Shop-ID', shopA.id)
             .expect(403);
         expect(response.body.code).toBe('INVOICE_FORBIDDEN');
+    });
+
+    it('billing-standing is tenant-scoped: forged params ignored, foreign token 403', async () => {
+        await Invoice.update(
+            { status: 'overdue', due_date: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+            { where: { id: invoiceA.id } },
+        );
+
+        const standingA = await request(app)
+            .get('/api/commercial/billing-standing')
+            .set('Authorization', `Bearer ${tokenFor(userA, shopA.id)}`)
+            .expect(200);
+        expect(standingA.body.data).toMatchObject({
+            overdue: true,
+            claimId: 'billing.overdue_policy',
+            dueDays: 7,
+        });
+
+        // Shop B reads its OWN clear standing even while forging shop-A params.
+        const standingB = await request(app)
+            .get(`/api/commercial/billing-standing?shopId=${shopA.id}`)
+            .set('Authorization', `Bearer ${tokenFor(userB, shopB.id)}`)
+            .set('X-Shop-ID', shopA.id)
+            .expect(200);
+        expect(standingB.body.data.overdue).toBe(false);
+
+        // Membership failure precedes the controller: shop-B token claiming shop A is 403.
+        await request(app)
+            .get('/api/commercial/billing-standing')
+            .set('Authorization', `Bearer ${tokenFor(userB, shopA.id)}`)
+            .expect(403);
     });
 });
