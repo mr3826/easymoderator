@@ -1,0 +1,186 @@
+  console.log
+    🔴 Redis clients initialised (real ioredis)
+
+      at Object.log (src/config/redis.js:67:13)
+
+  console.log
+    {"level":"WARN","message":"VAPID keys not configured — web push disabled","timestamp":"2026-12-11T05:53:54.183Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"FIREBASE_SERVICE_ACCOUNT_JSON not set — FCM mobile push disabled","timestamp":"2026-12-11T05:53:54.222Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ BullMQ queue handles initialized
+
+      at QueueManager.log [as initializeQueues] (src/jobs/queue-manager.js:102:17)
+
+  console.log
+    ✅ Session store: Redis
+
+      at log (src/middleware/session.middleware.js:34:17)
+
+  console.log
+    {"level":"INFO","message":"[Sentry] SENTRY_DSN not set — error tracking disabled","timestamp":"2026-12-11T05:53:55.283Z","service":"easymod-api","environment":"test","requestId":"Sentry","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ Redis RateLimit (DB 12) connected
+
+      at EventEmitter.log (src/config/redis.js:50:44)
+
+  console.log
+    ✅ Redis connected successfully
+
+      at EventEmitter.log (src/utils/redis-client.js:110:21)
+
+  console.log
+    ✅ Redis ready for commands
+
+      at EventEmitter.log (src/utils/redis-client.js:122:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:53:56.185Z","service":"easymod-api","environment":"test","requestId":"1b212eb6-1ea6-42ac-9f43-004ffb1fff0d","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:53:56.671Z","service":"easymod-api","environment":"test","requestId":"1b212eb6-1ea6-42ac-9f43-004ffb1fff0d","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":476,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T05:53:56.707Z","service":"easymod-api","environment":"test","requestId":"34699fa0-bdd7-43b4-a414-c77c11af72e7","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T05:53:56.759Z","service":"easymod-api","environment":"test","requestId":"34699fa0-bdd7-43b4-a414-c77c11af72e7","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":36,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+(node:19572) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth-web-session.integration.test.js (8.683 s)
+  M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis)
+    ○ skipped two concurrent refreshes with the identical cookie: one wins, one 409s, no revocation
+    ○ skipped replaying an already-rotated token revokes all credentials, audits, and is surfaced with its own code
+    ○ skipped login-supersession is NOT replay: a fresh browser sign-in never revokes the new session
+    ○ skipped sequential single-client rotation keeps working (happy path)
+  M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)
+    × M01 AUTH-04: a shop switch in one browser does not drag another browser refresh context (1476 ms)
+    ○ skipped revoke-all kills access + refresh for EVERY browser immediately
+    ○ skipped revoke-others signs every other credential out and keeps the caller working
+    ○ skipped GET sessions reports the single-slot web model honestly
+    ○ skipped logout blast radius is pinned: other browsers lose refresh now, access until expiry
+  M01 web session — AUTH-01 account suspension enforcement (PostgreSQL + Redis)
+    ○ skipped web signin rejects a suspended account with 403 ACCOUNT_SUSPENDED and issues no cookies
+    ○ skipped native signin rejects a suspended account (shared resolver)
+    ○ skipped a suspended account cannot complete or restart a TOTP challenge
+    ○ skipped an in-flight web access token of a suspended account is refused at the perimeter
+    ○ skipped the web refresh cookie of a suspended account cannot rotate credentials
+    ○ skipped admin setUserStatus suspends immediately and reactivation restores sign-in
+
+  ● M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis) › M01 AUTH-04: a shop switch in one browser does not drag another browser refresh context
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "60794b47-0562-4649-8b50-a8d4b8ece566"
+    Received: "89f37da4-7d6c-4a95-af82-0c9dd26ad2d6"
+
+    [0m [90m 397 |[39m         expect(aRotated[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m 398 |[39m         [36mconst[39m aAccess [33m=[39m cookieValue(aRotated[33m,[39m [32m'access_token'[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 399 |[39m         expect(jwt[33m.[39mdecode(aAccess)[33m.[39mshopId)[33m.[39mtoBe(fixture[33m.[39mshop[33m.[39mid)[33m;[39m
+     [90m     |[39m                                            [31m[1m^[22m[39m
+     [90m 400 |[39m
+     [90m 401 |[39m         [90m// Legacy token without a shopId claim still falls back to the[39m
+     [90m 402 |[39m         [90m// user-level last-selected shop.[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth-web-session.integration.test.js:399:44)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 14 skipped, 15 total
+Snapshots:   0 total
+Time:        8.815 s, estimated 22 s
+Ran all test suites matching src/modules/auth/__tests__/auth-web-session.integration.test.js with tests matching "shop switch".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?
+(node:19972) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth.security.test.js (5.36 s)
+  Auth Security Fixes
+    Token Version - Password Reset Invalidation
+      ○ skipped should reject access token after password reset (token_version incremented)
+      ○ skipped rejects a concurrent replay when the atomic token claim loses the race
+      ○ skipped should allow access with new token after password reset
+    M01 AUTH-08 reset email honesty and strict invalidation
+      × audits + alerts and reports sent:false when the provider rejects the reset email (13 ms)
+      √ keeps the HTTP response generically successful despite delivery failure (anti-enumeration) (94 ms)
+      × fails closed (503 + rollback) when the strict revocation cache cannot be confirmed (12 ms)
+    2FA Verify - httpOnly Cookies Security
+      ○ skipped should NOT return tokens in 2FA verify response body
+    Refresh Token - Requires shopId
+      ○ skipped should reject refresh when user has no last_logged_shop_id
+    Refresh Token - SHA-256 Hashing
+      ○ skipped should use SHA-256 hash for refresh token comparison
+    Session Creation - Token Not Exposed
+      ○ skipped should NOT return sessionToken in create session response
+    2FA Verify - Rate Limiting
+      ○ skipped should rate limit 2FA verify attempts
+    Logout - Cookie Clearing
+      ○ skipped should clear cookies on logout
+    Token Blacklist - digest keys (M01 AUTH-14)
+      ○ skipped stores only a SHA-256 digest key after logout — never the raw JWT
+      ○ skipped still honours a legacy raw-key entry during the transition window
+      ○ skipped recognises the digest key as authoritative
+    Token Blacklist - TTL Calculation
+      ○ skipped should not extend TTL for expired tokens
+
+  ● Auth Security Fixes › M01 AUTH-08 reset email honesty and strict invalidation › audits + alerts and reports sent:false when the provider rejects the reset email
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 1
+
+      Object {
+    -   "sent": false,
+    +   "sent": true,
+      }
+
+    [0m [90m 330 |[39m                 [36mconst[39m result [33m=[39m [36mawait[39m authService[33m.[39mrequestPasswordReset([32m'test@example.com'[39m)[33m;[39m
+     [90m 331 |[39m
+    [31m[1m>[22m[39m[90m 332 |[39m                 expect(result)[33m.[39mtoEqual({ sent[33m:[39m [36mfalse[39m })[33m;[39m
+     [90m     |[39m                                [31m[1m^[22m[39m
+     [90m 333 |[39m                 expect(logSpy)[33m.[39mtoHaveBeenCalledWith(expect[33m.[39mobjectContaining({
+     [90m 334 |[39m                     action[33m:[39m [32m'PASSWORD_RESET_EMAIL_FAILED'[39m[33m,[39m
+     [90m 335 |[39m                 }))[33m;[39m[0m
+
+      at Object.toEqual (src/modules/auth/__tests__/auth.security.test.js:332:32)
+
+  ● Auth Security Fixes › M01 AUTH-08 reset email honesty and strict invalidation › fails closed (503 + rollback) when the strict revocation cache cannot be confirmed
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 503
+    Received: 200
+
+    [0m [90m 378 |[39m                 [33m.[39msend({ token[33m:[39m [32m'raw'[39m[33m,[39m password[33m:[39m [32m'New-password-123!'[39m })[33m;[39m
+     [90m 379 |[39m
+    [31m[1m>[22m[39m[90m 380 |[39m             expect(res[33m.[39mstatus)[33m.[39mtoBe([35m503[39m)[33m;[39m
+     [90m     |[39m                                [31m[1m^[22m[39m
+     [90m 381 |[39m             expect(mockTransaction[33m.[39mrollback)[33m.[39mtoHaveBeenCalled()[33m;[39m
+     [90m 382 |[39m         })[33m;[39m
+     [90m 383 |[39m     })[33m;[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth.security.test.js:380:32)
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 13 skipped, 1 passed, 16 total
+Snapshots:   0 total
+Time:        5.492 s, estimated 6 s
+Ran all test suites matching src/modules/auth/__tests__/auth.security.test.js with tests matching "AUTH-08".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

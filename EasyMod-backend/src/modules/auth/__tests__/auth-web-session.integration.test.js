@@ -363,6 +363,54 @@ describe('M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)', (
         });
         expect(logoutAudit).toBe(1);
     });
+    test('M01 AUTH-04: a shop switch in one browser does not drag another browser refresh context', async () => {
+        const jwt = require('jsonwebtoken');
+        const config = require('../../../config/config');
+        const fixture = await makeUserWithShop('shop-claim');
+        track(fixture);
+
+        // Second shop membership for the same user.
+        const { v4: uuidv4 } = require('uuid');
+        const shop2 = await Shop.create({
+            unique_code: `MW2-${uuidv4()}`.slice(0, 20),
+            tenant_id: fixture.tenant.id,
+            shop_name: 'M01 Second Shop',
+            name: 'M01 Second Shop',
+            is_active: true,
+        });
+        shopIds.push(shop2.id);
+        await UserShop.create({ user_id: fixture.user.id, shop_id: shop2.id, role: 'owner', is_active: true });
+
+        // Browser A signs in (lands on shop1) and holds its own cookie.
+        const a = await request(app).post('/api/auth/signin')
+            .send({ email: fixture.user.email, password: PASSWORD });
+        expect(a.status).toBe(200);
+        const aRefresh = cookieValue(a, 'refresh_token');
+
+        // Browser B switches the account's last-selected shop to shop2.
+        await User.update({ last_logged_shop_id: shop2.id }, { where: { id: fixture.user.id } });
+
+        // A's refresh must stay in A's shop context (claim), not follow the
+        // user-level switch.
+        const aRotated = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${aRefresh}`]);
+        expect(aRotated.status).toBe(200);
+        const aAccess = cookieValue(aRotated, 'access_token');
+        expect(jwt.decode(aAccess).shopId).toBe(fixture.shop.id);
+
+        // Legacy token without a shopId claim still falls back to the
+        // user-level last-selected shop.
+        const legacy = jwt.sign(
+            { userId: fixture.user.id, tokenVersion: (await User.findByPk(fixture.user.id)).token_version, mfaVerified: false },
+            config.jwtRefreshSecret,
+            { algorithm: 'HS256', expiresIn: '7d' },
+        );
+        await User.update({ refresh_token: require('crypto').createHash('sha256').update(legacy).digest('hex') }, { where: { id: fixture.user.id } });
+        const legacyRefresh = await request(app).post('/api/auth/refresh')
+            .set('Cookie', [`refresh_token=${legacy}`]);
+        expect(legacyRefresh.status).toBe(200);
+        expect(jwt.decode(cookieValue(legacyRefresh, 'access_token')).shopId).toBe(shop2.id);
+    });
 });
 
 describe('M01 web session — AUTH-01 account suspension enforcement (PostgreSQL + Redis)', () => {

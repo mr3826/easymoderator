@@ -47,12 +47,25 @@ const cookieDomainOption = (req) => {
     return domain ? { domain } : {};
 };
 
+// M01 AUTH-09 hygiene: cookie lifetimes follow the EFFECTIVE JWT lifetimes
+// instead of hard-coded constants (previously a 24 h access cookie shadowed a
+// 15-minute production access JWT, and a 7 d refresh cookie silently capped a
+// 30 d dev JWT). Values stay sane if the config strings are exotic.
+const parseDurationMs = (value, fallbackMs) => {
+    const match = /^(\d+)\s*(ms|s|m|h|d)?$/i.exec(String(value || '').trim());
+    if (!match) return fallbackMs;
+    const n = Number(match[1]);
+    if (!Number.isFinite(n) || n <= 0) return fallbackMs;
+    const unitMs = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[(match[2] || 'ms').toLowerCase()];
+    return n * unitMs;
+};
+
 const COOKIE_OPTIONS_ACCESS = (req) => ({
     httpOnly: true,
     secure: isProduction(),
     sameSite: SAME_SITE(),
     path: '/',
-    maxAge: 24 * 60 * 60 * 1000,
+    maxAge: parseDurationMs(config.jwtAccessExpiresIn, 24 * 60 * 60 * 1000),
     ...cookieDomainOption(req)
 });
 
@@ -65,7 +78,7 @@ const COOKIE_OPTIONS_REFRESH = (req) => ({
     // Cookie Path matching happens in the browser before Caddy rewrites, so
     // '/' is the only single scope that supports both URL shapes.
     path: '/',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    maxAge: parseDurationMs(config.jwtRefreshExpiresIn, 7 * 24 * 60 * 60 * 1000),
     ...cookieDomainOption(req)
 });
 

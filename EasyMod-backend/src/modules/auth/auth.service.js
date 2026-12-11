@@ -253,6 +253,7 @@ const createUserWithShop = async (userData) => {
         });
         const refreshToken = generateRefreshToken({
             userId: user.id,
+            shopId: shop.id, // M01 AUTH-04 (Option B): per-cookie shop context
             tokenVersion: user.token_version,
             mfaVerified: false,
         });
@@ -506,6 +507,11 @@ const issueWebTokenPair = async (user, shopId, {
     });
     const refreshToken = generateRefreshToken({
         userId: user.id,
+        // M01 AUTH-04 (Option B): the web refresh token carries the browser's
+        // own shop context so a switch in one browser does not drag another
+        // browser's next refresh to a different shop. Legacy cookies without
+        // this claim fall back to last_logged_shop_id (see validateRefreshToken).
+        shopId: shopId ?? null,
         tokenVersion: user.token_version,
         mfaVerified,
         bootstrapOperator,
@@ -655,7 +661,37 @@ const requestPasswordReset = async (email) => {
     );
 
     const { subject, html, text } = passwordResetEmail(resetUrl);
-    await emailService.sendEmail({ to: user.email, subject, html, text });
+    // M01 AUTH-08: delivery failure is an operational event, never a silent
+    // success. sendEmail resolves {sent:false,...} instead of throwing, so the
+    // result must be checked; the HTTP response stays the generic 200
+    // (anti-enumeration), but ops get an audit row + alert they can act on.
+    const emailResult = await emailService.sendEmail({ to: user.email, subject, html, text });
+    if (!emailResult || emailResult.sent === false) {
+        try {
+            const { createLogger } = require('../../utils/structured-logger');
+            createLogger('auth').error('Password reset email delivery failed', {
+                userId: user.id,
+                reason: emailResult?.error || 'unknown',
+            });
+        } catch (_) { /* logging must not mask the signal below */ }
+        try {
+            const auditService = require('../audit/audit.service');
+            await auditService.logOperation({
+                userId: user.id,
+                shopId: null,
+                action: 'PASSWORD_RESET_EMAIL_FAILED',
+                resourceType: 'USER',
+                resourceId: user.id,
+                metadata: { timestamp: new Date().toISOString() },
+            });
+            const { opsAlert } = require('../../utils/ops-alert');
+            await opsAlert('Password reset email delivery failed', {
+                detail: 'Reset token was created but the email was not accepted by the provider.',
+                context: { userId: user.id },
+            });
+        } catch (_) { /* alert failure never blocks the flow */ }
+        return { sent: false };
+    }
 
     return { sent: true };
 };
@@ -669,7 +705,6 @@ const resetPassword = async (rawToken, newPassword) => {
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const hashedPassword = await hashPassword(newPassword);
 
-    let resetUserId;
     const t = await sequelize.transaction();
     try {
         const record = await PasswordResetToken.findOne({
@@ -684,7 +719,6 @@ const resetPassword = async (rawToken, newPassword) => {
         if (!record) {
             throw new AppError('Invalid or expired reset token', 400);
         }
-        resetUserId = record.user_id;
 
         // The conditional UPDATE is the one-time claim. Two concurrent
         // requests may both read the unused row, but only one can change it
@@ -710,26 +744,25 @@ const resetPassword = async (rawToken, newPassword) => {
             throw new AppError('Invalid or expired reset token', 400);
         }
 
-        // Update password and increment token_version in the same transaction
-        // as the one-time claim. Incrementing token_version invalidates all
-        // existing access tokens.
+        // Update the password in the same transaction as the one-time claim.
+        // M01 AUTH-08: credential invalidation now runs through the shared
+        // invalidateUserSessions service (row lock, token_version bump, slot
+        // clear, STRICT Redis write + read-back confirmation) instead of a
+        // literal bump plus a fire-and-forget cache delete. If the revocation
+        // cache cannot be confirmed, the whole transaction fails closed with
+        // 503: the token stays unconsumed and the password unchanged — no
+        // ≤60 s window where old access tokens still pass on a stale cache.
         await user.update({
             password: hashedPassword,
-            refresh_token: null,
-            token_version: sequelize.literal('token_version + 1'),
             must_change_password: false,
             temporary_password_expires_at: null,
         }, { transaction: t });
+        await invalidateUserSessions(record.user_id, { transaction: t });
         await t.commit();
     } catch (err) {
         await t.rollback();
         throw err;
     }
-
-    // Invalidate the token_version cache entry so the next request hits the DB
-    // and picks up the new version immediately, rather than serving a stale hit
-    // that would allow the old token to pass for up to 60 more seconds.
-    await cacheService.delete(`user:${resetUserId}:token_version`);
 
     return { success: true };
 };
@@ -811,7 +844,11 @@ const validateRefreshToken = async (refreshToken) => {
             throw new AppError('Invalid refresh token', 401);
         }
 
-        const selectedShopId = user.last_logged_shop_id || null;
+        // M01 AUTH-04 (Option B): prefer the shop context this very cookie was
+        // issued for; legacy refresh tokens (no claim) keep using the
+        // user-level last-selected shop. Either way the live membership check
+        // below remains the authority.
+        const selectedShopId = decoded.shopId ?? user.last_logged_shop_id ?? null;
 
         // Refresh tokens can outlive a UserShop deactivation. Merchant data
         // requires an active membership; an internal Growth OS role is not a
@@ -838,6 +875,7 @@ const validateRefreshToken = async (refreshToken) => {
         // a successful refresh.
         const nextRefreshToken = generateRefreshToken({
             userId: user.id,
+            shopId: selectedShopId, // M01 AUTH-04: carry the browser's context through rotation
             tokenVersion: user.token_version,
             mfaVerified: decoded.mfaVerified === true,
         });
@@ -890,7 +928,7 @@ const validateRefreshToken = async (refreshToken) => {
             accessToken,
             refreshToken: nextRefreshToken,
             userId: user.id,
-            shopId: user.last_logged_shop_id,
+            shopId: selectedShopId,
         };
     } catch (error) {
         // Revocation-state errors must surface with their own code so clients

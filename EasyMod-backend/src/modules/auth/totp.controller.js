@@ -133,6 +133,7 @@ const verify = async (req, res, next) => {
         });
         const refreshToken = generateRefreshToken({
             userId: user.id,
+            shopId, // M01 AUTH-04: carry the resolved shop context in the cookie
             tokenVersion: user.token_version,
             mfaVerified: true,
             bootstrapOperator: isInitialBootstrapUser,
