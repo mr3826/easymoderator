@@ -41,6 +41,23 @@ Evidence files live in `evidence/` (RED/GREEN logs, probe transcripts); every FI
 
 Branch feat/independent-web-sessions-20261211 (base 355176a5): channel migration 20261211_001, WEB_SESSIONS_ENABLED issuance flag (acceptance unconditional), channel-aware sid fork (row-authoritative + chan cross-check), per-session CAS + 5s grace + session-scoped replay revocation (epoch remains account-wide), session-scoped logout/revoke-others, per-channel caps (3 native/10 web), POST /api/shop/switch restored (was a dead client path), native endpoints refuse web rows and vice versa, growth web-sid proven end-to-end, legacy slot bounded by WEB_SESSIONS_LEGACY_CUTOVER_MS with ledgered removal. AUTH-25's benign-race contract preserved at session scope. Follow-ups: flag flip window; legacy-fallback removal PR after cutover+7d.
 
+## A7 reviewer findings (independent web sessions) and dispositions
+
+| ID | Finding (A7) | Grade | Disposition |
+|---|---|---|---|
+| WS-01 | /shop/switch registered after router.use(authenticate) -> blanket membership gate shadowed the recovery escape hatch (revoked current shop could not switch out) | Important | FIXED: route moved above the blanket gate (RED->GREEN, revoked-current switch now 200) |
+| WS-02 | Legacy sid-less switch updated last_logged_shop_id but the (unrotated) refresh cookie still carried the old shopId claim, which the refresh path prefers -> switch reverted next refresh (whole flag-off phase) | Important | FIXED: legacy callers get a rotated full pair (+ session upgrade when issuance on) |
+| WS-03 | /api/shop/switch not in SUSPENSION_EXEMPT_PREFIXES -> suspended-subscription multi-shop merchant stranded in the suspended shop | Important | FIXED: prefix exempted (handler still membership-gates target) |
+| WS-04 | switch handler is_active check was dead code (attribute not selected) | Minor | FIXED: is_active added to the read |
+| WS-05 | revoke-others honored body currentSessionId over the token sid (self-evict/shield footgun) | Minor | FIXED: sid wins on the session path |
+| WS-06/07 | lineage-hash write unguarded in issuance / signup degrade left a doomed sid row | Minor | FIXED: guarded + deactivate-on-failure, fail-closed |
+| WS-08 | proof-less native logout acted on web-channel rows (asymmetry) | Minor | FIXED: web rows refused on all native ops |
+| WS-09 | concurrent-signin count-then-create can overshoot the web cap (13/10 observed) | Minor | DEFERRED: bounded, self-corrects on next login, no cross-channel eviction; advisory lock not warranted at pilot scale |
+| WS-10 | cutover bound bypassed by a timestampless (no-iat) sid-less token under flag ON | Minor | FIXED: finite iat required |
+| WS-11 | honesty/coverage nits (single_slot comments, maxSessions reported 3 for web, no committed flag-off revoke-others pin) | Minor | FIXED: per-channel caps in listing, comments corrected, legacy revoke-others epoch+reissue now pinned |
+
+Non-weakening audit: token_version cache shape, is_active perimeter, blacklist digest dual-read, legacy slot CAS + user-keyed grace, TOTP service, native response shapes, CSRF/CORS/rate-limits, and the growth founder-MFA decision comment are all zero-diff or verified unchanged.
+
 Reviewer findings from Phase 4 (A6, fresh context, `6b4561ce..07f7f9b2`): AUTH-25..32 appended below; AUTH-01..24 verdicts CONFIRMED_CLOSED with AUTH-03 reopened-then-fixed (AUTH-25).
 
 ## A6 findings and dispositions
