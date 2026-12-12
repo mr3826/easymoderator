@@ -1855,7 +1855,34 @@ paths:
       parameters:
         - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 180, default: 30 } }
       responses:
-        '200': { description: Summary }
+        '200':
+          description: 'Summary; converted_outcomes extends CONVERTED opportunities to shared-classifier delivery outcomes (M09)'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      window_days: { type: integer }
+                      detected: { type: integer }
+                      by_status: { type: object }
+                      by_strength: { type: object }
+                      conversion_rate: { type: number, nullable: true }
+                      median_minutes_to_action: { type: integer, nullable: true }
+                      median_minutes_to_order: { type: integer, nullable: true }
+                      converted_outcomes:
+                        type: object
+                        description: 'Additive (M09). Outcomes of converted orders via the shared classifier; complete=false when the scan hit its 20000-row cap, a CONVERTED row lacks an order reference, or a referenced order no longer exists.'
+                        properties:
+                          delivered: { type: integer }
+                          returned: { type: integer }
+                          cancelled: { type: integer }
+                          in_progress: { type: integer }
+                          orders_scanned: { type: integer }
+                          complete: { type: boolean }
   /customer-intelligence/opportunities/{opportunityId}/contacted:
     post:
       tags: [CustomerIntelligence]

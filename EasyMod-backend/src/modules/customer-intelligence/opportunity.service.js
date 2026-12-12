@@ -19,7 +19,8 @@ const { AppError } = require('../../utils/AppError');
 const { createLogger } = require('../../utils/structured-logger');
 const metrics = require('../pilot-features/pilot-metrics');
 const signalsLib = require('./opportunity-signals');
-const { loadOrdersForCustomers, findCustomersByPhone } = require('./customer-orders');
+const { loadOrdersForCustomers, findCustomersByPhone, ORDER_FACT_ATTRIBUTES } = require('./customer-orders');
+const { classifyOrderOutcome, OUTCOMES } = require('./order-outcome');
 const { contactability } = require('./contactability');
 
 const logger = createLogger('SalesOpportunities');
@@ -37,6 +38,10 @@ const CONFIG = Object.freeze({
     MAX_MESSAGES: 5000,
     MAX_LIVE_FOR_CONVERSION: 500,
 });
+
+// Row cap of the summary scan (was an inline literal); hitting it is reported
+// as converted_outcomes.complete=false rather than silently truncating.
+const SUMMARY_SCAN_CAP = 20000;
 
 const entities = () => require('../entities');
 const OrderSessionModel = () => require('../order/order-session.entity');
@@ -545,6 +550,37 @@ const median = (values) => {
 };
 
 /**
+ * M09: delivery outcomes of converted opportunities, through the SAME shared
+ * classifier Customer 360 and Order Confidence use (order-outcome.js) — one
+ * shop-scoped order read, no second authority. `complete:false` is honest:
+ * it means the opportunity scan hit its row cap, a CONVERTED row carried no
+ * order reference, or a referenced order row no longer exists.
+ */
+async function convertedOrderOutcomes(shopId, orderIds, { missingRefs = 0, scanCapped = false } = {}) {
+    const outcomes = {
+        delivered: 0, returned: 0, cancelled: 0, in_progress: 0,
+        orders_scanned: 0,
+        complete: missingRefs === 0 && !scanCapped,
+    };
+    if (!orderIds.size) return outcomes;
+    const { Order } = entities();
+    const orders = await Order.findAll({
+        where: { shop_id: shopId, id: { [Op.in]: [...orderIds] } },
+        attributes: ORDER_FACT_ATTRIBUTES,
+    });
+    outcomes.orders_scanned = orders.length;
+    if (orders.length < orderIds.size) outcomes.complete = false;
+    for (const order of orders) {
+        const outcome = classifyOrderOutcome(order);
+        if (outcome === OUTCOMES.DELIVERED) outcomes.delivered += 1;
+        else if (outcome === OUTCOMES.RETURNED) outcomes.returned += 1;
+        else if (outcome === OUTCOMES.CANCELLED) outcomes.cancelled += 1;
+        else outcomes.in_progress += 1;
+    }
+    return outcomes;
+}
+
+/**
  * Pilot measurement: how many opportunities were found and what happened to
  * them. Conversion rate is over resolved opportunities only, so still-open
  * ones do not dilute it. No revenue is claimed here.
@@ -554,19 +590,25 @@ async function summary(shopId, { days = 30 } = {}) {
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const rows = await CustomerOpportunity.findAll({
         where: { shop_id: shopId, detected_at: { [Op.gte]: since } },
-        attributes: ['status', 'strength', 'detected_at', 'actioned_at', 'resolved_at'],
-        limit: 20000,
+        attributes: ['status', 'strength', 'detected_at', 'actioned_at', 'resolved_at', 'converted_order_id'],
+        limit: SUMMARY_SCAN_CAP,
     });
     const byStatus = { OPEN: 0, ACTIONED: 0, CONVERTED: 0, DISMISSED: 0, EXPIRED: 0 };
     const byStrength = { HIGH: 0, MEDIUM: 0 };
     const minutesToAction = [];
     const minutesToOrder = [];
+    const convertedOrderIds = new Set();
+    let convertedWithoutRef = 0;
     for (const row of rows) {
         byStatus[row.status] = (byStatus[row.status] || 0) + 1;
         byStrength[row.strength] = (byStrength[row.strength] || 0) + 1;
         if (row.actioned_at) minutesToAction.push(Math.round((ms(row.actioned_at) - ms(row.detected_at)) / 60000));
-        if (row.status === 'CONVERTED' && row.resolved_at) {
-            minutesToOrder.push(Math.round((ms(row.resolved_at) - ms(row.detected_at)) / 60000));
+        if (row.status === 'CONVERTED') {
+            if (row.resolved_at) {
+                minutesToOrder.push(Math.round((ms(row.resolved_at) - ms(row.detected_at)) / 60000));
+            }
+            if (row.converted_order_id) convertedOrderIds.add(String(row.converted_order_id));
+            else convertedWithoutRef += 1;
         }
     }
     const resolved = byStatus.CONVERTED + byStatus.DISMISSED + byStatus.EXPIRED;
@@ -578,6 +620,10 @@ async function summary(shopId, { days = 30 } = {}) {
         conversion_rate: resolved ? Math.round((byStatus.CONVERTED / resolved) * 1000) / 1000 : null,
         median_minutes_to_action: median(minutesToAction.filter((m) => m >= 0)),
         median_minutes_to_order: median(minutesToOrder.filter((m) => m >= 0)),
+        converted_outcomes: await convertedOrderOutcomes(shopId, convertedOrderIds, {
+            missingRefs: convertedWithoutRef,
+            scanCapped: rows.length >= SUMMARY_SCAN_CAP,
+        }),
     };
 }
 
