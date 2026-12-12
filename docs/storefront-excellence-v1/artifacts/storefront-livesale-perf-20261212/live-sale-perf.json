@@ -1,0 +1,1340 @@
+{
+  "measuredAt": "2026-12-12T13:34:52.135Z",
+  "subject": "M12 live-sale storefront workload (production bundle + mock API harness)",
+  "baseUrl": "http://127.0.0.1:4286",
+  "environment": {
+    "browser": "Chromium via Playwright (headless)",
+    "network": "CDP emulateNetworkConditions: 150 ms latency, 1.6 Mbps down, 750 Kbps up, cellular4g",
+    "cpuThrottleRate": 4,
+    "viewports": [
+      "390x844",
+      "1440x844"
+    ],
+    "mockHarness": "page.route fulfills all /api/** storefront endpoints instantly (Playwright route fulfil bypasses CDP network emulation); static assets/JS/CSS from vite preview DO see the 4G profile",
+    "server": "vite preview (npm run build output, VITE_API_BASE_URL=/api), production code-split bundle",
+    "fieldData": false,
+    "machine": {
+      "cpus": 8,
+      "platform": "Windows_NT 10.0.26300",
+      "note": "concurrent backend jest workers were running during capture; numbers carry that noise"
+    }
+  },
+  "fixture": {
+    "store": "Rina Saree Boutique",
+    "products": 12,
+    "deepLinkProduct": "d0a10000-0700-4007-8007-000000000007",
+    "interactionProduct": {
+      "id": "d0a10000-0400-4004-8004-000000000004",
+      "name": "Katan Saree",
+      "variantPrice": 2450
+    },
+    "checkout": "COD single item; quote = price + 60 delivery; mock drifts +50 once (CHECKOUT_TOTAL_CHANGED) to exercise the reconfirm path",
+    "campaigns": [
+      "night-live-1203"
+    ]
+  },
+  "totals": {
+    "expectedQuoteTotal": 2510,
+    "expectedConfirmedTotal": 2560
+  },
+  "runs": [
+    {
+      "trial": 1,
+      "viewportWidth": 390,
+      "mobileEmulation": true,
+      "storeHeadingVisibleMs": 8869,
+      "deepLinkDialogOpenMs": 9453,
+      "httpStatus": 200,
+      "deepLink": {
+        "lcpMs": 8684,
+        "lcpTag": "P",
+        "cls": 0.1849,
+        "paintTimingsMs": {
+          "first-paint": 6412,
+          "first-contentful-paint": 7268
+        },
+        "ttfbMs": 348,
+        "domContentLoadedMs": 3447,
+        "loadMs": 4766,
+        "resourceCount": 26,
+        "resourceTransferBytes": 381216,
+        "largestResources": [
+          {
+            "url": "/assets/index-gTe0k_aH.js",
+            "transferBytes": 153664,
+            "durationMs": 1998
+          },
+          {
+            "url": "/assets/react-vendor-CCzBHvtl.js",
+            "transferBytes": 46093,
+            "durationMs": 1127
+          },
+          {
+            "url": "/assets/AuthProvider-Cr7cyN-K.js",
+            "transferBytes": 40864,
+            "durationMs": 1574
+          },
+          {
+            "url": "/assets/router-vendor-KIfxHiUs.js",
+            "transferBytes": 31973,
+            "durationMs": 1371
+          },
+          {
+            "url": "/assets/index-R3FQukdQ.css",
+            "transferBytes": 26595,
+            "durationMs": 1159
+          }
+        ],
+        "longTaskCount": 10,
+        "longTaskTotalMs": 2939,
+        "url": "/store/night-live?lang=bn&c=night-live-1203&p=<uuid>"
+      },
+      "catalogHeadingVisibleMs": 3453,
+      "catalogGridReadyMs": 3475,
+      "detailOpenMs": 391,
+      "addToCartMs": 481,
+      "quoteUpdateMs": 1438,
+      "driftDetectedMs": 590,
+      "reconfirmToConfirmedMs": 367,
+      "checkoutEndToEndMs": 1151,
+      "catalogFinalCls": 0.3355,
+      "receipt": {
+        "lcpMs": 1116,
+        "lcpTag": "P",
+        "cls": 0.0019,
+        "paintTimingsMs": {
+          "first-paint": 668,
+          "first-contentful-paint": 896
+        },
+        "ttfbMs": 8,
+        "domContentLoadedMs": 295,
+        "loadMs": 359,
+        "resourceCount": 17,
+        "resourceTransferBytes": 3299,
+        "largestResources": [
+          {
+            "url": "/css2",
+            "transferBytes": 1294,
+            "durationMs": 179
+          },
+          {
+            "url": "/api/storefront/public/receipt/mocktokenmocktokenmocktokenmocktoken01",
+            "transferBytes": 897,
+            "durationMs": 3
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 4
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 3
+          },
+          {
+            "url": "/api/csrf",
+            "transferBytes": 354,
+            "durationMs": 3
+          }
+        ],
+        "longTaskCount": 7,
+        "longTaskTotalMs": 930,
+        "contentVisibleMs": 2991,
+        "httpStatus": 200,
+        "url": "/store/night-live/receipt/<token>?lang=bn"
+      },
+      "consoleErrors": [
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 409 (Conflict)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        }
+      ],
+      "unexpectedApiRequests": [
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me"
+      ],
+      "checkoutAttempts": 2
+    },
+    {
+      "trial": 2,
+      "viewportWidth": 390,
+      "mobileEmulation": true,
+      "storeHeadingVisibleMs": 8217,
+      "deepLinkDialogOpenMs": 8234,
+      "httpStatus": 200,
+      "deepLink": {
+        "lcpMs": 5912,
+        "lcpTag": "P",
+        "cls": 0.2162,
+        "paintTimingsMs": {
+          "first-paint": 3056,
+          "first-contentful-paint": 3868
+        },
+        "ttfbMs": 12,
+        "domContentLoadedMs": 610,
+        "loadMs": 1466,
+        "resourceCount": 26,
+        "resourceTransferBytes": 381216,
+        "largestResources": [
+          {
+            "url": "/assets/index-gTe0k_aH.js",
+            "transferBytes": 153664,
+            "durationMs": 1804
+          },
+          {
+            "url": "/assets/react-vendor-CCzBHvtl.js",
+            "transferBytes": 46093,
+            "durationMs": 1190
+          },
+          {
+            "url": "/assets/AuthProvider-Cr7cyN-K.js",
+            "transferBytes": 40864,
+            "durationMs": 1357
+          },
+          {
+            "url": "/assets/router-vendor-KIfxHiUs.js",
+            "transferBytes": 31973,
+            "durationMs": 1158
+          },
+          {
+            "url": "/assets/index-R3FQukdQ.css",
+            "transferBytes": 26595,
+            "durationMs": 830
+          }
+        ],
+        "longTaskCount": 11,
+        "longTaskTotalMs": 4162,
+        "url": "/store/night-live?lang=bn&c=night-live-1203&p=<uuid>"
+      },
+      "catalogHeadingVisibleMs": 3344,
+      "catalogGridReadyMs": 3366,
+      "detailOpenMs": 323,
+      "addToCartMs": 622,
+      "quoteUpdateMs": 1548,
+      "driftDetectedMs": 519,
+      "reconfirmToConfirmedMs": 396,
+      "checkoutEndToEndMs": 1201,
+      "catalogFinalCls": 0.3355,
+      "receipt": {
+        "lcpMs": 1268,
+        "lcpTag": "P",
+        "cls": 0.0029,
+        "paintTimingsMs": {
+          "first-paint": 796,
+          "first-contentful-paint": 1024
+        },
+        "ttfbMs": 7,
+        "domContentLoadedMs": 300,
+        "loadMs": 505,
+        "resourceCount": 17,
+        "resourceTransferBytes": 3299,
+        "largestResources": [
+          {
+            "url": "/css2",
+            "transferBytes": 1294,
+            "durationMs": 165
+          },
+          {
+            "url": "/api/storefront/public/receipt/mocktokenmocktokenmocktokenmocktoken01",
+            "transferBytes": 897,
+            "durationMs": 5
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 3
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 8
+          },
+          {
+            "url": "/api/csrf",
+            "transferBytes": 354,
+            "durationMs": 4
+          }
+        ],
+        "longTaskCount": 7,
+        "longTaskTotalMs": 846,
+        "contentVisibleMs": 3204,
+        "httpStatus": 200,
+        "url": "/store/night-live/receipt/<token>?lang=bn"
+      },
+      "consoleErrors": [
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 409 (Conflict)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        }
+      ],
+      "unexpectedApiRequests": [
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me"
+      ],
+      "checkoutAttempts": 2
+    },
+    {
+      "trial": 3,
+      "viewportWidth": 390,
+      "mobileEmulation": true,
+      "storeHeadingVisibleMs": 7075,
+      "deepLinkDialogOpenMs": 7093,
+      "httpStatus": 200,
+      "deepLink": {
+        "lcpMs": 5096,
+        "lcpTag": "P",
+        "cls": 0.2607,
+        "paintTimingsMs": {
+          "first-paint": 2892,
+          "first-contentful-paint": 3512
+        },
+        "ttfbMs": 11,
+        "domContentLoadedMs": 595,
+        "loadMs": 1509,
+        "resourceCount": 26,
+        "resourceTransferBytes": 381216,
+        "largestResources": [
+          {
+            "url": "/assets/index-gTe0k_aH.js",
+            "transferBytes": 153664,
+            "durationMs": 1823
+          },
+          {
+            "url": "/assets/react-vendor-CCzBHvtl.js",
+            "transferBytes": 46093,
+            "durationMs": 1206
+          },
+          {
+            "url": "/assets/AuthProvider-Cr7cyN-K.js",
+            "transferBytes": 40864,
+            "durationMs": 1373
+          },
+          {
+            "url": "/assets/router-vendor-KIfxHiUs.js",
+            "transferBytes": 31973,
+            "durationMs": 1172
+          },
+          {
+            "url": "/assets/index-R3FQukdQ.css",
+            "transferBytes": 26595,
+            "durationMs": 856
+          }
+        ],
+        "longTaskCount": 9,
+        "longTaskTotalMs": 3402,
+        "url": "/store/night-live?lang=bn&c=night-live-1203&p=<uuid>"
+      },
+      "catalogHeadingVisibleMs": 3505,
+      "catalogGridReadyMs": 3531,
+      "detailOpenMs": 347,
+      "addToCartMs": 496,
+      "quoteUpdateMs": 1325,
+      "driftDetectedMs": 477,
+      "reconfirmToConfirmedMs": 309,
+      "checkoutEndToEndMs": 1047,
+      "catalogFinalCls": 0.3339,
+      "receipt": {
+        "lcpMs": 1392,
+        "lcpTag": "P",
+        "cls": 0.0019,
+        "paintTimingsMs": {
+          "first-paint": 764,
+          "first-contentful-paint": 1056
+        },
+        "ttfbMs": 7,
+        "domContentLoadedMs": 331,
+        "loadMs": 422,
+        "resourceCount": 17,
+        "resourceTransferBytes": 3365,
+        "largestResources": [
+          {
+            "url": "/css2",
+            "transferBytes": 1360,
+            "durationMs": 178
+          },
+          {
+            "url": "/api/storefront/public/receipt/mocktokenmocktokenmocktokenmocktoken01",
+            "transferBytes": 897,
+            "durationMs": 7
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 4
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 4
+          },
+          {
+            "url": "/api/csrf",
+            "transferBytes": 354,
+            "durationMs": 5
+          }
+        ],
+        "longTaskCount": 8,
+        "longTaskTotalMs": 1137,
+        "contentVisibleMs": 3085,
+        "httpStatus": 200,
+        "url": "/store/night-live/receipt/<token>?lang=bn"
+      },
+      "consoleErrors": [
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 409 (Conflict)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        }
+      ],
+      "unexpectedApiRequests": [
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me"
+      ],
+      "checkoutAttempts": 2
+    },
+    {
+      "trial": 1,
+      "viewportWidth": 1440,
+      "mobileEmulation": false,
+      "storeHeadingVisibleMs": 6707,
+      "deepLinkDialogOpenMs": 6726,
+      "httpStatus": 200,
+      "deepLink": {
+        "lcpMs": 5392,
+        "lcpTag": "P",
+        "cls": 0.0106,
+        "paintTimingsMs": {
+          "first-paint": 2808,
+          "first-contentful-paint": 3384
+        },
+        "ttfbMs": 11,
+        "domContentLoadedMs": 565,
+        "loadMs": 1440,
+        "resourceCount": 26,
+        "resourceTransferBytes": 381216,
+        "largestResources": [
+          {
+            "url": "/assets/index-gTe0k_aH.js",
+            "transferBytes": 153664,
+            "durationMs": 1840
+          },
+          {
+            "url": "/assets/react-vendor-CCzBHvtl.js",
+            "transferBytes": 46093,
+            "durationMs": 1226
+          },
+          {
+            "url": "/assets/AuthProvider-Cr7cyN-K.js",
+            "transferBytes": 40864,
+            "durationMs": 1372
+          },
+          {
+            "url": "/assets/router-vendor-KIfxHiUs.js",
+            "transferBytes": 31973,
+            "durationMs": 1191
+          },
+          {
+            "url": "/assets/index-R3FQukdQ.css",
+            "transferBytes": 26595,
+            "durationMs": 832
+          }
+        ],
+        "longTaskCount": 9,
+        "longTaskTotalMs": 2733,
+        "url": "/store/night-live?lang=bn&c=night-live-1203&p=<uuid>"
+      },
+      "catalogHeadingVisibleMs": 3375,
+      "catalogGridReadyMs": 3396,
+      "detailOpenMs": 369,
+      "addToCartMs": 610,
+      "quoteUpdateMs": 1475,
+      "driftDetectedMs": 335,
+      "reconfirmToConfirmedMs": 284,
+      "checkoutEndToEndMs": 775,
+      "catalogFinalCls": 0.0015,
+      "receipt": {
+        "lcpMs": 856,
+        "lcpTag": "P",
+        "cls": 0.0013,
+        "paintTimingsMs": {
+          "first-paint": 528,
+          "first-contentful-paint": 684
+        },
+        "ttfbMs": 4,
+        "domContentLoadedMs": 249,
+        "loadMs": 295,
+        "resourceCount": 17,
+        "resourceTransferBytes": 3299,
+        "largestResources": [
+          {
+            "url": "/css2",
+            "transferBytes": 1294,
+            "durationMs": 179
+          },
+          {
+            "url": "/api/storefront/public/receipt/mocktokenmocktokenmocktokenmocktoken01",
+            "transferBytes": 897,
+            "durationMs": 3
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 2
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 3
+          },
+          {
+            "url": "/api/csrf",
+            "transferBytes": 354,
+            "durationMs": 4
+          }
+        ],
+        "longTaskCount": 6,
+        "longTaskTotalMs": 611,
+        "contentVisibleMs": 2709,
+        "httpStatus": 200,
+        "url": "/store/night-live/receipt/<token>?lang=bn"
+      },
+      "consoleErrors": [
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 409 (Conflict)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        }
+      ],
+      "unexpectedApiRequests": [
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me"
+      ],
+      "checkoutAttempts": 2
+    },
+    {
+      "trial": 2,
+      "viewportWidth": 1440,
+      "mobileEmulation": false,
+      "storeHeadingVisibleMs": 6850,
+      "deepLinkDialogOpenMs": 6868,
+      "httpStatus": 200,
+      "deepLink": {
+        "lcpMs": 4880,
+        "lcpTag": "H1",
+        "cls": 0.0106,
+        "paintTimingsMs": {
+          "first-paint": 2792,
+          "first-contentful-paint": 3380
+        },
+        "ttfbMs": 7,
+        "domContentLoadedMs": 575,
+        "loadMs": 1423,
+        "resourceCount": 26,
+        "resourceTransferBytes": 381216,
+        "largestResources": [
+          {
+            "url": "/assets/index-gTe0k_aH.js",
+            "transferBytes": 153664,
+            "durationMs": 1823
+          },
+          {
+            "url": "/assets/react-vendor-CCzBHvtl.js",
+            "transferBytes": 46093,
+            "durationMs": 1192
+          },
+          {
+            "url": "/assets/AuthProvider-Cr7cyN-K.js",
+            "transferBytes": 40864,
+            "durationMs": 1359
+          },
+          {
+            "url": "/assets/router-vendor-KIfxHiUs.js",
+            "transferBytes": 31973,
+            "durationMs": 1179
+          },
+          {
+            "url": "/assets/index-R3FQukdQ.css",
+            "transferBytes": 26595,
+            "durationMs": 800
+          }
+        ],
+        "longTaskCount": 9,
+        "longTaskTotalMs": 3011,
+        "url": "/store/night-live?lang=bn&c=night-live-1203&p=<uuid>"
+      },
+      "catalogHeadingVisibleMs": 3407,
+      "catalogGridReadyMs": 3417,
+      "detailOpenMs": 385,
+      "addToCartMs": 714,
+      "quoteUpdateMs": 1383,
+      "driftDetectedMs": 326,
+      "reconfirmToConfirmedMs": 370,
+      "checkoutEndToEndMs": 868,
+      "catalogFinalCls": 0.0016,
+      "receipt": {
+        "lcpMs": 1068,
+        "lcpTag": "P",
+        "cls": 0.0013,
+        "paintTimingsMs": {
+          "first-paint": 668,
+          "first-contentful-paint": 856
+        },
+        "ttfbMs": 6,
+        "domContentLoadedMs": 231,
+        "loadMs": 402,
+        "resourceCount": 17,
+        "resourceTransferBytes": 3365,
+        "largestResources": [
+          {
+            "url": "/css2",
+            "transferBytes": 1360,
+            "durationMs": 193
+          },
+          {
+            "url": "/api/storefront/public/receipt/mocktokenmocktokenmocktokenmocktoken01",
+            "transferBytes": 897,
+            "durationMs": 3
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 4
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 5
+          },
+          {
+            "url": "/api/csrf",
+            "transferBytes": 354,
+            "durationMs": 4
+          }
+        ],
+        "longTaskCount": 7,
+        "longTaskTotalMs": 758,
+        "contentVisibleMs": 2873,
+        "httpStatus": 200,
+        "url": "/store/night-live/receipt/<token>?lang=bn"
+      },
+      "consoleErrors": [
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 409 (Conflict)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        }
+      ],
+      "unexpectedApiRequests": [
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me"
+      ],
+      "checkoutAttempts": 2
+    },
+    {
+      "trial": 3,
+      "viewportWidth": 1440,
+      "mobileEmulation": false,
+      "storeHeadingVisibleMs": 7208,
+      "deepLinkDialogOpenMs": 7230,
+      "httpStatus": 200,
+      "deepLink": {
+        "lcpMs": 5052,
+        "lcpTag": "H1",
+        "cls": 0.0111,
+        "paintTimingsMs": {
+          "first-paint": 2848,
+          "first-contentful-paint": 3448
+        },
+        "ttfbMs": 14,
+        "domContentLoadedMs": 553,
+        "loadMs": 1419,
+        "resourceCount": 26,
+        "resourceTransferBytes": 381216,
+        "largestResources": [
+          {
+            "url": "/assets/index-gTe0k_aH.js",
+            "transferBytes": 153664,
+            "durationMs": 1825
+          },
+          {
+            "url": "/assets/react-vendor-CCzBHvtl.js",
+            "transferBytes": 46093,
+            "durationMs": 1181
+          },
+          {
+            "url": "/assets/AuthProvider-Cr7cyN-K.js",
+            "transferBytes": 40864,
+            "durationMs": 1375
+          },
+          {
+            "url": "/assets/router-vendor-KIfxHiUs.js",
+            "transferBytes": 31973,
+            "durationMs": 1183
+          },
+          {
+            "url": "/assets/index-R3FQukdQ.css",
+            "transferBytes": 26595,
+            "durationMs": 805
+          }
+        ],
+        "longTaskCount": 10,
+        "longTaskTotalMs": 3101,
+        "url": "/store/night-live?lang=bn&c=night-live-1203&p=<uuid>"
+      },
+      "catalogHeadingVisibleMs": 3207,
+      "catalogGridReadyMs": 3226,
+      "detailOpenMs": 294,
+      "addToCartMs": 540,
+      "quoteUpdateMs": 1358,
+      "driftDetectedMs": 320,
+      "reconfirmToConfirmedMs": 279,
+      "checkoutEndToEndMs": 849,
+      "catalogFinalCls": 0.0015,
+      "receipt": {
+        "lcpMs": 1116,
+        "lcpTag": "P",
+        "cls": 0.0013,
+        "paintTimingsMs": {
+          "first-paint": 652,
+          "first-contentful-paint": 872
+        },
+        "ttfbMs": 7,
+        "domContentLoadedMs": 256,
+        "loadMs": 342,
+        "resourceCount": 17,
+        "resourceTransferBytes": 3299,
+        "largestResources": [
+          {
+            "url": "/css2",
+            "transferBytes": 1294,
+            "durationMs": 188
+          },
+          {
+            "url": "/api/storefront/public/receipt/mocktokenmocktokenmocktokenmocktoken01",
+            "transferBytes": 897,
+            "durationMs": 3
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 4
+          },
+          {
+            "url": "/api/auth/me",
+            "transferBytes": 377,
+            "durationMs": 6
+          },
+          {
+            "url": "/api/csrf",
+            "transferBytes": 354,
+            "durationMs": 5
+          }
+        ],
+        "longTaskCount": 7,
+        "longTaskTotalMs": 1009,
+        "contentVisibleMs": 2962,
+        "httpStatus": 200,
+        "url": "/store/night-live/receipt/<token>?lang=bn"
+      },
+      "consoleErrors": [
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 409 (Conflict)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        },
+        {
+          "phase": "catalog",
+          "text": "Failed to load resource: the server responded with a status of 501 (Not Implemented)"
+        }
+      ],
+      "unexpectedApiRequests": [
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me",
+        "GET /api/auth/me"
+      ],
+      "checkoutAttempts": 2
+    }
+  ],
+  "medians": {
+    "390": {
+      "trials": 3,
+      "deepLinkLcpMs": {
+        "n": 3,
+        "values": [
+          8684,
+          5912,
+          5096
+        ],
+        "median": 5912,
+        "min": 5096,
+        "max": 8684,
+        "spread": 3588
+      },
+      "deepLinkFcpMs": {
+        "n": 3,
+        "values": [
+          7268,
+          3868,
+          3512
+        ],
+        "median": 3868,
+        "min": 3512,
+        "max": 7268,
+        "spread": 3756
+      },
+      "deepLinkTtfbMs": {
+        "n": 3,
+        "values": [
+          348,
+          12,
+          11
+        ],
+        "median": 12,
+        "min": 11,
+        "max": 348,
+        "spread": 337
+      },
+      "deepLinkCls": {
+        "n": 3,
+        "values": [
+          0.1849,
+          0.2162,
+          0.2607
+        ],
+        "median": 0.2162,
+        "min": 0.1849,
+        "max": 0.2607,
+        "spread": 0.07579999999999998
+      },
+      "deepLinkLongTasks": {
+        "n": 3,
+        "values": [
+          2939,
+          4162,
+          3402
+        ],
+        "median": 3402,
+        "min": 2939,
+        "max": 4162,
+        "spread": 1223
+      },
+      "deepLinkResourceBytes": {
+        "n": 3,
+        "values": [
+          381216,
+          381216,
+          381216
+        ],
+        "median": 381216,
+        "min": 381216,
+        "max": 381216,
+        "spread": 0
+      },
+      "detailOpenMs": {
+        "n": 3,
+        "values": [
+          391,
+          323,
+          347
+        ],
+        "median": 347,
+        "min": 323,
+        "max": 391,
+        "spread": 68
+      },
+      "addToCartMs": {
+        "n": 3,
+        "values": [
+          481,
+          622,
+          496
+        ],
+        "median": 496,
+        "min": 481,
+        "max": 622,
+        "spread": 141
+      },
+      "quoteUpdateMs": {
+        "n": 3,
+        "values": [
+          1438,
+          1548,
+          1325
+        ],
+        "median": 1438,
+        "min": 1325,
+        "max": 1548,
+        "spread": 223
+      },
+      "driftDetectedMs": {
+        "n": 3,
+        "values": [
+          590,
+          519,
+          477
+        ],
+        "median": 519,
+        "min": 477,
+        "max": 590,
+        "spread": 113
+      },
+      "reconfirmToConfirmedMs": {
+        "n": 3,
+        "values": [
+          367,
+          396,
+          309
+        ],
+        "median": 367,
+        "min": 309,
+        "max": 396,
+        "spread": 87
+      },
+      "checkoutEndToEndMs": {
+        "n": 3,
+        "values": [
+          1151,
+          1201,
+          1047
+        ],
+        "median": 1151,
+        "min": 1047,
+        "max": 1201,
+        "spread": 154
+      },
+      "receiptLcpMs": {
+        "n": 3,
+        "values": [
+          1116,
+          1268,
+          1392
+        ],
+        "median": 1268,
+        "min": 1116,
+        "max": 1392,
+        "spread": 276
+      },
+      "receiptFcpMs": {
+        "n": 3,
+        "values": [
+          896,
+          1024,
+          1056
+        ],
+        "median": 1024,
+        "min": 896,
+        "max": 1056,
+        "spread": 160
+      },
+      "receiptTtfbMs": {
+        "n": 3,
+        "values": [
+          8,
+          7,
+          7
+        ],
+        "median": 7,
+        "min": 7,
+        "max": 8,
+        "spread": 1
+      },
+      "receiptContentVisibleMs": {
+        "n": 3,
+        "values": [
+          2991,
+          3204,
+          3085
+        ],
+        "median": 3085,
+        "min": 2991,
+        "max": 3204,
+        "spread": 213
+      }
+    },
+    "1440": {
+      "trials": 3,
+      "deepLinkLcpMs": {
+        "n": 3,
+        "values": [
+          5392,
+          4880,
+          5052
+        ],
+        "median": 5052,
+        "min": 4880,
+        "max": 5392,
+        "spread": 512
+      },
+      "deepLinkFcpMs": {
+        "n": 3,
+        "values": [
+          3384,
+          3380,
+          3448
+        ],
+        "median": 3384,
+        "min": 3380,
+        "max": 3448,
+        "spread": 68
+      },
+      "deepLinkTtfbMs": {
+        "n": 3,
+        "values": [
+          11,
+          7,
+          14
+        ],
+        "median": 11,
+        "min": 7,
+        "max": 14,
+        "spread": 7
+      },
+      "deepLinkCls": {
+        "n": 3,
+        "values": [
+          0.0106,
+          0.0106,
+          0.0111
+        ],
+        "median": 0.0106,
+        "min": 0.0106,
+        "max": 0.0111,
+        "spread": 0.0005000000000000004
+      },
+      "deepLinkLongTasks": {
+        "n": 3,
+        "values": [
+          2733,
+          3011,
+          3101
+        ],
+        "median": 3011,
+        "min": 2733,
+        "max": 3101,
+        "spread": 368
+      },
+      "deepLinkResourceBytes": {
+        "n": 3,
+        "values": [
+          381216,
+          381216,
+          381216
+        ],
+        "median": 381216,
+        "min": 381216,
+        "max": 381216,
+        "spread": 0
+      },
+      "detailOpenMs": {
+        "n": 3,
+        "values": [
+          369,
+          385,
+          294
+        ],
+        "median": 369,
+        "min": 294,
+        "max": 385,
+        "spread": 91
+      },
+      "addToCartMs": {
+        "n": 3,
+        "values": [
+          610,
+          714,
+          540
+        ],
+        "median": 610,
+        "min": 540,
+        "max": 714,
+        "spread": 174
+      },
+      "quoteUpdateMs": {
+        "n": 3,
+        "values": [
+          1475,
+          1383,
+          1358
+        ],
+        "median": 1383,
+        "min": 1358,
+        "max": 1475,
+        "spread": 117
+      },
+      "driftDetectedMs": {
+        "n": 3,
+        "values": [
+          335,
+          326,
+          320
+        ],
+        "median": 326,
+        "min": 320,
+        "max": 335,
+        "spread": 15
+      },
+      "reconfirmToConfirmedMs": {
+        "n": 3,
+        "values": [
+          284,
+          370,
+          279
+        ],
+        "median": 284,
+        "min": 279,
+        "max": 370,
+        "spread": 91
+      },
+      "checkoutEndToEndMs": {
+        "n": 3,
+        "values": [
+          775,
+          868,
+          849
+        ],
+        "median": 849,
+        "min": 775,
+        "max": 868,
+        "spread": 93
+      },
+      "receiptLcpMs": {
+        "n": 3,
+        "values": [
+          856,
+          1068,
+          1116
+        ],
+        "median": 1068,
+        "min": 856,
+        "max": 1116,
+        "spread": 260
+      },
+      "receiptFcpMs": {
+        "n": 3,
+        "values": [
+          684,
+          856,
+          872
+        ],
+        "median": 856,
+        "min": 684,
+        "max": 872,
+        "spread": 188
+      },
+      "receiptTtfbMs": {
+        "n": 3,
+        "values": [
+          4,
+          6,
+          7
+        ],
+        "median": 6,
+        "min": 4,
+        "max": 7,
+        "spread": 3
+      },
+      "receiptContentVisibleMs": {
+        "n": 3,
+        "values": [
+          2709,
+          2873,
+          2962
+        ],
+        "median": 2873,
+        "min": 2709,
+        "max": 2962,
+        "spread": 253
+      }
+    }
+  }
+}

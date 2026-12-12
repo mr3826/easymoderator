@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 /**
  * Commerce OS — public buyer journey proof (mock-only browser tier).
@@ -21,7 +22,7 @@ const STORE = {
 };
 
 const PRODUCTS = [{
-  id: 'p-1',
+  id: '11111111-1111-4111-8111-111111111111',
   name: 'Jamdani Saree',
   name_bn: 'জামদানি শাড়ি',
   description: 'Handloom',
@@ -38,7 +39,7 @@ const PRODUCTS = [{
 
 const quoteFor = (total: number) => ({
   items: [{
-    product_id: 'p-1', variant_id: 'v-red', name: 'Jamdani Saree', name_bn: 'জামদানি শাড়ি',
+    product_id: '11111111-1111-4111-8111-111111111111', variant_id: 'v-red', name: 'Jamdani Saree', name_bn: 'জামদানি শাড়ি',
     option_name: 'রং', option_value: 'লাল', quantity: 1, unit_price: 3200, line_total: 3200, available: true,
   }],
   subtotal: total - 60,
@@ -50,7 +51,6 @@ const quoteFor = (total: number) => ({
 });
 
 const ORDER = {
-  order_id: 'order-1',
   order_number: 'ORD-AB12CD34-000001',
   total: 3260,
   payment_status: 'unpaid',
@@ -59,7 +59,7 @@ const ORDER = {
   receipt_token: 'aVeryUnguessableReceiptToken01',
   receipt_path: '/store/night-live/receipt/aVeryUnguessableReceiptToken01',
   summary: {
-    items: [{ name: 'Jamdani Saree', name_bn: 'জামদানি শাড়ি', option_name: 'রং', option_value: 'লাল', quantity: 1, unit_price: 3200, line_total: 3200 }],
+        items: [{ name: 'Jamdani Saree', name_bn: 'জামদানি শাড়ি', option_name: 'রং', option_value: 'লাল', quantity: 1, unit_price: 3200, line_total: 3200 }],
     subtotal: 3200, delivery_fee: 60, delivery_zone: 'inside_dhaka', total: 3260, currency: 'BDT',
   },
 };
@@ -132,8 +132,14 @@ async function fillCheckout(page: Page) {
   await page.getByLabel(/ফোন নম্বর|Phone number/).fill('01712345678');
   await page.getByLabel(/^জেলা|District/).fill('Dhaka');
   await page.getByLabel(/এলাকা \/ থানা|Delivery area/).fill('Mirpur');
+  const quoteResponse = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/quote') && response.request().method() === 'POST');
   await page.getByLabel(/বিস্তারিত ঠিকানা|Street address/).fill('House 9, Road 3, Mirpur 10');
-  await page.getByRole('checkbox').check();
+  await quoteResponse;
+  await page.locator('#buyer-consent').check();
+  // M12 SF-06: a visible server quote must be explicitly confirmed before the
+  // submit button commits an order.
+  await expect(page.locator('#buyer-quote-confirmation')).toBeEnabled();
+  await page.locator('#buyer-quote-confirmation').check();
 }
 
 test.describe('Commerce OS buyer journey (mock API)', () => {
@@ -163,7 +169,7 @@ test.describe('Commerce OS buyer journey (mock API)', () => {
     await fillCheckout(page);
     const [checkoutRequest] = await Promise.all([
       page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/checkout') && req.method() === 'POST'),
-      page.getByRole('button', { name: /ক্যাশ অন ডেলিভারি অর্ডার করুন|Place cash-on-delivery order/ }).click(),
+      page.getByRole('button', { name: /ক্যাশ অন ডেলিভারি অর্ডার করুন|Place cash-on-delivery order|Confirm .*place order/ }).click(),
     ]);
     const headers = checkoutRequest.headers();
     expect(headers['idempotency-key']).toMatch(/^[A-Za-z0-9._:-]{16,128}$/);
@@ -174,7 +180,9 @@ test.describe('Commerce OS buyer journey (mock API)', () => {
     expect(payload).not.toHaveProperty('shop_id');
 
     await expect(page.getByText('ORD-AB12CD34-000001')).toBeVisible();
-    await expect(page.getByText(/aVeryUnguessableReceiptToken01/)).toBeVisible();
+    await expect(page.getByRole('link', { name: /রশিদ খুলুন|Open receipt/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /লিংক কপি|Copy link/ })).toBeVisible();
+    await expect(page.getByText(/aVeryUnguessableReceiptToken01/)).not.toBeVisible();
 
     // The receipt link resolves to the token-authorized order view.
     await page.goto('/store/night-live/receipt/aVeryUnguessableReceiptToken01');
@@ -190,14 +198,25 @@ test.describe('Commerce OS buyer journey (mock API)', () => {
     await page.getByRole('radio', { name: /লাল/ }).click();
     await page.getByRole('button', { name: /কার্টে যোগ করুন|Add to cart/ }).click();
     await fillCheckout(page);
-    await page.getByRole('button', { name: /ক্যাশ অন ডেলিভারি অর্ডার করুন|Place cash-on-delivery order/ }).click();
+    // The drift recovery refetches the quote INSIDE the 409 error path
+    // (StorefrontBuyer checkout catch), so the waiter must be registered
+    // before the first order click or it races past the response.
+    const refreshedQuote = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/quote') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: /ক্যাশ অন ডেলিভারি অর্ডার করুন|Place cash-on-delivery order|Confirm .*place order/ }).click();
 
     await expect(page.getByText(/নিশ্চিত করুন|confirm/i).last()).toBeVisible();
     await expect(page.getByText(/৩,৩১০|3,310/).first()).toBeVisible(); // updated server total
+    // The drift invalidated the confirmation; the buyer must re-confirm the NEW total.
+    await expect(page.locator('#buyer-quote-confirmation')).not.toBeChecked();
+    // Confirmation must attach to the RESOLVED refreshed quote, not the transient 409 state.
+    await page.locator('#buyer-quote-confirmation').check();
+    await refreshedQuote;
+    await expect(page.locator('button[type="submit"]')).toBeEnabled();
+    await page.locator('#buyer-quote-confirmation').check(); // idempotent if still checked; re-arms after the refresh
 
     const [secondCheckout] = await Promise.all([
       page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/checkout') && req.method() === 'POST'),
-      page.getByRole('button', { name: /নিশ্চিত করুন|Confirm new total/ }).last().click(),
+      page.getByRole('button', { name: /নিশ্চিত করুন|Confirm .*place order/ }).last().click(),
     ]);
     expect(secondCheckout.postDataJSON().expected_total).toBe(3310);
     await expect(page.getByText('ORD-AB12CD34-000001')).toBeVisible();
@@ -240,5 +259,19 @@ test.describe('Commerce OS buyer journey (mock API)', () => {
     });
     await page.goto('/store/gone-shop');
     await expect(page.locator('[role="alert"]')).toContainText(/unpublished|লোড করা যায়নি|no longer available/i);
+  });
+
+  test('deep-linked product detail keeps live-sale context and passes blocking axe checks', async ({ page }) => {
+    await setupStorefrontMocks(page, { checkoutAttempts: 0, driftOnce: false, quoteTotal: 3260 });
+    await page.goto('/store/night-live?p=11111111-1111-4111-8111-111111111111');
+
+    const dialog = page.getByRole('dialog', { name: /জামদানি শাড়ি|Jamdani Saree/ });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/হাতে বোনা|Handloom/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /কার্টে যোগ করুন|Add to cart/ })).toBeVisible();
+
+    const results = await new AxeBuilder({ page }).include('.em-storefront').analyze();
+    const blocking = results.violations.filter((violation) => violation.impact === 'critical' || violation.impact === 'serious');
+    expect(blocking, JSON.stringify(blocking.map((violation) => violation.id))).toEqual([]);
   });
 });

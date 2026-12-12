@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storefront M12 — final-tree evidence (2026-12-12)</title>
+<style>
+  :root { color-scheme: light; }
+  body { font: 14px/1.55 system-ui, sans-serif; margin: 0; padding: 24px; background: #f6f7f9; color: #1a1d21; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 28px 0 6px; border-bottom: 2px solid #d7dbe0; padding-bottom: 4px; }
+  h3 { font-size: 15px; margin: 0 0 4px; }
+  h4 { margin: 0 0 4px; font-size: 13px; }
+  section.pair { background: #fff; border: 1px solid #d7dbe0; border-radius: 10px; padding: 14px 16px; margin: 12px 0; }
+  .tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; vertical-align: middle; }
+  .tag.exact { background: #dcfce7; color: #14532d; }
+  .tag.semantic { background: #dbeafe; color: #1e3a8a; }
+  .tag.afteronly { background: #fef9c3; color: #713f12; }
+  .expl { color: #4b5563; margin: 2px 0 10px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .cell img { max-width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; display: block; background: #fff; }
+  .cell.empty { display: flex; align-items: center; justify-content: center; min-height: 120px; border: 1px dashed #94a3b8; border-radius: 6px; color: #64748b; padding: 12px; text-align: center; }
+  .cap { font-size: 11px; color: #64748b; margin: 4px 0 0; word-break: break-all; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .dim { color: #6b7280; }
+  .note { color: #92400e; font-size: 12px; }
+  .sums { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; background: #fafafa; }
+  .card p { margin: 2px 0; }
+  header.intro { background: #fff; border: 1px solid #d7dbe0; border-radius: 10px; padding: 14px 16px; }
+  ul.meta { margin: 6px 0 0; padding-left: 18px; color: #374151; }
+</style>
+</head>
+<body>
+<header class="intro">
+  <h1>Storefront Excellence M12 — FINAL-TREE evidence comparison</h1>
+  <p class="mono">Generated 2026-12-12T14:18:15.358Z · worktree <b>_wt-storefront-m12-20261212</b> · HEAD <b>83fe63e2</b> + review fixes (receipt contract order_id removal, readiness i18n keys, receipt dt contrast) · captured by <code>tests/e2e/storefront-m12-evidence.spec.ts</code> against <code>vite preview</code> of the production build</p>
+  <ul class="meta">
+    <li><b>Every final capture records both axe scopes</b> — full-page AND <code>.em-storefront</code> — so the baseline's full-page-only numbers stay directly comparable (reviewer P0-2). Final totals: full-page <b>1</b>, scoped <b>0</b> across 33 captures.</li>
+    <li>Scoped totals reflect only the storefront surfaces. The single full-page finding (<code>buyer-checkout-bn-390x844</code>: 1 color-contrast on <code>div[data-title=""]</code>) is the app-wide Sonner error toast fired by the <b>anonymous <code>GET /api/auth/me</code></b> ping (Auth-owned follow-up, disclosed in the findings register) hitting this mock harness's 404 — it is portal chrome outside <code>.em-storefront</code>, never storefront content.</li>
+    <li>Baseline: <code>../storefront-baseline-20261212/</code> — only <b>6 files exist</b>; <code>buyer-catalog-bn-1440x900</code>, every 320/768/1024 frame and all merchant states have no baseline, so those final captures are shown after-only. <code>comparison-manifest.json</code> computes availability from <code>fs.existsSync</code>, not a hardcoded list.</li>
+    <li>The previous after-set <code>../storefront-m12-after-20261212/</code> is <b>SUPERSEDED</b>: it was captured before the receipt-contract (order_id removal) and readiness-i18n review fixes and its manifest hardcoded baseline availability (7 entries vs 6 files on disk). It remains on disk as an evidence trail.</li>
+    <li>Merchant captures show maxLeft 1px: a sub-pixel rect rounding of the shell rail, with documentScrollWidth == clientWidth (horizontalOverflow 0px) — not real overflow.</li>
+    <li>All content is synthetic mock data (fake tokens/phones); no real PII. Images load via sibling-relative paths under <code>artifacts/</code>.</li>
+  </ul>
+</header>
+<h2>Exact pairs (same state + viewport)</h2>
+<section class="pair">
+    <h3>Buyer catalog · বাংলা · 390×844 <span class="tag exact">exact pair</span></h3>
+    <p class="expl">Identical state/viewport before and after M12+review fixes.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-catalog-bn-390x844.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-catalog-bn-390x844.png" alt="buyer-catalog-bn-390x844 baseline"></a><p class="mono cap">buyer-catalog-bn-390x844.png</p></div><div class="cell"><a href="./buyer-catalog-bn-390x844.png"><img loading="lazy" src="./buyer-catalog-bn-390x844.png" alt="buyer-catalog-bn-390x844 final tree"></a><p class="mono cap">buyer-catalog-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-catalog-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>1</b> <span class="dim">[heading-order (moderate)]</span></p>
+    <p class="mono dim">scoped n/a — baseline predates the both-scopes convention</p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px</p>
+  </div>
+      <div class="card">
+    <h4>Final tree (buyer-catalog-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Checkout (form filled + server-quoted review) · 390×844 <span class="tag exact">exact pair</span></h3>
+    <p class="expl">Before/after, not like-for-like UI: the baseline predates the review+confirm quote gate, order_id contract and COS-06 drift work.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-checkout-bn-390x844.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-checkout-bn-390x844.png" alt="buyer-checkout-bn-390x844 baseline"></a><p class="mono cap">buyer-checkout-bn-390x844.png</p></div><div class="cell"><a href="./buyer-checkout-bn-390x844.png"><img loading="lazy" src="./buyer-checkout-bn-390x844.png" alt="buyer-checkout-bn-390x844 final tree"></a><p class="mono cap">buyer-checkout-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-checkout-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>1</b> <span class="dim">[heading-order (moderate)]</span></p>
+    <p class="mono dim">scoped n/a — baseline predates the both-scopes convention</p>
+    <p class="mono">hOverflow 0px · maxRight 16px · maxLeft 0px</p>
+  </div>
+      <div class="card">
+    <h4>Final tree (buyer-checkout-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>1</b> <span class="dim">[color-contrast (serious)]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Checkout (form filled + review) · 1440×900 <span class="tag exact">exact pair</span></h3>
+    <p class="expl">Same caveat as the 390 pair; the final frame additionally shows the server-quote review panel.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-checkout-bn-1440x900.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-checkout-bn-1440x900.png" alt="buyer-checkout-bn-1440x900 baseline"></a><p class="mono cap">buyer-checkout-bn-1440x900.png</p></div><div class="cell"><a href="./buyer-checkout-bn-1440x900.png"><img loading="lazy" src="./buyer-checkout-bn-1440x900.png" alt="buyer-checkout-bn-1440x900 final tree"></a><p class="mono cap">buyer-checkout-bn-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-checkout-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>2</b> <span class="dim">[color-contrast (serious), heading-order (moderate)]</span></p>
+    <p class="mono dim">scoped n/a — baseline predates the both-scopes convention</p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px</p>
+  </div>
+      <div class="card">
+    <h4>Final tree (buyer-checkout-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Order confirmed · 1440×900 <span class="tag exact">exact pair</span></h3>
+    <p class="expl">Final result follows the receipt contract WITHOUT order_id; receipt link + honest no-payment note added in M12.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-order-confirmed-bn-1440x900.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-order-confirmed-bn-1440x900.png" alt="buyer-order-confirmed-bn-1440x900 baseline"></a><p class="mono cap">buyer-order-confirmed-bn-1440x900.png</p></div><div class="cell"><a href="./buyer-order-confirmed-bn-1440x900.png"><img loading="lazy" src="./buyer-order-confirmed-bn-1440x900.png" alt="buyer-order-confirmed-bn-1440x900 final tree"></a><p class="mono cap">buyer-order-confirmed-bn-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-order-confirmed-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>2</b> <span class="dim">[color-contrast (serious), heading-order (moderate)]</span></p>
+    <p class="mono dim">scoped n/a — baseline predates the both-scopes convention</p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px</p>
+  </div>
+      <div class="card">
+    <h4>Final tree (buyer-order-confirmed-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Receipt page · 1440×900 <span class="tag exact">exact pair</span></h3>
+    <p class="expl">Final renders name_bn/option labels (SF-17) and the print/copy action row; status labels now meet contrast on the receipt background.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-receipt-bn-1440x900.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-receipt-bn-1440x900.png" alt="buyer-receipt-bn-1440x900 baseline"></a><p class="mono cap">buyer-receipt-bn-1440x900.png</p></div><div class="cell"><a href="./buyer-receipt-bn-1440x900.png"><img loading="lazy" src="./buyer-receipt-bn-1440x900.png" alt="buyer-receipt-bn-1440x900 final tree"></a><p class="mono cap">buyer-receipt-bn-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-receipt-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono dim">scoped n/a — baseline predates the both-scopes convention</p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px</p>
+  </div>
+      <div class="card">
+    <h4>Final tree (buyer-receipt-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<h2>Semantic pair (state changed shape in M12)</h2>
+<section class="pair">
+    <h3>Deep-link arrival 390×844 → product detail dialog 390×844 <span class="tag semantic">semantic pair</span></h3>
+    <p class="expl">Baseline captured ?p= arrival as a highlighted grid card; M12 Card-UX §3 opens the detail dialog for the exact product, so the honest counterpart is buyer-detail-bn-390x844.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-deep-link-bn-390x844.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-deep-link-bn-390x844.png" alt="buyer-deep-link-bn-390x844 baseline"></a><p class="mono cap">buyer-deep-link-bn-390x844.png</p></div><div class="cell"><a href="./buyer-detail-bn-390x844.png"><img loading="lazy" src="./buyer-detail-bn-390x844.png" alt="buyer-detail-bn-390x844 final tree"></a><p class="mono cap">buyer-detail-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-deep-link-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>1</b> <span class="dim">[heading-order (moderate)]</span></p>
+    <p class="mono dim">scoped n/a — baseline predates the both-scopes convention</p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px</p>
+  </div>
+      <div class="card">
+    <h4>Final tree (buyer-detail-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<h2>Final-tree states without a pre-M12 baseline</h2>
+<section class="pair">
+    <h3>Cart with one item · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">Mobile sticky cart bar + authoritative summary; no baseline exists for the cart state.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-cart-bn-390x844.png"><img loading="lazy" src="./buyer-cart-bn-390x844.png" alt="buyer-cart-bn-390x844 final tree"></a><p class="mono cap">buyer-cart-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+  <h4>Final tree (buyer-cart-bn-390x844)</h4>
+  <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+  <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+  <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0 (§10(h) ol clamp)</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Cart with one item · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">Two-column cart/checkout at desktop.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-cart-bn-1440x900.png"><img loading="lazy" src="./buyer-cart-bn-1440x900.png" alt="buyer-cart-bn-1440x900 final tree"></a><p class="mono cap">buyer-cart-bn-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-cart-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Checkout error (409 stock) + pending-recovery banner · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">New M12 funnel states: localized alert, recovery section with explicit retry / start-new actions. No baseline.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-checkout-error-bn-390x844.png"><img loading="lazy" src="./buyer-checkout-error-bn-390x844.png" alt="buyer-checkout-error-bn-390x844 final tree"></a><p class="mono cap">buyer-checkout-error-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-checkout-error-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Checkout error + recovery · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-checkout-error-bn-1440x900.png"><img loading="lazy" src="./buyer-checkout-error-bn-1440x900.png" alt="buyer-checkout-error-bn-1440x900 final tree"></a><p class="mono cap">buyer-checkout-error-bn-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-checkout-error-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Stale persisted cart warning · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">SF-11: saved row whose product left the storefront renders honestly and is excluded from checkout; no baseline.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-stale-cart-bn-390x844.png"><img loading="lazy" src="./buyer-stale-cart-bn-390x844.png" alt="buyer-stale-cart-bn-390x844 final tree"></a><p class="mono cap">buyer-stale-cart-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-stale-cart-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Stale persisted cart warning · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-stale-cart-bn-1440x900.png"><img loading="lazy" src="./buyer-stale-cart-bn-1440x900.png" alt="buyer-stale-cart-bn-1440x900 final tree"></a><p class="mono cap">buyer-stale-cart-bn-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-stale-cart-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Order confirmed · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">Mobile frame of the confirmed order (baseline only has 1440).</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-order-confirmed-bn-390x844.png"><img loading="lazy" src="./buyer-order-confirmed-bn-390x844.png" alt="buyer-order-confirmed-bn-390x844 final tree"></a><p class="mono cap">buyer-order-confirmed-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-order-confirmed-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Receipt page · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">Mobile receipt frame (baseline only has 1440).</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-receipt-bn-390x844.png"><img loading="lazy" src="./buyer-receipt-bn-390x844.png" alt="buyer-receipt-bn-390x844 final tree"></a><p class="mono cap">buyer-receipt-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-receipt-bn-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Catalog · 320×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">320px had no baseline captures at all.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-catalog-bn-320x844.png"><img loading="lazy" src="./buyer-catalog-bn-320x844.png" alt="buyer-catalog-bn-320x844 final tree"></a><p class="mono cap">buyer-catalog-bn-320x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-catalog-bn-320x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+  <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0 (§10(h) ol clamp)</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Catalog · 768×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">No baseline at 768.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-catalog-bn-768x900.png"><img loading="lazy" src="./buyer-catalog-bn-768x900.png" alt="buyer-catalog-bn-768x900 final tree"></a><p class="mono cap">buyer-catalog-bn-768x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-catalog-bn-768x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Catalog · 1024×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">No baseline at 1024.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-catalog-bn-1024x900.png"><img loading="lazy" src="./buyer-catalog-bn-1024x900.png" alt="buyer-catalog-bn-1024x900 final tree"></a><p class="mono cap">buyer-catalog-bn-1024x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-catalog-bn-1024x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Catalog · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">The old after-set manifest claimed this baseline; the PNG does not exist on disk — recorded as missing in comparison-manifest.json.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-catalog-bn-1440x900.png"><img loading="lazy" src="./buyer-catalog-bn-1440x900.png" alt="buyer-catalog-bn-1440x900 final tree"></a><p class="mono cap">buyer-catalog-bn-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-catalog-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Product detail dialog · 320×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">Bottom-sheet dialog on the narrowest target.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-detail-bn-320x844.png"><img loading="lazy" src="./buyer-detail-bn-320x844.png" alt="buyer-detail-bn-320x844 final tree"></a><p class="mono cap">buyer-detail-bn-320x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-detail-bn-320x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Product detail dialog · 768×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-detail-bn-768x900.png"><img loading="lazy" src="./buyer-detail-bn-768x900.png" alt="buyer-detail-bn-768x900 final tree"></a><p class="mono cap">buyer-detail-bn-768x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-detail-bn-768x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Product detail dialog · 1024×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-detail-bn-1024x900.png"><img loading="lazy" src="./buyer-detail-bn-1024x900.png" alt="buyer-detail-bn-1024x900 final tree"></a><p class="mono cap">buyer-detail-bn-1024x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-detail-bn-1024x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Product detail dialog · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./buyer-detail-bn-1440x900.png"><img loading="lazy" src="./buyer-detail-bn-1440x900.png" alt="buyer-detail-bn-1440x900 final tree"></a><p class="mono cap">buyer-detail-bn-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (buyer-detail-bn-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant editor · 320×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">No merchant baselines exist (merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-editor-en-320x844.png"><img loading="lazy" src="./merchant-editor-en-320x844.png" alt="merchant-editor-en-320x844 final tree"></a><p class="mono cap">merchant-editor-en-320x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-editor-en-320x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant editor · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-editor-en-390x844.png"><img loading="lazy" src="./merchant-editor-en-390x844.png" alt="merchant-editor-en-390x844 final tree"></a><p class="mono cap">merchant-editor-en-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-editor-en-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant editor · 768×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-editor-en-768x900.png"><img loading="lazy" src="./merchant-editor-en-768x900.png" alt="merchant-editor-en-768x900 final tree"></a><p class="mono cap">merchant-editor-en-768x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-editor-en-768x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant editor · 1024×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-editor-en-1024x900.png"><img loading="lazy" src="./merchant-editor-en-1024x900.png" alt="merchant-editor-en-1024x900 final tree"></a><p class="mono cap">merchant-editor-en-1024x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-editor-en-1024x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant editor · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">Includes the localized readiness strip (review item A2) and analytics block.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-editor-en-1440x900.png"><img loading="lazy" src="./merchant-editor-en-1440x900.png" alt="merchant-editor-en-1440x900 final tree"></a><p class="mono cap">merchant-editor-en-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-editor-en-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Slug-change confirmation dialog · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">SF-08 dialog opened by Save profile while published; captured then cancelled (no persistence).</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-slug-confirm-en-390x844.png"><img loading="lazy" src="./merchant-slug-confirm-en-390x844.png" alt="merchant-slug-confirm-en-390x844 final tree"></a><p class="mono cap">merchant-slug-confirm-en-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-slug-confirm-en-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Slug-change confirmation dialog · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-slug-confirm-en-1440x900.png"><img loading="lazy" src="./merchant-slug-confirm-en-1440x900.png" alt="merchant-slug-confirm-en-1440x900 final tree"></a><p class="mono cap">merchant-slug-confirm-en-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-slug-confirm-en-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Owner draft preview dialog · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-preview-en-390x844.png"><img loading="lazy" src="./merchant-preview-en-390x844.png" alt="merchant-preview-en-390x844 final tree"></a><p class="mono cap">merchant-preview-en-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-preview-en-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Owner draft preview dialog · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl"></p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-preview-en-1440x900.png"><img loading="lazy" src="./merchant-preview-en-1440x900.png" alt="merchant-preview-en-1440x900 final tree"></a><p class="mono cap">merchant-preview-en-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-preview-en-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Analytics section (element capture) · 390×844 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">Campaign breakdown list; axe/overflow measured page-wide as always.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-stats-en-390x844.png"><img loading="lazy" src="./merchant-stats-en-390x844.png" alt="merchant-stats-en-390x844 final tree"></a><p class="mono cap">merchant-stats-en-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-stats-en-390x844)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+    <p class="note">element-scoped screenshot (analytics section only)</p>
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Analytics section (element capture) · 1440×900 <span class="tag afteronly">final-only</span></h3>
+    <p class="expl">Campaign table inside the keyboard-focusable scroll container.</p>
+    <div class="cols"><div class="cell empty">no pre-M12 baseline for this state/viewport</div><div class="cell"><a href="./merchant-stats-en-1440x900.png"><img loading="lazy" src="./merchant-stats-en-1440x900.png" alt="merchant-stats-en-1440x900 final tree"></a><p class="mono cap">merchant-stats-en-1440x900.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Final tree (merchant-stats-en-1440x900)</h4>
+    <p class="mono">axe full-page: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">axe scoped .em-storefront: <b>0</b> <span class="dim">[none]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+    <p class="note">element-scoped screenshot (analytics section only)</p>
+  </div>
+    </div>
+  </section>
+
+</body>
+</html>

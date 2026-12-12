@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StorefrontManager from "./StorefrontManager";
 
@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/api", () => ({ apiClient: { getProducts: mocks.getCatalog } }));
+vi.mock("@/api/domains/product", () => ({ uploadProductImage: vi.fn().mockResolvedValue("https://cdn.example/logo.png") }));
+vi.mock("@/app/lib/downscaleImage", () => ({ downscaleImage: vi.fn().mockResolvedValue("data:image/png;base64,x") }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -64,6 +66,7 @@ describe("StorefrontManager", () => {
       days: 7, since: "2026-11-26T00:00:00.000Z", visits: 41, add_to_carts: 9,
       handoff_copies: 4, orders: 6, unique_customers: 5, delivered_orders: 2,
       delivered_revenue_bdt: 2900, campaign_refs: ["night-1203"],
+      campaigns: [{ campaign_ref: "night-1203", orders: 3, delivered_orders: 2, delivered_revenue_bdt: 1450 }],
     });
   });
 
@@ -157,5 +160,111 @@ describe("StorefrontManager", () => {
     await waitFor(() => {
       expect(mocks.updateSettings).toHaveBeenCalledWith({ delivery_fee: null, delivery_note: "Call first" });
     });
+  });
+
+  it("M12 SF-08: copy/share use the PERSISTED slug, never the editable form state", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText } });
+    const origin = window.location.origin;
+    render(<StorefrontManager />);
+    await screen.findByText("storefrontPage.title");
+
+    // Merchant half-types a new slug but has NOT saved it.
+    fireEvent.change(screen.getByLabelText(/storefrontPage\.profile\.slug/), { target: { value: "half-typed-slug" } });
+    fireEvent.click(screen.getByRole("button", { name: "storefrontPage.link.copy" }));
+
+    // The shared link must still be the persisted slug, not the draft.
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${origin}/store/market-one`));
+    expect(writeText).not.toHaveBeenCalledWith(`${origin}/store/half-typed-slug`);
+  });
+
+  it("M12 D6: changing the slug while published requires explicit confirmation", async () => {
+    mocks.getManage.mockResolvedValue({ ...existingStore, is_published: true });
+    render(<StorefrontManager />);
+    await screen.findByText("storefrontPage.title");
+
+    fireEvent.change(screen.getByLabelText(/storefrontPage\.profile\.slug/), { target: { value: "new-slug" } });
+    const profileForm = screen.getByLabelText(/storefrontPage\.profile\.name/).closest("form")!;
+    fireEvent.submit(profileForm);
+
+    // The confirmation dialog appears; nothing is persisted yet.
+    expect(await screen.findByText("storefrontPage.profile.slugConfirmTitle")).toBeInTheDocument();
+    expect(mocks.update).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "storefrontPage.profile.slugConfirmAction" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+  });
+
+  it("announces section-level unsaved state and restores focus after closing the buyer-like preview with Escape", async () => {
+    render(<StorefrontManager />);
+    await screen.findByText("storefrontPage.title");
+    // The header title renders while loading too; wait for the loaded section
+    // before the sync pill assertions, or the query races the async hydration
+    // on contended machines.
+    await screen.findByLabelText(/storefrontPage\.profile\.name/);
+
+    expect(screen.getByRole("status", { name: "storefrontPage.profile.title: Saved" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/storefrontPage\.profile\.name/), { target: { value: "Changed Market" } });
+    expect(screen.getByRole("status", { name: "storefrontPage.profile.title: Unsaved changes" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Cotton shirt/ }));
+
+    const previewButton = screen.getByRole("button", { name: "storefrontPage.preview.open" });
+    previewButton.focus();
+    fireEvent.click(previewButton);
+    const preview = await screen.findByRole("dialog", { name: "Changed Market" });
+    expect(preview).toBeInTheDocument();
+    expect(within(preview).getByText("Cotton shirt")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(previewButton);
+  });
+
+  // P1-1 regression: the snapshot used to be a ref, so the sectionDirty memo
+  // never recomputed after a successful save and the pills stayed "Unsaved
+  // changes". Every save handler path must settle its pill back to Saved.
+  it("P1-1: the profile pill returns to Saved after a successful save", async () => {
+    mocks.getManage
+      .mockReset()
+      .mockResolvedValueOnce(existingStore)
+      .mockResolvedValueOnce({ ...existingStore, title: "Renamed Market" });
+    render(<StorefrontManager />);
+    await screen.findByText("storefrontPage.title");
+
+    const titleInput = screen.getByLabelText(/storefrontPage\.profile\.name/);
+    fireEvent.change(titleInput, { target: { value: "Renamed Market" } });
+    expect(screen.getByRole("status", { name: "storefrontPage.profile.title: Unsaved changes" })).toBeInTheDocument();
+
+    fireEvent.submit(titleInput.closest("form")!);
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+    expect(await screen.findByRole("status", { name: "storefrontPage.profile.title: Saved" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "storefrontPage.profile.title: Unsaved changes" })).toBeNull();
+  });
+
+  it("P1-1: the delivery pill returns to Saved after a successful save", async () => {
+    render(<StorefrontManager />);
+    await screen.findByText("storefrontPage.title");
+
+    // existingStore has a flat fee of 55; switching to auto makes the section dirty.
+    fireEvent.click(screen.getByRole("radio", { name: /storefrontPage\.delivery\.modeAuto\b/ }));
+    expect(screen.getByRole("status", { name: "storefrontPage.delivery.title: Unsaved changes" })).toBeInTheDocument();
+
+    fireEvent.submit(screen.getByText("storefrontPage.delivery.save").closest("form")!);
+    await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalled());
+    expect(await screen.findByRole("status", { name: "storefrontPage.delivery.title: Saved" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "storefrontPage.delivery.title: Unsaved changes" })).toBeNull();
+  });
+
+  it("P1-1: the products pill returns to Saved after a successful save", async () => {
+    render(<StorefrontManager />);
+    await screen.findByText("storefrontPage.title");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Cotton shirt/ }));
+    expect(screen.getByRole("status", { name: "storefrontPage.products.title: Unsaved changes" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "storefrontPage.products.save" }));
+    await waitFor(() => expect(mocks.updateProducts).toHaveBeenCalled());
+    expect(await screen.findByRole("status", { name: "storefrontPage.products.title: Saved" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "storefrontPage.products.title: Unsaved changes" })).toBeNull();
   });
 });

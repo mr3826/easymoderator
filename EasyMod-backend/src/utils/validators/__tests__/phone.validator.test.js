@@ -135,6 +135,76 @@ describe('extractMobile', () => {
 });
 
 // ---------------------------------------------------------------------------
+// M12 D5 (SF-10): additive input tolerance — Bangla digits + separators
+// ---------------------------------------------------------------------------
+describe('M12 D5 Bangla-digit and separator normalization', () => {
+  test('transliterates Bangla digits to canonical 01XXXXXXXXX', () => {
+    expect(extractMobile('০১৭১২৩৪৫৬৭৮')).toBe('01712345678');
+    expect(normalizePhone('০১৭১২৩৪৫৬৭৮')).toBe('01712345678');
+  });
+
+  test('transliterates Bangla digits with the +88 country code', () => {
+    expect(extractMobile('+৮৮০১৭১২৩৪৫৬৭৮')).toBe('01712345678');
+    expect(extractMobile('৮৮০১৭১২৩৪৫৬৭৮')).toBe('01712345678');
+  });
+
+  test('mixed Bangla/ASCII digits normalize identically', () => {
+    expect(extractMobile('০১71234567৮')).toBe('01712345678');
+  });
+
+  test('strips common formatting separators before validating', () => {
+    expect(extractMobile('01712-345678')).toBe('01712345678');
+    expect(extractMobile('01712 345678')).toBe('01712345678');
+    expect(extractMobile('+88 (01712) 345-678')).toBe('01712345678');
+    expect(extractMobile(' 01712345678 ')).toBe('01712345678');
+  });
+
+  test('separator tolerance never accepts an invalid number', () => {
+    expect(extractMobile('01212-345678')).toBeNull(); // operator 2 unassigned
+    expect(extractMobile('01712-34567')).toBeNull(); // too short
+    expect(extractMobile('০১২১২৩৪৫৬৭৮')).toBeNull(); // Bangla operator 2
+  });
+
+  test('previously-valid inputs normalize exactly as before (no regression)', () => {
+    expect(normalizePhone('01712345678')).toBe('01712345678');
+    expect(normalizePhone('+8801712345678')).toBe('01712345678');
+    expect(normalizePhone('8801712345678')).toBe('01712345678');
+    expect(normalizePhone('1712345678')).toBe('01712345678');
+    expect(normalizePhone(null)).toBeNull();
+    expect(normalizePhone('')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M12 review F13: FE/BE normalization CONTRACT corpus. The identical corpus is
+// asserted against the frontend normalizeBuyerPhone (storefrontUtils.test.ts).
+// Keep the two in sync — a one-sided tolerance change must fail one of these.
+// ---------------------------------------------------------------------------
+describe('M12 F13 FE/BE phone normalization contract', () => {
+  const CORPUS = [
+    ['01712345678', '01712345678'],
+    ['+8801712345678', '01712345678'],
+    ['8801712345678', '01712345678'],
+    ['০১৭১২৩৪৫৬৭৮', '01712345678'],
+    ['+৮৮০১৭১২৩৪৫৬৭৮', '01712345678'],
+    ['৮৮০১৭১২৩৪৫৬৭৮', '01712345678'],
+    ['01712-345678', '01712345678'],
+    ['01712 345678', '01712345678'],
+    ['+88 (01712) 345-678', '01712345678'],
+    ['1712345678', '01712345678'],
+    [' 01712345678 ', '01712345678'],
+    ['0171234567', null],
+    ['12345', null],
+    ['01212345678', null],
+    ['০১২১২৩৪৫৬৭৮', null],
+    ['', null],
+  ];
+  test.each(CORPUS)('extractMobile(%j) === %j', (input, expected) => {
+    expect(extractMobile(input)).toBe(expected);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // toInternationalFormat
 // ---------------------------------------------------------------------------
 describe('toInternationalFormat', () => {

@@ -1,0 +1,31 @@
+{
+  "name": "buyer-cart-bn-390x844",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/buyer-cart-bn-390x844.png",
+  "screenshotMode": "fullPage",
+  "axe": {
+    "scopes": [
+      "full-page",
+      ".em-storefront"
+    ],
+    "fullPage": {
+      "violations": 0,
+      "details": []
+    },
+    "scoped": {
+      "violations": 0,
+      "details": []
+    }
+  },
+  "overflow": {
+    "documentClientWidth": 390,
+    "documentScrollWidth": 390,
+    "horizontalOverflowPx": 0,
+    "maxRightOverflowPx": 0,
+    "maxLeftOverflowPx": 0,
+    "offenders": []
+  }
+}

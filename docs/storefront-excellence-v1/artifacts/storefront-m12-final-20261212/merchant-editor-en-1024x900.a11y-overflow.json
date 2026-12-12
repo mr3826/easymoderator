@@ -1,0 +1,31 @@
+{
+  "name": "merchant-editor-en-1024x900",
+  "viewport": {
+    "width": 1024,
+    "height": 900
+  },
+  "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-editor-en-1024x900.png",
+  "screenshotMode": "fullPage",
+  "axe": {
+    "scopes": [
+      "full-page",
+      ".em-storefront"
+    ],
+    "fullPage": {
+      "violations": 0,
+      "details": []
+    },
+    "scoped": {
+      "violations": 0,
+      "details": []
+    }
+  },
+  "overflow": {
+    "documentClientWidth": 1024,
+    "documentScrollWidth": 1024,
+    "horizontalOverflowPx": 0,
+    "maxRightOverflowPx": 0,
+    "maxLeftOverflowPx": 1,
+    "offenders": []
+  }
+}

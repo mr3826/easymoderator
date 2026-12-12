@@ -141,6 +141,11 @@ async function setupRoutes(
         const url = new URL(request.url());
         const path = url.pathname;
         const method = request.method();
+            if (path === '/api/addons' && method === 'GET') {
+                // M12 D8: DashboardLayout entitlement hook reads addons; default
+                // STOREFRONT not enabled -> rail unchanged. (shell-guardrails pattern)
+                return route.fulfill({ json: json({ shop_id: 'shop-1', role: 'owner', addons: [ { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null } ] }) });
+            }
         const known = KNOWN_PATHS.has(path) || KNOWN_PATTERNS.some((p) => p.test(path));
         if (!known) {
             state.unexpected.push(`${method} ${path}`);

@@ -31,6 +31,9 @@ const {
     StorefrontReceipt,
     StorefrontHandoffRef,
     AuditLog,
+    ShopAddon,
+    ShopPilotFeatures,
+    UsageEvent,
 } = require('../../entities');
 const storefrontService = require('../storefront.service');
 const { syncSchema, truncateAll } = require('../../../../tests/meta-e2e/fixtures');
@@ -54,10 +57,18 @@ const buyer = (phone, overrides = {}) => ({
     },
     consent: true,
     items: [{ product_id: productPlain, quantity: 1 }],
+    // M12 D2: the buyer-confirmed server quote total (1×500 plain + 50
+    // inside_dhaka zone charge). Call sites with different carts override it.
+    expected_total: 550,
     ...overrides,
 });
 
 const checkoutKey = () => `checkout-${uuid().slice(0, 18)}`;
+// M12: the public checkout response carries no orders-table PK; tests re-anchor
+// on the per-shop-unique order_number (sequence-backed) instead.
+const orderByNumber = (orderNumber) => Order.findOne({
+    where: { shop_id: shopA.id, order_number: orderNumber },
+});
 
 beforeAll(async () => {
     await syncSchema();
@@ -92,6 +103,8 @@ beforeAll(async () => {
         current_period_end: new Date(Date.now() + 30 * 86400000),
         next_billing_date: new Date(Date.now() + 30 * 86400000),
     });
+    await ShopPilotFeatures.create({ shop_id: shopA.id, storefront: true });
+    await ShopAddon.create({ shop_id: shopA.id, addon_code: 'STOREFRONT', enabled: true });
 
     productPlain = (await Product.create({
         shop_id: shopA.id,
@@ -148,6 +161,16 @@ afterAll(async () => {
 });
 
 describe('storefront real-database checkout integrity', () => {
+    test('public catalog exposes tracked quantity for plain products and variants', async () => {
+        const record = await storefrontService.getPublicStorefrontRecord(storefront.slug);
+        const catalog = await storefrontService.listPublicProducts(record);
+        const plain = catalog.find((product) => product.id === productPlain);
+        const variantProductRow = catalog.find((product) => product.variants?.length);
+
+        expect(plain).toEqual(expect.objectContaining({ quantity: 10, available: true }));
+        expect(variantProductRow.variants[0]).toEqual(expect.objectContaining({ quantity: 3, available: true }));
+    });
+
     test('quote prices from live catalog and merchant zone settings', async () => {
         const record = await storefrontService.getPublicStorefrontRecord(storefront.slug);
         const quoted = await storefrontService.quote(record, {
@@ -170,12 +193,14 @@ describe('storefront real-database checkout integrity', () => {
 
         const result = await storefrontService.checkout(record, buyer('01711000001', {
             items: [{ product_id: (await ProductVariant.findByPk(productVariant.id)).product_id, variant_id: productVariant.id, quantity: 1 }],
+            expected_total: 900, // 850 variant + 50 inside_dhaka
             campaign_ref: 'night-live-1203',
         }), checkoutKey(), openGate);
 
         expect(result.order_status).toBe('confirmed');
+        expect(result).not.toHaveProperty('order_id');
         expect(result.receipt_token).toMatch(/^[A-Za-z0-9_-]{32,64}$/);
-        const order = await Order.findByPk(result.order_id);
+        const order = await orderByNumber(result.order_number);
         expect(order.channel).toBe('storefront');
         expect(Number(order.delivery_fee)).toBe(50); // merchant inside_dhaka zone charge
         expect(Number(order.total)).toBe(900); // 850 + 50
@@ -192,12 +217,13 @@ describe('storefront real-database checkout integrity', () => {
         // committed order; stock must not move a second time.
         const replay = await storefrontService.checkout(record, buyer('01711000001', {
             items: [{ product_id: (await ProductVariant.findByPk(productVariant.id)).product_id, variant_id: productVariant.id, quantity: 1 }],
+            expected_total: 900,
             campaign_ref: 'night-live-1203',
         }), order.idempotency_key, openGate);
-        expect(replay.order_id).toBe(result.order_id);
+        expect(replay.order_number).toBe(result.order_number);
         expect(replay.receipt_token).toBe(result.receipt_token);
         expect(Number((await ProductVariant.findByPk(productVariant.id)).quantity)).toBe(before - 1);
-        expect(await OrderItem.count({ where: { order_id: result.order_id } })).toBe(1);
+        expect(await OrderItem.count({ where: { order_id: order.id } })).toBe(1);
     });
 
     test('COS-18: changed payload under the same idempotency key is rejected without a second order', async () => {
@@ -207,9 +233,60 @@ describe('storefront real-database checkout integrity', () => {
         await storefrontService.checkout(record, buyer('01711000002'), key, openGate);
         await expect(storefrontService.checkout(record, buyer('01711000002', {
             items: [{ product_id: productPlain, quantity: 2 }],
+            expected_total: 1050,
         }), key, openGate)).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
 
         expect(await Order.count({ where: { customer_phone: '01711000002' } })).toBe(1);
+    });
+
+    test('same idempotency key rejects a changed recipient/delivery fingerprint even when the total is unchanged', async () => {
+        const record = await storefrontService.getPublicStorefrontRecord(storefront.slug);
+        const key = checkoutKey();
+        const phone = '01711000012';
+
+        await storefrontService.checkout(record, buyer(phone), key, openGate);
+        await expect(storefrontService.checkout(record, buyer(phone, {
+            delivery_address: {
+                district: 'Dhaka',
+                upazila: 'Mirpur',
+                area: 'Mirpur',
+                street_address: 'House 99, Road 8, Mirpur 10',
+            },
+        }), key, openGate)).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
+
+        expect(await Order.count({ where: { customer_phone: phone } })).toBe(1);
+    });
+
+    test('legacy no-total replay validates the committed snapshot before returning the order', async () => {
+        const record = await storefrontService.getPublicStorefrontRecord(storefront.slug);
+        const key = checkoutKey();
+        const original = buyer('01711000009', { campaign_ref: 'legacy-live' });
+        const result = await storefrontService.checkout(record, original, key, openGate);
+        const order = await orderByNumber(result.order_number);
+
+        await order.update({
+            metadata: {
+                ...order.metadata,
+                storefront: {
+                    ...order.metadata.storefront,
+                    idempotency_payload_hash: null,
+                },
+            },
+        });
+
+        const { expected_total: _ignored, ...legacyRetry } = buyer('+8801711000009', {
+            campaign_ref: 'legacy-live',
+        });
+        const replay = await storefrontService.checkout(record, legacyRetry, key, openGate);
+        expect(replay.order_number).toBe(result.order_number);
+
+        await expect(storefrontService.checkout(record, {
+            ...legacyRetry,
+            items: [{ product_id: productPlain, quantity: 2 }],
+        }, key, openGate)).rejects.toMatchObject({
+            status: 409,
+            code: 'IDEMPOTENCY_KEY_REUSED',
+        });
     });
 
     test('COS-11: concurrent checkouts for the last tracked unit sell it exactly once', async () => {
@@ -236,6 +313,7 @@ describe('storefront real-database checkout integrity', () => {
         const record = await storefrontService.getPublicStorefrontRecord(storefront.slug);
         const outcomes = await Promise.allSettled([1, 2].map((n) => storefrontService.checkout(record, buyer(`0171100001${n}`, {
             items: [{ product_id: capProduct.id, variant_id: variant.id, quantity: 1 }],
+            expected_total: 350, // 300 cap + 50 inside_dhaka
         }), checkoutKey(), openGate)));
 
         const fulfilled = outcomes.filter((outcome) => outcome.status === 'fulfilled');
@@ -244,6 +322,44 @@ describe('storefront real-database checkout integrity', () => {
         expect(rejected[0].reason.code).toBe('INSUFFICIENT_STOCK');
         expect(Number((await ProductVariant.findByPk(variant.id)).quantity)).toBe(0);
         expect(await OrderItem.count({ where: { variant_id: variant.id } })).toBe(1);
+    });
+
+    test('SF-16: concurrent storefront checkouts reserve a finite order limit atomically', async () => {
+        const limitedProduct = await Product.create({
+            shop_id: shopA.id,
+            name: 'Usage Limited Item',
+            price: 300,
+            quantity: 4,
+            track_quantity: true,
+            is_active: true,
+            in_stock: true,
+        });
+        await StorefrontProduct.create({
+            storefront_id: storefront.id,
+            product_id: limitedProduct.id,
+            variant_ids: [],
+            position: 10,
+        });
+        const subscription = await Subscription.findOne({ where: { shop_id: shopA.id } });
+        await UsageEvent.destroy({ where: { shop_id: shopA.id, resource_type: 'orders' } });
+        await subscription.update({ orders_used: 0, orders_limit: 1 });
+
+        try {
+            const record = await storefrontService.getPublicStorefrontRecord(storefront.slug);
+            const outcomes = await Promise.allSettled([1, 2].map((n) => storefrontService.checkout(record, buyer(`017110000${n + 20}`, {
+                items: [{ product_id: limitedProduct.id, quantity: 1 }],
+                expected_total: 350,
+            }), checkoutKey(), openGate)));
+
+            expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+            expect(outcomes.filter((outcome) => outcome.status === 'rejected')[0].reason)
+                .toMatchObject({ status: 402, code: 'USAGE_LIMIT_EXCEEDED' });
+            await subscription.reload();
+            expect(subscription.orders_used).toBe(1);
+            expect(await Order.count({ where: { shop_id: shopA.id, channel: 'storefront' } })).toBeGreaterThan(0);
+        } finally {
+            await subscription.update({ orders_limit: -1 });
+        }
     });
 
     test('COS-17: unpublishing between quote and checkout blocks the order inside the transaction', async () => {
@@ -296,14 +412,14 @@ describe('storefront real-database checkout integrity', () => {
 
         await expect(storefrontService.resolveHandoffContext(record, minted.code)).resolves.toEqual({ restored: true });
         const result = await storefrontService.checkout(record, buyer('01711000006', { ctx: minted.code }), checkoutKey(), openGate);
-        expect(result.order_id).toBeTruthy();
+        expect(result.order_number).toBeTruthy();
 
-        const order = await Order.findByPk(result.order_id);
+        const order = await orderByNumber(result.order_number);
         expect(order.customer_id).toBe(messengerCustomer.id);
         expect(order.metadata.storefront.handoff).toBe('verified_conversation_ref');
 
         const stranger = await storefrontService.checkout(record, buyer('01711000007', { ctx: minted.code }), checkoutKey(), openGate);
-        const strangerOrder = await Order.findByPk(stranger.order_id);
+        const strangerOrder = await orderByNumber(stranger.order_number);
         expect(strangerOrder.metadata.storefront).not.toHaveProperty('handoff');
         expect(strangerOrder.customer_id).not.toBe(messengerCustomer.id);
         expect(await Customer.findByPk(strangerOrder.customer_id)).toMatchObject({ phone: '01711000007' });
@@ -316,7 +432,8 @@ describe('storefront real-database checkout integrity', () => {
     test('receipts cascade with the order and journey events bind the shop server-side', async () => {
         const record = await storefrontService.getPublicStorefrontRecord(storefront.slug);
         const result = await storefrontService.checkout(record, buyer('01711000008'), checkoutKey(), openGate);
-        expect(await StorefrontReceipt.count({ where: { order_id: result.order_id } })).toBe(1);
+        const order = await orderByNumber(result.order_number);
+        expect(await StorefrontReceipt.count({ where: { order_id: order.id } })).toBe(1);
 
         await storefrontService.recordPublicEvents(record, {
             session_id: 'visitor-integration-1',
@@ -335,8 +452,8 @@ describe('storefront real-database checkout integrity', () => {
         expect(viewRow.metadata.session_id).toBe('visitor-integration-1');
 
         // Revocation by order deletion: the buyer's link stops resolving.
-        await Order.destroy({ where: { id: result.order_id } });
-        expect(await StorefrontReceipt.count({ where: { order_id: result.order_id } })).toBe(0);
+        await Order.destroy({ where: { id: order.id } });
+        expect(await StorefrontReceipt.count({ where: { order_id: order.id } })).toBe(0);
         await expect(storefrontService.getReceipt(result.receipt_token))
             .rejects.toMatchObject({ code: 'RECEIPT_NOT_FOUND' });
     });

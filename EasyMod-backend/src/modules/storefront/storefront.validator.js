@@ -1,6 +1,7 @@
 'use strict';
 
 const Joi = require('joi');
+const { extractMobile } = require('../../utils/validators/phone.validator');
 
 const UUID = Joi.string().uuid();
 const slug = Joi.string().trim().lowercase().min(2).max(80)
@@ -54,7 +55,16 @@ module.exports = {
         params: Joi.object({ slug: Joi.string().trim().lowercase().min(2).max(80).pattern(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/).required() }),
         body: Joi.object({
             customer_name: Joi.string().trim().min(1).max(100).required(),
-            customer_phone: Joi.string().trim().pattern(/^01[3-9]\d{8}$/).required(),
+            // M12 D5 (SF-10): accept BD mobile formats (+88/88/01…, Bangla
+            // digits, common separators) and normalize to canonical
+            // 01XXXXXXXXX at the boundary — the shared validator is the one
+            // authority; the service re-normalizes for direct callers.
+            customer_phone: Joi.string().trim().max(24).required()
+                .custom((value, helpers) => {
+                    const normalized = extractMobile(value);
+                    if (!normalized) return helpers.error('any.invalid');
+                    return normalized;
+                }, 'BD mobile normalization'),
             delivery_address: Joi.object({
                 division: Joi.string().trim().max(100).allow('').optional(),
                 district: Joi.string().trim().min(1).max(100).required(),
@@ -73,6 +83,10 @@ module.exports = {
             // None of these are commercial authority — the server recomputes.
             campaign_ref: Joi.string().trim().pattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).optional(),
             ctx: Joi.string().pattern(/^[A-Za-z0-9_-]{16,64}$/).optional(),
+            // M12 D2 (SF-06): REQUIRED for new checkouts, enforced in the
+            // service AFTER committed-order replay resolution so in-flight
+            // retries from pre-upgrade bundles never 400 on the replay path.
+            // Joi keeps it optional for exactly that exemption.
             expected_total: Joi.number().min(0).max(1000000).optional(),
             shop_id: Joi.any().forbidden(),
             customer_id: Joi.any().forbidden(),
@@ -114,6 +128,14 @@ module.exports = {
     },
     receipt: {
         params: Joi.object({ token: Joi.string().pattern(/^[A-Za-z0-9_-]{32,64}$/).required() }),
+    },
+    // M12 D3b: reload/lost-response recovery. The idempotency key is the
+    // unguessable capability; same shape the checkout header requires.
+    checkoutStatus: {
+        params: Joi.object({
+            slug: Joi.string().trim().lowercase().min(2).max(80).pattern(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/).required(),
+            key: Joi.string().pattern(/^[A-Za-z0-9._:-]{16,128}$/).required(),
+        }),
     },
     handoffContext: {
         params: Joi.object({

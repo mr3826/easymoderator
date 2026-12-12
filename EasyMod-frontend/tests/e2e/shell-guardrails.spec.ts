@@ -42,6 +42,10 @@ const KNOWN_PATHS = new Set([
     // are part of the contract now and must be mocked deterministically.
     '/api/order/counts', '/api/conversation/needs-reply-count',
     '/api/product/stock-exceptions', '/api/shop/delivery/readiness',
+    // M12 D8: storefront rail entitlement read. Default fixture disables it so
+    // the rail keeps its five destinations; an enabled fixture is exercised in
+    // the storefront-nav spec.
+    '/api/addons',
 ]);
 const KNOWN_PATTERNS = [
     /^\/api\/conversation\/[\w-]+$/,
@@ -109,6 +113,12 @@ async function setupRoutes(page: Page) {
             return route.fulfill({ json: json({ user: mockUser, currentShop: mockShop, allShops: [mockShop] }) });
         }
         if (path === '/api/setup/status') return route.fulfill({ json: json({ complete: true }) });
+        if (path === '/api/addons') {
+            // M12 D8 default: storefront NOT enabled → rail keeps five entries.
+            return route.fulfill({ json: json({ shop_id: 'shop-1', role: 'owner', addons: [
+                { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null },
+            ] }) });
+        }
         if (path === '/api/subscription') return route.fulfill({ json: json({ plan: 'MERCHANT', status: 'active', contract: 'DELIVERED_ORDER' }) });
         if (path === '/api/commercial/claims') {
             const surface = url.searchParams.get('surface') ?? 'usage-banner';

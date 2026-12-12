@@ -49,6 +49,7 @@ vi.mock('../../../features/auth/AuthProvider', () => ({
     currentShop: { id: 'shop-a', shop_name: 'Shop A' },
     logout: vi.fn(),
   }),
+  useOptionalAuth: () => ({ currentShop: { id: 'shop-a', shop_name: 'Shop A' } }),
 }))
 
 vi.mock('../BillingStandingBanner', () => ({ default: () => null }))
@@ -62,6 +63,7 @@ vi.mock('@/api/domains/order', () => ({ getOrderCounts: vi.fn(async () => { thro
 vi.mock('@/api/domains/conversation', () => ({ getNeedsReplyCount: vi.fn(async () => { throw new Error('unavailable'); }) }))
 vi.mock('@/api/domains/product', () => ({ getStockExceptions: vi.fn() }))
 vi.mock('@/api/domains/meta-channels', () => ({ listMetaChannels: vi.fn(async () => { throw new Error('unavailable'); }) }))
+vi.mock('@/api/domains/addons', () => ({ getShopAddons: vi.fn(async () => ({ addons: [] })) }))
 
 function renderLayout(pathname = '/dashboard') {
   return render(
