@@ -503,3 +503,31 @@ describe('Qdrant embedding dimension is rendered from the repository contract', 
         expect(env.OPENAI_EMBEDDING_SPACE_VERSION).toBe('openai-v1');
     });
 });
+
+// M01 deploy-closure fix (2026-12-11): .env.prod is FULLY re-rendered from CI
+// inputs on every deploy — anything appended on the host is silently dropped
+// (proven when TOTP_ENCRYPTION_KEY vanished after promotion run 48898662358).
+// Both AUTH-20's dedicated key and ADR-0016's WEB_SESSIONS_ENABLED switch must
+// therefore ride the render, or the next deploy regresses them.
+describe('M01 AUTH-20 / ADR-0016 pass-through', () => {
+    test('TOTP_ENCRYPTION_KEY renders only when the secret supplies it', () => {
+        expect(buildRenderedEnv(validSource()).TOTP_ENCRYPTION_KEY).toBeUndefined();
+        const key = hex64('7');
+        expect(buildRenderedEnv(validSource({ TOTP_ENCRYPTION_KEY: key })).TOTP_ENCRYPTION_KEY).toBe(key);
+    });
+
+    test('a malformed TOTP_ENCRYPTION_KEY fails the render instead of splitting the key chain', () => {
+        expect(() => buildRenderedEnv(validSource({ TOTP_ENCRYPTION_KEY: 'too-short' })))
+            .toThrow(/TOTP_ENCRYPTION_KEY/);
+    });
+
+    test('WEB_SESSIONS_ENABLED renders explicit false by default and passes true through', () => {
+        expect(buildRenderedEnv(validSource()).WEB_SESSIONS_ENABLED).toBe('false');
+        expect(buildRenderedEnv(validSource({ WEB_SESSIONS_ENABLED: 'true' })).WEB_SESSIONS_ENABLED).toBe('true');
+    });
+
+    test('WEB_SESSIONS_ENABLED rejects anything that is not exactly true or false', () => {
+        expect(() => buildRenderedEnv(validSource({ WEB_SESSIONS_ENABLED: 'TRUE' })))
+            .toThrow(/WEB_SESSIONS_ENABLED/);
+    });
+});

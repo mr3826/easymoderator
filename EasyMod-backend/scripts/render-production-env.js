@@ -172,6 +172,20 @@ function buildRenderedEnv(source = process.env) {
         ...(source.CHANNEL_ENCRYPTION_KEY_PREVIOUS
             ? { CHANNEL_ENCRYPTION_KEY_PREVIOUS: source.CHANNEL_ENCRYPTION_KEY_PREVIOUS }
             : {}),
+        // M01 AUTH-20: dedicated TOTP key. .env.prod is fully re-rendered from
+        // CI inputs on every deploy, so a host-side append is destroyed by the
+        // next release (observed 2026-12-11 after run 48898662358). The key
+        // must arrive as a secret here to persist. Rendered only when set, and
+        // format-validated: scrypt accepts anything, so a typo would silently
+        // split the key chain between deploys — fail the render instead.
+        ...(source.TOTP_ENCRYPTION_KEY
+            ? (() => {
+                if (!/^[a-f0-9]{64}$/.test(source.TOTP_ENCRYPTION_KEY)) {
+                    throw new Error('TOTP_ENCRYPTION_KEY must be 64 hex characters');
+                }
+                return { TOTP_ENCRYPTION_KEY: source.TOTP_ENCRYPTION_KEY };
+            })()
+            : {}),
         PAYMENT_CALLBACK_HMAC_SECRET: required('PAYMENT_CALLBACK_HMAC_SECRET'),
         AI_ACTION_GATE_SECRET: required('AI_ACTION_GATE_SECRET'),
         MARKETING_URL: marketingUrl,
@@ -237,6 +251,13 @@ function buildRenderedEnv(source = process.env) {
         // MOBILE_* switches are deliberately not rendered, so no repository
         // setting can turn them on in production.
         MOBILE_API_ENABLED: strictBooleanFlag(source.MOBILE_API_ENABLED, 'MOBILE_API_ENABLED', 'false'),
+        // M01 D-AUTH-04 Option A (ADR-0016): per-browser web-session ISSUANCE
+        // switch. Acceptance of existing web cookies is flag-independent, so a
+        // false render is always safe; the flag only gates new-session issuance.
+        // Rendered explicitly (never absent) so a deploy cannot drift it by
+        // omission. Activation flips the WEB_SESSIONS_ENABLED repository
+        // variable to exactly "true"; anything else fails the render.
+        WEB_SESSIONS_ENABLED: strictBooleanFlag(source.WEB_SESSIONS_ENABLED, 'WEB_SESSIONS_ENABLED', 'false'),
         EMBEDDING_PROVIDER: source.EMBEDDING_PROVIDER || '',
         EMBEDDING_MODEL: source.EMBEDDING_MODEL || '',
         OPENAI_EMBEDDING_MODEL: source.OPENAI_EMBEDDING_MODEL || '',
