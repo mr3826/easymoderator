@@ -1848,6 +1848,13 @@ jobs:
           # Rollback: set it to "false" and redeploy
           # (docs/deployment/MOBILE_API_ACTIVATION_RUNBOOK.md).
           MOBILE_API_ENABLED: ${{ vars.MOBILE_API_ENABLED || 'false' }}
+          # M01 AUTH-20: dedicated TOTP encryption key (GitHub secret), rendered
+          # only when set. Must be wired here too — the deploy job render is the
+          # file that reaches the host; the activation window of 2026-12-12
+          # proved one-site wiring silently ships the wrong env.
+          TOTP_ENCRYPTION_KEY: ${{ secrets.TOTP_ENCRYPTION_KEY }}
+          # M01 D-AUTH-04 Option A (ADR-0016): web-session issuance switch.
+          WEB_SESSIONS_ENABLED: ${{ vars.WEB_SESSIONS_ENABLED || 'false' }}
           # bKash is a LIVE-money gateway. It stays OFF for the controlled pilot
           # (finding F-14/§6). Flip the `BKASH_ENABLED` Actions *variable* to
           # "true" only once every BKASH_* secret is set AND a real-money test

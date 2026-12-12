@@ -414,6 +414,25 @@ describe('production workflow branch safety', () => {
         expect(workflow).not.toMatch(/MOBILE_(PUSH|ORDER_MUTATIONS|COURIER_ACTIONS|AI_DRAFTS)_ENABLED|MOBILE_E2E_FIXTURES/);
     });
 
+    // M01 activation window (2026-12-12): the AUTH-20/ADR-0016 pass-through was
+    // added only to the deployment-config env block, so the real deploy render
+    // emitted WEB_SESSIONS_ENABLED=false and dropped TOTP_ENCRYPTION_KEY — the
+    // exact two-render-sites trap the MOBILE test above documents. Pin both
+    // lines at both sites, and forbid any other emission site.
+    test('renders the web-sessions flag and dedicated TOTP key at both production render sites', () => {
+        const deployBlock = workflow.match(/\n  deploy:\n([\s\S]*)$/)?.[1];
+        const dryRunBlock = workflow.match(/\n  deployment-config:\n([\s\S]*?)\n  docker-build-validation:/)?.[1];
+        const flagLine = "WEB_SESSIONS_ENABLED: ${{ vars.WEB_SESSIONS_ENABLED || 'false' }}";
+        const keyLine = "TOTP_ENCRYPTION_KEY: ${{ secrets.TOTP_ENCRYPTION_KEY }}";
+
+        expect(deployBlock).toContain(flagLine);
+        expect(deployBlock).toContain(keyLine);
+        expect(dryRunBlock).toContain(flagLine);
+        expect(dryRunBlock).toContain(keyLine);
+        expect(workflow.match(/WEB_SESSIONS_ENABLED:/g)).toHaveLength(2);
+        expect(workflow.match(/TOTP_ENCRYPTION_KEY:/g)).toHaveLength(2);
+    });
+
     test('keeps Meta discovery canary disabled unless the protected activation variable is explicit', () => {
         const deployBlock = workflow.match(/\n  deploy:\n([\s\S]*)$/)?.[1];
         const dryRunBlock = workflow.match(/\n  deployment-config:\n([\s\S]*?)\n  docker-build-validation:/)?.[1];
