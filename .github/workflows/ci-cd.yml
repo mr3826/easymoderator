@@ -862,6 +862,14 @@ jobs:
           # Rollback: set it to "false" and redeploy
           # (docs/deployment/MOBILE_API_ACTIVATION_RUNBOOK.md).
           MOBILE_API_ENABLED: ${{ vars.MOBILE_API_ENABLED || 'false' }}
+          # M01 AUTH-20: dedicated TOTP encryption key (GitHub secret). The
+          # renderer drops it when unset, so its absence never breaks a deploy;
+          # once set, every render carries it — host appends are destroyed by
+          # re-render (2026-12-11) and must not be the storage path.
+          TOTP_ENCRYPTION_KEY: ${{ secrets.TOTP_ENCRYPTION_KEY }}
+          # M01 D-AUTH-04 Option A (ADR-0016): web-session issuance switch.
+          # Off until the founder's activation window flips the variable.
+          WEB_SESSIONS_ENABLED: ${{ vars.WEB_SESSIONS_ENABLED || 'false' }}
           BKASH_ENABLED: ${{ vars.BKASH_ENABLED || 'false' }}
           BKASH_BASE_URL: ${{ secrets.BKASH_BASE_URL }}
           BKASH_USERNAME: ${{ secrets.BKASH_USERNAME }}
