@@ -374,6 +374,11 @@ async function setup(page: Page, { role = 'owner', pilot = true }: { role?: Role
       }));
     }
 
+    if (path === '/api/addons' && method === 'GET') {
+        // M12 D8: DashboardLayout entitlement hook reads addons; default
+        // STOREFRONT not enabled -> rail unchanged. (shell-guardrails pattern)
+        return route.fulfill(json({ shop_id: 'shop-1', role: 'owner', addons: [ { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null } ] }));
+    }
     fixture.unexpected.push(`${method} ${path}`);
     return route.fulfill(json([]));
   });

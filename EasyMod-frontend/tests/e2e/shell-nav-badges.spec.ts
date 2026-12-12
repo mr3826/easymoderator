@@ -35,6 +35,8 @@ const KNOWN_PATHS = new Set([
     // Phase 1 shell read-sources (D1 badges, D6 chip, D7 readiness).
     '/api/order/counts', '/api/conversation/needs-reply-count',
     '/api/product/stock-exceptions', '/api/shop/delivery/readiness',
+    // M12 D8: storefront rail entitlement read (default disabled → five entries).
+    '/api/addons',
 ]);
 const KNOWN_PATTERNS = [
     /^\/api\/conversation\/[\w-]+$/,
@@ -133,6 +135,11 @@ async function setupRoutes(page: Page, initial: BadgeFixture = {}) {
             return route.fulfill({ json: json({ user: mockUser, currentShop: mockShop, allShops: [mockShop] }) });
         }
         if (path === '/api/setup/status') return route.fulfill({ json: json({ complete: true }) });
+        if (path === '/api/addons') {
+            return route.fulfill({ json: json({ shop_id: 'shop-1', role: 'owner', addons: [
+                { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null },
+            ] }) });
+        }
         if (path === '/api/subscription') return route.fulfill({ json: json({ plan: 'MERCHANT', status: 'active', contract: 'DELIVERED_ORDER' }) });
         if (path === '/api/notifications/in-app') return route.fulfill({ json: json([]) });
         if (path === '/api/conversation' && method === 'GET') {

@@ -178,6 +178,11 @@ async function setupRoutes(page: Page, options: Options = {}) {
             /^\/api\/knowledge\/faqs\/[\w-]+$/.test(path) ||
             /^\/api\/knowledge\/faqs\/[\w-]+\/(archive|restore|resync)$/.test(path) ||
             /^\/api\/knowledge\/gap-suggestions\/[\w-]+\/(review|dismiss|publish)$/.test(path);
+            if (path === '/api/addons' && method === 'GET') {
+                // M12 D8: DashboardLayout entitlement hook reads addons; default
+                // STOREFRONT not enabled -> rail unchanged. (shell-guardrails pattern)
+                return route.fulfill({ json: json({ shop_id: 'shop-1', role: 'owner', addons: [ { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null } ] }) });
+            }
         if (!known) {
             state.unexpected.push(`${method} ${path}`);
             return route.abort();

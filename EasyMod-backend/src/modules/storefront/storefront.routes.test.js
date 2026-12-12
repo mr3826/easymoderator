@@ -30,6 +30,7 @@ describe('Storefront route contract', () => {
             'GET /public/:slug/handoff',
             'GET /public/:slug/handoff/:code',
             'POST /public/:slug/checkout',
+            'GET /public/:slug/checkout-status/:key',
         ]);
     });
 

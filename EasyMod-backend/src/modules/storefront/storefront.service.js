@@ -11,15 +11,30 @@ const {
     StorefrontReceipt,
     StorefrontHandoffRef,
 } = require('./storefront.entity');
-const { Shop, Product, ProductVariant, Conversation, MetaChannel, Customer, Order } = require('../entities');
+const {
+    Shop,
+    Subscription,
+    ShopAddon,
+    ShopPilotFeatures,
+    Product,
+    ProductVariant,
+    Conversation,
+    MetaChannel,
+    Customer,
+    Order,
+} = require('../entities');
 const orderService = require('../order/order.service');
+const { findOrderByIdempotencyKey } = require('../order/order-idempotency.service');
 const deliveryZones = require('../delivery/delivery-zones.service');
 const funnelEvents = require('../analytics/funnel-events.service');
+const { extractMobile } = require('../../utils/validators/phone.validator');
+const receiptCipher = require('./storefront-receipt-cipher');
+const { isStorefrontSubscriptionStanding } = require('./storefront.gates');
 
 const BUYER_CONSENT_POLICY_VERSION = 'storefront-order-processing-v2';
 const HANDOFF_REF_TTL_MS = 48 * 60 * 60 * 1000;
 const HANDOFF_REF_MAX_USES = 10;
-const PUBLIC_PRODUCT_ATTRIBUTES = ['id', 'name', 'name_bn', 'description', 'description_bn', 'price', 'image_url', 'images'];
+const PUBLIC_PRODUCT_ATTRIBUTES = ['id', 'name', 'name_bn', 'description', 'description_bn', 'price', 'image_url', 'images', 'quantity'];
 const PUBLIC_VARIANT_ATTRIBUTES = ['id', 'product_id', 'option_name', 'option_value', 'price', 'quantity', 'is_active'];
 
 // Server-bound public journey events (Stage J). Metadata never carries PII:
@@ -342,6 +357,12 @@ const productAvailability = (publicVariants) => {
     return null;
 };
 
+const publicQuantity = (product, quantity) => {
+    if (product.track_quantity !== true) return null;
+    const parsed = Number(quantity);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+};
+
 const listPublicProducts = async (storefront) => {
     const selections = await StorefrontProduct.findAll({
         where: { storefront_id: storefront.id },
@@ -386,6 +407,7 @@ const listPublicProducts = async (storefront) => {
                         option_name: variant.option_name,
                         option_value: variant.option_value,
                         price: safePrice(rawPrice),
+                        quantity: publicQuantity(product, variant.quantity),
                         available: variantAvailability(product, variant),
                     };
                 })
@@ -416,6 +438,7 @@ const listPublicProducts = async (storefront) => {
             image_url: product.image_url || null,
             images: publicImages(product),
             price,
+            quantity: publicQuantity(product, product.quantity),
             available: product.track_quantity === true && Number.isFinite(Number(product.quantity))
                 ? Number(product.quantity) > 0
                 : null,
@@ -424,7 +447,7 @@ const listPublicProducts = async (storefront) => {
     return result;
 };
 
-const validateSelectionWithinOrder = (storefrontId) => async ({ transaction, items }) => {
+const validateSelectionWithinOrder = (storefrontId, txContext = {}) => async ({ transaction, items }) => {
     const sharedLock = transaction?.LOCK?.SHARE || transaction?.LOCK?.UPDATE;
     const storefrontQuery = {
         where: { id: storefrontId, is_published: true },
@@ -433,6 +456,53 @@ const validateSelectionWithinOrder = (storefrontId) => async ({ transaction, ite
     if (sharedLock) storefrontQuery.lock = sharedLock;
     const currentStorefront = await Storefront.findOne(storefrontQuery);
     if (!currentStorefront) throw new AppError('Storefront is not available', 404, 'STOREFRONT_UNAVAILABLE');
+    // M12 D4 (SF-04): suspension and shop settings are enforced at the COMMIT
+    // boundary. Keep the same transaction lock for the shop row so a settings
+    // or suspension update cannot commit around this checkout snapshot.
+    const shopQuery = { where: { id: currentStorefront.shop_id }, transaction };
+    if (sharedLock) shopQuery.lock = sharedLock;
+    const shop = await Shop.findOne(shopQuery);
+    if (!shop || shop.is_active === false) {
+        throw new AppError('This shop is not accepting orders right now', 409, 'SHOP_SUSPENDED');
+    }
+    const subscriptionQuery = {
+        where: { shop_id: currentStorefront.shop_id },
+        attributes: ['id', 'status'],
+        transaction,
+    };
+    // Storefront orders reserve usage later in this same transaction. Take an
+    // update lock here so concurrent checkouts serialize without a SHARE ->
+    // UPDATE lock-upgrade deadlock.
+    if (transaction?.LOCK?.UPDATE) subscriptionQuery.lock = transaction.LOCK.UPDATE;
+    else if (sharedLock) subscriptionQuery.lock = sharedLock;
+    const subscription = await Subscription.findOne(subscriptionQuery);
+    if (!isStorefrontSubscriptionStanding(subscription)) {
+        throw new AppError('Storefront is not available', 404, 'STOREFRONT_UNAVAILABLE');
+    }
+    const pilotQuery = {
+        where: { shop_id: currentStorefront.shop_id },
+        attributes: ['shop_id', 'storefront'],
+        transaction,
+    };
+    if (sharedLock) pilotQuery.lock = sharedLock;
+    const pilotFeatures = await ShopPilotFeatures.findOne(pilotQuery);
+    if (!pilotFeatures?.storefront) {
+        throw new AppError('Storefront is not available', 404, 'STOREFRONT_UNAVAILABLE');
+    }
+    const addonQuery = {
+        where: { shop_id: currentStorefront.shop_id, addon_code: 'STOREFRONT' },
+        attributes: ['id', 'enabled'],
+        transaction,
+    };
+    if (sharedLock) addonQuery.lock = sharedLock;
+    const addon = await ShopAddon.findOne(addonQuery);
+    if (!addon?.enabled) {
+        throw new AppError('Storefront is not available', 404, 'STOREFRONT_UNAVAILABLE');
+    }
+    // Review F7: hand the already-loaded in-tx rows to the commercial-terms
+    // assertion so it does not re-query the same storefront/shop.
+    txContext.storefront = currentStorefront;
+    txContext.shop = shop;
     const selections = await StorefrontProduct.findAll({
         where: { storefront_id: storefrontId },
         transaction,
@@ -453,6 +523,32 @@ const validateSelectionWithinOrder = (storefrontId) => async ({ transaction, ite
 const validateIdempotencyKey = (key) => {
     if (typeof key !== 'string' || key.length < 16 || key.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(key)) {
         throw new AppError('A valid Idempotency-Key header is required', 400, 'IDEMPOTENCY_KEY_REQUIRED');
+    }
+};
+
+// M12 D2 (SF-02): the buyer-confirmed total is asserted INSIDE the order
+// transaction, after the core re-priced the live catalog and before Order.create.
+// The delivery charge is re-resolved from the locked storefront settings + the
+// shop's zone authority — the pre-transaction quote is never the commit truth.
+const assertCommercialTermsWithinOrder = (storefront, expectedTotal, txContext = {}) => async ({ transaction, totals, orderData }) => {
+    // Review F7: reuse the storefront/shop already loaded in-tx by
+    // validateSelectionWithinOrder; only re-read if the context is empty (e.g.
+    // a caller that did not run selection validation).
+    let currentStorefront = txContext.storefront;
+    if (!currentStorefront) {
+        const sharedLock = transaction?.LOCK?.SHARE || transaction?.LOCK?.UPDATE;
+        const settingsQuery = { where: { id: storefront.id }, transaction };
+        if (sharedLock) settingsQuery.lock = sharedLock;
+        currentStorefront = await Storefront.findOne(settingsQuery);
+    }
+    if (!currentStorefront) throw new AppError('Storefront is not available', 404, 'STOREFRONT_UNAVAILABLE');
+    const flatFee = flatFeeOrNull(plain(currentStorefront).settings || {});
+    const zones = await deliveryZones.getShopZoneCharges(storefront.shop_id, { transaction, shop: txContext.shop });
+    const resolved = deliveryZones.resolveDeliveryCharge(orderData.delivery_address || null, zones, flatFee);
+    const feeDrift = Math.abs(resolved.charge - Number(orderData.delivery_fee || 0)) > 0.005;
+    const totalDrift = Math.abs((Number(totals.subtotal) + resolved.charge) - expectedTotal) > 0.005;
+    if (feeDrift || totalDrift) {
+        throw new AppError('Product price, stock or delivery charge changed. Review the updated total and confirm again.', 409, 'CHECKOUT_TOTAL_CHANGED');
     }
 };
 
@@ -567,14 +663,24 @@ const resolveHandoffContext = async (storefront, code) => {
     return { restored: Boolean(ref && ref.customer_id) };
 };
 
-// Receipt capability (Stage I). The token is a domain-separated HMAC of the
-// checkout payload identity under a server secret: unguessable without the
-// secret, and STABLE across idempotent replays so a buyer who retries after a
-// dropped connection receives the same receipt link. Only SHA-256(token) is
-// stored; the row cascades away with the order.
-const deriveReceiptToken = (storefrontId, payloadHash) => {
+// Receipt capability (Stage I, reworked by M12 D1 — SF-01/SF-13). The token is
+// a RANDOM 256-bit capability per COMMITTED order: two deliberate repeat
+// purchases with identical payloads get distinct links (the old payload-HMAC
+// derivation collided on token_hash and handed the second buyer a link to the
+// FIRST order). SHA-256(token) is the lookup index; the additive token_encrypted
+// column lets a replay return the ORIGINAL token even after key rotation.
+// Issuance returns a token ONLY when a row is committed — a failed write yields
+// a null receipt (the order stays committed; the buyer keeps the honest in-page
+// summary and can recover the link by retrying). The row cascades with the order.
+const receiptTokenHash = (token) => crypto.createHash('sha256').update(`receipt:${token}`).digest('hex');
+
+// Legacy derivation kept ONLY to replay rows issued before the capability
+// migration. Those links keep resolving via hash lookup forever; a replay
+// re-derives the token and returns it only when it still matches the stored
+// hash (after SESSION_SECRET rotation the original is unrecoverable → null).
+const deriveLegacyReceiptToken = (storefrontId, payloadHash) => {
     const secret = config.sessionSecret;
-    if (!secret) return null; // receipt views degrade to the in-page summary
+    if (!secret) return null;
     return crypto
         .createHmac('sha256', secret)
         .update(`storefront-receipt:${storefrontId}:${payloadHash}`)
@@ -582,21 +688,69 @@ const deriveReceiptToken = (storefrontId, payloadHash) => {
         .slice(0, 43);
 };
 
-const issueReceipt = async (order, shopId, token) => {
-    if (!token) return null;
-    const tokenHash = crypto.createHash('sha256').update(`receipt:${token}`).digest('hex');
+// Returns { found, token }: `found` distinguishes "no row" (issue a new receipt)
+// from "row exists but token unrecoverable" (honest null). One lookup serves
+// both the fresh-commit and replay paths (review F8).
+const readReceiptToken = async (orderId, storefrontId, payloadHash) => {
+    const row = await StorefrontReceipt.findOne({
+        where: { order_id: orderId },
+        attributes: ['id', 'token_hash', 'token_encrypted'],
+    });
+    if (!row) return { found: false, token: null };
+    if (row.token_encrypted) {
+        try {
+            return { found: true, token: receiptCipher.decryptToken(row.token_encrypted) };
+        } catch (_) {
+            return { found: true, token: null }; // key material lost: honest null, never a forged link
+        }
+    }
+    const legacy = deriveLegacyReceiptToken(storefrontId, payloadHash);
+    if (legacy && receiptTokenHash(legacy) === row.token_hash) return { found: true, token: legacy };
+    return { found: true, token: null };
+};
+
+const issueReceiptForOrder = async (order, shopId) => {
+    const token = crypto.randomBytes(32).toString('base64url');
+    let tokenEncrypted;
     try {
-        const existing = await StorefrontReceipt.findOne({
-            where: { order_id: order.id },
-            attributes: ['id', 'token_hash'],
+        tokenEncrypted = receiptCipher.encryptToken(token);
+    } catch (_) {
+        return null; // cipher key unavailable: degrade to the in-page summary
+    }
+    try {
+        await StorefrontReceipt.create({
+            token_hash: receiptTokenHash(token),
+            token_encrypted: tokenEncrypted,
+            order_id: order.id,
+            shop_id: shopId,
         });
-        if (existing) return token;
-        await StorefrontReceipt.create({ token_hash: tokenHash, order_id: order.id, shop_id: shopId });
         return token;
     } catch (error) {
-        // A lost receipt write must never undo a committed order; a racing
-        // replay wrote the equivalent row — the deterministic token is valid.
-        return token;
+        if (error.name === 'SequelizeUniqueConstraintError') {
+            // A racing replay already wrote this order's receipt — return the
+            // ORIGINAL token, never the one that lost the race.
+            try {
+                const row = await StorefrontReceipt.findOne({
+                    where: { order_id: order.id },
+                    attributes: ['id', 'token_hash', 'token_encrypted'],
+                });
+                if (row?.token_encrypted) return receiptCipher.decryptToken(row.token_encrypted);
+            } catch (_) { /* fall through to honest null */ }
+        }
+        return null;
+    }
+};
+
+// One entry point for both the fresh-commit and replay paths: an existing row
+// always wins (original token); a missing row is (re)issued — this is the
+// honest recovery path after a lost receipt write.
+const getOrIssueReceiptToken = async (order, storefrontId, shopId, payloadHash) => {
+    try {
+        const { found, token } = await readReceiptToken(order.id, storefrontId, payloadHash);
+        if (found) return token; // existing row wins (token may be null if unrecoverable)
+        return await issueReceiptForOrder(order, shopId);
+    } catch (_) {
+        return null; // receipt storage failure must never undo a committed order
     }
 };
 
@@ -643,19 +797,250 @@ const recordPublicEvents = async (storefront, body, req) => {
     return { recorded: true };
 };
 
+// M12 D2/D3: the checkout response is built ONLY from the committed order
+// snapshot — never from the pre-transaction quote (SF-02's stale summary).
+const buildCheckoutResponse = async (order, storefront) => {
+    const data = plain(order);
+    const metadata = data.metadata || {};
+    const receiptToken = await getOrIssueReceiptToken(
+        data,
+        metadata.storefront?.storefront_id || storefront.id,
+        data.shop_id || storefront.shop_id,
+        metadata.storefront?.idempotency_payload_hash || null,
+    );
+    // M12: no orders-table PK in the public payload — buyers authenticate with
+    // the receipt token / idempotency key, and order_number is the per-shop
+    // display anchor. The internal id stays server-side.
+    return {
+        order_number: data.order_number,
+        total: Number(data.total),
+        payment_status: data.payment_status,
+        order_status: data.order_status,
+        payment_method: 'COD',
+        receipt_token: receiptToken,
+        receipt_path: receiptToken ? `/store/${storefront.slug}/receipt/${receiptToken}` : null,
+        summary: {
+            items: listValue(data.items).map((item) => ({
+                name: item.productName || item.product_name || item.name || null,
+                name_bn: item.name_bn || null,
+                option_name: item.option_name || null,
+                option_value: item.option_value || null,
+                quantity: item.quantity,
+                unit_price: Number(item.price),
+                line_total: Number(item.total),
+            })),
+            subtotal: Number(data.subtotal),
+            delivery_fee: Number(data.delivery_fee || 0),
+            delivery_zone: data.delivery_zone || null,
+            total: Number(data.total),
+            currency: 'BDT',
+        },
+    };
+};
+
 const checkout = async (storefront, payload, idempotencyKey, assertEnabled) => {
     validateIdempotencyKey(idempotencyKey);
-    if (typeof assertEnabled === 'function') await assertEnabled(storefront.shop_id);
+    // M12 D5 (SF-10): one shared normalization authority before hashing,
+    // handoff phone-match and customer lookup. Storage stays canonical
+    // 01XXXXXXXXX; +88/88 and Bangla-digit inputs are accepted.
+    const customerPhone = extractMobile(payload.customer_phone);
+    if (!customerPhone) {
+        throw new AppError('Enter a valid Bangladesh mobile number (01XXXXXXXXX)', 400, 'INVALID_CUSTOMER_PHONE');
+    }
     const safeItems = payload.items.map((item) => ({
         product_id: item.product_id,
         variant_id: item.variant_id || null,
         quantity: item.quantity,
     }));
-    const settings = plain(storefront).settings || {};
     const campaignRef = typeof payload.campaign_ref === 'string' && payload.campaign_ref
         ? payload.campaign_ref.slice(0, 64)
         : null;
     const ctxCode = typeof payload.ctx === 'string' && payload.ctx ? payload.ctx : null;
+    const expectedTotal = payload.expected_total === undefined || payload.expected_total === null
+        ? null
+        : Number(payload.expected_total);
+
+    const hashFor = (expected, phone = customerPhone) => {
+        const hashPayload = {
+            storefront_id: storefront.id,
+            items: safeItems,
+            customer_name: payload.customer_name,
+            customer_phone: phone,
+            delivery_address: payload.delivery_address,
+            consent: payload.consent,
+            expected_total: roundMoney(expected),
+            campaign_ref: campaignRef,
+            ctx: ctxCode ? crypto.createHash('sha256').update(`handoff:${ctxCode}`).digest('hex') : null,
+        };
+        return crypto.createHash('sha256').update(stableStringify(hashPayload)).digest('hex');
+    };
+
+    const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
+    const parseObject = (value) => {
+        if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+        if (typeof value !== 'string') return {};
+        try {
+            const parsed = JSON.parse(value);
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch (_) {
+            return {};
+        }
+    };
+    const normalizeReplayValue = (value) => {
+        if (Array.isArray(value)) return value.map(normalizeReplayValue);
+        if (value && typeof value === 'object') {
+            return Object.fromEntries(Object.entries(value)
+                .filter(([, entry]) => entry !== undefined)
+                .map(([key, entry]) => [key, normalizeReplayValue(entry)]));
+        }
+        return typeof value === 'string' ? value.trim() : value;
+    };
+    const normalizeReplayText = (value) => value == null ? null : String(value).trim();
+    const normalizeReplayAddress = (value) => {
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            try {
+                return stableStringify(normalizeReplayValue(JSON.parse(trimmed)));
+            } catch (_) {
+                return trimmed;
+            }
+        }
+        return value == null ? null : stableStringify(normalizeReplayValue(value));
+    };
+    const normalizeReplayItems = (items) => listValue(items)
+        .map((item) => ({
+            product_id: item?.product_id == null ? null : String(item.product_id),
+            variant_id: item?.variant_id == null ? null : String(item.variant_id),
+            quantity: Number(item?.quantity),
+        }))
+        .sort((left, right) => {
+            const leftKey = stableStringify(left);
+            const rightKey = stableStringify(right);
+            return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+        });
+    const sameReplayItems = (left, right) => {
+        const leftItems = normalizeReplayItems(left);
+        const rightItems = normalizeReplayItems(right);
+        return leftItems.length === rightItems.length
+            && leftItems.every((item, index) => stableStringify(item) === stableStringify(rightItems[index]));
+    };
+
+    let handoffVerification;
+    const resolveHandoffVerification = async () => {
+        if (handoffVerification) return handoffVerification;
+        if (!ctxCode) {
+            handoffVerification = { verified: false, customer: null };
+            return handoffVerification;
+        }
+        const ref = await findUsableHandoffRef(storefront, ctxCode);
+        if (!ref?.customer_id) {
+            handoffVerification = { verified: false, customer: null };
+            return handoffVerification;
+        }
+        const linkedCustomer = await Customer.findByPk(ref.customer_id, { attributes: ['id', 'shop_id', 'phone'] });
+        handoffVerification = {
+            verified: Boolean(linkedCustomer
+                && linkedCustomer.shop_id === storefront.shop_id
+                && extractMobile(linkedCustomer.phone) === customerPhone),
+            customer: linkedCustomer,
+        };
+        return handoffVerification;
+    };
+
+    const legacyReplayMatches = async (committedData, committedMetadata) => {
+        const storefrontMetadata = parseObject(committedMetadata.storefront || committedMetadata);
+        if (committedData.channel && committedData.channel !== 'storefront') return false;
+        if (storefrontMetadata.storefront_id
+            && String(storefrontMetadata.storefront_id) !== String(storefront.id)) return false;
+
+        const committedTotal = Number(committedData.total);
+        const storedHash = storefrontMetadata.idempotency_payload_hash;
+        if (typeof storedHash === 'string' && Number.isFinite(committedTotal)) {
+            // M12 hashes use the committed total. The second candidate preserves
+            // hashes created before phone normalization became canonical.
+            if (storedHash === hashFor(committedTotal)
+                || storedHash === hashFor(committedTotal, payload.customer_phone)) {
+                return true;
+            }
+        }
+
+        // Older rows may have no usable hash (or may have hashed a client total),
+        // so compare only immutable checkout fields that the order snapshot kept.
+        if (!sameReplayItems(safeItems, committedData.items)) return false;
+        if (!hasOwn(committedData, 'customer_name')
+            || normalizeReplayText(committedData.customer_name) !== normalizeReplayText(payload.customer_name)) {
+            return false;
+        }
+        const committedPhone = extractMobile(committedData.customer_phone);
+        if (!committedPhone || committedPhone !== customerPhone) return false;
+        if (!hasOwn(committedData, 'delivery_address')
+            || normalizeReplayAddress(committedData.delivery_address) !== normalizeReplayAddress(payload.delivery_address)) {
+            return false;
+        }
+
+        const committedCampaign = typeof storefrontMetadata.campaign_ref === 'string'
+            && storefrontMetadata.campaign_ref
+            ? storefrontMetadata.campaign_ref.slice(0, 64)
+            : null;
+        if (committedCampaign !== campaignRef) return false;
+
+        const buyerConsent = parseObject(storefrontMetadata.buyer_consent);
+        if (hasOwn(buyerConsent, 'accepted') && Boolean(buyerConsent.accepted) !== Boolean(payload.consent)) {
+            return false;
+        }
+
+        const storedContext = storefrontMetadata.ctx_hash
+            ?? storefrontMetadata.context_hash
+            ?? storefrontMetadata.handoff_context_hash;
+        if (storedContext !== undefined) {
+            const currentContextHash = ctxCode
+                ? crypto.createHash('sha256').update(`handoff:${ctxCode}`).digest('hex')
+                : null;
+            if (storedContext !== currentContextHash && storedContext !== ctxCode) return false;
+        }
+
+        const handoff = await resolveHandoffVerification();
+        const committedHandoff = storefrontMetadata.handoff === 'verified_conversation_ref';
+        if (committedHandoff) {
+            if (!handoff.verified) return false;
+            if (committedData.customer_id && handoff.customer?.id
+                && String(committedData.customer_id) !== String(handoff.customer.id)) return false;
+        } else if (ctxCode && handoff.verified) {
+            // A newly verified handoff changes the attribution/context of the
+            // committed checkout even when the legacy row has no payload hash.
+            return false;
+        }
+        return true;
+    };
+
+    // M12 D3a (SF-03 server leg): a committed order resolves BEFORE the gate
+    // and quote, so a lost-response retry succeeds even when the catalog,
+    // price or publication state changed after the commit. This deliberately
+    // bypasses CURRENT publication state — consistent with the receipt-
+    // survives-unpublish contract.
+    //
+    // Review F1: resolve the committed order even when expected_total is absent
+    // (a pre-upgrade bundle whose debounced quote had not landed). The
+    // idempotency key is the capability; with a confirmed total we verify the
+    // payload hash, without one we verify the committed hash/snapshot before
+    // replaying a pre-upgrade order. CHECKOUT_TOTAL_REQUIRED below therefore
+    // only fires for genuinely NEW checkouts.
+    const committed = await findOrderByIdempotencyKey(storefront.shop_id, idempotencyKey);
+    if (committed) {
+        const committedData = plain(committed);
+        const committedMetadata = parseObject(committedData.metadata);
+        if (expectedTotal !== null && Number.isFinite(expectedTotal)) {
+            const storedHash = parseObject(committedMetadata.storefront || committedMetadata).idempotency_payload_hash;
+            if (storedHash !== hashFor(expectedTotal)) {
+                throw new AppError('Idempotency key was already used with a different checkout payload', 409, 'IDEMPOTENCY_KEY_REUSED');
+            }
+        } else if (!(await legacyReplayMatches(committedData, committedMetadata))) {
+            throw new AppError('Idempotency key was already used with a different checkout payload', 409, 'IDEMPOTENCY_KEY_REUSED');
+        }
+        return buildCheckoutResponse(committedData, storefront);
+    }
+
+    if (typeof assertEnabled === 'function') await assertEnabled(storefront.shop_id);
 
     // Server resolves shop, published state (in-transaction below), catalog
     // membership, live prices and the merchant-configured delivery charge.
@@ -664,47 +1049,33 @@ const checkout = async (storefront, payload, idempotencyKey, assertEnabled) => {
     if (!Number.isFinite(deliveryFee) || deliveryFee < 0 || deliveryFee > 50000) {
         throw new AppError('Delivery charge could not be resolved from the shop settings', 409, 'STOREFRONT_SETTINGS_INVALID');
     }
-    if (payload.expected_total !== undefined && payload.expected_total !== null) {
-        const expected = Number(payload.expected_total);
-        if (Number.isFinite(expected) && Math.abs(expected - quoted.total) > 0.005) {
-            // Price/stock/fee moved after the buyer's last quote: the client
-            // re-fetches the quote and requires an explicit re-confirmation
-            // instead of silently charging a different total (COS-06).
-            throw new AppError('Product price, stock or delivery charge changed. Review the updated total and confirm again.', 409, 'CHECKOUT_TOTAL_CHANGED');
-        }
+    // M12 D2 (SF-06): a NEW checkout must carry the buyer-confirmed total.
+    // Enforcement lives here (after replay resolution) rather than in Joi so
+    // in-flight retries from pre-upgrade bundles never 400 on the replay path.
+    if (expectedTotal === null || !Number.isFinite(expectedTotal)) {
+        throw new AppError('Confirm the server-quoted total before placing the order', 400, 'CHECKOUT_TOTAL_REQUIRED');
+    }
+    if (Math.abs(expectedTotal - quoted.total) > 0.005) {
+        // Price/stock/fee moved after the buyer's last quote: the client
+        // re-fetches the quote and requires an explicit re-confirmation
+        // instead of silently charging a different total (COS-06).
+        throw new AppError('Product price, stock or delivery charge changed. Review the updated total and confirm again.', 409, 'CHECKOUT_TOTAL_CHANGED');
     }
 
     // Verified handoff linkage (Journey B): only when the arriving buyer proves
     // they are the conversation customer by entering the SAME phone at checkout.
-    // This preserves the relationship without merging identities by name and
-    // without treating the link code as authentication.
+    // Both sides use the shared normalization authority (M12 D5).
     let handoffVerified = false;
     if (ctxCode) {
-        const ref = await findUsableHandoffRef(storefront, ctxCode);
-        if (ref?.customer_id) {
-            const linkedCustomer = await Customer.findByPk(ref.customer_id, { attributes: ['id', 'shop_id', 'phone'] });
-            handoffVerified = Boolean(linkedCustomer
-                && linkedCustomer.shop_id === storefront.shop_id
-                && String(linkedCustomer.phone || '').trim() === String(payload.customer_phone).trim());
-        }
+        handoffVerified = (await resolveHandoffVerification()).verified;
     }
 
-    const hashPayload = {
-        storefront_id: storefront.id,
-        items: safeItems,
-        customer_name: payload.customer_name,
-        customer_phone: payload.customer_phone,
-        delivery_address: payload.delivery_address,
-        consent: payload.consent,
-        expected_total: roundMoney(Number(payload.expected_total ?? quoted.total)),
-        campaign_ref: campaignRef,
-        ctx: ctxCode ? crypto.createHash('sha256').update(`handoff:${ctxCode}`).digest('hex') : null,
-    };
-    const payloadHash = crypto.createHash('sha256').update(stableStringify(hashPayload)).digest('hex');
+    const payloadHash = hashFor(expectedTotal);
+    const commercialContext = {};
     const order = await orderService.createStorefrontCodOrder(storefront.shop_id, {
         items: safeItems,
         customer_name: payload.customer_name,
-        customer_phone: payload.customer_phone,
+        customer_phone: customerPhone,
         delivery_address: payload.delivery_address,
         delivery_area: payload.delivery_address.area || payload.delivery_address.upazila || null,
         delivery_zone: quoted.delivery_zone,
@@ -739,41 +1110,36 @@ const checkout = async (storefront, payload, idempotencyKey, assertEnabled) => {
         // phone, so the order adopts that exact customer row (unique
         // shop+phone index). The link is preserved as provenance in metadata.
         payloadHash,
-        validateSelection: validateSelectionWithinOrder(storefront.id),
+        // Review F7: one shared in-tx context — selection validation loads the
+        // storefront/shop once and the commercial-terms assertion reuses them.
+        validateSelection: validateSelectionWithinOrder(storefront.id, commercialContext),
+        assertCommercialTerms: assertCommercialTermsWithinOrder(storefront, expectedTotal, commercialContext),
     });
     if (handoffVerified) {
         StorefrontHandoffRef.update(
             { uses: sequelize.literal('uses + 1') },
-            { where: { code_hash: hashPayload.ctx } },
+            { where: { code_hash: crypto.createHash('sha256').update(`handoff:${ctxCode}`).digest('hex') } },
         ).catch(() => {});
     }
-    const receiptToken = await issueReceipt(order, storefront.shop_id, deriveReceiptToken(storefront.id, payloadHash));
-    return {
-        order_id: order.id,
-        order_number: order.order_number,
-        total: Number(order.total),
-        payment_status: order.payment_status,
-        order_status: order.order_status,
-        payment_method: 'COD',
-        receipt_token: receiptToken,
-        receipt_path: receiptToken ? `/store/${storefront.slug}/receipt/${receiptToken}` : null,
-        summary: {
-            items: quoted.items.map((line) => ({
-                name: line.name,
-                name_bn: line.name_bn,
-                option_name: line.option_name,
-                option_value: line.option_value,
-                quantity: line.quantity,
-                unit_price: line.unit_price,
-                line_total: line.line_total,
-            })),
-            subtotal: quoted.subtotal,
-            delivery_fee: quoted.delivery_fee,
-            delivery_zone: quoted.delivery_zone,
-            total: quoted.total,
-            currency: 'BDT',
-        },
-    };
+    return buildCheckoutResponse(order, storefront);
+};
+
+// M12 D3b (SF-03 client leg): reload/lost-response recovery. The unguessable
+// idempotency key is the capability; the slug binds the shop. Resolves the
+// COMMITTED order regardless of current publication/entitlement state (same
+// contract as receipt lookup) and never exposes another shop's key.
+const getCheckoutStatus = async (slug, key) => {
+    if (typeof slug !== 'string' || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(slug)) {
+        throw new AppError('No committed checkout was found for this key', 404, 'CHECKOUT_NOT_FOUND');
+    }
+    validateIdempotencyKey(key);
+    const storefront = await Storefront.findOne({ where: { slug } });
+    if (!storefront) throw new AppError('No committed checkout was found for this key', 404, 'CHECKOUT_NOT_FOUND');
+    const order = await findOrderByIdempotencyKey(storefront.shop_id, key);
+    if (!order || plain(order).channel !== 'storefront') {
+        throw new AppError('No committed checkout was found for this key', 404, 'CHECKOUT_NOT_FOUND');
+    }
+    return buildCheckoutResponse(order, storefront);
 };
 
 // Customer receipt view (Stage I). Unguessable token → order; projection is
@@ -813,13 +1179,28 @@ const getReceipt = async (token) => {
         payment_method: 'COD',
         fulfillment_status: order.fulfillment_status,
         store_title: fallbackStore?.title || null,
-        items: listValue(order.items).map((item) => ({
-            name: item.productName || item.product_name || item.name || null,
-            variant_name: item.variant_name || null,
-            quantity: item.quantity,
-            unit_price: item.price,
-            line_total: item.total,
-        })),
+        items: listValue(order.items).map((item) => {
+            // M12 SF-17: the receipt page renders Bangla names and variant
+            // labels. New orders carry them in the snapshot; legacy rows map
+            // the "Option: Value" variant_name string best-effort.
+            let optionName = item.option_name || null;
+            let optionValue = item.option_value || null;
+            if (!optionName && typeof item.variant_name === 'string' && item.variant_name.includes(':')) {
+                const separator = item.variant_name.indexOf(':');
+                optionName = item.variant_name.slice(0, separator).trim() || null;
+                optionValue = item.variant_name.slice(separator + 1).trim() || null;
+            }
+            return {
+                name: item.productName || item.product_name || item.name || null,
+                name_bn: item.name_bn || null,
+                variant_name: item.variant_name || null,
+                option_name: optionName,
+                option_value: optionValue,
+                quantity: item.quantity,
+                unit_price: item.price,
+                line_total: item.total,
+            };
+        }),
         subtotal: Number(order.subtotal),
         delivery_fee: Number(order.delivery_fee || 0),
         total: Number(order.total),
@@ -833,7 +1214,11 @@ const getReceipt = async (token) => {
 // Window-scoped scan (pilot scale); semantics stay honest: a handoff copy is
 // NOT a sent message, and created orders are NOT completed revenue.
 const getMerchantStats = async (shopId, days = 7) => {
-    const since = new Date(Date.now() - Math.min(Math.max(Number(days) || 7, 1), 90) * 86400000);
+    // M12 D12 (SF-14): the response reports the ACTUAL window, and campaign
+    // attribution is a per-campaign breakdown of committed order metadata —
+    // delivered revenue still comes only from order_status='delivered'.
+    const windowDays = Math.min(Math.max(Number(days) || 7, 1), 90);
+    const since = new Date(Date.now() - windowDays * 86400000);
     const { AuditLog } = require('../audit/audit-log.entity');
     const funnelActions = [
         'funnel:storefront_view',
@@ -866,8 +1251,21 @@ const getMerchantStats = async (shopId, days = 7) => {
         if (data.action === 'funnel:storefront_view' && session) visitSessions.add(session);
     }
     const delivered = orders.filter((order) => plain(order).order_status === 'delivered');
+    const byCampaign = new Map();
+    for (const order of orders) {
+        const data = plain(order);
+        const ref = data.metadata?.storefront?.campaign_ref;
+        if (!ref) continue;
+        const entry = byCampaign.get(ref) || { campaign_ref: ref, orders: 0, delivered_orders: 0, delivered_revenue_bdt: 0 };
+        entry.orders += 1;
+        if (data.order_status === 'delivered') {
+            entry.delivered_orders += 1;
+            entry.delivered_revenue_bdt = roundMoney(entry.delivered_revenue_bdt + Number(data.total || 0));
+        }
+        byCampaign.set(ref, entry);
+    }
     return {
-        days: 7,
+        days: windowDays,
         since: since.toISOString(),
         visits: visitSessions.size,
         add_to_carts: byAction['funnel:storefront_add_to_cart'] || 0,
@@ -876,9 +1274,10 @@ const getMerchantStats = async (shopId, days = 7) => {
         unique_customers: new Set(orders.map((order) => plain(order).customer_id).filter(Boolean)).size,
         delivered_orders: delivered.length,
         delivered_revenue_bdt: roundMoney(delivered.reduce((sum, order) => sum + Number(plain(order).total || 0), 0)),
-        campaign_refs: [...new Set(orders
-            .map((order) => plain(order).metadata?.storefront?.campaign_ref)
-            .filter(Boolean))].slice(0, 10),
+        campaign_refs: [...byCampaign.keys()].slice(0, 10),
+        campaigns: [...byCampaign.values()]
+            .sort((a, b) => b.orders - a.orders || a.campaign_ref.localeCompare(b.campaign_ref))
+            .slice(0, 20),
     };
 };
 
@@ -898,6 +1297,7 @@ module.exports = {
     listPublicProducts,
     quote,
     checkout,
+    getCheckoutStatus,
     getReceipt,
     getMessagingHandoff,
     createMerchantHandoffRef,

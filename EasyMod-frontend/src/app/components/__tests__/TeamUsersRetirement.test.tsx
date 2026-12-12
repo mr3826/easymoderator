@@ -46,6 +46,11 @@ vi.mock('../../../features/auth/AuthProvider', () => ({
     currentShop: { id: 'shop-a', shop_name: 'Shop A' },
     logout: vi.fn(),
   }),
+  useOptionalAuth: () => ({
+    user: { id: 'user-admin', full_name: 'Admin A', email: 'admin@example.test' },
+    currentShop: { id: 'shop-a', shop_name: 'Shop A' },
+    logout: vi.fn(),
+  }),
 }));
 
 // Admin so the pre-fix code path that rendered the Team entry is exercised.

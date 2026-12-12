@@ -188,6 +188,8 @@ function isKnownApiPath(path: string): boolean {
     '/api/conversation/needs-reply-count',
     '/api/product/stock-exceptions',
     '/api/shop/delivery/readiness',
+    // M12 D8: DashboardLayout entitlement hook (shell-guardrails pattern).
+    '/api/addons',
   ].includes(path) || isConversationMessagesPath(path) || isConversationReadPath(path) || isConversationPath(path)
     || /^\/api\/channels\/meta\/[^/]+\/settings$/.test(path);
 }
@@ -585,6 +587,11 @@ async function setupRoutes(page: Page, options: RouteOptions = {}): Promise<Rout
         }));
       }
 
+      if (path === '/api/addons' && method === 'GET') {
+          // M12 D8: DashboardLayout entitlement hook reads addons; default
+          // STOREFRONT not enabled -> rail unchanged. (shell-guardrails pattern)
+          return route.fulfill(jsonResponse({ shop_id: 'shop-1', role: 'owner', addons: [ { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null } ] }));
+      }
       state.unexpectedApiRequests.push(`${method} ${path}`);
       await route.abort();
     },

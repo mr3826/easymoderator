@@ -1,0 +1,512 @@
+{
+  "baselineDirectory": "docs/storefront-excellence-v1/artifacts/storefront-baseline-20261212",
+  "baselineAvailable": [
+    "buyer-catalog-bn-390x844.png",
+    "buyer-deep-link-bn-390x844.png",
+    "buyer-checkout-bn-390x844.png",
+    "buyer-checkout-bn-1440x900.png",
+    "buyer-order-confirmed-bn-1440x900.png",
+    "buyer-receipt-bn-1440x900.png"
+  ],
+  "merchantBaselineAvailable": false,
+  "buyerBaseline1440CatalogMissing": true,
+  "caveats": [
+    "The baseline buyer-deep-link-bn-390x844.png capture is byte-identical (SHA-256) to the baseline buyer-catalog-bn-390x844.png: the pre-M12 code had no product-detail state, so the deep-link capture could only show the catalog view — it proves link landing, not a detail surface.",
+    "These after-captures predate the final post-review source edits (dirty-state fix, receipt-action fix, live-region narrowing, locale-aware system errors, preview truthfulness); re-capture is pending and the PNGs must not be cited as current until then.",
+    "Baseline a11y was measured with a full-page axe run while after-captures scoped axe to .em-storefront — the two violation counts are not directly comparable.",
+    "No after-captures exist yet for checkout, order-confirmed, or receipt surfaces."
+  ],
+  "after": [
+    {
+      "name": "buyer-catalog-bn-320x844",
+      "viewport": {
+        "width": 320,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-catalog-bn-320x844.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 320,
+        "documentScrollWidth": 320,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-320x844",
+      "viewport": {
+        "width": 320,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-detail-bn-320x844.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 320,
+        "documentScrollWidth": 320,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-catalog-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-catalog-bn-390x844.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-detail-bn-390x844.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-catalog-bn-768x900",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-catalog-bn-768x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 768,
+        "documentScrollWidth": 768,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-768x900",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-detail-bn-768x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 768,
+        "documentScrollWidth": 768,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-catalog-bn-1024x900",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-catalog-bn-1024x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 1024,
+        "documentScrollWidth": 1024,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-1024x900",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-detail-bn-1024x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 1024,
+        "documentScrollWidth": 1024,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-catalog-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-catalog-bn-1440x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "buyer-detail-bn-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/buyer-detail-bn-1440x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 0,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-editor-en-320x844",
+      "viewport": {
+        "width": 320,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/merchant-editor-en-320x844.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 320,
+        "documentScrollWidth": 320,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 261,
+        "maxLeftOverflowPx": 1,
+        "offenders": [
+          {
+            "tag": "table",
+            "className": "w-full min-w-[34rem] text-left text-sm",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "thead",
+            "className": "",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "tr",
+            "className": "text-xs text-em-text-secondary",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "th",
+            "className": "py-1 pr-2 font-semibold",
+            "right": 384,
+            "left": 265
+          },
+          {
+            "tag": "th",
+            "className": "py-1 font-semibold",
+            "right": 581,
+            "left": 384
+          },
+          {
+            "tag": "tbody",
+            "className": "",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "tr",
+            "className": "border-t border-em-border",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "td",
+            "className": "py-1.5 pr-2",
+            "right": 384,
+            "left": 265
+          },
+          {
+            "tag": "td",
+            "className": "py-1.5",
+            "right": 581,
+            "left": 384
+          },
+          {
+            "tag": "ol",
+            "className": "",
+            "right": 336,
+            "left": 16
+          }
+        ]
+      }
+    },
+    {
+      "name": "merchant-editor-en-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/merchant-editor-en-390x844.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 191,
+        "maxLeftOverflowPx": 1,
+        "offenders": [
+          {
+            "tag": "table",
+            "className": "w-full min-w-[34rem] text-left text-sm",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "thead",
+            "className": "",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "tr",
+            "className": "text-xs text-em-text-secondary",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "th",
+            "className": "py-1 font-semibold",
+            "right": 581,
+            "left": 384
+          },
+          {
+            "tag": "tbody",
+            "className": "",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "tr",
+            "className": "border-t border-em-border",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "td",
+            "className": "py-1.5",
+            "right": 581,
+            "left": 384
+          },
+          {
+            "tag": "ol",
+            "className": "",
+            "right": 406,
+            "left": 16
+          }
+        ]
+      }
+    },
+    {
+      "name": "merchant-editor-en-768x900",
+      "viewport": {
+        "width": 768,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/merchant-editor-en-768x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 768,
+        "documentScrollWidth": 768,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 65,
+        "maxLeftOverflowPx": 1,
+        "offenders": [
+          {
+            "tag": "button",
+            "className": "min-h-11 rounded-lg border border-em-border px-4 text-sm font-semibold text-em-text-primary hover:bg-em-bg-muted",
+            "right": 783,
+            "left": 695
+          },
+          {
+            "tag": "table",
+            "className": "w-full min-w-[34rem] text-left text-sm",
+            "right": 833,
+            "left": 289
+          },
+          {
+            "tag": "thead",
+            "className": "",
+            "right": 833,
+            "left": 289
+          },
+          {
+            "tag": "tr",
+            "className": "text-xs text-em-text-secondary",
+            "right": 833,
+            "left": 289
+          },
+          {
+            "tag": "th",
+            "className": "py-1 font-semibold",
+            "right": 833,
+            "left": 636
+          },
+          {
+            "tag": "tbody",
+            "className": "",
+            "right": 833,
+            "left": 289
+          },
+          {
+            "tag": "tr",
+            "className": "border-t border-em-border",
+            "right": 833,
+            "left": 289
+          },
+          {
+            "tag": "td",
+            "className": "py-1.5",
+            "right": 833,
+            "left": 636
+          }
+        ]
+      }
+    },
+    {
+      "name": "merchant-editor-en-1024x900",
+      "viewport": {
+        "width": 1024,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/merchant-editor-en-1024x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 1024,
+        "documentScrollWidth": 1024,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-editor-en-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/merchant-editor-en-1440x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    },
+    {
+      "name": "merchant-preview-en-390x844",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/merchant-preview-en-390x844.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 390,
+        "documentScrollWidth": 390,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 191,
+        "maxLeftOverflowPx": 1,
+        "offenders": [
+          {
+            "tag": "table",
+            "className": "w-full min-w-[34rem] text-left text-sm",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "thead",
+            "className": "",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "tr",
+            "className": "text-xs text-em-text-secondary",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "th",
+            "className": "py-1 font-semibold",
+            "right": 581,
+            "left": 384
+          },
+          {
+            "tag": "tbody",
+            "className": "",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "tr",
+            "className": "border-t border-em-border",
+            "right": 581,
+            "left": 37
+          },
+          {
+            "tag": "td",
+            "className": "py-1.5",
+            "right": 581,
+            "left": 384
+          }
+        ]
+      }
+    },
+    {
+      "name": "merchant-preview-en-1440x900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-after-20261212/merchant-preview-en-1440x900.png",
+      "axeViolations": 0,
+      "overflow": {
+        "documentClientWidth": 1440,
+        "documentScrollWidth": 1440,
+        "horizontalOverflowPx": 0,
+        "maxRightOverflowPx": 0,
+        "maxLeftOverflowPx": 1,
+        "offenders": []
+      }
+    }
+  ]
+}

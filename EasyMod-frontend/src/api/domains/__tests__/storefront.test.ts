@@ -57,8 +57,8 @@ describe("storefront API domain", () => {
       .mockResolvedValueOnce({ data: { success: true, data: rows } });
     await expect(storefront.getPublicStorefront("blue market")).resolves.toEqual(details);
     await expect(storefront.getPublicStorefrontProducts("blue market")).resolves.toEqual(rows);
-    expect(get).toHaveBeenNthCalledWith(1, "/api/storefront/public/blue%20market", { __skipShopId: true });
-    expect(get).toHaveBeenNthCalledWith(2, "/api/storefront/public/blue%20market/products", { __skipShopId: true });
+    expect(get).toHaveBeenNthCalledWith(1, "/api/storefront/public/blue%20market", { __skipGlobalErrorToast: true, __skipShopId: true });
+    expect(get).toHaveBeenNthCalledWith(2, "/api/storefront/public/blue%20market/products", { __skipGlobalErrorToast: true, __skipShopId: true });
 
     const payload = {
       customer_name: "A Buyer",
@@ -68,7 +68,6 @@ describe("storefront API domain", () => {
       items: [{ product_id: "p-1", quantity: 2 }],
     };
     const result = {
-      order_id: "o-1",
       order_number: "SM-1001",
       total: 1040,
       payment_status: "unpaid" as const,
@@ -80,7 +79,7 @@ describe("storefront API domain", () => {
     expect(post).toHaveBeenCalledWith(
       "/api/storefront/public/blue-market/checkout",
       payload,
-      { headers: { "Idempotency-Key": "key-1" }, __skipShopId: true },
+      { headers: { "Idempotency-Key": "key-1" }, __skipGlobalErrorToast: true, __skipShopId: true },
     );
   });
 
@@ -89,22 +88,22 @@ describe("storefront API domain", () => {
 
     get.mockResolvedValueOnce({ data: { success: true, data: { order_number: "ORD-1" } } });
     await expect(storefront.getStorefrontReceipt("tok en/../x")).resolves.toEqual({ order_number: "ORD-1" });
-    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/receipt/tok%20en%2F..%2Fx", { __skipShopId: true });
+    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/receipt/tok%20en%2F..%2Fx", { __skipGlobalErrorToast: true, __skipShopId: true });
 
     get.mockResolvedValueOnce({ data: { success: true, data: { available: true, mme_url: "https://m.me/1" } } });
     await storefront.getStorefrontMessagingHandoff("blue-market");
-    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/blue-market/handoff", { __skipShopId: true });
+    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/blue-market/handoff", { __skipGlobalErrorToast: true, __skipShopId: true });
 
     get.mockResolvedValueOnce({ data: { success: true, data: { restored: true } } });
     await storefront.resolveStorefrontHandoffContext("blue-market", "ctx-code");
-    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/blue-market/handoff/ctx-code", { __skipShopId: true });
+    expect(get).toHaveBeenLastCalledWith("/api/storefront/public/blue-market/handoff/ctx-code", { __skipGlobalErrorToast: true, __skipShopId: true });
 
     post.mockResolvedValueOnce({ data: { success: true, data: { items: [], subtotal: 0, delivery_fee: 0, total: 0 } } });
     await storefront.createStorefrontQuote("blue-market", { items: [{ product_id: "p-1", quantity: 1 }] });
     expect(post).toHaveBeenLastCalledWith(
       "/api/storefront/public/blue-market/quote",
       { items: [{ product_id: "p-1", quantity: 1 }] },
-      { __skipShopId: true },
+      { __skipGlobalErrorToast: true, __skipShopId: true },
     );
 
     post.mockResolvedValueOnce({ data: { success: true } });
@@ -115,7 +114,7 @@ describe("storefront API domain", () => {
     expect(post).toHaveBeenLastCalledWith(
       "/api/storefront/public/blue-market/events",
       { session_id: "s-1", events: [{ name: "storefront_view" }] },
-      { __skipShopId: true },
+      { __skipGlobalErrorToast: true, __skipShopId: true },
     );
 
     post.mockResolvedValueOnce({ data: { success: true, data: { code: "abc", expires_at: "x" } } });

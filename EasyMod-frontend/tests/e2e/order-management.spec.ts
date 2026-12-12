@@ -420,6 +420,11 @@ async function setupRoutes(page: Page, options: { failFirstOrderList?: boolean; 
       });
     }
 
+    if (path === '/api/addons' && method === 'GET') {
+        // M12 D8: DashboardLayout entitlement hook reads addons; default
+        // STOREFRONT not enabled -> rail unchanged. (shell-guardrails pattern)
+        return fulfillJson(route, { shop_id: 'shop-1', role: 'owner', addons: [ { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null } ] });
+    }
     unexpectedApiRequests.push(`${method} ${path}`);
     return fulfillJson(route, { success: false, error: `Unmocked Orders E2E API request: ${method} ${path}` }, 501);
   });

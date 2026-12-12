@@ -21,6 +21,7 @@ import { buildMarketingUrl } from "@/app/lib/config";
 import { ShellNavItem } from "./shell/ShellNavItem";
 import AiStatusChip from "./shell/AiStatusChip";
 import { useNavBadges, type NavBadge } from "./shell/useNavBadges";
+import { useStorefrontEntitlement } from "./shell/useStorefrontEntitlement";
 import { useDialogFocus } from "./inbox/useDialogFocus";
 
 const dashboardPath = '/dashboard';
@@ -61,15 +62,24 @@ export default function DashboardLayout() {
   // aggregate (flag-gated opportunities are out of scope).
   const badges = useNavBadges();
 
-  // Workspace group — five direct destinations. Add-ons is hidden from the
-  // merchant app (founder decision 2026-11-17); its components stay in the
-  // repo with no entry point.
+  // M12 D8 (SF-15): Storefront is promoted to the workspace rail, gated on the
+  // SAME pilot-feature + addon entitlement the manager/public gate enforce.
+  // Hidden (not "off") when the server has not confirmed entitlement.
+  const storefrontEnabled = useStorefrontEntitlement();
+
+  // Workspace group — five direct destinations, plus the entitlement-gated
+  // Storefront entry (M12 D8). Add-ons is hidden from the merchant app
+  // (founder decision 2026-11-17); its components stay in the repo with no
+  // entry point.
   const navigation: NavEntry[] = [
     { name: t('nav.home'), path: dashboardPath, icon: Home },
     { name: t('nav.messages'), path: '/inbox', icon: MessageCircle, badge: badges.inbox, badgeHref: '/inbox?tab=needs_review' },
     { name: t('nav.orders'), path: '/orders', icon: ShoppingBag, badge: badges.orders, badgeHref: '/orders?bucket=needs_action' },
     { name: t('nav.customers'), path: '/customers', icon: Users },
     { name: t('nav.products'), path: '/products', icon: Grid3X3, badge: badges.products, badgeHref: '/products?stock=exceptions' },
+    ...(storefrontEnabled
+      ? [{ name: t('nav.storefront', { defaultValue: 'Storefront' }), path: '/storefront', icon: Store }]
+      : []),
   ];
 
   // Business-settings group — paths/groupPaths unchanged from the live rail.
@@ -381,7 +391,7 @@ export default function DashboardLayout() {
       </div>
 
       <nav aria-label={t('nav.workspaceNavigation')} className="em-dark-nav md:hidden fixed bottom-0 left-0 right-0 z-30 bg-em-midnight-900 border-t border-em-midnight-700 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2">
-        <ul className="grid grid-cols-5 gap-1">
+        <ul className={`grid gap-1 ${mobileNavigation.length > 5 ? 'grid-cols-6' : 'grid-cols-5'}`}>
           {mobileNavigation.map((item) => (
             <li key={`mobile-${item.path}`}>
               <ShellNavItem

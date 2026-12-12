@@ -241,6 +241,28 @@
   /* Focus (§18): violet on light surfaces, sunlight on dark surfaces */
   --em-focus-light: #7460D9;
   --em-focus-dark: #F4C35E;
+
+  /* Storefront layer: a calm buyer canvas with a violet action rail and
+     sunlight live-sale signal, all derived from the shared ramps above. */
+  --em-storefront-canvas: var(--em-violet-50);
+  --em-storefront-surface: var(--em-bg-surface);
+  --em-storefront-surface-muted: var(--em-bg-muted);
+  --em-storefront-ink: var(--em-midnight-900);
+  --em-storefront-muted: var(--em-text-secondary);
+  --em-storefront-accent: var(--em-violet-700);
+  --em-storefront-accent-soft: var(--em-violet-100);
+  --em-storefront-live: var(--em-sunlight-500);
+  --em-storefront-live-soft: var(--em-sunlight-100);
+  --em-storefront-live-border: var(--em-sunlight-300);
+  --em-storefront-live-ink: var(--em-sunlight-700);
+  --em-storefront-line: var(--em-border);
+  --em-storefront-surface-raised: #FFFFFF;
+  --em-storefront-surface-subtle: var(--em-midnight-50);
+  --em-storefront-action: var(--em-violet-700);
+  --em-storefront-action-hover: var(--em-violet-900);
+  --em-storefront-danger-soft: var(--em-danger-100);
+  --em-storefront-danger-ink: #7F1D1D;
+  --em-storefront-receipt: var(--em-success-100);
 }
 
 @theme inline {
@@ -284,6 +306,25 @@
   --color-em-info-100: var(--em-info-100);
   --color-em-focus-light: var(--em-focus-light);
   --color-em-focus-dark: var(--em-focus-dark);
+  --color-em-storefront-canvas: var(--em-storefront-canvas);
+  --color-em-storefront-surface: var(--em-storefront-surface);
+  --color-em-storefront-surface-muted: var(--em-storefront-surface-muted);
+  --color-em-storefront-ink: var(--em-storefront-ink);
+  --color-em-storefront-muted: var(--em-storefront-muted);
+  --color-em-storefront-accent: var(--em-storefront-accent);
+  --color-em-storefront-accent-soft: var(--em-storefront-accent-soft);
+  --color-em-storefront-live: var(--em-storefront-live);
+  --color-em-storefront-live-soft: var(--em-storefront-live-soft);
+  --color-em-storefront-live-border: var(--em-storefront-live-border);
+  --color-em-storefront-live-ink: var(--em-storefront-live-ink);
+  --color-em-storefront-line: var(--em-storefront-line);
+  --color-em-storefront-surface-raised: var(--em-storefront-surface-raised);
+  --color-em-storefront-surface-subtle: var(--em-storefront-surface-subtle);
+  --color-em-storefront-action: var(--em-storefront-action);
+  --color-em-storefront-action-hover: var(--em-storefront-action-hover);
+  --color-em-storefront-danger-soft: var(--em-storefront-danger-soft);
+  --color-em-storefront-danger-ink: var(--em-storefront-danger-ink);
+  --color-em-storefront-receipt: var(--em-storefront-receipt);
 }
 
 /* Page scope for the /dashboard and /inbox redesigns plus the shared shell
@@ -302,7 +343,8 @@
 .em-customers,
 .em-products,
 .em-billing,
-.em-automation {
+.em-automation,
+.em-storefront {
   font-family:
     "Inter",
     "Hind Siliguri",
@@ -330,7 +372,8 @@
 .em-customers :focus-visible,
 .em-products :focus-visible,
 .em-billing :focus-visible,
-.em-automation :focus-visible {
+.em-automation :focus-visible,
+.em-storefront :focus-visible {
   outline: 2px solid var(--em-focus-light) !important;
   outline-offset: 2px !important;
 }
@@ -351,7 +394,8 @@
 .dark .em-customers :focus-visible,
 .dark .em-products :focus-visible,
 .dark .em-billing :focus-visible,
-.dark .em-automation :focus-visible {
+.dark .em-automation :focus-visible,
+.dark .em-storefront :focus-visible {
   outline: 2px solid var(--em-focus-dark) !important;
   outline-offset: 2px !important;
 }

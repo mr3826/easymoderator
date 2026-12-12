@@ -3606,6 +3606,7 @@
     "reports": "Reports",
     "settings": "Settings",
     "shopSettings": "Shop Settings",
+    "storefront": "Storefront",
     "subscription": "Billing",
     "teamUsers": "Team Users",
     "workspace": "Workspace",
@@ -4599,7 +4600,14 @@
       "createFirst": "Create your page first.",
       "saved": "Store profile saved.",
       "saveFailed": "Store profile could not be saved.",
-      "titleRequired": "Store name is required."
+      "titleRequired": "Store name is required.",
+      "logoUpload": "Upload",
+      "logoUploaded": "Logo uploaded. Save the profile to apply it.",
+      "logoUploadFailed": "The logo could not be uploaded.",
+      "slugChangeWarning": "Changing the link name breaks every link you already shared.",
+      "slugConfirmTitle": "Change link name?",
+      "slugConfirmBody": "Existing shared links will stop working. Buyers who saved the old link will not reach your store.",
+      "slugConfirmAction": "Change it anyway"
     },
     "delivery": {
       "title": "Delivery charges",
@@ -4624,7 +4632,13 @@
       "unsupported": "These variants lack variant IDs and cannot be listed.",
       "save": "Save selected products",
       "saved": "Products saved.",
-      "saveFailed": "Products could not be saved."
+      "saveFailed": "Products could not be saved.",
+      "search": "Search products…",
+      "selectAll": "Select all",
+      "selectNone": "Select none",
+      "selectedCount": "{{count}} selected",
+      "moveUp": "Move up",
+      "moveDown": "Move down"
     },
     "publish": {
       "publishedState": "Published",
@@ -4643,7 +4657,47 @@
       "pilotNote": "Pilot access is enabled per shop by EasyModerator. This page does not change billing."
     },
     "stats": {
-      "summary": "In the last 7 days: {{visits}} visits, {{carts}} add-to-carts, {{orders}} orders from {{customers}} customers; {{delivered}} delivered for ৳{{revenue}}. Messenger clicks are not counted as sent messages."
+      "title": "Analytics",
+      "window": "Time window",
+      "lastDays": "Last {{days}} days",
+      "campaigns": "Per-campaign orders",
+      "campaign": "Campaign",
+      "orders": "Orders",
+      "delivered": "Delivered",
+      "revenue": "Delivered revenue",
+      "summary": "In the last {{days}} days: {{visits}} visits, {{carts}} add-to-carts, {{orders}} orders from {{customers}} customers; {{delivered}} delivered for ৳{{revenue}}. Messenger clicks are not counted as sent messages."
+    },
+    "readiness": {
+      "title": "Readiness",
+      "exists": "Page created",
+      "published": "Published",
+      "products": "Products ready",
+      "link": "Link works",
+      "messenger": "Messenger available",
+      "attention": "Some steps need attention before buyers can order.",
+      "ready": "The storefront is ready for buyers.",
+      "itemReady": "Ready",
+      "itemAttention": "Needs attention"
+    },
+    "preview": {
+      "open": "Preview",
+      "title": "Store preview",
+      "note": "Preview of your current draft selections — including unsaved changes. It is not the live public page.",
+      "empty": "No products selected yet.",
+      "noImage": "No image",
+      "noDescription": "No additional description was provided for this product.",
+      "priceUnavailable": "Price unavailable",
+      "variantsSelected": "{{count}} variant(s) selected",
+      "addToCartPreview": "Add to cart (preview only)",
+      "descriptionFallback": "Live-sale catalog preview",
+      "deliveryFallback": "Delivery and COD details will appear here."
+    },
+    "handoff": {
+      "issue": "Shopping link",
+      "copy": "Copy link",
+      "expires": "Expires {{date}}",
+      "noStore": "Create and publish your storefront first.",
+      "issueFailed": "The link could not be created. Try again."
     }
   }
 }

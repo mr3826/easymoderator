@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storefront M12 — before/after comparison (2026-12-12)</title>
+<style>
+  :root { color-scheme: light; }
+  body { font: 14px/1.55 system-ui, sans-serif; margin: 0; padding: 24px; background: #f6f7f9; color: #1a1d21; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 28px 0 6px; border-bottom: 2px solid #d7dbe0; padding-bottom: 4px; }
+  h3 { font-size: 15px; margin: 0 0 4px; }
+  h4 { margin: 0 0 4px; font-size: 13px; }
+  section.pair { background: #fff; border: 1px solid #d7dbe0; border-radius: 10px; padding: 14px 16px; margin: 12px 0; }
+  .tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; vertical-align: middle; }
+  .tag.exact { background: #dcfce7; color: #14532d; }
+  .tag.semantic { background: #dbeafe; color: #1e3a8a; }
+  .tag.afteronly { background: #fef9c3; color: #713f12; }
+  .tag.baselineonly { background: #fde4e4; color: #7f1d1d; }
+  .expl { color: #4b5563; margin: 2px 0 10px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .cell img { max-width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; display: block; background: #fff; }
+  .cell.empty { display: flex; align-items: center; justify-content: center; min-height: 120px; border: 1px dashed #94a3b8; border-radius: 6px; color: #64748b; padding: 12px; text-align: center; }
+  .cap { font-size: 11px; color: #64748b; margin: 4px 0 0; word-break: break-all; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .dim { color: #6b7280; }
+  .note { color: #92400e; font-size: 12px; }
+  .sums { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; background: #fafafa; }
+  .card p { margin: 2px 0; }
+  header.intro { background: #fff; border: 1px solid #d7dbe0; border-radius: 10px; padding: 14px 16px; }
+  ul.meta { margin: 6px 0 0; padding-left: 18px; color: #374151; }
+</style>
+</head>
+<body>
+<header class="intro">
+  <h1>Storefront Excellence M12 — before / after visual comparison</h1>
+  <p class="mono">Generated 2026-12-12T13:37:32.203Z · worktree <b>_wt-storefront-m12-20261212</b> · baseline commit <b>a8193e21</b> vs M12 working tree (HEAD <b>83fe63e2</b> + M12 review follow-ups)</p>
+  <ul class="meta">
+    <li>Baseline captures: <code>../storefront-baseline-20261212/</code> (6 states, mixed 1440/390 — rendered here via relative paths; the sibling directory of this file, one level up, not two).</li>
+    <li>After-M12 captures: <code>./</code> (16 states × 5 viewports) with per-state summaries taken from <code>comparison-manifest.json</code> and the matching <code>*.a11y-overflow.json</code> files.</li>
+    <li>All content is deterministic synthetic test data (mock storefront "Rina Saree Boutique", fake phone 01712345678, mock CSRF/receipt tokens). No real tokens, secrets, or customer PII appear in any capture.</li>
+    <li>Buyer screens run fully mocked through Playwright route handlers (same harness mode as <code>tests/e2e/storefront-m12-evidence.spec.ts</code>), so API shapes are fixtures, not production traffic.</li>
+  </ul>
+</header>
+<h2>Matched pairs</h2>
+<section class="pair">
+    <h3>Buyer catalog · বাংলা · 390×844 <span class="tag exact">exact state+viewport match</span></h3>
+    <p class="expl">Campaign live-sale catalog landing page, identical state and viewport before and after M12.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-catalog-bn-390x844.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-catalog-bn-390x844.png" alt="buyer-catalog-bn-390x844 baseline"></a><p class="mono cap">buyer-catalog-bn-390x844.png</p></div><div class="cell"><a href="./buyer-catalog-bn-390x844.png"><img loading="lazy" src="./buyer-catalog-bn-390x844.png" alt="buyer-catalog-bn-390x844 after M12"></a><p class="mono cap">buyer-catalog-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-catalog-bn-390x844)</h4>
+    <p class="mono">axe violations: <b>1</b> <span class="dim">[heading-order (moderate)]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+      <div class="card">
+    <h4>After M12 (buyer-catalog-bn-390x844)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Deep-link arrival 390×844 → product detail dialog 390×844 <span class="tag partial">semantic pair (state renamed in M12)</span></h3>
+    <p class="expl">Baseline captured ?p= arrival as a highlighted grid card; M12 Card-UX §3 opens the detail dialog for the exact product, so the closest after state is buyer-detail-bn-390x844.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-deep-link-bn-390x844.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-deep-link-bn-390x844.png" alt="buyer-deep-link-bn-390x844 baseline"></a><p class="mono cap">buyer-deep-link-bn-390x844.png</p></div><div class="cell"><a href="./buyer-detail-bn-390x844.png"><img loading="lazy" src="./buyer-detail-bn-390x844.png" alt="buyer-detail-bn-390x844 after M12"></a><p class="mono cap">buyer-detail-bn-390x844.png</p></div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-deep-link-bn-390x844)</h4>
+    <p class="mono">axe violations: <b>1</b> <span class="dim">[heading-order (moderate)]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+      <div class="card">
+    <h4>After M12 (buyer-detail-bn-390x844)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<h2>Baseline-only funnel states (M12 re-capture lives in the perf run instead)</h2>
+<section class="pair">
+    <h3>buyer-checkout-390x844 (390×844) <span class="tag partial">baseline only</span></h3>
+    <p class="expl">Checkout form state was not re-captured in the M12 evidence run; the same funnel interactions were instead timed in the live-sale workload measurement (see storefront-livesale-perf-20261212).</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-checkout-bn-390x844.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-checkout-bn-390x844.png" alt="buyer-checkout-bn-390x844 baseline"></a><p class="mono cap">buyer-checkout-bn-390x844.png</p></div><div class="cell empty">not captured in the M12 evidence run</div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-checkout-bn-390x844)</h4>
+    <p class="mono">axe violations: <b>1</b> <span class="dim">[heading-order (moderate)]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 16px · maxLeft 0px · offenders 0</p>
+
+  </div>
+
+    </div>
+  </section>
+<section class="pair">
+    <h3>buyer-checkout-1440x900 (1440×900) <span class="tag partial">baseline only</span></h3>
+    <p class="expl">Checkout form state was not re-captured in the M12 evidence run; funnel interactions are covered by the workload measurement.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-checkout-bn-1440x900.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-checkout-bn-1440x900.png" alt="buyer-checkout-bn-1440x900 baseline"></a><p class="mono cap">buyer-checkout-bn-1440x900.png</p></div><div class="cell empty">not captured in the M12 evidence run</div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-checkout-bn-1440x900)</h4>
+    <p class="mono">axe violations: <b>2</b> <span class="dim">[color-contrast (serious), heading-order (moderate)]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+
+    </div>
+  </section>
+<section class="pair">
+    <h3>buyer-order-confirmed-1440x900 (1440×900) <span class="tag partial">baseline only</span></h3>
+    <p class="expl">Order-confirmed state was not re-captured in the M12 evidence run; its interaction path is covered by the workload measurement.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-order-confirmed-bn-1440x900.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-order-confirmed-bn-1440x900.png" alt="buyer-order-confirmed-bn-1440x900 baseline"></a><p class="mono cap">buyer-order-confirmed-bn-1440x900.png</p></div><div class="cell empty">not captured in the M12 evidence run</div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-order-confirmed-bn-1440x900)</h4>
+    <p class="mono">axe violations: <b>2</b> <span class="dim">[color-contrast (serious), heading-order (moderate)]</span></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+
+    </div>
+  </section>
+<section class="pair">
+    <h3>buyer-receipt-1440x900 (1440×900) <span class="tag partial">baseline only</span></h3>
+    <p class="expl">Receipt page was not re-captured in the M12 evidence run; its load timings are covered by the workload measurement.</p>
+    <div class="cols"><div class="cell"><a href="../storefront-baseline-20261212/buyer-receipt-bn-1440x900.png"><img loading="lazy" src="../storefront-baseline-20261212/buyer-receipt-bn-1440x900.png" alt="buyer-receipt-bn-1440x900 baseline"></a><p class="mono cap">buyer-receipt-bn-1440x900.png</p></div><div class="cell empty">not captured in the M12 evidence run</div></div>
+    <div class="sums">
+      <div class="card">
+    <h4>Baseline (buyer-receipt-bn-1440x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+    <p class="note">clean</p>
+  </div>
+
+    </div>
+  </section>
+<h2>M12 captures without a pre-M12 baseline of the same state/viewport</h2>
+<section class="pair">
+    <h3>Buyer catalog 1440×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">comparison-manifest.json lists a buyer-catalog-bn-1440x900 baseline, but that PNG/JSON is not present in the baseline directory — pair cannot be rendered.</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./buyer-catalog-bn-1440x900.png"><img loading="lazy" src="./buyer-catalog-bn-1440x900.png" alt="buyer-catalog-bn-1440x900 after M12"></a><p class="mono cap">buyer-catalog-bn-1440x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (buyer-catalog-bn-1440x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Buyer catalog 320×844 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./buyer-catalog-bn-320x844.png"><img loading="lazy" src="./buyer-catalog-bn-320x844.png" alt="buyer-catalog-bn-320x844 after M12"></a><p class="mono cap">buyer-catalog-bn-320x844.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (buyer-catalog-bn-320x844)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Buyer catalog 768×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./buyer-catalog-bn-768x900.png"><img loading="lazy" src="./buyer-catalog-bn-768x900.png" alt="buyer-catalog-bn-768x900 after M12"></a><p class="mono cap">buyer-catalog-bn-768x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (buyer-catalog-bn-768x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Buyer catalog 1024×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./buyer-catalog-bn-1024x900.png"><img loading="lazy" src="./buyer-catalog-bn-1024x900.png" alt="buyer-catalog-bn-1024x900 after M12"></a><p class="mono cap">buyer-catalog-bn-1024x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (buyer-catalog-bn-1024x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Product detail dialog 1440×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./buyer-detail-bn-1440x900.png"><img loading="lazy" src="./buyer-detail-bn-1440x900.png" alt="buyer-detail-bn-1440x900 after M12"></a><p class="mono cap">buyer-detail-bn-1440x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (buyer-detail-bn-1440x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Product detail dialog 320×844 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./buyer-detail-bn-320x844.png"><img loading="lazy" src="./buyer-detail-bn-320x844.png" alt="buyer-detail-bn-320x844 after M12"></a><p class="mono cap">buyer-detail-bn-320x844.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (buyer-detail-bn-320x844)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Product detail dialog 768×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./buyer-detail-bn-768x900.png"><img loading="lazy" src="./buyer-detail-bn-768x900.png" alt="buyer-detail-bn-768x900 after M12"></a><p class="mono cap">buyer-detail-bn-768x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (buyer-detail-bn-768x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Product detail dialog 1024×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./buyer-detail-bn-1024x900.png"><img loading="lazy" src="./buyer-detail-bn-1024x900.png" alt="buyer-detail-bn-1024x900 after M12"></a><p class="mono cap">buyer-detail-bn-1024x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (buyer-detail-bn-1024x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 0px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant storefront editor 320×844 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./merchant-editor-en-320x844.png"><img loading="lazy" src="./merchant-editor-en-320x844.png" alt="merchant-editor-en-320x844 after M12"></a><p class="mono cap">merchant-editor-en-320x844.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (merchant-editor-en-320x844)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 261px · maxLeft 1px · offenders 10</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant storefront editor 390×844 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./merchant-editor-en-390x844.png"><img loading="lazy" src="./merchant-editor-en-390x844.png" alt="merchant-editor-en-390x844 after M12"></a><p class="mono cap">merchant-editor-en-390x844.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (merchant-editor-en-390x844)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 191px · maxLeft 1px · offenders 8</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant storefront editor 768×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./merchant-editor-en-768x900.png"><img loading="lazy" src="./merchant-editor-en-768x900.png" alt="merchant-editor-en-768x900 after M12"></a><p class="mono cap">merchant-editor-en-768x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (merchant-editor-en-768x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 65px · maxLeft 1px · offenders 8</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant storefront editor 1024×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./merchant-editor-en-1024x900.png"><img loading="lazy" src="./merchant-editor-en-1024x900.png" alt="merchant-editor-en-1024x900 after M12"></a><p class="mono cap">merchant-editor-en-1024x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (merchant-editor-en-1024x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant storefront editor 1440×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./merchant-editor-en-1440x900.png"><img loading="lazy" src="./merchant-editor-en-1440x900.png" alt="merchant-editor-en-1440x900 after M12"></a><p class="mono cap">merchant-editor-en-1440x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (merchant-editor-en-1440x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant store preview 390×844 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./merchant-preview-en-390x844.png"><img loading="lazy" src="./merchant-preview-en-390x844.png" alt="merchant-preview-en-390x844 after M12"></a><p class="mono cap">merchant-preview-en-390x844.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (merchant-preview-en-390x844)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 191px · maxLeft 1px · offenders 7</p>
+
+  </div>
+    </div>
+  </section>
+<section class="pair">
+    <h3>Merchant store preview 1440×900 <span class="tag partial">after only</span></h3>
+    <p class="expl">Merchant surfaces and extra buyer viewports had no pre-M12 baseline capture (comparison-manifest.json records merchantBaselineAvailable: false).</p>
+    <div class="cols"><div class="cell empty">no baseline for this state</div><div class="cell"><a href="./merchant-preview-en-1440x900.png"><img loading="lazy" src="./merchant-preview-en-1440x900.png" alt="merchant-preview-en-1440x900 after M12"></a><p class="mono cap">merchant-preview-en-1440x900.png</p></div></div>
+    <div class="sums">
+
+      <div class="card">
+    <h4>After M12 (merchant-preview-en-1440x900)</h4>
+    <p class="mono">axe violations: <b>0</b></p>
+    <p class="mono">hOverflow 0px · maxRight 0px · maxLeft 1px · offenders 0</p>
+
+  </div>
+    </div>
+  </section>
+<footer class="intro" style="margin-top:20px">
+  <p class="mono">Manifest inconsistency noted: comparison-manifest.json lists 7 baseline PNGs, the baseline directory holds 6 (buyer-catalog-bn-1440x900.png/.a11y-overflow.json are absent); buyer-order-confirmed-bn-390x844 etc. were never captured. This page pairs only files that actually exist on disk.</p>
+</footer>
+</body>
+</html>

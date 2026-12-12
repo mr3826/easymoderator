@@ -33,6 +33,18 @@ describe('shared delivery zone pricing', () => {
         expect(zones.map((zone) => zone.charge)).toEqual([60, 80, 120]);
     });
 
+    test('locks the shop row when resolving charges inside a checkout transaction', async () => {
+        const transaction = { LOCK: { SHARE: 'SHARE', UPDATE: 'UPDATE' } };
+        mockShop.findByPk.mockResolvedValue({ id: 'shop-a', settings: {} });
+
+        await deliveryZones.getShopZoneCharges('shop-a', { transaction });
+
+        expect(mockShop.findByPk).toHaveBeenCalledWith('shop-a', expect.objectContaining({
+            transaction,
+            lock: 'SHARE',
+        }));
+    });
+
     test('detects Bangla and English addresses with specificity over the word Dhaka', () => {
         const zones = deliveryZones.ZONE_KEYS.map((zone) => ({ zone, charge: { inside_dhaka: 60, sub_dhaka: 80, outside_dhaka: 120 }[zone] }));
 

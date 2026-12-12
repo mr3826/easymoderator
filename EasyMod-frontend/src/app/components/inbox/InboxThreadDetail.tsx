@@ -28,6 +28,7 @@ import OpportunityCard from "../customers/OpportunityCard";
 import type { Opportunity } from "@/api/types/customer-intelligence";
 import { EmButton } from "../dashboard/EmButton";
 import { InboxEvidenceRail, type OutboundResult } from "./InboxEvidenceRail";
+import { StorefrontHandoffButton } from "./StorefrontHandoffButton";
 import { useDialogFocus } from "./useDialogFocus";
 import type { InboxNarrative } from "./derive";
 
@@ -783,6 +784,9 @@ export function InboxThreadDetail({
             </div>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+            {/* M12 D9 (SF-16): issue a Journey-C storefront handoff link for this
+                conversation (entitlement-gated; renders nothing when unavailable). */}
+            <StorefrontHandoffButton conversationId={selectedConversation.id} />
             {onToggleContext && (
               <button
                 type="button"

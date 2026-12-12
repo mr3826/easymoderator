@@ -1,16 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildHandoffSummary,
+  clearPendingCheckout,
   clearStoredCart,
   copyTextToClipboard,
+  formatStorefrontMoney,
   getStorefrontErrorMessage,
+  getStorefrontErrorStatus,
   hashCheckoutPayload,
+  loadPendingCheckout,
   loadStoredCart,
   localizedProductText,
+  normalizeBuyerPhone,
   normalizePublicProductRows,
   productHasSoldOutVariants,
   readCampaignRef,
   readHandoffCode,
+  savePendingCheckout,
   saveStoredCart,
 } from "./storefrontUtils";
 
@@ -24,6 +30,45 @@ describe("storefront buyer helpers", () => {
     [{ statusCode: 429, message: "Rate limited" }, "Too many requests"],
   ])("provides a useful message for structured failures", (error, expected) => {
     expect(getStorefrontErrorMessage(error, "Fallback")).toContain(expected);
+  });
+
+  // P1-3: every mapped branch must have Bangla copy too — a bn render can
+  // never fall back to the English system message.
+  it.each([
+    [{ statusCode: 429, message: "Rate limited" }, "অনেকগুলো অনুরোধ"],
+    [{ code: "STOREFRONT_UNPUBLISHED" }, "আনপাবলিশ"],
+    [{ statusCode: 409, code: "STOCK_CHANGED", message: "Conflict" }, "স্টক পরিবর্তন হয়েছে"],
+    [{ statusCode: 409, code: "PRICE_CHANGED", message: "Conflict" }, "দাম পরিবর্তন"],
+    [{ statusCode: 400, code: "INVALID_PRODUCT", message: "Invalid" }, "রিফ্রেশ"],
+    [{ statusCode: 404, message: "Not found" }, "আর পাওয়া যাচ্ছে না"],
+    [{ statusCode: 409, message: "Conflict" }, "কার্ট নিশ্চিত করা যায়নি"],
+  ])("P1-3: localizes the system-error branches for Bangla", (error, expected) => {
+    expect(getStorefrontErrorMessage(error, "Fallback", "bn")).toContain(expected);
+  });
+
+  it("P1-3: uses the localized badRequest copy only when the 400 carries no message", () => {
+    expect(getStorefrontErrorMessage({ statusCode: 400 }, "", "bn")).toContain("হাইলাইট করা তথ্য");
+    expect(getStorefrontErrorMessage({ statusCode: 400 }, "", "en")).toContain("highlighted details");
+    expect(getStorefrontErrorMessage({ statusCode: 400, message: "Server detail" }, "", "bn")).toBe("Server detail");
+  });
+
+  it("P1-3: keeps the English behavior when no language is passed", () => {
+    expect(getStorefrontErrorMessage({ statusCode: 429 }, "Fallback")).toContain("Too many requests");
+    expect(getStorefrontErrorMessage({ statusCode: 429 }, "Fallback", "en")).toContain("Too many requests");
+  });
+
+  it("formats money with locale digits, the same way the buyer surface does", () => {
+    expect(formatStorefrontMoney(1450, "bn")).toContain("১,৪৫০");
+    expect(formatStorefrontMoney(1450, "en")).toContain("1,450");
+  });
+
+  it.each([
+    [{ status: 404 }, 404],
+    [{ statusCode: 503 }, 503],
+    [{ response: { status: 429 } }, 429],
+    [{ response: { statusCode: 409 } }, 409],
+  ])("reads recovery status from common client error shapes", (error, expected) => {
+    expect(getStorefrontErrorStatus(error)).toBe(expected);
   });
 
   it("normalizes product and variant rows and chooses the requested language", () => {
@@ -120,5 +165,54 @@ describe("storefront buyer helpers", () => {
       value: () => { throw new Error("blocked"); },
     });
     await expect(copyTextToClipboard("hello")).resolves.toBe(false);
+  });
+
+  it("M12 SF-10: normalizes BD mobile formats to canonical and rejects invalid input", () => {
+    expect(normalizeBuyerPhone("01712345678")).toBe("01712345678");
+    expect(normalizeBuyerPhone("+8801712345678")).toBe("01712345678");
+    expect(normalizeBuyerPhone("8801712345678")).toBe("01712345678");
+    expect(normalizeBuyerPhone("০১৭১২৩৪৫৬৭৮")).toBe("01712345678");
+    expect(normalizeBuyerPhone("01712-345678")).toBe("01712345678");
+    expect(normalizeBuyerPhone("1712345678")).toBe("01712345678");
+    expect(normalizeBuyerPhone("12345")).toBeNull();
+    expect(normalizeBuyerPhone("01212345678")).toBeNull();
+    expect(normalizeBuyerPhone("")).toBeNull();
+  });
+
+  it("M12 SF-03: pending-checkout marker is slug-scoped, recoverable, and clearable", () => {
+    savePendingCheckout("shop-a", "checkout-key-1");
+    expect(loadPendingCheckout("shop-a")).toEqual(expect.objectContaining({ slug: "shop-a", key: "checkout-key-1" }));
+    expect(loadPendingCheckout("shop-b")).toBeNull();
+    clearPendingCheckout();
+    expect(loadPendingCheckout("shop-a")).toBeNull();
+
+    window.localStorage.setItem("em-storefront-pending-checkout", JSON.stringify({ slug: "shop-a", key: "k", savedAt: Date.now() - 25 * 3600 * 1000 }));
+    expect(loadPendingCheckout("shop-a")).toBeNull();
+  });
+
+  // M12 review F13: identical corpus to the backend phone.validator contract
+  // test. Keep in sync — a one-sided tolerance change must fail one of these.
+  it("M12 F13: phone normalization matches the backend contract corpus", () => {
+    const corpus: Array<[string, string | null]> = [
+      ["01712345678", "01712345678"],
+      ["+8801712345678", "01712345678"],
+      ["8801712345678", "01712345678"],
+      ["০১৭১২৩৪৫৬৭৮", "01712345678"],
+      ["+৮৮০১৭১২৩৪৫৬৭৮", "01712345678"],
+      ["৮৮০১৭১২৩৪৫৬৭৮", "01712345678"],
+      ["01712-345678", "01712345678"],
+      ["01712 345678", "01712345678"],
+      ["+88 (01712) 345-678", "01712345678"],
+      ["1712345678", "01712345678"],
+      [" 01712345678 ", "01712345678"],
+      ["0171234567", null],
+      ["12345", null],
+      ["01212345678", null],
+      ["০১২১২৩৪৫৬৭৮", null],
+      ["", null],
+    ];
+    for (const [input, expected] of corpus) {
+      expect(normalizeBuyerPhone(input)).toBe(expected);
+    }
   });
 });

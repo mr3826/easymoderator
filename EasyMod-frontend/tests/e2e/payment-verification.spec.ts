@@ -104,6 +104,11 @@ async function setupRoutes(page: Page, seedRows: Row[] = []) {
             /^\/api\/notifications\/in-app\/[\w-]+\/read$/,
             /^\/api\/notifications\/payment-confirmation\/[\w-]+\/(approve|reject)$/,
         ];
+            if (path === '/api/addons' && method === 'GET') {
+                // M12 D8: DashboardLayout entitlement hook reads addons; default
+                // STOREFRONT not enabled -> rail unchanged. (shell-guardrails pattern)
+                return route.fulfill({ json: json({ shop_id: 'shop-1', role: 'owner', addons: [ { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null } ] }) });
+            }
         if (!knownExact.has(path) && !knownPattern.some((p) => p.test(path))) {
             state.unexpected.push(`${method} ${path}`);
             return route.abort();
