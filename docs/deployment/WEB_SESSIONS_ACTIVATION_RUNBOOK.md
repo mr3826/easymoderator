@@ -4,6 +4,19 @@ Status: PREPARED, NOT EXECUTED. The activation window is a separate founder
 authorization; issuance stays OFF until then (deployed 2026-12-11 at
 `a8193e21` with `WEB_SESSIONS_ENABLED=false`).
 
+> **Status addendum (2026-12-13) — the flip is already effective in production.**
+> `WEB_SESSIONS_ENABLED=true` was set as the repository variable 2026-12-12T01:00:20Z
+> (API `updated_at`; created 00:05:52Z the day the #383/#385 render pass-through merged)
+> and the host-rendered line was observed `true` at the pre-deploy read-back of the M12
+> production window (2026-12-12, runs 49030588606→49031524319), surviving the `.env.prod`
+> re-render — the exact regression class PR #385 was built to prevent. Receipt:
+> `docs/storefront-excellence-v1/07-deployment-receipt.md` §6 (runtime settings + session
+> continuity rows). The date-bound precondition is met: activation 2026-12-12 ≤ 2026-12-25,
+> so every pre-flip session can complete a refresh before the 2027-01-01 cutover.
+> Execution mechanics below remain the contract for any future re-render window; nothing
+> about them changed. Legacy sid-less fallback removal (~2027-01-08,
+> `cutover + JWT_REFRESH_EXPIRES_IN`) stays time-dependent and unchanged.
+
 ## Preconditions (verify every item before the flip)
 
 1. **Renderer pass-through is live** — PR #383 (`.github/workflows/ci-cd.yml`

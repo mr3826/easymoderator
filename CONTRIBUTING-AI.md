@@ -1,7 +1,7 @@
 # Contributing To AI Runtime
 
-Version: 1.0.0<br>
-Last updated: 2026-08-22<br>
+Version: 1.1.0<br>
+Last updated: 2026-12-13 (ADR-0017 standing deployment authority — §3 human-gate list)<br>
 Owner: Engineering<br>
 Supersedes: AI contribution guidance in `EASYMODERATOR_DOMAIN_AGENT_RUNTIME_VISION.md`<br>
 Status: Normative
@@ -72,14 +72,15 @@ A coding agent MAY do all of the following autonomously, with no human approval:
 
 A human gate is REQUIRED, and only for:
 
-- production deployment approval;
-- enabling production AI mutations (`PRODUCTION_DEPLOY_ENABLED`, production automation-mode activation);
+- enabling production AI mutations (production automation-mode activation) — a commercial policy decision, not a routine release;
 - destructive production data operations;
 - secret disclosure or rotation requiring human custody;
 - any branch-protection bypass;
 - a cross-tenant or security exception;
 - an irreversible infrastructure action;
 - an explicit architecture exception to the normative documents above.
+
+Routine qualified production deployment inside an approved mission scope — including arming and re-arming the `PRODUCTION_DEPLOY_ENABLED` gate for the window — is founder-authorized in advance by [ADR-0017](docs/adr/0017-standing-autonomous-deployment-authority.md). The operator duties there remain mandatory: arm → dispatch with the exact `DEPLOY-<full main SHA>` marker → approve the `production` environment → runtime-verify → disarm with a false read-back. Every workflow guard, environment requirement, and rollback floor is unchanged; ADR-0017 moves trigger ownership, not the protection.
 
 No other human checkpoint is introduced. Ordinary Git and PR mechanics are not one.
 
