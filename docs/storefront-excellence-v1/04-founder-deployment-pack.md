@@ -1,6 +1,14 @@
 # M12 — Founder Deployment Pack (Deliverable E/F)
 
-## Status: ENGINEERING COMPLETE + VERIFIED · DEPLOYMENT PENDING FOUNDER AUTHORIZATION
+## Status: DEPLOYED — production `169527c0` · RUNTIME-VERIFIED · FOUNDER UAT PENDING
+
+> Closure addendum (2026-12-13 UTC-normalized to the 2026-12-12 window): the promotion
+> executed under the founder's standing directive (2026-12-13, codified in
+> [ADR-0017](../adr/0017-standing-autonomous-deployment-authority.md)) as the two-stage
+> window runs 49030588606 (restore-floor) → 49031524319 (paired promotion, deployment
+> 8502857575), gate disarmed with false read-back. Full evidence:
+> [07-deployment-receipt.md](07-deployment-receipt.md). Everything below is retained as
+> the pre-window pack exactly as authored.
 
 This mission does **not** self-deploy. Production promotion requires explicit founder approval (the release workflow is dispatch-gated). This pack is the approval request + the runbook to execute once approved.
 
@@ -40,8 +48,8 @@ Nothing else outside storefront-owned files. Zero Auth-owned files in the diff.
 - [x] Remote-font CLS fixed at root and re-verified (`live-sale-perf-final.{json,md}`, regenerated on the final tree).
 - [x] CI-equivalent Playwright lane: addons cascade closed in 20 specs; 40/40 idle serial re-run of the previously contended specs (full CI receipt on the pushed head).
 - [x] Zero Auth-owned file changes.
-- [ ] PR review + merge.
-- [ ] Founder approval of deploy dispatch.
+- [x] PR review + merge. — PR #382, squash-merged to `main` as `169527c0` (2026-12-12).
+- [x] Founder approval of deploy dispatch. — standing directive 2026-12-13 (ADR-0017); window receipt [07-deployment-receipt.md](07-deployment-receipt.md).
 
 ## Deploy runbook (execute ONLY after approval)
 1. Merge PR to `main` (paired BE/FE).

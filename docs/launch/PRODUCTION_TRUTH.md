@@ -3,10 +3,15 @@
 The single record of **what is running in production** and **how it got there**.
 Update this file on every production deploy and on every infrastructure cutover.
 
-**Last verified:** 2026-11-15 by live probes after the static zero-landing frontend
-deploy (run `43657934293`, main `b17e3b64`, PR #264 / ADR-0014); backend identity
-re-confirmed unchanged at `5256853f` (77 migrations). Earlier: 2026-11-14
-post-cutover audit + `d427f143` batched deploy launch check (receipts below).
+**Last verified:** 2026-12-12T23:16Z by live probes: production runs main `169527c0`
+(88 migrations, latest `20261212_001_storefront_receipt_capability`; `api/version` +
+`health/ready` 200 with database and Redis connected) — the M12 paired BE/FE promotion,
+window runs 49030588606→49031524319, deployment `8502857575`, full battery in
+`docs/storefront-excellence-v1/07-deployment-receipt.md`. Earlier: 2026-11-15 by live
+probes after the static zero-landing frontend deploy (run `43657934293`, main
+`b17e3b64`, PR #264 / ADR-0014); backend identity re-confirmed unchanged at `5256853f`
+(77 migrations). Earlier: 2026-11-14 post-cutover audit + `d427f143` batched deploy
+launch check (receipts below).
 **Verification method:** live probes against the public hosts — `https://api.easymod.tech/api/version`
 (git SHA and migration ledger), `https://api.easymod.tech/health/ready` (database and
 Redis readiness), public DNS resolvers for all five A records, and the served TLS
@@ -106,7 +111,10 @@ exist (NXDOMAIN) and must not be used in any production URL.
   `ghcr.io/mr3826/easymoderator-backend`, `...-frontend`, `...-growth-os`.
 - Production cutover is a separate protected `workflow_dispatch` (Release/Production)
   from `main`:
-  - Repo variable `PRODUCTION_DEPLOY_ENABLED=false` (re-armed 2026-11-13T03:14:43Z).
+  - Repo variable `PRODUCTION_DEPLOY_ENABLED=false` (last armed for the M12 window
+    2026-12-12 and re-armed→false with read-back at window close; previously
+    2026-11-13T03:14:43Z). Re-verify the live value via the Actions variables API —
+    never from this document alone.
     **A dispatch while `false` silently SKIPS the deploy job** — it does not fail
     and does not deploy.
   - The dispatch must carry the exact `DEPLOY-<full main SHA>` confirmation marker.
@@ -124,9 +132,15 @@ exist (NXDOMAIN) and must not be used in any production URL.
 ## Backup and disaster recovery
 
 - **Nightly off-site backup:** the `Database Backup` workflow (`backup.yml`). Its
-  schedule is declared at 02:00 UTC, but GitHub actually fires it ~08:0x–09:0x UTC.
-  Each run waits on a **manual `production` environment approval by `mr3826`** — the
-  founder chose to keep this approval, so it is manual daily by design.
+  schedule is declared at 02:00 UTC, but GitHub fires it with multi-hour drift
+  (observed 08:0x–17:2x UTC). Since PR #368 (merged 2026-12-08) the job runs
+  **unattended** on the dedicated `backup-ops` environment (protected-branch policy
+  only, no reviewers). The previous `production`-environment approval gate (founder
+  decision 2026-11-14, "keep manual") proved a single point of failure: the Dec 1 run's
+  restore-drill job sat unapproved for a week holding the `production-backup`
+  concurrency group, so the Dec 2–7 scheduled backups were auto-cancelled and no new
+  dump existed. Production **deployment** protection is untouched — releases remain
+  gated by `PRODUCTION_DEPLOY_ENABLED` and the `production` environment reviewers.
 - **Off-site destination:** OCI Object Storage bucket `easymod-backups-prod`
   (namespace `bm1siqos8k1u`), S3-compatible endpoint
   `https://bm1siqos8k1u.compat.objectstorage.ap-mumbai-1.oraclecloud.com`.
@@ -151,7 +165,11 @@ exist (NXDOMAIN) and must not be used in any production URL.
   retained 7 days.
 - **Restore-drill contract:** after any change to the backup path, a backup
   produced on OCI must be uploaded, read back from OCI Object Storage, decrypted,
-  integrity-checked and restore-listed. Run `43397427527` is the current proof.
+  integrity-checked and restore-listed. Current proofs are the unattended green
+  schedule runs after PR #368 — `48319342217` (2026-12-09), `48590299187` (2026-12-10),
+  `48836676212` (2026-12-11), `48996955130` (2026-12-12) — each completing both the
+  `Backup PostgreSQL` and `Isolated PostgreSQL restore drill` jobs; run
+  `43397427527` remains the first OCI-era proof.
 - The DO Spaces bucket and `DO_TOKEN` are retained only until the first green OCI
   off-site run. After that run they are deleted and the DO account can close
   (founder action).

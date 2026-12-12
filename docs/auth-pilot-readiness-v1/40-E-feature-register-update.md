@@ -42,3 +42,17 @@ Pilot gates owned by this module (founder): UAT of signup→signin→2FA→refre
 logout/revoke flows on deployed build; decisions D-AUTH-06/09/10/15/16/20 (D-AUTH-04 RESOLVED — Option A shipped, flag-gated rollout pending founder window);
 deploy window with TOTP key set (D-AUTH-20) BEFORE any secret rotation.
 ```
+
+## Dated addendum — M01 state re-confirmation during the M12 window (logged 2026-12-13)
+
+- **2026-12-13 (window 2026-12-12 UTC):** M12 production window re-confirmed the M01
+  activation survived promotion intact — `WEB_SESSIONS_ENABLED=true` preserved through the
+  `.env.prod` re-render (the #385 regression class), `TOTP_ENCRYPTION_KEY` count-verified
+  (1, never printed), **no `M01 AUTH-20` boot warning**, anonymous `/api/auth/me` → 401
+  session-continuity contract unchanged. Flag activation is already **effective in
+  production** (`WEB_SESSIONS_ENABLED=true` observed at the pre-deploy read-back of that
+  window; repo variable re-verified true 2026-12-13). Legacy sid-less fallback removal clock
+  (~2027-01-08 per `WEB_SESSIONS_LEGACY_CUTOVER_MS + 7d`) unchanged. M01 engineering status
+  is FROZEN — no open engineering items; remaining items are founder UAT and the ledgered
+  post-cutover removal PR. Evidence: `docs/storefront-excellence-v1/07-deployment-receipt.md`
+  §6 (runtime settings / session continuity rows).
