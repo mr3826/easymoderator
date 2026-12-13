@@ -310,6 +310,71 @@ describe('Customer 360 API', () => {
     });
 });
 
+describe('opportunities summary delivery chain (M09)', () => {
+    test('lead → conversion → delivery outcome surfaces in the aggregate', async () => {
+        const shop = await fx.makeShop();
+        const owner = await fx.makeMember(shop, 'owner');
+        const { customer } = await intentConversation(shop);
+        await opportunityService.detectForShop(shop.id);
+        const order = await fx.makeOrder(shop, {
+            customer_id: customer.id, order_status: 'delivered', delivery_status: 'delivered', delivered_at: new Date(),
+        });
+        expect(await opportunityService.convertForOrder(order)).toBe(1);
+
+        const res = await request(app).get('/api/customer-intelligence/opportunities/summary').set(auth(owner, shop));
+        expect(res.status).toBe(200);
+        expect(res.body.data.by_status.CONVERTED).toBe(1);
+        expect(res.body.data.conversion_rate).toBe(1);
+        expect(res.body.data.converted_outcomes).toMatchObject({
+            delivered: 1, returned: 0, cancelled: 0, in_progress: 0, orders_scanned: 1, complete: true,
+        });
+    });
+
+    test('a dispatched-then-cancelled converted order counts cancelled, not returned (real PG)', async () => {
+        const shop = await fx.makeShop();
+        const owner = await fx.makeMember(shop, 'owner');
+        const { customer } = await intentConversation(shop);
+        await opportunityService.detectForShop(shop.id);
+        const order = await fx.makeOrder(shop, {
+            customer_id: customer.id,
+            order_status: 'cancelled',
+            delivery_status: 'cancelled',
+            delivery_consignment_id: `CI-${uuidv4()}`,
+            delivery_dispatched_at: new Date(),
+        });
+        await opportunityService.convertForOrder(order);
+        const res = await request(app).get('/api/customer-intelligence/opportunities/summary').set(auth(owner, shop));
+        expect(res.body.data.converted_outcomes).toMatchObject({ cancelled: 1, returned: 0, complete: true });
+    });
+
+    test('another shop\'s converted orders never enter this shop\'s outcomes', async () => {
+        const shopA = await fx.makeShop();
+        const shopB = await fx.makeShop();
+        const ownerB = await fx.makeMember(shopB, 'owner');
+        const { customer } = await intentConversation(shopA);
+        await opportunityService.detectForShop(shopA.id);
+        const orderA = await fx.makeOrder(shopA, { customer_id: customer.id, order_status: 'cancelled', delivery_status: 'returned' });
+        await opportunityService.convertForOrder(orderA);
+
+        const res = await request(app).get('/api/customer-intelligence/opportunities/summary').set(auth(ownerB, shopB));
+        expect(res.status).toBe(200);
+        expect(res.body.data.detected).toBe(0);
+        expect(res.body.data.converted_outcomes).toMatchObject({ returned: 0, orders_scanned: 0, complete: true });
+    });
+
+    test('summary is 409 FEATURE_DISABLED while /status keeps answering for a flag-off shop', async () => {
+        const shop = await fx.makeShop({ customerIntelligence: false, orderConfidenceMode: 'off' });
+        const owner = await fx.makeMember(shop, 'owner');
+        const blocked = await request(app).get('/api/customer-intelligence/opportunities/summary').set(auth(owner, shop));
+        expect(blocked.status).toBe(409);
+        expect(blocked.body.code).toBe('FEATURE_DISABLED');
+        const status = await request(app).get('/api/customer-intelligence/status').set(auth(owner, shop));
+        expect(status.status).toBe(200);
+        expect(status.body.data.customer_intelligence).toBe(false);
+        expect((await request(app).get('/api/customer-intelligence/opportunities/summary')).status).toBe(401);
+    });
+});
+
 describe('pilot flags are platform-controlled', () => {
     test('a shop member cannot enable or change pilot flags through shop settings', async () => {
         const shop = await fx.makeShop({ customerIntelligence: false, orderConfidenceMode: 'off' });

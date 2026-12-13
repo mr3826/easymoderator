@@ -103,11 +103,22 @@ The body is flat: `{ success, data: Opportunity[], total, page, pageSize }`.
 ```json
 { "window_days": 30, "detected": 41, "by_status": { "OPEN": 9, "ACTIONED": 4, "CONVERTED": 12, "DISMISSED": 6, "EXPIRED": 10 },
   "by_strength": { "HIGH": 30, "MEDIUM": 11 }, "conversion_rate": 0.429,
-  "median_minutes_to_action": 35, "median_minutes_to_order": 180 }
+  "median_minutes_to_action": 35, "median_minutes_to_order": 180,
+  "converted_outcomes": { "delivered": 8, "returned": 2, "cancelled": 1, "in_progress": 1,
+    "orders_scanned": 12, "complete": true } }
 ```
 
 `conversion_rate` is converted ÷ (converted + dismissed + expired), and `null`
 when nothing is resolved yet. No revenue is claimed.
+
+`converted_outcomes` (additive, M09) extends the funnel past ORDER_CREATED to
+the real delivery result of each converted order, classified by the SAME shared
+classifier as Customer 360 and Order Confidence (`order-outcome.js`) — so a
+dispatched cancellation reads `cancelled`, never `returned`, and a
+`partial_delivered` order stays `in_progress`. `complete:false` is honest
+incompleteness: the opportunity scan hit its 20000-row cap, a CONVERTED row has
+no order reference, or a referenced order no longer exists. One shop-scoped
+order read, no new writes, no new flags.
 
 ### `POST /customer-intelligence/opportunities/:id/contacted`
 
