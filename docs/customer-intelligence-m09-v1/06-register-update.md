@@ -1,8 +1,8 @@
 # M09 — Feature Register Update (exact entry)
 
-Status ceiling: **`M09_CUSTOMER_INTELLIGENCE_DEPLOYED_RUNTIME_VERIFIED_FOUNDER_REVIEW_READY`**
-after the window + battery in `04-deployment-pack.md` §procedure completes (recorded in
-`07-receipt.md`). Not founder-accepted; no `PILOT_GO`; founder UAT (05) PENDING.
+Status ceiling: **`M09_CUSTOMER_INTELLIGENCE_DEPLOYED_RUNTIME_VERIFIED_FOUNDER_REVIEW_READY`** —
+ACHIEVED and measured 2026-12-13; full evidence in [07-receipt.md](07-receipt.md). Not
+founder-accepted; no `PILOT_GO`; founder UAT (05) PENDING.
 
 Baseline: main `03e902a5` (includes ADR-0017 + M12 closure). Production incumbent: `169527c0`.
 
