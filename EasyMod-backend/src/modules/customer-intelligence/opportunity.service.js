@@ -20,7 +20,7 @@ const { createLogger } = require('../../utils/structured-logger');
 const metrics = require('../pilot-features/pilot-metrics');
 const signalsLib = require('./opportunity-signals');
 const { loadOrdersForCustomers, findCustomersByPhone, ORDER_FACT_ATTRIBUTES } = require('./customer-orders');
-const { classifyOrderOutcome, OUTCOMES } = require('./order-outcome');
+const { classifyOrderOutcome, OUTCOMES, normalizeBdMobile, phoneVariants } = require('./order-outcome');
 const { contactability } = require('./contactability');
 
 const logger = createLogger('SalesOpportunities');
@@ -37,6 +37,10 @@ const CONFIG = Object.freeze({
     MAX_CONVERSATIONS: 200,
     MAX_MESSAGES: 5000,
     MAX_LIVE_FOR_CONVERSION: 500,
+    // CI-05: the capped conversation window rotates on fixed wall-clock slots
+    // so a shop with more than MAX_CONVERSATIONS conversations still sees every
+    // conversation inside ceil(total/cap) slots instead of starving a tail.
+    ROTATION_MS: 10 * 60 * 1000,
 });
 
 // Row cap of the summary scan (was an inline literal); hitting it is reported
@@ -63,14 +67,30 @@ async function acquireShopLock(shopId, transaction) {
 }
 
 /**
+ * CI-05 pure rotation math: which deterministic slice of the capped
+ * conversation window this run scans. total ≤ MAX_CONVERSATIONS always
+ * returns offset 0 (byte-identical to the pre-rotation behavior).
+ */
+function rotationWindow(total, nowMs) {
+    const safeTotal = Number.isFinite(total) && total > 0 ? total : 0;
+    const slices = Math.max(1, Math.ceil(safeTotal / CONFIG.MAX_CONVERSATIONS));
+    if (slices <= 1) return { slices: 1, slot: 0, offset: 0 };
+    const slot = Math.floor(nowMs / CONFIG.ROTATION_MS) % slices;
+    return { slices, slot, offset: slot * CONFIG.MAX_CONVERSATIONS };
+}
+
+/**
  * Detect, merge, convert and expire opportunities for one shop.
  * Idempotent: re-running with no new customer messages changes nothing.
  */
 async function detectForShop(shopId, { now = new Date() } = {}) {
     const result = {
         shopId, candidates: 0, created: 0, updated: 0, converted: 0, expired: 0, lockSkipped: false,
+        conversations_total: 0, conversations_scanned: 0, slice_offset: 0, rotation_slices: 0,
+        messages_truncated: false, conversion_ambiguous_skipped: 0, suppressed: 0,
     };
     const runStartedAt = new Date(now.getTime());
+    const startedAtMs = Date.now();
 
     await sequelize.transaction(async (transaction) => {
         if (!(await acquireShopLock(shopId, transaction))) {
@@ -81,17 +101,25 @@ async function detectForShop(shopId, { now = new Date() } = {}) {
         const { Conversation, Message, Customer, CustomerOpportunity } = entities();
         const lookbackStart = new Date(now.getTime() - CONFIG.LOOKBACK_MS);
 
+        const conversationsWhere = {
+            shop_id: shopId,
+            customer_id: { [Op.ne]: null },
+            updated_at: { [Op.gte]: lookbackStart },
+        };
+        result.conversations_total = await Conversation.count({ where: conversationsWhere, transaction });
+        const rotation = rotationWindow(result.conversations_total, now.getTime());
+        result.rotation_slices = rotation.slices;
+        result.slice_offset = rotation.offset;
+
         const conversations = await Conversation.findAll({
-            where: {
-                shop_id: shopId,
-                customer_id: { [Op.ne]: null },
-                updated_at: { [Op.gte]: lookbackStart },
-            },
+            where: conversationsWhere,
             attributes: ['id', 'customer_id', 'updated_at'],
             order: [['updated_at', 'DESC']],
+            offset: rotation.offset,
             limit: CONFIG.MAX_CONVERSATIONS,
             transaction,
         });
+        result.conversations_scanned = conversations.length;
         const customerIds = [...new Set(conversations.map((c) => c.customer_id))];
         result.candidates = customerIds.length;
 
@@ -122,6 +150,7 @@ async function detectForShop(shopId, { now = new Date() } = {}) {
                 limit: CONFIG.MAX_MESSAGES,
                 transaction,
             });
+            result.messages_truncated = messages.length >= CONFIG.MAX_MESSAGES;
             const sessions = await OrderSessionModel().findAll({
                 where: {
                     shop_id: shopId,
@@ -164,6 +193,7 @@ async function detectForShop(shopId, { now = new Date() } = {}) {
                 }
             }
 
+            const evaluateStats = { suppressed: 0 };
             for (const customer of customers) {
                 const outcome = await evaluateCustomer({
                     shopId,
@@ -178,27 +208,40 @@ async function detectForShop(shopId, { now = new Date() } = {}) {
                     lastSignalAt: lastSignalByCustomer.get(customer.id) || null,
                     latestConversationId: (conversationsByCustomer.get(customer.id) || [])[0] || null,
                     lookbackStart,
+                    stats: evaluateStats,
                 });
                 if (outcome === 'created') result.created += 1;
                 if (outcome === 'updated') result.updated += 1;
             }
+            result.suppressed += evaluateStats.suppressed;
         }
 
-        result.converted = await convertLiveOpportunities(shopId, { now, transaction });
+        const conversionOutcome = await convertLiveOpportunities(shopId, { now, transaction });
+        result.converted = conversionOutcome.converted;
+        result.conversion_ambiguous_skipped = conversionOutcome.ambiguousSkipped;
+        result.suppressed += await suppressOptedOutLive(shopId, { now, transaction, excludeCustomerIds: customerIds });
         result.expired = await expireStale(shopId, { now, transaction });
     });
 
     metrics.increment('opportunity.detector_run');
+    result.durationMs = Date.now() - startedAtMs;
     logger.info('opportunity.detector_shop_complete', result);
     return result;
 }
 
 async function evaluateCustomer({
     shopId, customer, now, runStartedAt, transaction, messages, sessions, orders,
-    live, lastSignalAt, latestConversationId, lookbackStart,
+    live, lastSignalAt, latestConversationId, lookbackStart, stats = null,
 }) {
     const { CustomerOpportunity } = entities();
-    if (contactability(customer, now).reason === 'OPTED_OUT') return 'skipped';
+    if (contactability(customer, now).reason === 'OPTED_OUT') {
+        // CI-03: a customer who opted out mid-flight resolves the live row now
+        // instead of leaving a follow-up the policy engine would refuse.
+        if (live && await suppressLiveRow(shopId, live, 'OPTED_OUT', 'opportunity.suppressed_opt_out', now, transaction) && stats) {
+            stats.suppressed += 1;
+        }
+        return 'skipped';
+    }
 
     // A conversation that is still going is not an abandoned one.
     const lastCustomerActivity = maxDate(
@@ -212,7 +255,13 @@ async function evaluateCustomer({
     const lastOrderAt = maxDate(...orders.map((o) => o.created_at));
     const cursor = maxDate(lookbackStart, lastOrderAt, live ? live.last_signal_at : lastSignalAt);
     const { signals, declined } = signalsLib.collectSignals({ messages, sessions, cursor });
-    if (declined || !signals.length) return 'skipped';
+    if (declined) {
+        if (live && await suppressLiveRow(shopId, live, 'CUSTOMER_DECLINED', 'opportunity.suppressed_declined', now, transaction) && stats) {
+            stats.suppressed += 1;
+        }
+        return 'skipped';
+    }
+    if (!signals.length) return 'skipped';
 
     if (live) {
         const merged = signalsLib.mergeSignals(live.signals || [], signals);
@@ -283,8 +332,67 @@ async function evaluateCustomer({
 }
 
 /**
+ * CI-03: CAS LIVE→DISMISSED for a system-detected suppression (opt-out or
+ * decline). resolved_by stays null — the customer, not a merchant user,
+ * resolved it; merchant dismiss reasons are a separate, unchanged enum.
+ */
+async function suppressLiveRow(shopId, liveRow, reason, metricName, now = new Date(), transaction = null) {
+    const { CustomerOpportunity } = entities();
+    const [updated] = await CustomerOpportunity.update({
+        status: 'DISMISSED', resolved_at: now, resolved_by: null, resolution_reason: reason,
+    }, {
+        where: { id: liveRow.id, shop_id: shopId, status: { [Op.in]: LIVE_STATUSES } },
+        ...(transaction ? { transaction } : {}),
+    });
+    if (updated) {
+        metrics.increment(metricName);
+        logger.info('opportunity.suppressed', { shopId, opportunityId: liveRow.id, reason });
+    }
+    return updated > 0;
+}
+
+/**
+ * Sweep-wide opt-out pass: live rows whose customers are OUTSIDE this run's
+ * rotated conversation window still get suppressed when the customer opted
+ * out. Bounded by MAX_LIVE_FOR_CONVERSION like the conversion sweep.
+ */
+async function suppressOptedOutLive(shopId, { now = new Date(), transaction = null, excludeCustomerIds = [] } = {}) {
+    const { CustomerOpportunity, Customer } = entities();
+    const exclude = new Set(excludeCustomerIds);
+    const rows = await CustomerOpportunity.findAll({
+        where: { shop_id: shopId, status: { [Op.in]: LIVE_STATUSES } },
+        attributes: ['id', 'customer_id'],
+        include: [{
+            model: Customer,
+            as: 'customer',
+            attributes: ['id', 'channel_type', 'messaging_consent'],
+            where: { shop_id: shopId },
+            required: true,
+        }],
+        limit: CONFIG.MAX_LIVE_FOR_CONVERSION,
+        ...(transaction ? { transaction } : {}),
+    });
+    let suppressed = 0;
+    for (const row of rows) {
+        if (exclude.size && exclude.has(row.customer_id)) continue;
+        const customer = row.customer ? plain(row.customer) : null;
+        if (!customer) continue;
+        if (contactability(customer, now).reason !== 'OPTED_OUT') continue;
+        if (await suppressLiveRow(shopId, row, 'OPTED_OUT', 'opportunity.suppressed_opt_out', now, transaction)) {
+            suppressed += 1;
+        }
+    }
+    return suppressed;
+}
+
+/**
  * Convert live opportunities whose customer has since placed an order (linked
  * by customer_id, or an unlinked order with the same normalized phone).
+ *
+ * CI-01 sweep guard: an unlinked order may only convert when EXACTLY ONE
+ * customer in the shop owns that normalized phone. A shared or mistyped
+ * number would otherwise misattribute a conversion to several customers, so
+ * the ambiguous candidate is skipped and counted; the next detector run rechecks.
  */
 async function convertLiveOpportunities(shopId, { now = new Date(), transaction = null } = {}) {
     const { CustomerOpportunity, Customer } = entities();
@@ -295,7 +403,7 @@ async function convertLiveOpportunities(shopId, { now = new Date(), transaction 
         limit: CONFIG.MAX_LIVE_FOR_CONVERSION,
         ...(transaction ? { transaction } : {}),
     });
-    if (!live.length) return 0;
+    if (!live.length) return { converted: 0, ambiguousSkipped: 0 };
     const customers = await Customer.findAll({
         where: { shop_id: shopId, id: { [Op.in]: live.map((o) => o.customer_id) } },
         attributes: ['id', 'phone'],
@@ -304,15 +412,49 @@ async function convertLiveOpportunities(shopId, { now = new Date(), transaction 
     const earliest = new Date(Math.min(...live.map((o) => ms(o.first_signal_at))));
     const ordersByCustomer = await loadOrdersForCustomers(shopId, customers, { since: earliest, transaction });
 
+    // One shop-wide read decides ambiguity for every candidate phone.
+    const variants = [...new Set(customers.flatMap((c) => phoneVariants(c.phone)))];
+    const ownerCountByNormalized = new Map();
+    if (variants.length) {
+        const owners = await Customer.findAll({
+            where: { shop_id: shopId, phone: { [Op.in]: variants } },
+            attributes: ['id', 'phone'],
+            ...(transaction ? { transaction } : {}),
+        });
+        for (const owner of owners) {
+            const normalized = normalizeBdMobile(owner.phone);
+            if (!normalized) continue;
+            ownerCountByNormalized.set(normalized, (ownerCountByNormalized.get(normalized) || 0) + 1);
+        }
+    }
+
     let converted = 0;
+    let ambiguousSkipped = 0;
     for (const opportunity of live) {
         const candidates = (ordersByCustomer.get(opportunity.customer_id) || [])
             .filter((order) => ms(order.created_at) >= ms(opportunity.first_signal_at))
             .sort((a, b) => ms(a.created_at) - ms(b.created_at));
-        if (!candidates.length) continue;
-        if (await markConverted(shopId, opportunity.id, candidates[0].id, { now, transaction })) converted += 1;
+        let chosen = null;
+        let sawAmbiguous = false;
+        for (const order of candidates) {
+            if (order.link === 'PHONE_MATCH') {
+                const owners = ownerCountByNormalized.get(normalizeBdMobile(order.customer_phone)) || 0;
+                if (owners > 1) {
+                    sawAmbiguous = true;
+                    metrics.increment('opportunity.conversion_ambiguous');
+                    logger.warn('opportunity.conversion_ambiguous', {
+                        shopId, opportunityId: opportunity.id, orderId: order.id, owner_count: owners,
+                    });
+                    continue;
+                }
+            }
+            chosen = order;
+            break;
+        }
+        if (!chosen && sawAmbiguous) ambiguousSkipped += 1;
+        if (chosen && await markConverted(shopId, opportunity.id, chosen.id, { now, transaction })) converted += 1;
     }
-    return converted;
+    return { converted, ambiguousSkipped };
 }
 
 async function markConverted(shopId, opportunityId, orderId, { now = new Date(), transaction = null } = {}) {
@@ -337,6 +479,12 @@ async function markConverted(shopId, opportunityId, orderId, { now = new Date(),
  * Post-commit hook from order creation: convert immediately instead of waiting
  * for the next sweep. Best effort — failures are counted and the sweep
  * converts later. Never throws into the order path.
+ *
+ * CI-01 hook guard: for an UNLINKED order (no customer_id), the phone is the
+ * only identity evidence. If it normalizes to more than one customer in the
+ * shop, the conversion is ambiguous — nothing converts and the fact is
+ * counted + logged with ids only. A linked order always converts its own
+ * customer's rows untouched.
  */
 async function convertForOrder(order) {
     try {
@@ -344,9 +492,22 @@ async function convertForOrder(order) {
         const { isCustomerIntelligenceEnabled } = require('../pilot-features/pilot-features.service');
         if (!(await isCustomerIntelligenceEnabled(order.shop_id))) return 0;
         const { CustomerOpportunity } = entities();
-        const customerIds = order.customer_id
-            ? [order.customer_id]
-            : (await findCustomersByPhone(order.shop_id, order.customer_phone)).map((c) => c.id);
+        let customerIds;
+        if (order.customer_id) {
+            customerIds = [order.customer_id];
+        } else {
+            const matches = await findCustomersByPhone(order.shop_id, order.customer_phone);
+            if (matches.length > 1) {
+                metrics.increment('opportunity.conversion_ambiguous');
+                logger.warn('opportunity.conversion_ambiguous', {
+                    shopId: order.shop_id,
+                    orderId: order.id,
+                    customer_ids: matches.map((c) => c.id),
+                });
+                return 0;
+            }
+            customerIds = matches.map((c) => c.id);
+        }
         if (!customerIds.length) return 0;
         const createdAt = order.created_at || order.createdAt || new Date();
         const live = await CustomerOpportunity.findAll({
@@ -438,6 +599,20 @@ async function dismiss(shopId, opportunityId, userId, reason) {
 
 // ── Read models ──────────────────────────────────────────────────────────────
 
+/**
+ * CI-08: the deadline the NEXT expiry pass will use, derived from the same
+ * constants expireStale applies — OPEN ages out OPEN_EXPIRY_MS after its last
+ * signal, ACTIONED ACTIONED_EXPIRY_MS after the merchant acted. Terminal rows
+ * never expire again, so they carry no deadline. Pure; exported for tests.
+ */
+function expiresAtFor(data) {
+    if (!LIVE_STATUSES.includes(data.status)) return null;
+    if (data.status === 'ACTIONED') {
+        return data.actioned_at ? new Date(ms(data.actioned_at) + CONFIG.ACTIONED_EXPIRY_MS).toISOString() : null;
+    }
+    return data.last_signal_at ? new Date(ms(data.last_signal_at) + CONFIG.OPEN_EXPIRY_MS).toISOString() : null;
+}
+
 function serializeOpportunity(row, now = new Date()) {
     const data = plain(row);
     const customer = data.customer || null;
@@ -462,9 +637,13 @@ function serializeOpportunity(row, now = new Date()) {
         last_signal_at: data.last_signal_at,
         detected_at: data.detected_at,
         actioned_at: data.actioned_at,
+        actioned_by: data.actioned_by || null,
         converted_order_id: data.converted_order_id,
         resolved_at: data.resolved_at,
+        resolved_by: data.resolved_by || null,
         resolution_reason: data.resolution_reason,
+        expires_at: expiresAtFor(data),
+        contactability: customer ? contactability(customer, now) : null,
         detector_version: data.detector_version,
         recommended_action: recommendedAction(data, customer, now),
         customer: customer ? {
@@ -487,11 +666,32 @@ function recommendedAction(opportunity, customer, now) {
     return { code: 'CONTACT_BY_PHONE' };
 }
 
-async function listOpportunities(shopId, { status = 'LIVE', page = 1, pageSize = 20 } = {}, now = new Date()) {
+const SORT_DEFINITIONS = Object.freeze({
+    priority: 'Strength first (HIGH before MEDIUM), newest signal within each strength.',
+    recent: 'Newest signal first, any strength.',
+});
+
+/**
+ * CI-08 list filters: strength HIGH|MEDIUM, sort priority (default, the
+ * historical order) | recent, status RESOLVED alias = CONVERTED+DISMISSED+
+ * EXPIRED. The response echoes the applied sort with its definition so the
+ * merchant UI never has to guess what the order meant.
+ */
+async function listOpportunities(shopId, {
+    status = 'LIVE', strength = '', sort = 'priority', page = 1, pageSize = 20,
+} = {}, now = new Date()) {
     const { CustomerOpportunity, Customer } = entities();
-    const statuses = status === 'LIVE' ? LIVE_STATUSES : [status];
+    const statuses = status === 'LIVE' ? LIVE_STATUSES
+        : status === 'RESOLVED' ? TERMINAL_STATUSES
+            : [status];
+    const where = { shop_id: shopId, status: { [Op.in]: statuses } };
+    if (strength) where.strength = strength;
+    const appliedSort = sort === 'recent' ? 'recent' : 'priority';
+    const order = appliedSort === 'recent'
+        ? [['last_signal_at', 'DESC'], ['id', 'ASC']]
+        : [['strength', 'ASC'], ['last_signal_at', 'DESC']];
     const { count, rows } = await CustomerOpportunity.findAndCountAll({
-        where: { shop_id: shopId, status: { [Op.in]: statuses } },
+        where,
         include: [{
             model: Customer,
             as: 'customer',
@@ -499,12 +699,19 @@ async function listOpportunities(shopId, { status = 'LIVE', page = 1, pageSize =
             where: { shop_id: shopId },
             required: true,
         }],
-        order: [['strength', 'ASC'], ['last_signal_at', 'DESC']],
+        order,
         limit: pageSize,
         offset: (page - 1) * pageSize,
         distinct: true,
     });
-    return { data: rows.map((row) => serializeOpportunity(row, now)), total: count, page, pageSize };
+    return {
+        data: rows.map((row) => serializeOpportunity(row, now)),
+        total: count,
+        page,
+        pageSize,
+        sort: appliedSort,
+        sort_definition: SORT_DEFINITIONS[appliedSort],
+    };
 }
 
 /**
@@ -590,11 +797,12 @@ async function summary(shopId, { days = 30 } = {}) {
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const rows = await CustomerOpportunity.findAll({
         where: { shop_id: shopId, detected_at: { [Op.gte]: since } },
-        attributes: ['status', 'strength', 'detected_at', 'actioned_at', 'resolved_at', 'converted_order_id'],
+        attributes: ['status', 'strength', 'detected_at', 'actioned_at', 'resolved_at', 'converted_order_id', 'resolution_reason'],
         limit: SUMMARY_SCAN_CAP,
     });
     const byStatus = { OPEN: 0, ACTIONED: 0, CONVERTED: 0, DISMISSED: 0, EXPIRED: 0 };
     const byStrength = { HIGH: 0, MEDIUM: 0 };
+    const dismissedByReason = {};
     const minutesToAction = [];
     const minutesToOrder = [];
     const convertedOrderIds = new Set();
@@ -602,6 +810,10 @@ async function summary(shopId, { days = 30 } = {}) {
     for (const row of rows) {
         byStatus[row.status] = (byStatus[row.status] || 0) + 1;
         byStrength[row.strength] = (byStrength[row.strength] || 0) + 1;
+        if (row.status === 'DISMISSED') {
+            const reason = row.resolution_reason || 'UNKNOWN';
+            dismissedByReason[reason] = (dismissedByReason[reason] || 0) + 1;
+        }
         if (row.actioned_at) minutesToAction.push(Math.round((ms(row.actioned_at) - ms(row.detected_at)) / 60000));
         if (row.status === 'CONVERTED') {
             if (row.resolved_at) {
@@ -617,6 +829,7 @@ async function summary(shopId, { days = 30 } = {}) {
         detected: rows.length,
         by_status: byStatus,
         by_strength: byStrength,
+        dismissed_by_reason: dismissedByReason,
         conversion_rate: resolved ? Math.round((byStatus.CONVERTED / resolved) * 1000) / 1000 : null,
         median_minutes_to_action: median(minutesToAction.filter((m) => m >= 0)),
         median_minutes_to_order: median(minutesToOrder.filter((m) => m >= 0)),
@@ -645,4 +858,9 @@ module.exports = {
     liveOpportunitiesForCustomers,
     serializeOpportunity,
     recommendedAction,
+    rotationWindow,
+    suppressLiveRow,
+    suppressOptedOutLive,
+    expiresAtFor,
+    SORT_DEFINITIONS,
 };

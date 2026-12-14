@@ -1215,8 +1215,9 @@ const getReceipt = async (token) => {
 // NOT a sent message, and created orders are NOT completed revenue.
 const getMerchantStats = async (shopId, days = 7) => {
     // M12 D12 (SF-14): the response reports the ACTUAL window, and campaign
-    // attribution is a per-campaign breakdown of committed order metadata —
-    // delivered revenue still comes only from order_status='delivered'.
+    // attribution is a per-campaign breakdown of committed order metadata.
+    // CI-11: delivered figures follow the shared order-outcome classifier
+    // (same semantics as Customer 360 / Order Confidence) — still not payment.
     const windowDays = Math.min(Math.max(Number(days) || 7, 1), 90);
     const since = new Date(Date.now() - windowDays * 86400000);
     const { AuditLog } = require('../audit/audit-log.entity');
@@ -1239,9 +1240,15 @@ const getMerchantStats = async (shopId, days = 7) => {
         }),
         Order.findAll({
             where: { shop_id: shopId, channel: 'storefront', created_at: { [Op.gte]: since } },
-            attributes: ['id', 'customer_id', 'order_status', 'total', 'metadata'],
+            attributes: ['id', 'customer_id', 'order_status', 'total', 'metadata',
+                // CI-11: the outcome classifier's recorded inputs — a courier
+                // delivery_status (or a delivered_at stamp) counts even when
+                // order_status lagged, and partial_delivered does not.
+                'delivery_status', 'delivered_at', 'delivery_consignment_id',
+                'delivery_tracking_code', 'delivery_dispatched_at'],
         }),
     ]);
+    const { classifyOrderOutcome, OUTCOMES } = require('../customer-intelligence/order-outcome');
     const byAction = {};
     const visitSessions = new Set();
     for (const row of eventRows) {
@@ -1250,7 +1257,7 @@ const getMerchantStats = async (shopId, days = 7) => {
         const session = data.metadata?.session_id;
         if (data.action === 'funnel:storefront_view' && session) visitSessions.add(session);
     }
-    const delivered = orders.filter((order) => plain(order).order_status === 'delivered');
+    const delivered = orders.filter((order) => classifyOrderOutcome(plain(order)) === OUTCOMES.DELIVERED);
     const byCampaign = new Map();
     for (const order of orders) {
         const data = plain(order);
@@ -1258,7 +1265,7 @@ const getMerchantStats = async (shopId, days = 7) => {
         if (!ref) continue;
         const entry = byCampaign.get(ref) || { campaign_ref: ref, orders: 0, delivered_orders: 0, delivered_revenue_bdt: 0 };
         entry.orders += 1;
-        if (data.order_status === 'delivered') {
+        if (classifyOrderOutcome(data) === OUTCOMES.DELIVERED) {
             entry.delivered_orders += 1;
             entry.delivered_revenue_bdt = roundMoney(entry.delivered_revenue_bdt + Number(data.total || 0));
         }
@@ -1274,6 +1281,10 @@ const getMerchantStats = async (shopId, days = 7) => {
         unique_customers: new Set(orders.map((order) => plain(order).customer_id).filter(Boolean)).size,
         delivered_orders: delivered.length,
         delivered_revenue_bdt: roundMoney(delivered.reduce((sum, order) => sum + Number(plain(order).total || 0), 0)),
+        // CI-11 provenance: delivered_* now follows the shared order-outcome
+        // classifier (delivery_status/delivered_at aware) instead of a raw
+        // order_status string — Customer 360 and this view can never disagree.
+        classification: 'order-outcome/1',
         campaign_refs: [...byCampaign.keys()].slice(0, 10),
         campaigns: [...byCampaign.values()]
             .sort((a, b) => b.orders - a.orders || a.campaign_ref.localeCompare(b.campaign_ref))

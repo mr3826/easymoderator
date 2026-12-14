@@ -37,10 +37,20 @@ const CustomerPreference = sequelize.define('CustomerPreference', {
         type: DataTypes.STRING,
         allowNull: true
     },
+    /**
+     * @deprecated Dead counters (M09 audit, 2026-12-13): the only writer
+     * (customer-memory.service updateFromOrder) has no caller, so these values
+     * are never maintained. Commerce facts come from the shared
+     * order-outcome classifier over orders (CI-07/CI-11). Do not revive:
+     * a second money authority would contradict ADR-0005.
+     */
     total_orders: {
         type: DataTypes.INTEGER,
         defaultValue: 0
     },
+    /**
+     * @deprecated See total_orders — never written, never a revenue authority.
+     */
     total_spent: {
         type: DataTypes.DECIMAL(12, 2),
         defaultValue: 0

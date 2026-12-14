@@ -84,9 +84,25 @@ describe('opportunities summary — converted_outcomes', () => {
         expect(s.conversion_rate).toBe(0.5);
         expect(Object.keys(s).sort()).toEqual([
             'by_status', 'by_strength', 'converted_outcomes', 'conversion_rate', 'detected',
-            'median_minutes_to_action', 'median_minutes_to_order', 'window_days',
+            'dismissed_by_reason', 'median_minutes_to_action', 'median_minutes_to_order', 'window_days',
         ].sort());
         expect(s.by_status).toEqual({ OPEN: 1, ACTIONED: 0, CONVERTED: 2, DISMISSED: 1, EXPIRED: 1 });
+        expect(s.dismissed_by_reason).toEqual({ UNKNOWN: 1 });
+    });
+
+    it('groups DISMISSED rows by resolution_reason incl. system suppression reasons (CI-03/CI-08)', async () => {
+        mockOpportunities([
+            opp({ status: 'DISMISSED', converted_order_id: null, resolution_reason: 'NOT_INTERESTED' }),
+            opp({ status: 'DISMISSED', converted_order_id: null, resolution_reason: 'OPTED_OUT' }),
+            opp({ status: 'DISMISSED', converted_order_id: null, resolution_reason: 'CUSTOMER_DECLINED' }),
+            opp({ status: 'OPEN', converted_order_id: null, resolved_at: null, actioned_at: null }),
+        ]);
+        mockOrders([]);
+
+        const s = await opportunityService.summary('shop-1');
+        expect(s.dismissed_by_reason).toEqual({
+            NOT_INTERESTED: 1, OPTED_OUT: 1, CUSTOMER_DECLINED: 1,
+        });
     });
 
     it('classifies outcomes exactly as the shared classifier would on the same rows', async () => {

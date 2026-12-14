@@ -997,6 +997,22 @@ const main = async () => {
         console.log(`AI_REPLY_MODE=${result.aiReplyMode}`);
         console.log('META_PAGE_CONNECTED=NO');
         console.log('META_DATA_SEEDED=NO');
+        // CI-20 bounded post-seed verification: sign in as the review merchant
+        // over the container's own API and run the feature-shaped battery.
+        // Counts/statuses only; a verification failure fails the run but never
+        // rewrites the seed result above. Set PILOT_REVIEW_VERIFY=false to skip.
+        if (env.PILOT_REVIEW_VERIFY !== 'false') {
+            const { runPilotReviewShopVerification } = require('./pilot-review-shop-verification');
+            let verified = false;
+            try {
+                verified = await runPilotReviewShopVerification({ log: console });
+            } catch (error) {
+                console.error(`PILOT_REVIEW_VERIFY=FAIL (${error?.message || 'unknown'})`);
+            }
+            if (!verified) process.exitCode = 1;
+        } else {
+            console.log('PILOT_REVIEW_VERIFY=SKIP');
+        }
     } finally {
         await sequelize.close().catch(() => {});
     }

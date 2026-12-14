@@ -96,6 +96,11 @@ function summarizeOrders(orders = []) {
         first_order_at: null,
         last_order_at: null,
         last_delivered_at: null,
+        // CI-06/CI-10 additive: earliest recorded delivery moment (null when no
+        // delivered order carries any usable timestamp) and whether the last
+        // delivered time was a fallback (updated_at) rather than delivered_at.
+        first_delivered_at: null,
+        last_delivered_at_approximate: false,
     };
     for (const order of orders) {
         const outcome = classifyOrderOutcome(order);
@@ -107,8 +112,15 @@ function summarizeOrders(orders = []) {
             summary.delivered_orders += 1;
             summary.delivered_value += total;
             const deliveredAt = order.delivered_at || order.updated_at || order.updatedAt || createdAt;
-            if (deliveredAt && (!summary.last_delivered_at || new Date(deliveredAt) > new Date(summary.last_delivered_at))) {
-                summary.last_delivered_at = new Date(deliveredAt).toISOString();
+            if (deliveredAt) {
+                const iso = new Date(deliveredAt).toISOString();
+                if (!summary.first_delivered_at || iso < summary.first_delivered_at) {
+                    summary.first_delivered_at = iso;
+                }
+                if (!summary.last_delivered_at || new Date(deliveredAt) > new Date(summary.last_delivered_at)) {
+                    summary.last_delivered_at = iso;
+                    summary.last_delivered_at_approximate = !order.delivered_at;
+                }
             }
         } else if (outcome === OUTCOMES.RETURNED) {
             summary.returned_orders += 1;

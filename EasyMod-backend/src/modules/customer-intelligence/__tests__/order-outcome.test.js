@@ -95,7 +95,43 @@ describe('summarizeOrders', () => {
     });
 
     test('empty history', () => {
-        expect(summarizeOrders([])).toMatchObject({ total_orders: 0, delivered_value: 0, last_order_at: null });
+        expect(summarizeOrders([])).toMatchObject({
+            total_orders: 0, delivered_value: 0, last_order_at: null,
+            first_delivered_at: null, last_delivered_at_approximate: false,
+        });
+    });
+
+    test('CI-06/CI-14: first_delivered_at is the EARLIEST delivered moment and the latest can be approximate', () => {
+        const summary = summarizeOrders([
+            { total: 100, order_status: 'delivered', delivered_at: '2026-10-05T00:00:00Z', created_at: '2026-10-01T00:00:00Z' },
+            { total: 100, order_status: 'delivered', delivered_at: '2026-12-01T00:00:00Z', created_at: '2026-11-20T00:00:00Z' },
+        ]);
+        expect(summary.first_delivered_at).toBe('2026-10-05T00:00:00.000Z');
+        expect(summary.last_delivered_at).toBe('2026-12-01T00:00:00.000Z');
+        expect(summary.last_delivered_at_approximate).toBe(false);
+    });
+
+    test('CI-10: a delivered order without delivered_at stamps the fallback as approximate', () => {
+        const summary = summarizeOrders([{
+            total: 450,
+            order_status: 'delivered',
+            delivery_status: 'delivered',
+            delivered_at: null,
+            updated_at: '2026-12-10T00:00:00Z',
+            created_at: '2026-12-01T00:00:00Z',
+        }]);
+        expect(summary).toMatchObject({
+            delivered_orders: 1,
+            first_delivered_at: '2026-12-10T00:00:00.000Z',
+            last_delivered_at: '2026-12-10T00:00:00.000Z',
+            last_delivered_at_approximate: true,
+        });
+    });
+
+    test('CI-10: undated delivered orders never fabricate a first-delivered time', () => {
+        const summary = summarizeOrders([{ total: 100, order_status: 'delivered' }]);
+        expect(summary.delivered_orders).toBe(1);
+        expect(summary.first_delivered_at).toBeNull();
     });
 });
 

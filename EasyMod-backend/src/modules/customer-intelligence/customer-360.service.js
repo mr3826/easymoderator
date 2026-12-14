@@ -16,6 +16,9 @@ const { loadOrdersForCustomersWithCoverage } = require('./customer-orders');
 const { classifyOrderOutcome, summarizeOrders, normalizeBdMobile, phoneVariants, OUTCOMES } = require('./order-outcome');
 const { deriveCustomerState } = require('./customer-state');
 const { contactability } = require('./contactability');
+const {
+    SEGMENTS, SEGMENT_SCAN_CAP, SEGMENT_DEFINITIONS, SEGMENT_DEFINITIONS_VERSION, matchesSegment,
+} = require('./customer-segments');
 const { LIVE_STATUSES, serializeOpportunity } = require('./opportunity.service');
 
 const entities = () => require('../entities');
@@ -95,57 +98,12 @@ function buildSummary(customer, orders, activity, liveOpportunity, now) {
 }
 
 /**
- * GET /customer-intelligence/customers
- * @param {object} query { page, pageSize, search, view: 'all' | 'opportunities' }
+ * Shared per-row enrichment used by BOTH the paged list and the CI-06 segment
+ * scan — one authority for the row shape, no second projection.
  */
-async function listCustomers(shopId, {
-    page = 1,
-    pageSize = 20,
-    search = '',
-    phone = '',
-    channel_type: channelType,
-    view = 'all',
-} = {}, now = new Date()) {
-    const { Customer, CustomerOpportunity } = entities();
-    const where = { shop_id: shopId };
-    const and = [];
-    const term = String(search || '').trim().slice(0, 100);
-    if (term) {
-        const pattern = `%${escapeLike(term)}%`;
-        and.push({
-            [Op.or]: [
-                { name: { [Op.iLike]: pattern } },
-                ...phoneSearchConditions(term),
-            ],
-        });
-    }
-    const phoneConditions = phoneSearchConditions(phone);
-    if (phoneConditions.length) and.push({ [Op.or]: phoneConditions });
-    if (and.length) where[Op.and] = and;
-    if (channelType) where.channel_type = channelType;
-    const include = view === 'opportunities' ? [{
-        model: CustomerOpportunity,
-        as: 'opportunities',
-        attributes: [],
-        where: { shop_id: shopId, status: { [Op.in]: LIVE_STATUSES } },
-        required: true,
-    }] : [];
-
-    const { count, rows } = await Customer.findAndCountAll({
-        where,
-        include,
-        attributes: CUSTOMER_ATTRIBUTES,
-        // Attribute name, so Sequelize qualifies it with the Customer alias
-        // (the opportunities join also has a created_at column).
-        order: [['createdAt', 'DESC'], ['id', 'ASC']],
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-        distinct: true,
-        subQuery: false,
-    });
-    const customers = rows.map(plain);
+async function enrichCustomerRows(shopId, customers, now) {
+    const { CustomerOpportunity } = entities();
     const ids = customers.map((c) => c.id);
-
     const [ordersByCustomer, activityByCustomer, liveOpportunities] = await Promise.all([
         loadOrdersForCustomersWithCoverage(shopId, customers),
         loadConversationActivity(shopId, ids),
@@ -156,7 +114,7 @@ async function listCustomers(shopId, {
     ]);
     const liveByCustomer = new Map(liveOpportunities.map((o) => [o.customer_id, plain(o)]));
 
-    const data = customers.map((customer) => {
+    return customers.map((customer) => {
         const live = liveByCustomer.get(customer.id) || null;
         const orderSummary = ordersByCustomer.get(String(customer.id)) || {
             orders: [],
@@ -175,6 +133,10 @@ async function listCustomers(shopId, {
             delivered_orders: summary.delivered_orders,
             returned_orders: summary.returned_orders,
             delivered_value: summary.delivered_value,
+            first_delivered_at: summary.first_delivered_at,
+            last_delivered_at: summary.last_delivered_at,
+            last_delivered_at_approximate: summary.last_delivered_at_approximate,
+            contact_window_open: contactability(customer, now).window_open,
             order_coverage: orderSummary.order_coverage,
             last_order_at: summary.last_order_at,
             last_activity_at: lastActivityAt,
@@ -183,7 +145,135 @@ async function listCustomers(shopId, {
             } : null,
         };
     });
-    return { data, total: count, page, pageSize };
+}
+
+/**
+ * GET /customer-intelligence/customers
+ * @param {object} query { page, pageSize, search, view: 'all' | 'opportunities',
+ *                         segment: one of SEGMENT_NAMES (mutually exclusive with view) }
+ */
+async function listCustomers(shopId, {
+    page = 1,
+    pageSize = 20,
+    search = '',
+    phone = '',
+    channel_type: channelType,
+    view = 'all',
+    segment = '',
+} = {}, now = new Date()) {
+    const { Customer } = entities();
+    const where = { shop_id: shopId };
+    const and = [];
+    const term = String(search || '').trim().slice(0, 100);
+    if (term) {
+        const pattern = `%${escapeLike(term)}%`;
+        and.push({
+            [Op.or]: [
+                { name: { [Op.iLike]: pattern } },
+                ...phoneSearchConditions(term),
+            ],
+        });
+    }
+    const phoneConditions = phoneSearchConditions(phone);
+    if (phoneConditions.length) and.push({ [Op.or]: phoneConditions });
+    if (and.length) where[Op.and] = and;
+    if (channelType) where.channel_type = channelType;
+
+    if (segment && segment !== SEGMENTS.INTERESTED) {
+        return listCustomersBySegment(shopId, where, segment, { page, pageSize }, now);
+    }
+
+    const joined = view === 'opportunities' || segment === SEGMENTS.INTERESTED;
+    const include = joined ? [{
+        model: entities().CustomerOpportunity,
+        as: 'opportunities',
+        attributes: [],
+        where: { shop_id: shopId, status: { [Op.in]: LIVE_STATUSES } },
+        required: true,
+    }] : [];
+
+    const { count, rows } = await Customer.findAndCountAll({
+        where,
+        include,
+        attributes: CUSTOMER_ATTRIBUTES,
+        // Attribute name, so Sequelize qualifies it with the Customer alias
+        // (the opportunities join also has a created_at column).
+        order: [['createdAt', 'DESC'], ['id', 'ASC']],
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        distinct: true,
+        subQuery: false,
+    });
+    const data = await enrichCustomerRows(shopId, rows.map(plain), now);
+    // The full segment map travels on every list response so chip tooltips
+    // have exactly one authority (no client-side definitions to drift from).
+    const response = {
+        data, total: count, page, pageSize,
+        segment_definitions: SEGMENT_DEFINITIONS,
+        segment_definitions_version: SEGMENT_DEFINITIONS_VERSION,
+    };
+    if (segment) {
+        response.segment = segment;
+        response.segment_definition = SEGMENT_DEFINITIONS[segment];
+        // The interested segment is an exact SQL join — no scan cap, no lower bound.
+        response.segment_coverage = {
+            customers_scanned: count,
+            customers_total: count,
+            cap: null,
+            complete: true,
+            order_coverage_complete: data.every((r) => r.order_coverage.complete),
+        };
+    }
+    return response;
+}
+
+/**
+ * CI-06 non-join segments: bounded shop-scoped candidate scan → the shared
+ * enrichment → in-memory predicate filter → in-memory pagination. Honest
+ * coverage: when the scan cap truncates the candidates, `total` counts only
+ * what was scanned and is a LOWER BOUND (segment_coverage.complete=false).
+ */
+async function listCustomersBySegment(shopId, where, segment, { page = 1, pageSize = 20 }, now) {
+    const { Customer } = entities();
+    const [customersTotal, scannedRows] = await Promise.all([
+        Customer.count({ where }),
+        Customer.findAll({
+            where,
+            attributes: CUSTOMER_ATTRIBUTES,
+            order: [['createdAt', 'DESC'], ['id', 'ASC']],
+            limit: SEGMENT_SCAN_CAP,
+        }),
+    ]);
+    const customers = scannedRows.map(plain);
+    const enriched = await enrichCustomerRows(shopId, customers, now);
+    const matched = enriched.filter((row) => matchesSegment(segment, {
+        summary: {
+            delivered_orders: row.delivered_orders,
+            returned_orders: row.returned_orders,
+            first_delivered_at: row.first_delivered_at,
+        },
+        lastActivityAt: row.last_activity_at,
+        hasLiveOpportunity: Boolean(row.open_opportunity),
+        contactWindowOpen: row.contact_window_open,
+    }, now));
+    const scanComplete = customersTotal <= customers.length;
+    return {
+        data: matched.slice((page - 1) * pageSize, page * pageSize),
+        total: matched.length,
+        page,
+        pageSize,
+        segment,
+        segment_definitions: SEGMENT_DEFINITIONS,
+        segment_definitions_version: SEGMENT_DEFINITIONS_VERSION,
+        segment_definition: SEGMENT_DEFINITIONS[segment],
+        segment_coverage: {
+            customers_scanned: customers.length,
+            customers_total: customersTotal,
+            cap: SEGMENT_SCAN_CAP,
+            complete: scanComplete,
+            order_coverage_complete: customers.every((_, i) => enriched[i].order_coverage.complete),
+        },
+    };
 }
 
 async function loadRtoSignal(shopId, phone) {
@@ -233,7 +323,12 @@ function buildTimeline({ customer, conversations, messageCounts, orders, trackin
         });
     }
     for (const order of orders) {
-        const base = { order_id: order.id, order_number: order.order_number, link: order.link };
+        const base = {
+            order_id: order.id, order_number: order.order_number, link: order.link,
+            // CI-10: a phone-associated order whose number is shared by several
+            // customer rows is an ambiguous match — the event says so.
+            ...(order.phone_match_ambiguous ? { phone_match_ambiguous: true } : {}),
+        };
         push('ORDER_PLACED', order.created_at, { ...base, total: Number(order.total) || 0 });
         if (order.delivery_dispatched_at) {
             push('COURIER_BOOKED', order.delivery_dispatched_at, { ...base, provider: order.delivery_provider || null });
@@ -241,7 +336,13 @@ function buildTimeline({ customer, conversations, messageCounts, orders, trackin
         const outcome = classifyOrderOutcome(order);
         const tracking = trackingByOrder.get(order.id);
         if (outcome === OUTCOMES.DELIVERED) {
-            push('ORDER_DELIVERED', order.delivered_at || statusTimestamp(tracking, ['delivered', 'partial_delivered']) || order.updated_at, base);
+            const trackedAt = statusTimestamp(tracking, ['delivered', 'partial_delivered']);
+            push('ORDER_DELIVERED', order.delivered_at || trackedAt || order.updated_at, {
+                ...base,
+                // CI-10: no recorded delivered_at and no tracked timestamp means
+                // the event time is the row's last update — approximate.
+                ...(order.delivered_at || trackedAt ? {} : { approximate_time: true }),
+            });
         } else if (outcome === OUTCOMES.RETURNED) {
             const at = statusTimestamp(tracking, ['returned', 'partial_returned', 'cancelled']);
             push('ORDER_RETURNED', at || order.updated_at, { ...base, approximate_time: !at });
@@ -262,6 +363,38 @@ function buildTimeline({ customer, conversations, messageCounts, orders, trackin
         }
     }
     return events.sort((a, b) => ms(b.at) - ms(a.at)).slice(0, 60);
+}
+
+/**
+ * CI-10: normalized phones owned by MORE THAN ONE customer row in this shop.
+ * One bounded shop-wide read (scoped to the phones that actually appear on
+ * phone-linked orders) marks those orders and their timeline events as
+ * ambiguous matches — association evidence, not identity proof (ADR-0005).
+ */
+async function findAmbiguousPhoneOwners(shopId, customers, orders, { transaction = null } = {}) {
+    const linked = orders.filter((order) => order.link === 'PHONE_MATCH' && order.customer_phone);
+    if (!linked.length) return { phones: new Set(), scanned: 0 };
+    const variants = [...new Set(linked.flatMap((order) => phoneVariants(order.customer_phone)))];
+    if (!variants.length) return { phones: new Set(), scanned: 0 };
+    const { Customer } = entities();
+    const rows = await Customer.findAll({
+        where: { shop_id: shopId, phone: { [Op.in]: variants } },
+        attributes: ['id', 'phone'],
+        raw: true,
+        ...(transaction ? { transaction } : {}),
+    });
+    const owners = new Map();
+    for (const row of rows) {
+        const normalized = normalizeBdMobile(row.phone);
+        if (!normalized) continue;
+        if (!owners.has(normalized)) owners.set(normalized, new Set());
+        owners.get(normalized).add(row.id);
+    }
+    const phones = new Set();
+    for (const [normalized, ids] of owners) {
+        if (ids.size > 1) phones.add(normalized);
+    }
+    return { phones, scanned: rows.length };
 }
 
 /** GET /customer-intelligence/customers/:customerId */
@@ -296,6 +429,12 @@ async function getCustomerDetail(shopId, customerId, now = new Date()) {
         order_coverage: { scanned: 0, total: 0, cap: 500, complete: true },
     };
     const orders = orderSummary.orders;
+    const { phones: ambiguousPhones } = await findAmbiguousPhoneOwners(shopId, [customer], orders);
+    for (const order of orders) {
+        if (order.link === 'PHONE_MATCH') {
+            order.phone_match_ambiguous = ambiguousPhones.has(normalizeBdMobile(order.customer_phone));
+        }
+    }
     const orderIds = orders.map((o) => o.id);
     const conversationRows = conversations.map(plain);
     const conversationIds = conversationRows.map((c) => c.id);
@@ -355,6 +494,7 @@ async function getCustomerDetail(shopId, customerId, now = new Date()) {
                 delivery_provider: order.delivery_provider || null,
                 outcome: classifyOrderOutcome(order),
                 link: order.link,
+                phone_match_ambiguous: order.link === 'PHONE_MATCH' ? Boolean(order.phone_match_ambiguous) : false,
                 confidence: confidence ? {
                     decision: confidence.decision,
                     resolution: confidence.resolution,
@@ -378,4 +518,11 @@ async function getCustomerDetail(shopId, customerId, now = new Date()) {
     };
 }
 
-module.exports = { listCustomers, getCustomerDetail, buildTimeline, CUSTOMER_ATTRIBUTES };
+module.exports = {
+    listCustomers,
+    getCustomerDetail,
+    buildTimeline,
+    findAmbiguousPhoneOwners,
+    enrichCustomerRows,
+    CUSTOMER_ATTRIBUTES,
+};
