@@ -1855,7 +1855,7 @@ paths:
             type: string
             enum: [repeat_buyer, new_buyer, interested, inactive, follow_up_due, returned_history]
       responses:
-        '200': { description: 'Flat body { success, data[], total, page, pageSize } (+ segment, segment_definition, segment_coverage when segment is used). Rows additively carry first_delivered_at, last_delivered_at, last_delivered_at_approximate and contact_window_open.' }
+        '200': { description: 'Flat body { success, data[], total, page, pageSize, segment_definitions, segment_definitions_version } (+ segment, segment_definition, segment_coverage when segment is used). The full segment map travels on every list response so chip tooltips have one authority. Rows additively carry first_delivered_at, last_delivered_at, last_delivered_at_approximate and contact_window_open.' }
         '400': { description: segment combined with view=opportunities }
         '409': { description: FEATURE_DISABLED }
   /customer-intelligence/customers/{customerId}:

@@ -40,11 +40,13 @@ answers.
 | `segment` | CI-06 server-side segment: `repeat_buyer`, `new_buyer`, `interested`, `inactive`, `follow_up_due`, `returned_history`. Mutually exclusive with `view=opportunities` (400). | — |
 
 The body is flat, like the existing `/customer` list:
-`{ success, data: Customer360ListItem[], total, page, pageSize }`.
-When `segment` is used the response also carries `segment`,
-`segment_definitions_version` (`customer-segments/1.0.0`), `segment_definition`
-and `segment_coverage`. Non-`interested` segments scan at most **2000**
-candidate customers per request: when `segment_coverage.complete=false`,
+`{ success, data: Customer360ListItem[], total, page, pageSize,
+segment_definitions, segment_definitions_version }`.
+The FULL segment→definition map (`customer-segments/1.0.0`) travels on every
+list response so chip tooltips have one authority — the UI never redefines a
+segment. When `segment` is used the response additionally carries `segment`,
+`segment_definition` and `segment_coverage`. Non-`interested` segments scan at
+most **2000** candidate customers per request: when `segment_coverage.complete=false`,
 `total` is a LOWER BOUND and per-row N+ counts stay honest (ADR-0005: segments
 are derived at read time, never stored, no AI score).
 

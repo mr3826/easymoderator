@@ -205,10 +205,15 @@ async function listCustomers(shopId, {
         subQuery: false,
     });
     const data = await enrichCustomerRows(shopId, rows.map(plain), now);
-    const response = { data, total: count, page, pageSize };
+    // The full segment map travels on every list response so chip tooltips
+    // have exactly one authority (no client-side definitions to drift from).
+    const response = {
+        data, total: count, page, pageSize,
+        segment_definitions: SEGMENT_DEFINITIONS,
+        segment_definitions_version: SEGMENT_DEFINITIONS_VERSION,
+    };
     if (segment) {
         response.segment = segment;
-        response.segment_definitions_version = SEGMENT_DEFINITIONS_VERSION;
         response.segment_definition = SEGMENT_DEFINITIONS[segment];
         // The interested segment is an exact SQL join — no scan cap, no lower bound.
         response.segment_coverage = {
@@ -258,6 +263,7 @@ async function listCustomersBySegment(shopId, where, segment, { page = 1, pageSi
         page,
         pageSize,
         segment,
+        segment_definitions: SEGMENT_DEFINITIONS,
         segment_definitions_version: SEGMENT_DEFINITIONS_VERSION,
         segment_definition: SEGMENT_DEFINITIONS[segment],
         segment_coverage: {

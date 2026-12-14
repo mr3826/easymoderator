@@ -53,6 +53,9 @@ test('segment=interested reuses the exact live-opportunity join', async () => {
     expect(out.segment).toBe('interested');
     expect(out.segment_coverage.complete).toBe(true);
     expect(out.segment_definitions_version).toBe('customer-segments/1.0.0');
+    expect(Object.keys(out.segment_definitions).sort()).toEqual([
+        'follow_up_due', 'inactive', 'interested', 'new_buyer', 'repeat_buyer', 'returned_history',
+    ]);
 });
 
 test('scan segments filter in memory over the shared enrichment', async () => {
@@ -115,4 +118,12 @@ test('follow_up_due requires a live row AND an open contact window', async () =>
     }]);
     const out = await listCustomers('shop-1', { segment: 'follow_up_due' }, NOW);
     expect(out.data.map((r) => r.id)).toEqual(['due']);
+});
+
+test('the full segment definition map travels on EVERY list response', async () => {
+    entities.Customer.findAndCountAll.mockResolvedValue({ count: 1, rows: [row(customer('c-1'))] });
+    const out = await listCustomers('shop-1', {}, NOW);
+    expect(out.segment_definitions).toBeDefined();
+    expect(out.segment_definitions_version).toBe('customer-segments/1.0.0');
+    expect(out.segment_definitions.repeat_buyer).toMatch(/DELIVERED/);
 });
