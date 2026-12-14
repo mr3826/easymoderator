@@ -595,4 +595,3 @@ describe('M09 continuation UI (CI-02/06/08/13)', () => {
     expect(screen.queryByTestId('opportunity-contactability-op-1')).not.toBeInTheDocument();
   });
 });
-

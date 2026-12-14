@@ -123,11 +123,12 @@ async function runPilotReviewShopVerification({ log = console } = {}) {
             await api(`/api/customer-intelligence/customers/${'0'.repeat(8)}-0000-4000-8000-000000000000`, { token, expect: 404 });
         }
 
-        // Tenant walls hold regardless of the flag.
+        // Tenant walls hold regardless of the flag. When the flag is OFF the
+        // router gate answers 409 BEFORE the controller's tenant-scoped 404 —
+        // the expected status follows the mode.
         const anon = await fetch(`${API}/api/customer-intelligence/overview`, { headers: { Origin: APP_URL } });
         record('unauthenticated gated read → 401', anon.status === 401, `status=${anon.status}`);
-        const other = await api(`/api/customer-intelligence/customers/${'1'.repeat(8)}-1111-4111-8111-111111111111`, { token, expect: 404 });
-        void other;
+        await api(`/api/customer-intelligence/customers/${'1'.repeat(8)}-1111-4111-8111-111111111111`, { token, expect: flagOn ? 404 : 409 });
         return results.every((r) => r.pass);
     } finally {
         try {

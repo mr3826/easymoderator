@@ -381,6 +381,9 @@ async function findAmbiguousPhoneOwners(shopId, customers, orders, { transaction
         where: { shop_id: shopId, phone: { [Op.in]: variants } },
         attributes: ['id', 'phone'],
         raw: true,
+        // Defensive cap: callers bound the variant set (≤500 orders × 3
+        // spellings), but this export must not become an unbounded read.
+        limit: 2000,
         ...(transaction ? { transaction } : {}),
     });
     const owners = new Map();
