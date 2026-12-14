@@ -9,13 +9,19 @@ import type { ApiResponse } from '../types/common';
 import type { ChannelType } from '../types/customer';
 import type {
   Customer360Detail,
+  Customer360ListItem,
   Customer360ListResponse,
   CustomerOverview,
+  CustomerSegment,
   DismissReason,
   Opportunity,
   OpportunityListResponse,
-  OpportunityStatus,
+  OpportunityListStatus,
+  OpportunitySort,
+  OpportunityStrength,
+  OpportunitySummary,
   PilotStatus,
+  ProductDemand,
 } from '../types/customer-intelligence';
 
 type ListBody<T> = { success: boolean; data: T[]; total: number; page: number; pageSize: number };
@@ -40,13 +46,43 @@ export async function listCustomers360(params: {
   phone?: string;
   channel_type?: ChannelType;
   view?: 'all' | 'opportunities';
+  segment?: CustomerSegment;
 } = {}): Promise<Customer360ListResponse> {
-  const response: AxiosResponse<ListBody<Customer360ListResponse['data'][number]>> = await httpClient.get(
-    '/api/customer-intelligence/customers',
-    { params },
-  );
+  const response: AxiosResponse<ListBody<Customer360ListItem> & {
+    segment?: CustomerSegment;
+    segment_definition?: string;
+    segment_definitions?: Record<CustomerSegment, string>;
+    segment_definitions_version?: string;
+    segment_coverage?: Customer360ListResponse['segment_coverage'];
+  }> = await httpClient.get('/api/customer-intelligence/customers', { params });
   const body = response.data;
-  return { data: body.data ?? [], total: body.total ?? 0, page: body.page ?? 1, pageSize: body.pageSize ?? 20 };
+  return {
+    data: body.data ?? [],
+    total: body.total ?? 0,
+    page: body.page ?? 1,
+    pageSize: body.pageSize ?? 20,
+    ...(body.segment_definitions
+      ? {
+        segment_definitions: body.segment_definitions,
+        segment_definitions_version: body.segment_definitions_version,
+      }
+      : {}),
+    ...(body.segment
+      ? {
+        segment: body.segment,
+        segment_definition: body.segment_definition,
+        segment_coverage: body.segment_coverage,
+      }
+      : {}),
+  };
+}
+
+export async function getOpportunitySummary(days = 30): Promise<OpportunitySummary> {
+  const response: AxiosResponse<ApiResponse<OpportunitySummary>> = await httpClient.get(
+    '/api/customer-intelligence/opportunities/summary',
+    { params: { days } },
+  );
+  return response.data.data;
 }
 
 export async function getCustomer360(customerId: string): Promise<Customer360Detail> {
@@ -57,16 +93,30 @@ export async function getCustomer360(customerId: string): Promise<Customer360Det
 }
 
 export async function listOpportunities(params: {
-  status?: 'LIVE' | OpportunityStatus;
+  status?: OpportunityListStatus;
+  strength?: OpportunityStrength;
+  sort?: OpportunitySort;
   page?: number;
   pageSize?: number;
 } = {}): Promise<OpportunityListResponse> {
-  const response: AxiosResponse<ListBody<Opportunity>> = await httpClient.get(
-    '/api/customer-intelligence/opportunities',
+  const response: AxiosResponse<ListBody<Opportunity> & { sort?: OpportunitySort; sort_definition?: string }> =
+    await httpClient.get('/api/customer-intelligence/opportunities', { params });
+  const body = response.data;
+  return {
+    data: body.data ?? [],
+    total: body.total ?? 0,
+    page: body.page ?? 1,
+    pageSize: body.pageSize ?? 20,
+    ...(body.sort ? { sort: body.sort, sort_definition: body.sort_definition } : {}),
+  };
+}
+
+export async function getProductDemand(params: { days?: number } = {}): Promise<ProductDemand> {
+  const response: AxiosResponse<ApiResponse<ProductDemand>> = await httpClient.get(
+    '/api/customer-intelligence/product-demand',
     { params },
   );
-  const body = response.data;
-  return { data: body.data ?? [], total: body.total ?? 0, page: body.page ?? 1, pageSize: body.pageSize ?? 20 };
+  return response.data.data;
 }
 
 export async function markOpportunityContacted(opportunityId: string): Promise<Opportunity> {

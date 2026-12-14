@@ -72,6 +72,7 @@ export default function Dashboard() {
     error,
     failedSourceNames,
     isStale,
+    leadOpportunities,
     refreshPulse,
     refreshCourierSnapshot,
     refreshAll,
@@ -275,6 +276,7 @@ export default function Dashboard() {
                 cashPosition={pulseData.cashPosition}
                 formatCount={formatCount}
                 formatCurrency={formatCurrency}
+                leadOpportunities={leadOpportunities}
               />
               <ConnectionHealth />
             </motion.div>

@@ -2,8 +2,9 @@
  * BusinessHealth (D8) state matrix: stock exceptions with out/low split and
  * lower-bound honesty, delivery exceptions from the needs_action authority,
  * cash in-transit/at-risk with the derivation note kept; every source failure
- * renders Unavailable — never 0, never a green placeholder. No opportunities,
- * no analytics, no billing-overdue duplication (the shell banner owns that).
+ * renders Unavailable — never 0, never a green placeholder. Without a pilot
+ * context (D8/J9) no opportunities surface at all; with it, the CI-17 leads
+ * tile appears (Unavailable on a failed read). No analytics, no billing-overdue duplication (the shell banner owns that).
  */
 import "@testing-library/jest-dom";
 import { render, screen } from "@testing-library/react";
@@ -91,12 +92,29 @@ describe("BusinessHealth", () => {
     expect(screen.getByText("dashboard.pulse.cashPosition.derivationNote")).toBeInTheDocument();
   });
 
-  it("renders nothing that duplicates billing or opportunities surfaces (D8)", () => {
+  it("renders nothing that duplicates billing or opportunities surfaces when no pilot context (D8/J9)", () => {
     const { container } = renderHealth();
     // No /subscription destination (BillingStandingBanner owns overdue status).
     expect(container.querySelector('a[href="/subscription"]')).toBeNull();
+    // Flag-off / status-fail (prop absent): NO leads tile at all.
     expect(screen.queryByText(/opportunit/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/leads/i)).not.toBeInTheDocument();
+    expect(container.querySelector('a[href="/customers?tab=opportunities"]')).toBeNull();
     expect(screen.queryByText(/analytic|revenue|score/i)).not.toBeInTheDocument();
+  });
+
+  it("CI-17: a pilot-ON context adds the leads tile linked to the opportunity workspace", () => {
+    renderHealth({ leadOpportunities: { count: 3 } });
+    const tile = screen.getByRole("link", { name: /businessHealth.leads/ });
+    expect(tile).toHaveAttribute("href", "/customers?tab=opportunities");
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("dashboard.businessHealth.leadsHelp")).toBeInTheDocument();
+  });
+
+  it("CI-17: a failed leads read renders Unavailable on the tile, never 0", () => {
+    renderHealth({ leadOpportunities: { count: null } });
+    expect(screen.getAllByText("dashboard.businessHealth.unavailable")).toHaveLength(1);
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
 
   it("interpolates order counts via the raw numeric plural option", () => {

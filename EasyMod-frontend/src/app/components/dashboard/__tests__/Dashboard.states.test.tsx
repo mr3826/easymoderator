@@ -27,6 +27,11 @@ vi.mock("@/api", () => ({
 vi.mock("@/api/domains/product", () => ({
   getStockExceptions: vi.fn().mockResolvedValue(null),
 }));
+// CI-17 gated leads source: pilot OFF by default → no leads tile, no overview read.
+vi.mock("@/api/domains/customer-intelligence", () => ({
+  getPilotStatus: vi.fn().mockResolvedValue({ customer_intelligence: false, order_confidence_mode: "off" }),
+  getCustomerOverview: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/api/domains/meta-channels", () => ({
   listMetaChannels: vi.fn().mockResolvedValue([]),
   reconnectMetaChannel: vi.fn(),

@@ -50,6 +50,9 @@ const MISSION_COMPONENT_FILES = [
     'customers/CustomerCRMPanel.tsx',
     'customers/CustomerRecordDialogs.tsx',
     'customers/OpportunityCard.tsx',
+    'customers/InsightsTab.tsx',
+    'customers/OpportunitySummaryPanel.tsx',
+    'customers/ProductDemandTable.tsx',
     'customers/customerDisplay.ts',
 ];
 
