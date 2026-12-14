@@ -425,6 +425,11 @@ async function setupRoutes(page: Page, options: { failFirstOrderList?: boolean; 
         // STOREFRONT not enabled -> rail unchanged. (shell-guardrails pattern)
         return fulfillJson(route, { shop_id: 'shop-1', role: 'owner', addons: [ { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null } ] });
     }
+    // CI-17: the dashboard's gated leads source reads pilot status; OFF means
+    // no overview follow-up.
+    if (path === '/api/customer-intelligence/status') {
+        return fulfillJson(route, { customer_intelligence: false, order_confidence_mode: 'off' });
+    }
     unexpectedApiRequests.push(`${method} ${path}`);
     return fulfillJson(route, { success: false, error: `Unmocked Orders E2E API request: ${method} ${path}` }, 501);
   });
