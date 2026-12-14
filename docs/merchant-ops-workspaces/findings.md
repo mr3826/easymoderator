@@ -345,3 +345,36 @@ existed (`customer-360.service.js buildTimeline`). Fixed additively in mission b
 shared classifier, one shop-scoped order read, honest `complete:false` at the 20000-row cap.
 No route/flag/write/migration/classifier-semantics changes. Mission record:
 `docs/customer-intelligence-m09-v1/`.
+
+---
+
+## Dated reconciliation — M09 CONTINUATION (issue #389), 2026-12-13
+
+Authority: ADR-0017. Baseline main `8b121fef`. Mission record:
+`docs/customer-intelligence-m09-continuation-v1/` (20-item CI map + design records).
+This adds to — never rewrites — the history above.
+
+* **A4-G2-10 / A4-G2-16 (semantics extension, CLOSED for the storefront surface)** —
+  `storefront.service.js getMerchantStats` compared raw `order_status==='delivered'`
+  (the last non-classifier delivered-money path outside billing). Now computed through the
+  shared `order-outcome.js` classifier with `classification:'order-outcome/1'` provenance;
+  partial-delivered, courier-status and cancel-after-dispatch edge cases read identically to
+  Customer 360. Response field names unchanged; divergence cases unit-tested.
+* **A4-G2-12-adjacent (conversion integrity, CLOSED for the conversion path)** — the CI-01
+  guards (hook refuses multi-match unlinked conversions; sweep shop-wide phone-owner check)
+  mean `customer.phone_match_ambiguous` can no longer silently fan a CONVERSION across
+  customers. The display-side fan-out stays by design (ADR-0005 read-time association).
+* **Opt-out enforcement gap (FIXED, was never a ledger row)** — live opportunities survived a
+  mid-flight opt-out/decline; now system-suppressed (CI-03) with `resolved_by=null` and
+  sweep-wide bounded pass; consent-vs-detector phrase-set divergence documented, unchanged.
+* **A4-G2-41 (export/erasure policy)** — remains DEFER per ADR-0011/founder policy; a bounded
+  gap record now lives in `02-findings.md` §CI-15/16 (no data-export endpoint by design;
+  founder decision needed for commercial policy).
+* **A4-G2-43** — remains DEFER (ADR-0011 commercial surface; untouched).
+* **CI-12 voluntary contact requests** — DESIGN RECORDED, implementation DEFERRED by founder
+  decision 2026-12-13 (consequential consent decision; see `02-findings.md` §CI-12).
+* Detector fairness (CI-05 rotation), coverage metrics (CI-04), segments (CI-06),
+  product-demand denominators (CI-13), provenance flags (CI-10), contract additions (CI-08)
+  and ops scripts (CI-20) are new capability — none existed as ledger rows; dispositions and
+  evidence in the mission folder. Migrations stay **88**. No new flags, sends, or writes to
+  identity (ADR-0005 preserved).

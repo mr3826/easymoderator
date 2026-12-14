@@ -6,6 +6,7 @@ const { getPilotFeatures } = require('../pilot-features/pilot-features.service')
 const customer360 = require('./customer-360.service');
 const opportunityService = require('./opportunity.service');
 const overviewService = require('./customer-intelligence-overview.service');
+const productDemandService = require('./product-demand.service');
 
 // Tenant comes from the verified JWT only (req.user.shopId), never from input.
 const shopIdOf = (req) => req.user.shopId;
@@ -83,6 +84,15 @@ const opportunitySummary = async (req, res, next) => {
     }
 };
 
+const getProductDemand = async (req, res, next) => {
+    try {
+        const data = await productDemandService.getProductDemand(shopIdOf(req), req.query);
+        res.json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+};
+
 const auditOpportunity = (req, action, opportunity, extra = {}) => auditService.logOperation({
     userId: req.user.userId,
     shopId: shopIdOf(req),
@@ -127,6 +137,7 @@ module.exports = {
     getCustomer,
     listOpportunities,
     opportunitySummary,
+    getProductDemand,
     markContacted,
     dismissOpportunity,
 };

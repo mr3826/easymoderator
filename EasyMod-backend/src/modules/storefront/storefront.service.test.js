@@ -947,6 +947,29 @@ describe('Commerce OS receipts, handoff and journey events', () => {
         expect(monthly.days).toBe(30);
         const clamped = await service.getMerchantStats('shop-a', 500);
         expect(clamped.days).toBe(90);
+        expect(clamped.classification).toBe('order-outcome/1');
+    });
+
+    test('CI-11: delivered figures follow the shared classifier, not the raw status string', async () => {
+        mockAuditLog.findAll.mockResolvedValue([]);
+        mockOrderFindAll.mockResolvedValue([
+            // Courier says delivered while order_status still lags.
+            { customer_id: 'c-1', order_status: 'processing', total: '500.00', delivery_status: 'delivered', metadata: {} },
+            // A partial receipt is in progress, never delivered.
+            { customer_id: 'c-2', order_status: 'delivered', total: '700.00', delivery_status: 'partial_delivered', metadata: {} },
+            // A dispatched cancellation is cancelled, never delivered/returned.
+            { customer_id: 'c-3', order_status: 'cancelled', total: '900.00', delivery_status: 'cancelled', delivered_at: null, delivery_consignment_id: 'C-3', metadata: {} },
+            // Partial return after delivery is RETURNED by the classifier.
+            { customer_id: 'c-4', order_status: 'processing', total: '400.00', delivery_status: 'partial_returned', delivered_at: '2026-12-10T00:00:00Z', metadata: {} },
+        ].map((row) => ({ toJSON: () => row, ...row })));
+
+        const stats = await service.getMerchantStats('shop-a', 7);
+
+        // Only the true DELIVERED row (index 0) counts; partial_delivered stays
+        // out even though its order_status says delivered.
+        expect(stats.delivered_orders).toBe(1);
+        expect(stats.delivered_revenue_bdt).toBe(500);
+        expect(stats.classification).toBe('order-outcome/1');
     });
 
     test('public checkout events cannot forge an order milestone', () => {

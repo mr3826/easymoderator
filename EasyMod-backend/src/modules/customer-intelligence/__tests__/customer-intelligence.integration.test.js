@@ -375,6 +375,250 @@ describe('opportunities summary delivery chain (M09)', () => {
     });
 });
 
+describe('M09 continuation — ambiguity, suppression, segments, demand (CI-01/03/05/06/13)', () => {
+        const { Product, OrderItem, Conversation, ProductVariant } = require('../../entities');
+        const productDemandService = require('../product-demand.service');
+        const DAY = 86400000;
+
+    test('CI-01: two customers with the same number in different spellings never both convert', async () => {
+        const shop = await fx.makeShop();
+        const a = await intentConversation(shop, { phone: '01711111111' });
+        const b = await intentConversation(shop, { phone: '+8801711111111' });
+        await opportunityService.detectForShop(shop.id);
+        expect((await liveFor(shop, a.customer)).length + (await liveFor(shop, b.customer)).length).toBe(2);
+
+        // Hook: unlinked order, ambiguous phone → nothing converts.
+        const order = await fx.makeOrder(shop, { customer_id: null });
+        expect(await opportunityService.convertForOrder(order)).toBe(0);
+        expect((await liveFor(shop, a.customer)).length).toBe(1);
+        expect((await liveFor(shop, b.customer)).length).toBe(1);
+
+        // Sweep: same verdict, honestly reported.
+        const sweep = await opportunityService.detectForShop(shop.id);
+        expect(sweep.converted).toBe(0);
+        expect(sweep.conversion_ambiguous_skipped).toBe(2);
+
+        // Disambiguate (b gets its own number) → the single owner converts.
+        await b.customer.update({ phone: '01922222222' });
+        const after = await opportunityService.detectForShop(shop.id);
+        expect(after.converted).toBe(1);
+        expect((await CustomerOpportunity.count({ where: { shop_id: shop.id, status: 'CONVERTED' } }))).toBe(1);
+        const converted = await CustomerOpportunity.findOne({ where: { shop_id: shop.id, status: 'CONVERTED' } });
+        expect(converted.customer_id).toBe(a.customer.id);
+        // The other live row remains untouched — no silent merge, no guess.
+        expect((await liveFor(shop, b.customer)).length).toBe(1);
+    });
+
+    test('CI-03: an opt-out recorded mid-flight resolves the live row (system dismissal)', async () => {
+        const shop = await fx.makeShop();
+        const { customer } = await intentConversation(shop);
+        await opportunityService.detectForShop(shop.id);
+        const [live] = await liveFor(shop, customer);
+        expect(live).toBeDefined();
+
+        await customer.update({ messaging_consent: { facebook: { opted_out_at: new Date().toISOString() } } });
+        const result = await opportunityService.detectForShop(shop.id);
+        expect(result.suppressed).toBe(1);
+
+        const row = await CustomerOpportunity.findByPk(live.id);
+        expect(row).toMatchObject({
+            status: 'DISMISSED', resolution_reason: 'OPTED_OUT', resolved_by: null,
+        });
+        // No resurrection: further runs keep it resolved.
+        await opportunityService.detectForShop(shop.id);
+        expect(await CustomerOpportunity.count({ where: { shop_id: shop.id, status: ['OPEN', 'ACTIONED'] } })).toBe(0);
+    });
+
+    test('CI-03: a decline message after purchase intent dismisses as CUSTOMER_DECLINED', async () => {
+        const shop = await fx.makeShop();
+        const { customer, conversation } = await intentConversation(shop);
+        await opportunityService.detectForShop(shop.id);
+        expect((await liveFor(shop, customer)).length).toBe(1);
+
+        // The decline must also be past the 30-minute quiet gate, exactly like a
+        // real follow-up decision: positive at 90/80 min, decline at 45 min.
+        await fx.addCustomerMessage(conversation, 'no more messages please', 45);
+        const result = await opportunityService.detectForShop(shop.id);
+        expect(result.suppressed).toBe(1);
+        const row = await CustomerOpportunity.findOne({ where: { shop_id: shop.id, customer_id: customer.id } });
+        expect(row).toMatchObject({ status: 'DISMISSED', resolution_reason: 'CUSTOMER_DECLINED', resolved_by: null });
+    });
+
+    test('CI-05: a beyond-cap tail conversation is scanned on the next rotation slot, not starved', async () => {
+        const shop = await fx.makeShop();
+        const tail = await intentConversation(shop);
+
+        // 250 filler conversations, ALL newer than the tail; the tail sits at
+        // index 250 — outside slice 0 (rows 0..199), inside slice 1 (200..).
+        const filler = [];
+        for (let i = 0; i < 250; i += 1) {
+            const customer = await fx.makeCustomer(shop);
+            const conversation = await fx.makeConversation(shop, customer);
+            filler.push(conversation.id);
+            const at = new Date(Date.now() - (1 + i) * 60000);
+            await sequelize.query('UPDATE conversations SET updated_at = :at WHERE id = :id', { replacements: { at, id: conversation.id } });
+        }
+        const [tailConversation] = await Conversation.findAll({ where: { customer_id: tail.customer.id }, attributes: ['id'] });
+        await sequelize.query('UPDATE conversations SET updated_at = now() - interval \'300 minutes\' WHERE id = :id', { replacements: { id: tailConversation.id } });
+
+        const total = await Conversation.count({ where: { shop_id: shop.id } });
+        expect(total).toBe(251);
+        const base = Math.floor(Date.now() / (10 * 60000)) * (10 * 60000);
+        const atBase = opportunityService.rotationWindow(total, base);
+        const atNext = opportunityService.rotationWindow(total, base + 10 * 60000);
+        expect([atBase.offset, atNext.offset].sort((x, y) => x - y)).toEqual([0, 200]);
+
+        const runOffset0 = await opportunityService.detectForShop(shop.id, { now: new Date(atBase.offset === 0 ? base : base + 10 * 60000) });
+        expect(runOffset0).toMatchObject({ slice_offset: 0, conversations_total: 251, created: 0 });
+        const runOffset200 = await opportunityService.detectForShop(shop.id, { now: new Date(atBase.offset === 0 ? base + 10 * 60000 : base) });
+        expect(runOffset200.slice_offset).toBe(200);
+        expect(runOffset200.created).toBe(1);
+        expect((await liveFor(shop, tail.customer)).length).toBe(1);
+
+        await Conversation.destroy({ where: { id: filler } });
+    });
+
+    test('hook and sweep racing the same order produce exactly one CONVERTED row', async () => {
+        const shop = await fx.makeShop();
+        const { customer } = await intentConversation(shop);
+        await opportunityService.detectForShop(shop.id);
+        const order = await fx.makeOrder(shop, { customer_id: customer.id });
+
+        const [hook, sweep] = await Promise.all([
+            opportunityService.convertForOrder(order),
+            opportunityService.convertLiveOpportunities(shop.id),
+        ]);
+        expect(hook + (sweep.converted || 0)).toBe(1);
+        expect(await CustomerOpportunity.count({ where: { shop_id: shop.id, status: 'CONVERTED' } })).toBe(1);
+    });
+
+    test('CI-06: segments answer over the API with honest coverage and 400 on view collision', async () => {
+        const shop = await fx.makeShop();
+        const owner = await fx.makeMember(shop, 'owner');
+        const repeater = await fx.makeCustomer(shop, { name: 'Repeat Rahim', phone: '01700000001' });
+        const single = await fx.makeCustomer(shop, { name: 'Single Karim', phone: '01700000002' });
+        const returner = await fx.makeCustomer(shop, { name: 'Return Rana', phone: '01700000003' });
+
+        const mkDelivered = (customer) => fx.makeOrder(shop, {
+            customer_id: customer.id, order_status: 'delivered',
+            delivered_at: new Date(Date.now() - DAY).toISOString(),
+        });
+        await mkDelivered(repeater);
+        await mkDelivered(repeater);
+        await mkDelivered(single);
+        await fx.makeOrder(shop, { customer_id: returner.id, order_status: 'processing', delivery_status: 'returned' });
+
+        const res = await request(app).get('/api/customer-intelligence/customers?segment=repeat_buyer').set(auth(owner, shop));
+        expect(res.status).toBe(200);
+        expect(res.body.data.map((r) => r.name)).toEqual(['Repeat Rahim']);
+        expect(res.body).toMatchObject({
+            segment: 'repeat_buyer',
+            segment_definitions_version: 'customer-segments/1.0.0',
+            segment_coverage: { customers_total: 3, complete: true, cap: 2000 },
+        });
+
+        const returned = await request(app).get('/api/customer-intelligence/customers?segment=returned_history').set(auth(owner, shop));
+        expect(returned.body.data.map((r) => r.name)).toEqual(['Return Rana']);
+
+        const clash = await request(app).get('/api/customer-intelligence/customers?segment=inactive&view=opportunities').set(auth(owner, shop));
+        expect(clash.status).toBe(400);
+
+        const inactive = await request(app).get('/api/customer-intelligence/customers?segment=inactive').set(auth(owner, shop));
+        expect(inactive.body.data).toHaveLength(0); // everyone is <90d active
+        expect(inactive.body.segment_coverage.complete).toBe(true);
+    });
+
+    test('CI-13: product-demand counts the lead→order→delivered chain on separate denominators', async () => {
+        const shop = await fx.makeShop();
+        const owner = await fx.makeMember(shop, 'owner');
+        const product = await Product.create({
+            shop_id: shop.id, name: 'Panjabi Black', price: 1200, slug: `it-panjabi-${uuidv4().slice(0, 8)}`,
+        });
+        const variant = await ProductVariant.create({
+            product_id: product.id, shop_id: shop.id, option_name: 'Size', option_value: 'L', price: 1200, quantity: 10,
+        });
+        const { customer } = await intentConversation(shop);
+
+        // Inquiry: a detected opportunity referencing the product.
+        await opportunityService.detectForShop(shop.id);
+        const [opportunity] = await liveFor(shop, customer);
+        await opportunity.update({
+            product_refs: [{ product_id: product.id, name: 'Panjabi Black', quantity: 2 }],
+            reasons: [...opportunity.reasons, 'ASKED_VARIANT'],
+        });
+
+        // Funnel: two recorded events (one with a variant id, one without).
+        await AuditLog.bulkCreate([
+            { shop_id: shop.id, action: 'funnel:storefront_add_to_cart', resource_type: 'funnel_event', resource_id: 'it-1', metadata: { product_id: product.id, variant_id: variant.id } },
+            { shop_id: shop.id, action: 'funnel:storefront_add_to_cart', resource_type: 'funnel_event', resource_id: 'it-2', metadata: { product_id: product.id } },
+            { shop_id: shop.id, action: 'funnel:storefront_product_view', resource_type: 'funnel_event', resource_id: 'it-3', metadata: { product_id: product.id } },
+        ]);
+
+        // Orders: a delivered order with 4 units (variant recorded) + a pending 1 unit (no variant).
+        const deliveredOrder = await fx.makeOrder(shop, {
+            order_status: 'delivered', delivered_at: new Date(Date.now() - DAY).toISOString(),
+        });
+        const pendingOrder = await fx.makeOrder(shop, { order_status: 'confirmed' });
+        await OrderItem.bulkCreate([
+            { order_id: deliveredOrder.id, product_id: product.id, variant_id: variant.id, quantity: 4, price: 1200, total: 4800 },
+            { order_id: pendingOrder.id, product_id: product.id, variant_id: null, quantity: 1, price: 1200, total: 1200 },
+        ]);
+
+        const res = await request(app).get('/api/customer-intelligence/product-demand?days=30').set(auth(owner, shop));
+        expect(res.status).toBe(200);
+        const line = res.body.data.top.find((t) => t.product_id === product.id);
+        expect(line).toMatchObject({
+            product_name: 'Panjabi Black', product_missing: false,
+            inquiry_opportunities: 1, inquiry_units: 2,
+            view_events: 1, cart_events: 2,
+            ordered_units: 5, delivered_units: 4,
+        });
+        expect(line.variants).toEqual(expect.arrayContaining([
+            expect.objectContaining({ variant_id: variant.id, ordered_units: 4, delivered_units: 4, cart_events: 1 }),
+        ]));
+        expect(res.body.data.variant_questions).toEqual({ opportunities: 1, linked_to_products: false });
+        expect(res.body.data.coverage.complete).toBe(true);
+
+        // Deleting the product keeps the recorded line, flagged missing.
+        // (fx.cleanup removes variants/products in FK order at afterAll.)
+        await product.destroy();
+        const after = await request(app).get('/api/customer-intelligence/product-demand?days=30').set(auth(owner, shop));
+        const gone = after.body.data.top.find((t) => t.product_id === product.id);
+        expect(gone).toMatchObject({ product_name: 'Panjabi Black', product_missing: true, ordered_units: 5 });
+    });
+
+    test('CI-08: the API serves expires_at, contactability, actor ids and the sort echo', async () => {
+        const shop = await fx.makeShop();
+        const owner = await fx.makeMember(shop, 'owner');
+        const { customer } = await intentConversation(shop);
+        await opportunityService.detectForShop(shop.id);
+        const [live] = await liveFor(shop, customer);
+
+        const res = await request(app)
+            .get('/api/customer-intelligence/opportunities?status=RESOLVED&strength=HIGH&sort=recent')
+            .set(auth(owner, shop));
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ sort: 'recent', total: 0 }); // nothing resolved yet
+
+        const list = await request(app).get('/api/customer-intelligence/opportunities').set(auth(owner, shop));
+        const row = list.body.data[0];
+        expect(row.expires_at).toBeTruthy();
+        expect(new Date(row.expires_at).getTime())
+            .toBe(new Date(row.last_signal_at).getTime() + 7 * DAY);
+        expect(row.contactability).toMatchObject({ platform: 'facebook' });
+        expect(row).toHaveProperty('actioned_by');
+        expect(row).toHaveProperty('resolved_by');
+
+        // Dismiss with a reason → RESOLVED alias sees it and summary groups it.
+        await request(app).post(`/api/customer-intelligence/opportunities/${live.id}/dismiss`)
+            .set(auth(owner, shop)).send({ reason: 'NOT_INTERESTED' });
+        const resolved = await request(app).get('/api/customer-intelligence/opportunities?status=RESOLVED').set(auth(owner, shop));
+        expect(resolved.body.data.map((r) => r.id)).toEqual([live.id]);
+        const summary = await request(app).get('/api/customer-intelligence/opportunities/summary').set(auth(owner, shop));
+        expect(summary.body.data.dismissed_by_reason).toMatchObject({ NOT_INTERESTED: 1 });
+    });
+});
+
 describe('pilot flags are platform-controlled', () => {
     test('a shop member cannot enable or change pilot flags through shop settings', async () => {
         const shop = await fx.makeShop({ customerIntelligence: false, orderConfidenceMode: 'off' });
