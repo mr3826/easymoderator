@@ -524,7 +524,13 @@ const ensureInvoice = async ({ Invoice, subscription, shop, period, now, transac
     if (invoice && !invoiceIsSeedOwned(invoice)) {
         throw conflict(`an existing non-seed recurring invoice occupies ${period.key}`);
     }
-    if (invoice && invoice.invoice_type !== INVOICE_TYPE) {
+    // ADR-0011 migration path: seed-owned rows created under the older
+    // monthly_subscription contract shape are converted in place to the
+    // zero-rated delivered-order invoice below (the upsert sets every field).
+    // Any OTHER unexpected type — even if seed-marked — must be an explicit
+    // human decision, never a silent rewrite.
+    if (invoice && invoice.invoice_type !== INVOICE_TYPE
+        && !RECURRING_INVOICE_TYPES.includes(invoice.invoice_type)) {
         throw conflict(`an existing invoice with type ${invoice.invoice_type} occupies ${period.key}`);
     }
 

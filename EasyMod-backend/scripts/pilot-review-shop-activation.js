@@ -39,6 +39,7 @@ const out = (name, pass, detail = '') => {
 };
 
 let cookies = new Map();
+let csrfTokenValue = null;
 const captureCookies = (res) => {
     const raw = typeof res.headers.getSetCookie === 'function'
         ? res.headers.getSetCookie()
@@ -55,11 +56,20 @@ async function call(method, path, { body, auth = false, csrf = false } = {}) {
     const headers = {
         'Content-Type': 'application/json',
         Origin: APP_URL,
+        // The backend's production session/CSRF cookies are Secure-only and the
+        // app runs trust-proxy; the container-local hop must declare the
+        // external scheme or no sid is issued (browser traffic gets it via Caddy).
+        'X-Forwarded-Proto': 'https',
         'User-Agent': 'easymod/pilot-review-shop-activation',
     };
     if (cookies.size) headers.Cookie = cookieHeader();
     if (csrf) {
-        const token = cookies.get('__Host-csrf-token') || cookies.get('easymod.csrf-token') || cookies.get('csrf-token');
+        // csrf-csrf v4 defaults: header x-csrf-token (lowercased by node);
+        // production cookie name __Host-psifi.x-csrf-token (cookieName unset),
+        // development easymod.csrf-token variants. Send token + every cookie.
+        const token = cookies.get('__Host-psifi.x-csrf-token') || cookies.get('psifi.x-csrf-token')
+            || cookies.get('easymod.csrf-token') || cookies.get('easymod.csrf-token')
+            || csrfTokenValue;
         if (token) headers['x-csrf-token'] = token;
     }
     const res = await fetch(`${API}${path}`, {
@@ -71,6 +81,7 @@ async function call(method, path, { body, auth = false, csrf = false } = {}) {
     captureCookies(res);
     let json = null;
     try { json = await res.json(); } catch (_) { /* non-JSON */ }
+    if (path === '/api/csrf' && json?.csrfToken) csrfTokenValue = json.csrfToken;
     return { status: res.status, json };
 }
 
