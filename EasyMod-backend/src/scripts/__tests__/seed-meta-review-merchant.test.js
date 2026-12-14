@@ -305,6 +305,31 @@ describe('seed-meta-review-merchant', () => {
         await expect(runHarness(harness)).rejects.toThrow('billing state is not owned by this seed');
     });
 
+    it('converts a seed-owned legacy monthly_subscription row for a period in place (re-seed idempotency)', async () => {
+        // Production state after the pre-ADR-0011 seeding: META-REVIEW rows
+        // with seed_key metadata but the OLD invoice_type. Re-running the seed
+        // must upsert them to the current zero-rated delivered-order shape
+        // instead of conflicting (2026-12-14 window).
+        const harness = makeHarness();
+        await runHarness(harness);
+        harness.entities.Invoice.rows.forEach((row) => {
+            row.invoice_type = 'monthly_subscription';
+            row.amount = 500;
+            row.metadata = { seed_key: SEED_KEY };
+        });
+
+        await runHarness(harness);
+
+        for (const row of harness.entities.Invoice.rows) {
+            expect(row).toMatchObject({ invoice_type: INVOICE_TYPE, status: 'paid', amount: 0 });
+            expect(row.metadata.seed_key).toBe(SEED_KEY);
+        }
+        // A real (non-seed) invoice of ANY type still conflicts, never rewrites.
+        harness.entities.Invoice.rows[0].metadata = { reference: 'real-renewal' };
+        harness.entities.Invoice.rows[0].invoice_type = 'monthly_subscription';
+        await expect(runHarness(harness)).rejects.toThrow(/non-seed recurring invoice occupies|billing state is not owned/);
+    });
+
     it('fails closed instead of selecting one row when an expected SKU is duplicated', async () => {
         const harness = makeHarness();
         const first = await runHarness(harness);
