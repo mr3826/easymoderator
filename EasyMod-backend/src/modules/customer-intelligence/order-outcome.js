@@ -72,7 +72,11 @@ function normalizeBdMobile(phone) {
 function phoneVariants(phone) {
     const normalized = normalizeBdMobile(phone);
     if (!normalized) return [];
-    return [normalized, `+88${normalized}`, `88${normalized}`];
+    // The zero-stripped form joins the canonical spellings: phones are stored
+    // verbatim (checkout/webhook paths), and phoneSearchConditions already
+    // treats `1XXXXXXXXX` as the same number. Keeping phoneVariants aligned
+    // with the search path is what makes the CI-01 owner reads complete.
+    return [normalized, `+88${normalized}`, `88${normalized}`, normalized.slice(1)];
 }
 
 const numeric = (value) => {

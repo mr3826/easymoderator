@@ -36,6 +36,9 @@ const KNOWN_PATHS = new Set([
     '/api/notifications/in-app', '/api/shop/business-info', '/api/shop/ai-settings',
     '/api/conversation', '/api/inbox/actions', '/api/channels/meta',
     '/api/commercial/claims', '/api/public/commercial-contract',
+    // CI-17: gated leads source reads pilot status first; OFF here means the
+    // overview call never fires — this entry only legitimizes that read.
+    '/api/customer-intelligence/status',
     '/api/order/counts', '/api/conversation/needs-reply-count',
     '/api/product/stock-exceptions', '/api/shop/delivery/readiness',
     '/api/addons',
@@ -201,6 +204,9 @@ async function setupRoutes(page: Page, initial: Partial<Fixture> = {}) {
             return route.abort();
         }
         if (path === '/api/csrf') return route.fulfill({ json: json({ csrfToken: 'csrf-test' }) });
+        if (path === '/api/customer-intelligence/status') {
+            return route.fulfill({ json: json({ customer_intelligence: false, order_confidence_mode: 'off' }) });
+        }
         if (path === '/api/auth/me') {
             if (!state.signedIn) return route.fulfill({ status: 401, json: { success: false } });
             return route.fulfill({ json: json({ user: mockUser, currentShop: mockShop, allShops: [mockShop] }) });

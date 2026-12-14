@@ -176,3 +176,67 @@ disclosed here as the intended single-authority effect.
   when false; counts-only; any FAIL exits non-zero so the workflow fails
   honestly. Seed idempotency untouched; existing seed tests call only the
   exported runner.
+
+
+---
+
+## PR2 (frontend) — UI design records, 2026-12-14
+
+* **One authority everywhere.** The full `segment_definitions` map
+  (`customer-segments/1.0.0`) now travels on EVERY `GET /customers` response
+  (PR1 follow-up commit `2d3544f`), so chip tooltips render server text — the
+  UI never redefines a segment. `segment_definition` + `segment_coverage`
+  echo on segment queries; `sort_definition` echoes on opportunity lists;
+  demand `definitions` sit next to every column (header tooltips + inline
+  notes). Coverage truncation renders `N+` plus an explicit sentence — never
+  a bare count.
+
+* **Tabs.** A third tab `Insights` joined `All customers | Sales
+  opportunities` (existing labels unchanged — the "Leads workspace" is the
+  opportunities tab's purpose, not a rename); `?tab=` gained `insights` and the
+  list gained a deep-linkable `?segment=`. Both are replace-state URL-synced so
+  back/forward and shared links behave. The tablist keeps `aria-selected` +
+  honest count badges; the opportunities badge only refreshes from the
+  unfiltered LIVE query.
+
+* **InsightsTab.tsx + OpportunitySummaryPanel + ProductDemandTable**
+  (CI-02/13/14): one shared 7/30/90/180 window selector drives both panels.
+  Conversion rate renders **Unavailable** when the server says null (never 0);
+  funnel outcomes carry the deduped-scope note ("over N unique orders") and,
+  when `complete:false`, an amber truncation warning plus `+` bounds. Demand
+  keeps the three denominators as separate column groups — no summing anywhere
+  — with the deleted-product chip, the explicit
+  `variant_questions.linked_to_products:false` statement, the coverage
+  sentence, and a standing no-revenue note.
+
+* **Cards + detail.** Opportunity cards show the derived `expires_at`
+  (relative text, absolute in the tooltip) and the contactability chip using
+  the server reason vocabulary verbatim; terminal history rows get the
+  resolved-reason line and NO action affordances. Customer detail adds the
+  amber **shared number** chip (order rows + timeline events) and the
+  approximate-time suffix on the last-delivery stat — association vs
+  observation stays visible exactly where CI-10 put it in the payload.
+
+* **Dashboard (CI-17).** `useDashboardData` gained ONE gated source: pilot
+  status first; `getCustomerOverview` fires only when the flag is ON (and
+  never while the pulse is disabled — J9 stays zero-gated-reads, instrumented
+  additionally on `/overview` in `mwv1-journeys.spec.ts`). `BusinessHealth`
+  renders the fifth leads tile ONLY when a pilot-ON context is present;
+  flag-off or status-fail means no tile and no opportunities text anywhere
+  (the D8/J9 pin split in `BusinessHealth.test.tsx`: absence without
+  context; tile + Unavailable-without-zero with it). The nav badge
+  deliberately stays omitted — leads already have a dashboard home; a rail
+  badge would claim per-view shop state the badge poll does not carry.
+
+* **i18n + a11y.** 118 en + 118 bn keys added in lockstep (real-locale unit
+  rendering + `productsCustomersI18nCompleteness` registration of the three
+  new components). Segments render as a `role=group` of toggle buttons with
+  `aria-pressed`; the tablist pattern is unchanged (single-select, one
+  tabpanel); axe guardrail run stays clean with reduced motion.
+
+* **Captures (CI-18).** `tests/e2e/customers-m09c-captures.spec.ts` writes
+  en/bn × 390/1440 full-page stills for list, segment-selected list, Leads
+  (opportunities), Insights, detail, and dashboard into `captures/` — fixture
+  states are honest: `+` lower bounds, Unavailable conversion, deleted
+  product, ambiguous chip all visible in-frame. Production best-effort
+  captures of the same matrix run inside the deployment window.

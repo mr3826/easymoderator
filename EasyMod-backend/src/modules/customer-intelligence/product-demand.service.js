@@ -169,7 +169,11 @@ async function getProductDemand(shopId, { days = 30 } = {}, now = new Date()) {
         itemsScanned += items.length;
         for (const item of items) {
             if (!item.product_id) continue;
-            const quantity = Number(item.quantity) || 0;
+            // L8: only positive finite quantities enter the totals — parity
+            // with the inquiry path, so adjustment/negative lines can never
+            // make ordered/delivered units negative.
+            const quantity = Number(item.quantity);
+            if (!Number.isFinite(quantity) || quantity <= 0) continue;
             const line = touch(item.product_id);
             line.ordered_units += quantity;
             bumpVariant(line, item.variant_id, 'ordered_units', quantity);
@@ -208,13 +212,13 @@ async function getProductDemand(shopId, { days = 30 } = {}, now = new Date()) {
                 ordered_units: line.ordered_units,
                 delivered_units: line.delivered_units,
                 variants: [...line.variants.values()]
-                    .sort((a, b) => b.ordered_units - a.ordered_units || a.variant_id.localeCompare(b.variant_id))
+                    .sort((a, b) => b.ordered_units - a.ordered_units || (a.variant_id < b.variant_id ? -1 : a.variant_id > b.variant_id ? 1 : 0))
                     .slice(0, 20),
             };
         })
         .sort((a, b) => (b.ordered_units - a.ordered_units)
             || (b.inquiry_opportunities - a.inquiry_opportunities)
-            || a.product_id.localeCompare(b.product_id))
+            || (a.product_id < b.product_id ? -1 : a.product_id > b.product_id ? 1 : 0))
         .slice(0, TOP_LIMIT);
 
     return {

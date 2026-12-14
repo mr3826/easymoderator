@@ -1908,6 +1908,9 @@ paths:
                     properties:
                       window_days: { type: integer }
                       detected: { type: integer }
+                      truncated:
+                        type: boolean
+                        description: 'Additive (M09 continuation M2). True when the scan hit its 20000-row cap; the scan is ordered detected_at DESC, so truncation always drops the OLDEST detections and every figure here describes the newest N — consumers render them as lower bounds.'
                       by_status: { type: object }
                       by_strength: { type: object }
                       dismissed_by_reason:

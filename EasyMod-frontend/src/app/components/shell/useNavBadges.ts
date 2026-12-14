@@ -10,7 +10,10 @@
  *              dashboard worklist).
  *  - Inbox:    getNeedsReplyCount  (C1 shared needs-reply service).
  *  - Products: getStockExceptions  (C2 D2 predicate).
- *  - Customers badge is deliberately omitted (no honest shop-level source).
+ *  - Customers badge stays deliberately omitted: the pilot leads figure has
+ *    an honest shop-level home now (BusinessHealth tile, CI-17, fed by the
+ *    gated overview read) — a rail badge would duplicate it on every screen
+ *    while the count itself only exists for pilot-flagged shops.
  *
  * Honesty rules (D1/D10, A9 attack items):
  *  - failure / 403 / abort → null → NO badge — a missing source is never

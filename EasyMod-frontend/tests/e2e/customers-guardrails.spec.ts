@@ -55,15 +55,19 @@ const customerDetail = {
         total_orders: 3, delivered_orders: 2, returned_orders: 0, cancelled_orders: 1, in_progress_orders: 0,
         ordered_value: 3000, delivered_value: 3000, first_order_at: iso(-20 * 86400000), last_order_at: iso(-5 * 86400000),
         last_delivered_at: iso(-3 * 86400000),
+        first_delivered_at: iso(-12 * 86400000), last_delivered_at_approximate: true,
     },
     rto_signal: { available: true, tier: 'clear', risk_score: 0, list: null, network: null },
     orders: [
         { id: 'ord-d1', order_number: 'ORD-100', created_at: iso(-10 * 86400000), total: 1000, order_status: 'delivered', payment_status: 'pending', delivery_status: 'delivered', delivery_provider: 'pathao', outcome: 'DELIVERED', link: 'CUSTOMER', confidence: null },
+        // CI-10: phone-associated order whose number is shared + undated delivery.
+        { id: 'ord-d2', order_number: 'ORD-101', created_at: iso(-6 * 86400000), total: 700, order_status: 'delivered', payment_status: 'pending', delivery_status: 'delivered', delivery_provider: null, outcome: 'DELIVERED', link: 'PHONE_MATCH', phone_match_ambiguous: true, confidence: null },
     ],
     conversations: [],
     opportunities: [],
     timeline: [
         { type: 'ORDER_DELIVERED', at: iso(-3 * 86400000), order_id: 'ord-d1', order_number: 'ORD-100' },
+        { type: 'ORDER_DELIVERED', at: iso(-5 * 86400000), order_id: 'ord-d2', order_number: 'ORD-101', link: 'PHONE_MATCH', approximate_time: true, phone_match_ambiguous: true },
     ],
 };
 
@@ -74,6 +78,9 @@ const KNOWN_PATHS = new Set([
     '/api/customer-intelligence/status', '/api/customer-intelligence/overview',
     '/api/customer-intelligence/customers', '/api/customer-intelligence/opportunities',
     '/api/commercial/claims', '/api/public/commercial-contract', '/api/customer', '/api/customer/tags',
+
+    // M09 continuation (CI-02/13/14): insights tab sources.
+    '/api/customer-intelligence/opportunities/summary', '/api/customer-intelligence/product-demand',
 
     // A6 W3: Phase 1 shell/dashboard read sources (D1 badges, D6 chip, D7 readiness).
     '/api/order/counts', '/api/conversation/needs-reply-count', '/api/product/stock-exceptions', '/api/shop/delivery/readiness', '/api/channels/meta',
@@ -158,9 +165,99 @@ async function setupRoutes(page: Page, options: { pilot?: boolean; legacyCustome
         if (path === '/api/product') return route.fulfill({ json: json([]) });
         if (path === '/api/order' || path === '/api/conversation') return route.fulfill({ json: json([]) });
         if (path === '/api/customer-intelligence/status') return route.fulfill({ json: json({ customer_intelligence: pilot, order_confidence_mode: pilot ? 'enforce' : 'off' }) });
-        if (path === '/api/customer-intelligence/customers' && method === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [repeatBuyer], total: 1, page: 1, pageSize: 20 }) });
+        if (path === '/api/customer-intelligence/customers' && method === 'GET') {
+            const segmentParam = url.searchParams.get('segment');
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+                success: true,
+                data: [repeatBuyer],
+                total: 1,
+                page: 1,
+                pageSize: 20,
+                segment_definitions: {
+                    repeat_buyer: 'At least two delivered orders.',
+                    new_buyer: 'First delivered order in the last 30 days.',
+                    interested: 'Has an open opportunity.',
+                    inactive: 'No activity for 90 days.',
+                    follow_up_due: 'Open opportunity inside the 24h window.',
+                    returned_history: 'Has a returned order.',
+                },
+                segment_definitions_version: 'customer-segments/1.0.0',
+                ...(segmentParam ? {
+                    segment: segmentParam,
+                    segment_definition: `Delivered at least twice in the scanned window (${segmentParam}).`,
+                    segment_coverage: { customers_scanned: 1, customers_total: 1, cap: 2000, complete: true },
+                } : {}),
+            }) });
+        }
+        // CI-17 gated dashboard leads: the status fixture already answers the flag;
+        // leads count rides the existing overview fixture (open_opportunities).
+        if (path === '/api/customer-intelligence/opportunities/summary' && method === 'GET') {
+            return route.fulfill({ json: json({
+                window_days: 30, detected: 4, truncated: false,
+                by_status: { OPEN: 1, ACTIONED: 1, CONVERTED: 2, DISMISSED: 0, EXPIRED: 0 },
+                by_strength: { HIGH: 3, MEDIUM: 1 },
+                dismissed_by_reason: {},
+                conversion_rate: 0.5,
+                median_minutes_to_action: 180,
+                median_minutes_to_order: 2880,
+                converted_outcomes: { delivered: 1, returned: 0, cancelled: 1, in_progress: 0, orders_scanned: 2, complete: true },
+            }) });
+        }
+        if (path === '/api/customer-intelligence/product-demand' && method === 'GET') {
+            return route.fulfill({ json: json({
+                window_days: 30, since: iso(-30 * 86400000), basis_version: 'product-demand/1.0.0',
+                top: [{
+                    product_id: 'prod-1', product_name: 'Panjabi Black', product_missing: false,
+                    inquiry_opportunities: 3, inquiry_units: 5, view_events: 40, cart_events: 6,
+                    ordered_units: 4, delivered_units: 3,
+                    variants: [{ variant_id: 'aaaaaaaa-0000-4000-8000-000000000001', cart_events: 2, ordered_units: 2, delivered_units: 2 }],
+                }],
+                variant_questions: { opportunities: 2, linked_to_products: false },
+                coverage: {
+                    opportunities: { scanned: 4, cap: 5000, complete: true },
+                    funnel_events: { scanned: 46, cap: 10000, complete: true },
+                    orders: { scanned: 4, total: 4, cap: 5000, complete: true },
+                    order_items_scanned: 6,
+                    complete: true,
+                },
+                definitions: {
+                    inquiry_opportunities: 'Leads that mentioned this product.',
+                    inquiry_units: 'Units asked about — an inquiry never proves a purchase.',
+                    view_events: 'Storefront views recorded for this product.',
+                    cart_events: 'Add-to-carts recorded for this product.',
+                    ordered_units: 'Units on orders created in the window.',
+                    delivered_units: 'Units on orders proven delivered — not revenue.',
+                    variant_breakdown: 'Only variants recorded on events or order items.',
+                    variant_questions: 'Variant questions across leads; not tied to one product.',
+                },
+            }) });
+        }
         if (/^\/api\/customer-intelligence\/customers\/[\w-]+$/.test(path)) return route.fulfill({ json: json(customerDetail) });
-        if (path === '/api/customer-intelligence/opportunities') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [], total: 0, page: 1, pageSize: 20 }) });
+        if (path === '/api/customer-intelligence/opportunities' && method === 'GET') {
+            const history = url.searchParams.get('status') === 'RESOLVED';
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+                success: true,
+                ...(url.searchParams.get('sort') ? { sort: url.searchParams.get('sort'), sort_definition: 'Newest signal first.' } : {}),
+                ...(history
+                    ? { data: [{
+                        id: 'opp-old', status: 'DISMISSED', strength: 'MEDIUM', reasons: ['PRICE_NEGOTIATION'], signals: [],
+                        product_refs: [], customer_id: 'cust-9', conversation_id: null,
+                        first_signal_at: iso(-20 * 86400000), last_signal_at: iso(-20 * 86400000), detected_at: iso(-20 * 86400000),
+                        actioned_at: null, expires_at: null, contactability: null, actioned_by: null,
+                        converted_order_id: null, resolved_at: iso(-18 * 86400000), resolved_by: 'user-1', resolution_reason: 'NOT_INTERESTED',
+                        recommended_action: null, customer: { id: 'cust-9', name: 'Old Lead', channel_type: 'facebook' },
+                    }], total: 1, page: 1, pageSize: 20 }
+                    : { data: [{
+                        id: 'opp-live-1', status: 'OPEN', strength: 'HIGH', reasons: ['PURCHASE_INTENT'], signals: [],
+                        product_refs: [{ product_id: 'prod-1', name: 'Panjabi Black', quantity: 2 }], customer_id: 'cust-1', conversation_id: null,
+                        first_signal_at: iso(-2 * 86400000), last_signal_at: iso(-2 * 86400000), detected_at: iso(-2 * 86400000),
+                        actioned_at: null, expires_at: iso(5 * 86400000),
+                        contactability: { platform: 'facebook', window_open: true, window_closes_at: iso(0.5 * 3600000), reason: 'WITHIN_24H_WINDOW' },
+                        actioned_by: null, converted_order_id: null, resolved_at: null, resolved_by: null, resolution_reason: null,
+                        recommended_action: null, customer: { id: 'cust-1', name: 'Rahim Uddin', channel_type: 'facebook' },
+                    }], total: 1, page: 1, pageSize: 20 }),
+            }) });
+        }
         if (path === '/api/customer/tags' && method === 'GET') return route.fulfill({ json: json({ data: [] }) });
         if (/^\/api\/customer\/[\w-]+\/notes$/.test(path) && method === 'GET') return route.fulfill({ json: json({ data: [], total: 0 }) });
         if (/^\/api\/customer\/[\w-]+\/tags$/.test(path) && method === 'GET') return route.fulfill({ json: json({ data: [] }) });
@@ -376,6 +473,71 @@ test('detail exposes the labelled commerce / risk / orders / timeline sections',
     await expect(page.getByTestId('customer-orders')).toContainText('#ORD-100');
     await expect(page.getByTestId('customer-timeline')).toBeVisible();
     await expect(page.getByTestId('reply-window')).toBeVisible();
+    expect(state.unexpected).toEqual([]);
+});
+
+test('CI-10: the detail flags ambiguous phone matches and approximate delivered times', async ({ page }) => {
+    const state = await setupRoutes(page, { pilot: true });
+    await loginAndGo(page, '/customers/cust-1');
+    await expect(page.getByTestId('order-ambiguous-ord-d2')).toBeVisible();
+    // No ambiguous flag on the directly linked order.
+    await expect(page.getByTestId('order-ambiguous-ord-d1')).toHaveCount(0);
+    await expect(page.getByTestId('customer-timeline').getByText('Shared number')).toBeVisible();
+    expect(state.unexpected).toEqual([]);
+});
+
+test('CI-06: segment chips request the server segment and show its definition', async ({ page }) => {
+    const state = await setupRoutes(page, { pilot: true });
+    await loginAndGo(page);
+    await expect(page.getByTestId('customer-segments')).toBeVisible();
+    const requestPromise = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === '/api/customer-intelligence/customers' && url.searchParams.get('segment') === 'repeat_buyer';
+    });
+    await page.getByTestId('customer-segment-repeat_buyer').click();
+    await requestPromise;
+    await expect(page).toHaveURL(/segment=repeat_buyer/);
+    await expect(page.getByTestId('customer-segment-notice')).toContainText('Delivered at least twice');
+    // De-select returns to the unfiltered list.
+    const clearPromise = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === '/api/customer-intelligence/customers' && !url.searchParams.has('segment');
+    });
+    await page.getByTestId('customer-segments').getByRole('button', { name: 'All', exact: true }).click();
+    await clearPromise;
+    expect(state.unexpected).toEqual([]);
+});
+
+test('CI-02/13/14: the insights tab renders lead outcomes + three-denominator demand', async ({ page }) => {
+    const state = await setupRoutes(page, { pilot: true });
+    await loginAndGo(page);
+    await page.getByTestId('customers-tab-insights').click();
+    await expect(page.getByTestId('opportunity-summary')).toBeVisible();
+    await expect(page.getByTestId('product-demand')).toBeVisible();
+    // Server numbers render — and the three denominators stay separate columns.
+    await expect(page.getByTestId('opportunity-summary')).toContainText('4'); // leads found
+    await expect(page.getByTestId('demand-row-prod-1')).toContainText('40');  // views
+    await expect(page.getByTestId('demand-variant-questions')).toContainText('2');
+    expect(state.unexpected).toEqual([]);
+});
+
+test('CI-14: ?tab=insights deep-links straight to the analytics panel', async ({ page }) => {
+    const state = await setupRoutes(page, { pilot: true });
+    await loginAndGo(page, '/customers?tab=insights');
+    await expect(page.getByTestId('customers-tab-insights')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('product-demand')).toBeVisible();
+    expect(state.unexpected).toEqual([]);
+});
+
+test('CI-08: cards show expiry + window chips; history filter reveals resolved rows with reasons', async ({ page }) => {
+    const state = await setupRoutes(page, { pilot: true });
+    await loginAndGo(page);
+    await page.getByTestId('customers-tab-opportunities').click();
+    await expect(page.getByTestId('opportunity-filters')).toBeVisible();
+    await expect(page.getByTestId('opportunity-expires-opp-live-1')).toBeVisible();
+    await expect(page.getByTestId('opportunity-contactability-opp-live-1')).toBeVisible();
+    await page.getByLabel('Status').selectOption('RESOLVED');
+    await expect(page.getByTestId('opportunity-resolution-opp-old')).toContainText('Not interested');
     expect(state.unexpected).toEqual([]);
 });
 

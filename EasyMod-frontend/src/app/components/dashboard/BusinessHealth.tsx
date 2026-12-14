@@ -5,16 +5,23 @@
  * needs_action worklist bucket (shared with the Orders badge/list), and cash
  * in-transit/at-risk from the existing order-derived metrics — with the
  * "order status derived, not settled cash" note kept next to the figures.
- * Deliberately absent: customer opportunities (per-shop pilot flag), any
- * placeholder analytics (reports is unreliable), and billing-overdue status
- * (claim-driven BillingStandingBanner in the shell owns that — no duplicate).
- * Source failure renders the honest Unavailable state, never 0.
+ * CI-17: the leads tile renders ONLY with a pilot-ON context (flag off or the
+ * status read failed → the prop is absent, matching the original D8 doctrine).
+ * Deliberately absent otherwise: any placeholder analytics (reports is
+ * unreliable), and billing-overdue status (claim-driven BillingStandingBanner
+ * in the shell owns that — no duplicate). Source failure renders the honest
+ * Unavailable state, never 0.
  */
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Boxes, Truck, Wallet } from "lucide-react";
+import { AlertTriangle, Boxes, Sparkles, Truck, Wallet } from "lucide-react";
 import type { StockExceptions } from "@/api/types/dashboard";
 import type { CashPosition } from "./types";
+
+export interface LeadOpportunities {
+  /** OPEN+ACTIONED from the overview authority; null = read failed (never 0). */
+  count: number | null;
+}
 
 interface BusinessHealthProps {
   /** C2/D2 bounded scan; null = source failed (never 0). */
@@ -24,6 +31,12 @@ interface BusinessHealthProps {
   cashPosition: CashPosition | null;
   formatCount: (n: number) => string;
   formatCurrency: (n: number) => string;
+  /**
+   * CI-17 pilot gate: ABSENT (undefined/null) means the shop has no customer
+   * intelligence context or the status read failed — then NO leads tile renders
+   * (the D8 no-opportunities pin). Present = flag ON; count null = Unavailable.
+   */
+  leadOpportunities?: LeadOpportunities | null;
 }
 
 /** A capped/incomplete scan is a lower bound — render `N+`, never bare N. */
@@ -54,7 +67,7 @@ function Tile({ icon: Icon, label, value, note, to, viewLabel }: {
   );
 }
 
-export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPosition, formatCount, formatCurrency }: BusinessHealthProps) {
+export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPosition, formatCount, formatCurrency, leadOpportunities }: BusinessHealthProps) {
   const { t } = useTranslation();
   const unavailable = t("dashboard.businessHealth.unavailable");
   const inTransit = cashPosition?.inTransit ?? null;
@@ -101,6 +114,16 @@ export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPo
           to="/orders"
           viewLabel={t("dashboard.businessHealth.viewOrders")}
         />
+        {leadOpportunities && (
+          <Tile
+            icon={Sparkles}
+            label={t("dashboard.businessHealth.leads")}
+            value={leadOpportunities.count === null ? unavailable : formatCount(leadOpportunities.count)}
+            note={t("dashboard.businessHealth.leadsHelp")}
+            to="/customers?tab=opportunities"
+            viewLabel={t("dashboard.businessHealth.viewCustomers")}
+          />
+        )}
       </div>
       <p role="note" className="mt-3 text-xs text-em-text-secondary">
         {t("dashboard.pulse.cashPosition.derivationNote")}

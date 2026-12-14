@@ -30,6 +30,13 @@ describe('rotationWindow (CI-05)', () => {
         expect(rotationWindow(undefined, Date.now()).offset).toBe(0);
     });
 
+    test('a non-finite clock never yields a NaN offset (multi-slice case)', () => {
+        const r = rotationWindow(2 * CAP, NaN);
+        expect(Number.isFinite(r.offset)).toBe(true);
+        expect([0, CAP]).toContain(r.offset);
+        expect(Number.isFinite(rotationWindow(2 * CAP, undefined).offset)).toBe(true);
+    });
+
     test('slot is deterministic on the 10-minute wall-clock grid', () => {
         const base = Math.floor(1_797_200_000_000 / SLOT) * SLOT; // aligned tick
         const t1 = rotationWindow(2 * CAP, base + 5 * 60 * 1000);

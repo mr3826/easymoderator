@@ -115,7 +115,9 @@ test('feature-OFF: the wall battery is the pass condition', async () => {
         if (path.includes('/overview') || path.includes('/opportunities') || path.includes('/product-demand')) {
             return json(409, { error: { code: 'FEATURE_DISABLED' } });
         }
-        if (path.startsWith('/api/customer-intelligence/customers/')) return json(404, { error: { code: 'NOT_FOUND' } });
+        // Router gate order: flag OFF answers 409 on EVERY gated path, before
+        // the controller's tenant-scoped 404 (mock must mirror middleware order).
+        if (path.startsWith('/api/customer-intelligence/customers/')) return json(409, { error: { code: 'FEATURE_DISABLED' } });
         return json(200, { success: true, data: {} });
     };
 

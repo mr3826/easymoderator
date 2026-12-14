@@ -77,6 +77,11 @@ vi.mock('@/api/domains/product', () => ({
     generated_at: '2026-11-24T10:00:00.000Z',
   }),
 }))
+// CI-17 gated leads source: pilot OFF → no leads tile, zero overview reads.
+vi.mock('@/api/domains/customer-intelligence', () => ({
+  getPilotStatus: vi.fn().mockResolvedValue({ customer_intelligence: false, order_confidence_mode: 'off' }),
+  getCustomerOverview: vi.fn().mockResolvedValue(null),
+}))
 vi.mock('@/api/domains/meta-channels', () => ({
   listMetaChannels: vi.fn().mockResolvedValue([]),
   reconnectMetaChannel: vi.fn().mockResolvedValue({ redirectUrl: '', state: '' }),

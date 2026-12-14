@@ -371,7 +371,7 @@ function buildTimeline({ customer, conversations, messageCounts, orders, trackin
  * phone-linked orders) marks those orders and their timeline events as
  * ambiguous matches — association evidence, not identity proof (ADR-0005).
  */
-async function findAmbiguousPhoneOwners(shopId, customers, orders, { transaction = null } = {}) {
+async function findAmbiguousPhoneOwners(shopId, orders, { transaction = null } = {}) {
     const linked = orders.filter((order) => order.link === 'PHONE_MATCH' && order.customer_phone);
     if (!linked.length) return { phones: new Set(), scanned: 0 };
     const variants = [...new Set(linked.flatMap((order) => phoneVariants(order.customer_phone)))];
@@ -381,6 +381,9 @@ async function findAmbiguousPhoneOwners(shopId, customers, orders, { transaction
         where: { shop_id: shopId, phone: { [Op.in]: variants } },
         attributes: ['id', 'phone'],
         raw: true,
+        // Defensive cap: callers bound the variant set (≤500 orders × 3
+        // spellings), but this export must not become an unbounded read.
+        limit: 2000,
         ...(transaction ? { transaction } : {}),
     });
     const owners = new Map();
@@ -429,7 +432,7 @@ async function getCustomerDetail(shopId, customerId, now = new Date()) {
         order_coverage: { scanned: 0, total: 0, cap: 500, complete: true },
     };
     const orders = orderSummary.orders;
-    const { phones: ambiguousPhones } = await findAmbiguousPhoneOwners(shopId, [customer], orders);
+    const { phones: ambiguousPhones } = await findAmbiguousPhoneOwners(shopId, orders);
     for (const order of orders) {
         if (order.link === 'PHONE_MATCH') {
             order.phone_match_ambiguous = ambiguousPhones.has(normalizeBdMobile(order.customer_phone));

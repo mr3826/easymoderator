@@ -41,7 +41,17 @@ export default function OpportunityCard({ opportunity, showCustomer = true, onCh
         : await dismissOpportunity(opportunity.id, reason);
       toast.success(kind === "contacted" ? t("customer360.contacted") : t("customer360.dismissed"));
       setDismissOpen(false);
-      onChanged?.({ ...opportunity, ...updated, customer: opportunity.customer });
+      // L5: POST responses serialize the row WITHOUT the customer include, so
+      // contactability/expires/actioned_by come back null — never let a
+      // mutation wipe fields the card already had from the list query.
+      onChanged?.({
+        ...opportunity, ...updated,
+        customer: opportunity.customer,
+        contactability: updated.contactability ?? opportunity.contactability,
+        expires_at: updated.expires_at ?? opportunity.expires_at,
+        actioned_by: updated.actioned_by ?? opportunity.actioned_by,
+        resolved_by: updated.resolved_by ?? opportunity.resolved_by,
+      });
     } catch {
       toast.error(t("customer360.actionFailed"));
     } finally {
@@ -99,6 +109,48 @@ export default function OpportunityCard({ opportunity, showCustomer = true, onCh
         <p className="mt-3 text-sm text-em-text-primary">
           <span className="font-medium">{t("customer360.products")}:</span>{" "}
           {opportunity.product_refs.map((p) => `${p.name ?? "—"}${p.quantity && p.quantity > 1 ? ` × ${p.quantity}` : ""}`).join(", ")}
+        </p>
+      )}
+
+      {live && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          {opportunity.expires_at && (
+            <span
+              data-testid={`opportunity-expires-${opportunity.id}`}
+              className="px-2 py-0.5 rounded-full bg-em-bg-muted text-em-text-secondary"
+              title={formatDateTime(opportunity.expires_at, i18n.language)}
+            >
+              {t("customer360.expiresAt", { time: formatRelative(opportunity.expires_at, i18n.language) })}
+            </span>
+          )}
+          {opportunity.contactability && (
+            <span
+              data-testid={`opportunity-contactability-${opportunity.id}`}
+              title={t(`customer360.contactability.${opportunity.contactability.reason}`, { defaultValue: opportunity.contactability.reason })}
+              className={`px-2 py-0.5 rounded-full font-medium ${
+                opportunity.contactability.window_open
+                  ? "bg-em-success-100 text-em-success-700"
+                  : "bg-em-bg-muted text-em-text-secondary"
+              }`}
+            >
+              {opportunity.contactability.window_open && opportunity.contactability.window_closes_at
+                ? t("customer360.contactWindowOpen", {
+                  time: formatDateTime(opportunity.contactability.window_closes_at, i18n.language),
+                })
+                : t(`customer360.contactability.${opportunity.contactability.reason}`)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {!live && opportunity.resolution_reason && (
+        <p className="mt-2 text-xs text-em-text-secondary" data-testid={`opportunity-resolution-${opportunity.id}`}>
+          {t("customer360.resolvedAs", {
+            reason: t(`customer360.resolutionReasons.${opportunity.resolution_reason}`, {
+              defaultValue: opportunity.resolution_reason,
+            }),
+          })}
+          {opportunity.resolved_at && ` · ${formatDateTime(opportunity.resolved_at, i18n.language)}`}
         </p>
       )}
 

@@ -19,7 +19,7 @@ const { AppError } = require('../../utils/AppError');
 const { createLogger } = require('../../utils/structured-logger');
 const metrics = require('../pilot-features/pilot-metrics');
 const signalsLib = require('./opportunity-signals');
-const { loadOrdersForCustomers, findCustomersByPhone, ORDER_FACT_ATTRIBUTES } = require('./customer-orders');
+const { loadOrdersForCustomers, loadOrdersForCustomersWithCoverage, findCustomersByPhone, ORDER_FACT_ATTRIBUTES } = require('./customer-orders');
 const { classifyOrderOutcome, OUTCOMES, normalizeBdMobile, phoneVariants } = require('./order-outcome');
 const { contactability } = require('./contactability');
 
@@ -75,7 +75,8 @@ function rotationWindow(total, nowMs) {
     const safeTotal = Number.isFinite(total) && total > 0 ? total : 0;
     const slices = Math.max(1, Math.ceil(safeTotal / CONFIG.MAX_CONVERSATIONS));
     if (slices <= 1) return { slices: 1, slot: 0, offset: 0 };
-    const slot = Math.floor(nowMs / CONFIG.ROTATION_MS) % slices;
+    const safeNow = Number.isFinite(nowMs) ? nowMs : 0;
+    const slot = Math.floor(safeNow / CONFIG.ROTATION_MS) % slices;
     return { slices, slot, offset: slot * CONFIG.MAX_CONVERSATIONS };
 }
 
@@ -87,9 +88,9 @@ async function detectForShop(shopId, { now = new Date() } = {}) {
     const result = {
         shopId, candidates: 0, created: 0, updated: 0, converted: 0, expired: 0, lockSkipped: false,
         conversations_total: 0, conversations_scanned: 0, slice_offset: 0, rotation_slices: 0,
-        messages_truncated: false, conversion_ambiguous_skipped: 0, suppressed: 0,
+        messages_truncated: false, conversion_ambiguous_skipped: 0, conversion_scan_truncated: false, suppressed: 0,
     };
-    const runStartedAt = new Date(now.getTime());
+    const runStartedAt = new Date(); // REAL wall clock: the no-resurrection window must not move with an injected logical `now`.
     const startedAtMs = Date.now();
 
     await sequelize.transaction(async (transaction) => {
@@ -219,6 +220,7 @@ async function detectForShop(shopId, { now = new Date() } = {}) {
         const conversionOutcome = await convertLiveOpportunities(shopId, { now, transaction });
         result.converted = conversionOutcome.converted;
         result.conversion_ambiguous_skipped = conversionOutcome.ambiguousSkipped;
+        result.conversion_scan_truncated = conversionOutcome.scanTruncated;
         result.suppressed += await suppressOptedOutLive(shopId, { now, transaction, excludeCustomerIds: customerIds });
         result.expired = await expireStale(shopId, { now, transaction });
     });
@@ -369,9 +371,15 @@ async function suppressOptedOutLive(shopId, { now = new Date(), transaction = nu
             where: { shop_id: shopId },
             required: true,
         }],
+        // Oldest live rows first: under the 500-cap, long-stale opted-out rows
+        // cannot be starved behind a churning head of the set.
+        order: [['last_signal_at', 'ASC']],
         limit: CONFIG.MAX_LIVE_FOR_CONVERSION,
         ...(transaction ? { transaction } : {}),
     });
+    if (rows.length >= CONFIG.MAX_LIVE_FOR_CONVERSION) {
+        logger.info('opportunity.suppress_sweep_capped', { shopId, cap: CONFIG.MAX_LIVE_FOR_CONVERSION });
+    }
     let suppressed = 0;
     for (const row of rows) {
         if (exclude.size && exclude.has(row.customer_id)) continue;
@@ -403,22 +411,33 @@ async function convertLiveOpportunities(shopId, { now = new Date(), transaction 
         limit: CONFIG.MAX_LIVE_FOR_CONVERSION,
         ...(transaction ? { transaction } : {}),
     });
-    if (!live.length) return { converted: 0, ambiguousSkipped: 0 };
+    if (!live.length) return { converted: 0, ambiguousSkipped: 0, scanTruncated: false };
     const customers = await Customer.findAll({
         where: { shop_id: shopId, id: { [Op.in]: live.map((o) => o.customer_id) } },
         attributes: ['id', 'phone'],
         ...(transaction ? { transaction } : {}),
     });
     const earliest = new Date(Math.min(...live.map((o) => ms(o.first_signal_at))));
-    const ordersByCustomer = await loadOrdersForCustomers(shopId, customers, { since: earliest, transaction });
+    // M4 honesty: the coverage variant tells us when the shared 5000-order
+    // window truncated candidates for some customer — conversion is then a
+    // lower bound, reported (not silently lost to expiry).
+    const ordersWithCoverage = await loadOrdersForCustomersWithCoverage(shopId, customers, { since: earliest, transaction });
+    const ordersByCustomer = new Map([...ordersWithCoverage.entries()].map(([id, v]) => [id, v.orders]));
+    let scanTruncated = false;
+    for (const { order_coverage: cov } of ordersWithCoverage.values()) {
+        if (!cov.complete) { scanTruncated = true; break; }
+    }
 
-    // One shop-wide read decides ambiguity for every candidate phone.
+    // Shop-wide read over stored spellings. The fan-out flag (normalized,
+    // authoritative) decides ambiguity; this count only catches spellings the
+    // variant list happens to miss on the fan-out side — belt and braces.
     const variants = [...new Set(customers.flatMap((c) => phoneVariants(c.phone)))];
     const ownerCountByNormalized = new Map();
     if (variants.length) {
         const owners = await Customer.findAll({
             where: { shop_id: shopId, phone: { [Op.in]: variants } },
             attributes: ['id', 'phone'],
+            limit: 2000,
             ...(transaction ? { transaction } : {}),
         });
         for (const owner of owners) {
@@ -439,7 +458,7 @@ async function convertLiveOpportunities(shopId, { now = new Date(), transaction 
         for (const order of candidates) {
             if (order.link === 'PHONE_MATCH') {
                 const owners = ownerCountByNormalized.get(normalizeBdMobile(order.customer_phone)) || 0;
-                if (owners > 1) {
+                if (order.phone_match_ambiguous || owners > 1) {
                     sawAmbiguous = true;
                     metrics.increment('opportunity.conversion_ambiguous');
                     logger.warn('opportunity.conversion_ambiguous', {
@@ -454,7 +473,7 @@ async function convertLiveOpportunities(shopId, { now = new Date(), transaction 
         if (!chosen && sawAmbiguous) ambiguousSkipped += 1;
         if (chosen && await markConverted(shopId, opportunity.id, chosen.id, { now, transaction })) converted += 1;
     }
-    return { converted, ambiguousSkipped };
+    return { converted, ambiguousSkipped, scanTruncated };
 }
 
 async function markConverted(shopId, opportunityId, orderId, { now = new Date(), transaction = null } = {}) {
@@ -791,15 +810,20 @@ async function convertedOrderOutcomes(shopId, orderIds, { missingRefs = 0, scanC
  * Pilot measurement: how many opportunities were found and what happened to
  * them. Conversion rate is over resolved opportunities only, so still-open
  * ones do not dilute it. No revenue is claimed here.
+ * The scan is deterministic (newest detections first): if it truncates at
+ * SUMMARY_SCAN_CAP, `truncated:true` marks EVERY figure below as a scan of the
+ * newest N, and the UI renders them as lower bounds.
  */
-async function summary(shopId, { days = 30 } = {}) {
+async function summary(shopId, { days = 30, now = new Date() } = {}) {
     const { CustomerOpportunity } = entities();
-    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
     const rows = await CustomerOpportunity.findAll({
         where: { shop_id: shopId, detected_at: { [Op.gte]: since } },
         attributes: ['status', 'strength', 'detected_at', 'actioned_at', 'resolved_at', 'converted_order_id', 'resolution_reason'],
+        order: [['detected_at', 'DESC'], ['id', 'ASC']],
         limit: SUMMARY_SCAN_CAP,
     });
+    const truncated = rows.length >= SUMMARY_SCAN_CAP;
     const byStatus = { OPEN: 0, ACTIONED: 0, CONVERTED: 0, DISMISSED: 0, EXPIRED: 0 };
     const byStrength = { HIGH: 0, MEDIUM: 0 };
     const dismissedByReason = {};
@@ -827,6 +851,7 @@ async function summary(shopId, { days = 30 } = {}) {
     return {
         window_days: days,
         detected: rows.length,
+        truncated,
         by_status: byStatus,
         by_strength: byStrength,
         dismissed_by_reason: dismissedByReason,
@@ -835,7 +860,7 @@ async function summary(shopId, { days = 30 } = {}) {
         median_minutes_to_order: median(minutesToOrder.filter((m) => m >= 0)),
         converted_outcomes: await convertedOrderOutcomes(shopId, convertedOrderIds, {
             missingRefs: convertedWithoutRef,
-            scanCapped: rows.length >= SUMMARY_SCAN_CAP,
+            scanCapped: truncated,
         }),
     };
 }

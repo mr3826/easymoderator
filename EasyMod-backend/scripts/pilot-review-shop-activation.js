@@ -79,6 +79,10 @@ async function main() {
         process.stdout.write('usage: preflight|enable|disable|verify [--shop <uuid>] [--allow-any-shop]\n');
         process.exit(2);
     }
+    if (process.env.NODE_ENV !== 'production') {
+        out('runs in production only', false, `NODE_ENV=${process.env.NODE_ENV || 'unset'}`);
+        return;
+    }
     if (!shopId) { out('shop id provided', false, 'pass --shop <uuid> or PILOT_SHOP_ID'); return; }
     if (!allowAnyShop && shopId !== REVIEW_SHOP_ID) {
         out('shop is the designated review shop', false, 'refusing without --allow-any-shop');
@@ -91,16 +95,18 @@ async function main() {
     const email = process.env.SEED_ADMIN_EMAIL;
     const password = process.env.SEED_ADMIN_PASSWORD;
     if (!email || !password) { out('admin credentials in container env', false); return; }
-    const signin = await call('POST', '/api/auth/signin', { body: { email, password }, auth: false });
-    if (signin.status !== 200 || !signin.json?.success) {
-        out('admin signin', false, `status=${signin.status}`);
-        return;
-    }
-    out('admin signin', true);
-    const csrfSeed = await call('GET', '/api/csrf');
-    out('csrf token issued', csrfSeed.status === 200 && Boolean(csrfSeed.json?.csrfToken));
 
+    // Every authenticated exit path runs the logout in `finally` — including a
+    // throw between signin and the battery, so no admin session outlives the process.
+    let signedIn = false;
     try {
+        const signin = await call('POST', '/api/auth/signin', { body: { email, password }, auth: false });
+        signedIn = signin.status === 200 && Boolean(signin.json?.success);
+        out('admin signin', signedIn, `status=${signin.status}`);
+        if (!signedIn) return;
+        const csrfSeed = await call('GET', '/api/csrf');
+        out('csrf token issued', csrfSeed.status === 200 && Boolean(csrfSeed.json?.csrfToken));
+
         const before = await call('GET', `/api/admin/shops/${shopId}/pilot-features`);
         const beforeFlag = before.json?.data?.customer_intelligence;
         out('flags readable', before.status === 200, `customer_intelligence=${beforeFlag ?? '?'}`);
@@ -123,7 +129,9 @@ async function main() {
         // The audit trail (admin:pilot_features_update) is asserted host-side
         // in the window procedure; this script never touches audit rows.
     } finally {
-        try { await call('POST', '/api/auth/logout', { body: {} }); } catch (_) { /* best effort */ }
+        if (signedIn) {
+            try { await call('POST', '/api/auth/logout', { body: {} }); } catch (_) { /* best effort */ }
+        }
         process.stdout.write('SESSION_CLOSED=true\n');
     }
 }

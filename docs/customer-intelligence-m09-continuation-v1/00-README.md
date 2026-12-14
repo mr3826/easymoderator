@@ -2,7 +2,9 @@
 
 Issue: **#389**. Authority: ADR-0017 standing autonomous deployment (routine
 release; founder acceptance and `PILOT_GO` remain founder-owned).
-Baseline: main `8b121fef` (M09 first increment `35621fd9` preserved, not redone).
+PR1 (backend) merged as main `f5b660f9` (PR #390, all CI lanes green on head
+`2d3544f` incl. real-PG integration). PR2 (frontend) rebased onto it.
+Baseline was main `8b121fef` (M09 first increment `35621fd9` preserved, not redone).
 Production baseline during the mission: `35621fd9`, migrations 88 — **stay 88**
 (no migration in scope; `resolution_reason` is STRING(40) and absorbs the new
 system reasons).
@@ -13,11 +15,12 @@ system reasons).
 | --- | --- |
 | `00-README.md` | this map |
 | `02-findings.md` | 20-item dispositions, design records, documented divergences |
-| `03-evidence.md` | PR1 local validation receipts |
-| `04-deployment-pack.md` | window procedure (PR2 completes) |
-| `05-uat-script.md` | founder flag-ON journeys (PR2) |
-| `06-register-update.md` | register entry (PR2) |
+| `03-evidence.md` | PR1 + PR2 validation receipts (fills at merge time) |
+| `04-deployment-pack.md` | window procedure (complete: PR2 adds no procedure change) |
+| `05-uat-script.md` | founder flag-ON journeys |
+| `06-register-update.md` | register entry |
 | `07-receipt.md` | deployment receipt (post-window) |
+| `captures/` | CI-18 visual captures (en/bn × 390/1440) |
 
 ## The 20-item map (CI-01 … CI-20)
 
@@ -36,13 +39,13 @@ system reasons).
 | CI-11 storefront continuity | **IMPROVED**: `getMerchantStats` delivered facts via shared classifier + `classification` provenance | `storefront.service.js` |
 | CI-12 voluntary contact requests | **DOCUMENTED + DEFERRED (founder decision 2026-12-13)**: consent design in 02-findings §CI-12; no implementation | findings |
 | CI-13 product/variant demand | **NEW**: three-denominator read model | `product-demand.service.js` |
-| CI-14 repeat/value insights | **IMPROVED**: `first_delivered_at` added to the shared summary (UI in PR2); never payment/revenue-incremental | `order-outcome.js` |
+| CI-14 repeat/value insights | **SHIPPED**: `first_delivered_at` in the shared summary (backend); Insights panel + detail approximate labels (PR2) | `order-outcome.js`, `OpportunitySummaryPanel` |
 | CI-15 privacy/retention | verified existing + **PINNED** (notes invisible to ai/jobs) + authz posture documented on `customer.routes.js` | security pins |
 | CI-16 notes/tags/preferences | verified existing single authorities; dead counters `@deprecated`; no revival | entity docs |
-| CI-17 dashboard lead tile | PR2 (UI over `overview.open_opportunities`, zero ungated reads pin preserved) | — |
-| CI-18 premium Customers UX | PR2 | — |
-| CI-19 verification | this PR's suites + CI lanes; Playwright in PR2 | tests |
-| CI-20 deploy + activation + authenticated verify | ONE window after both PRs; ops scripts NEW | `scripts/` |
+| CI-17 dashboard lead tile | **SHIPPED (PR2)**: BusinessHealth fifth tile from the gated `overview.open_opportunities`; flag-off/status-fail → NO tile and no overview read (J9 pin split in `BusinessHealth.test.tsx`); nav badge deliberately stays absent | `useDashboardData.ts`, `BusinessHealth.tsx` |
+| CI-18 premium Customers UX | **SHIPPED (PR2)**: Insights tab + segment chips w/ server tooltips + `?segment=` deep link, filter bar + sort echo, expiry/window/reason chips on cards, ambiguous + approximate chips on detail, en/bn lockstep + captures | `Customer360Page.tsx`, `OpportunityCard.tsx`, `InsightsTab.tsx` |
+| CI-19 verification | PR1 unit+integration+CI lanes green; PR2 FE unit suite + 3 guardrails specs (37 journeys incl. 6 new) + captures; CI full lanes on exact head authoritative | tests |
+| CI-20 deploy + activation + authenticated verify | ONE window after both PRs; ops scripts NEW, PR2 adds no script change | `scripts/` |
 
 Out of scope (plan §Out of scope, verbatim): no migrations, flags, providers,
 Meta permissions, order-outcome semantics change, automatic sends, identity

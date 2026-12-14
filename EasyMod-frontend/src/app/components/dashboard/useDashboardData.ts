@@ -13,6 +13,8 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { apiClient } from "@/api";
 import { getStockExceptions } from "@/api/domains/product";
+import { getCustomerOverview, getPilotStatus } from "@/api/domains/customer-intelligence";
+import type { LeadOpportunities } from "./BusinessHealth";
 import { getErrorMessage } from "@shared/lib/http/errors";
 import type { NeedsReplyCount, StockExceptions } from "@/api/types/dashboard";
 import type { CourierSnapshotState, PulseData } from "./types";
@@ -76,6 +78,7 @@ export function useDashboardData(enabled: boolean) {
   const [error, setError] = useState<string | null>(null);
   const [failedSourceNames, setFailedSourceNames] = useState<string[]>([]);
   const [isStale, setIsStale] = useState(false);
+  const [leadOpportunities, setLeadOpportunities] = useState<LeadOpportunities | null>(null);
   const requestSequenceRef = useRef(0);
   const courierRequestSequence = useRef(0);
 
@@ -97,6 +100,32 @@ export function useDashboardData(enabled: boolean) {
       ]);
 
       if (requestSequence !== requestSequenceRef.current) return;
+
+      // CI-17 gated leads source: status first; the overview read happens ONLY
+      // when the pilot flag is ON (flag-off/offline = no read, no tile — J9).
+      void (async () => {
+        try {
+          const status = await getPilotStatus();
+          if (requestSequence !== requestSequenceRef.current) return;
+          if (!status?.customer_intelligence) {
+            setLeadOpportunities(null);
+            return;
+          }
+          try {
+            const overview = await getCustomerOverview();
+            if (requestSequence !== requestSequenceRef.current) return;
+            setLeadOpportunities({ count: countOrNull(overview?.open_opportunities) });
+          } catch (overviewError) {
+            if (requestSequence !== requestSequenceRef.current) return;
+            console.error("Failed to load lead opportunities:", overviewError);
+            setLeadOpportunities({ count: null });
+          }
+        } catch (statusError) {
+          if (requestSequence !== requestSequenceRef.current) return;
+          console.error("Failed to load pilot status for the dashboard:", statusError);
+          setLeadOpportunities(null);
+        }
+      })();
 
       if (metricsResult.status === "rejected") console.error("Failed to load dashboard overview:", metricsResult.reason);
       if (queueResult.status === "rejected") console.error("Failed to load dashboard action counts:", queueResult.reason);
@@ -235,6 +264,7 @@ export function useDashboardData(enabled: boolean) {
     error,
     failedSourceNames,
     isStale,
+    leadOpportunities,
     refreshPulse,
     refreshCourierSnapshot,
     refreshAll,

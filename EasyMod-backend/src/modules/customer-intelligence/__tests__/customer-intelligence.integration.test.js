@@ -409,6 +409,26 @@ describe('M09 continuation — ambiguity, suppression, segments, demand (CI-01/0
         expect((await liveFor(shop, b.customer)).length).toBe(1);
     });
 
+    test('CI-01 review-H1: a zero-stripped co-owner spelling is still ambiguity (hook AND sweep)', async () => {
+        const shop = await fx.makeShop();
+        const a = await intentConversation(shop, { phone: '01711111111' });
+        const b = await intentConversation(shop, { phone: '1711111111' });
+        await opportunityService.detectForShop(shop.id);
+        expect((await liveFor(shop, a.customer)).length + (await liveFor(shop, b.customer)).length).toBe(2);
+
+        // Hook: findCustomersByPhone must see BOTH stored spellings -> refuse.
+        const order = await fx.makeOrder(shop, { customer_id: null, customer_phone: '+8801711111111' });
+        expect(await opportunityService.convertForOrder(order)).toBe(0);
+
+        // Sweep: normalized fan-out marks the order ambiguous even though a
+        // variants-only owner count would find just A.
+        const sweep = await opportunityService.detectForShop(shop.id);
+        expect(sweep.converted).toBe(0);
+        expect(sweep.conversion_ambiguous_skipped).toBe(2);
+        expect((await liveFor(shop, a.customer)).length).toBe(1);
+        expect((await liveFor(shop, b.customer)).length).toBe(1);
+    });
+
     test('CI-03: an opt-out recorded mid-flight resolves the live row (system dismissal)', async () => {
         const shop = await fx.makeShop();
         const { customer } = await intentConversation(shop);

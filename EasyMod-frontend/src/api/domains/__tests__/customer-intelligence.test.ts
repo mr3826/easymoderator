@@ -57,4 +57,60 @@ describe('customer intelligence API', () => {
       },
     });
   });
+
+  it('forwards the server segment id and projects segment meta + definitions map (CI-06)', async () => {
+    (httpClient.get as any).mockResolvedValue({
+      data: {
+        data: [], total: 3, page: 1, pageSize: 20,
+        segment: 'follow_up_due',
+        segment_definition: 'Open opportunity inside the 24h window',
+        segment_definitions: {
+          repeat_buyer: 'two+ delivered', new_buyer: 'first delivered <=30d', interested: 'open opp',
+          inactive: '90d silent', follow_up_due: 'open window', returned_history: 'has return',
+        },
+        segment_definitions_version: 'customer-segments/1.0.0',
+        segment_coverage: { customers_scanned: 40, customers_total: 3, cap: 2000, complete: true },
+      },
+    });
+
+    const out = await customerIntelligence.listCustomers360({ segment: 'follow_up_due' });
+
+    expect(httpClient.get).toHaveBeenCalledWith('/api/customer-intelligence/customers', {
+      params: { segment: 'follow_up_due' },
+    });
+    expect(out.segment).toBe('follow_up_due');
+    expect(out.segment_definition).toContain('24h');
+    expect(out.segment_definitions?.repeat_buyer).toBeTruthy();
+    expect(out.segment_coverage?.complete).toBe(true);
+  });
+
+  it('forwards strength, sort and RESOLVED status to the opportunities list (CI-08)', async () => {
+    (httpClient.get as any).mockResolvedValue({
+      data: { data: [], total: 0, page: 1, pageSize: 20 },
+    });
+
+    await customerIntelligence.listOpportunities({ status: 'RESOLVED', strength: 'HIGH', sort: 'recent', page: 1 });
+
+    expect(httpClient.get).toHaveBeenCalledWith('/api/customer-intelligence/opportunities', {
+      params: { status: 'RESOLVED', strength: 'HIGH', sort: 'recent', page: 1, pageSize: undefined },
+    });
+  });
+
+  it('fetches the lead summary window (CI-02)', async () => {
+    (httpClient.get as any).mockResolvedValue({
+      data: { data: { window_days: 90, detected: 2 } },
+    });
+
+    await expect(customerIntelligence.getOpportunitySummary(90)).resolves.toMatchObject({ window_days: 90 });
+    expect(httpClient.get).toHaveBeenCalledWith('/api/customer-intelligence/opportunities/summary', { params: { days: 90 } });
+  });
+
+  it('fetches product demand with its days window (CI-13)', async () => {
+    (httpClient.get as any).mockResolvedValue({
+      data: { data: { window_days: 180, top: [], coverage: { complete: true } } },
+    });
+
+    await expect(customerIntelligence.getProductDemand({ days: 180 })).resolves.toMatchObject({ window_days: 180 });
+    expect(httpClient.get).toHaveBeenCalledWith('/api/customer-intelligence/product-demand', { params: { days: 180 } });
+  });
 });
