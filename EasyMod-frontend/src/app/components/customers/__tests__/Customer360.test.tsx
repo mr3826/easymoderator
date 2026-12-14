@@ -205,7 +205,7 @@ describe('Customer 360 list', () => {
     const row = await screen.findByTestId('customer-row-c-1');
     fireEvent.click(within(row).getByRole('button', { name: 'Rahim Uddin' }));
     expect(await screen.findByText('Back to customers')).toBeInTheDocument();
-    expect(api.getCustomer360).toHaveBeenCalledWith('c-1');
+    await waitFor(() => expect(api.getCustomer360).toHaveBeenCalledWith('c-1'));
   });
 
   it('opens the customer edit dialog from the 360 row action', async () => {
