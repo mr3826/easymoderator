@@ -56,7 +56,7 @@ const SEGMENT_DEFINITIONS = {
 };
 
 const summary = {
-    window_days: 30, detected: 7,
+    window_days: 30, detected: 7, truncated: false,
     by_status: { OPEN: 2, ACTIONED: 1, CONVERTED: 3, DISMISSED: 1, EXPIRED: 0 },
     by_strength: { HIGH: 4, MEDIUM: 3 },
     dismissed_by_reason: { NOT_INTERESTED: 1 },

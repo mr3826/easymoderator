@@ -501,7 +501,7 @@ describe('Customer detail', () => {
 
 describe('M09 continuation UI (CI-02/06/08/13)', () => {
   const summaryPayload = {
-    window_days: 30, detected: 4,
+    window_days: 30, detected: 4, truncated: false,
     by_status: { OPEN: 1, ACTIONED: 1, CONVERTED: 2, DISMISSED: 0, EXPIRED: 0 },
     by_strength: { HIGH: 3, MEDIUM: 1 },
     dismissed_by_reason: { NOT_INTERESTED: 1 },
@@ -551,11 +551,40 @@ describe('M09 continuation UI (CI-02/06/08/13)', () => {
     const summary = await screen.findByTestId('opportunity-summary');
     expect(summary).toHaveTextContent('Unavailable'); // conversion rate null
     expect(summary).not.toHaveTextContent('Lead → order 0');
-    // complete:false → N+ lower bounds on outcome counts.
+    // complete:false → lower-bound `+` on outcome counts.
     expect(summary).toHaveTextContent('2+');
     expect(await screen.findByTestId('product-demand')).toBeInTheDocument();
     expect(api.getOpportunitySummary).toHaveBeenCalledWith(30);
     expect(api.getProductDemand).toHaveBeenCalledWith({ days: 30 });
+  });
+
+  it('M2: scan-cap truncation bounds EVERY figure, not just outcomes', async () => {
+    api.getOpportunitySummary.mockResolvedValue({
+      ...summaryPayload,
+      truncated: true, detected: 20000,
+      converted_outcomes: { ...summaryPayload.converted_outcomes, complete: false },
+    });
+    api.getProductDemand.mockResolvedValue(demandPayload);
+    renderAt('/customers?tab=insights');
+    const summary = await screen.findByTestId('opportunity-summary');
+    expect(await screen.findByTestId('summary-scan-truncated')).toHaveTextContent('20,000-record scan');
+    // detected AND funnel chips carry the bound marker; zero buckets stay bare "0".
+    expect(summary).toHaveTextContent('20,000+');
+    expect(summary).toHaveTextContent('Open: 1+');
+    // Zero buckets stay bare "0" — no vacuous "0+" claims.
+    expect(within(summary).getByTestId('summary-funnel-EXPIRED')).toHaveTextContent(/^Expired:\s*0$/);
+  });
+
+  it('M3: per-customer order truncation also marks segment totals as lower bounds', async () => {
+    api.listCustomers360.mockResolvedValue({
+      data: [customer()], total: 9, page: 1, pageSize: 20,
+      segment: 'repeat_buyer', segment_definition: 'Two+ delivered orders.',
+      segment_coverage: { customers_scanned: 2000, customers_total: 2000, cap: 2000, complete: true, order_coverage_complete: false },
+    });
+    renderAt('/customers');
+    await screen.findByTestId('customer-segment-repeat_buyer');
+    await waitFor(() => expect(screen.getByTestId('customers-tab-all')).toHaveTextContent('9+'));
+    expect(await screen.findByTestId('customer-segment-notice')).toHaveTextContent('lower bound');
   });
 
   it('demand table keeps three denominators separate, flags deleted products and unlinked variant questions', async () => {

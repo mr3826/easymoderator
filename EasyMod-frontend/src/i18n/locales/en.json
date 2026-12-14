@@ -1160,14 +1160,18 @@
       "NO_INBOUND_MESSAGE": "Customer has never messaged you",
       "NOT_A_MESSAGING_CHANNEL": "Not a messaging channel"
     },
-    "resolutionReasons": {
-      "NOT_INTERESTED": "Not interested",
-      "ALREADY_HANDLED": "Already handled",
-      "NOT_A_REAL_REQUEST": "Not a real request",
-      "OTHER": "Other",
-      "OPTED_OUT": "Customer opted out",
-      "CUSTOMER_DECLINED": "Customer declined"
-    },
+      "resolutionReasons": {
+        "NOT_INTERESTED": "Not interested",
+        "ALREADY_HANDLED": "Already handled",
+        "NOT_A_REAL_REQUEST": "Not a real request",
+        "OTHER": "Other",
+        "OPTED_OUT": "Customer opted out",
+        "CUSTOMER_DECLINED": "Customer declined",
+        "ORDER_CREATED": "Order placed",
+        "NO_ACTIVITY": "Went quiet",
+        "NO_ORDER_AFTER_FOLLOW_UP": "No order after follow-up",
+        "UNKNOWN": "No reason recorded"
+      },
     "summary": {
       "title": "Lead outcomes — last {{days}} days",
       "window": "Window",
@@ -1176,6 +1180,7 @@
       "funnel": "What happened to them",
       "unavailable": "Lead statistics are unavailable right now.",
       "unavailableRate": "Unavailable",
+      "scanTruncated": "Lead history exceeds the {{cap}}-record scan. Figures below cover the newest leads and are lower bounds (+).",
       "detected": "Leads found",
       "detectedHelp": "Customers with a strong purchase signal that went quiet. A signal is a starting point, not a guarantee.",
       "conversionRate": "Lead → order",
@@ -1214,11 +1219,11 @@
       "deliveredUnits": "Delivered units",
       "variants": "Variants recorded",
       "noVariants": "—",
-      "variantOrders": "{{count}} ordered",
+      "variantOrders": "{{n}} ordered",
       "deleted": "deleted",
       "deletedProduct": "Deleted product",
       "deletedHelp": "The product was removed, but its recorded name and demand stay honest.",
-      "variantQuestions": "{{count}} leads asked about size/colour or other variants",
+      "variantQuestions": "{{n}} leads asked about size/colour or other variants",
       "variantQuestionsUnlinked": "These questions are not tied to a specific product.",
       "coverage": "Scanned {{opportunities}} lead signals, {{events}} storefront events, {{orders}} orders.",
       "coveragePartial": "A scan hit its cap, so counts below are lower bounds (+).",

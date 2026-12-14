@@ -41,7 +41,17 @@ export default function OpportunityCard({ opportunity, showCustomer = true, onCh
         : await dismissOpportunity(opportunity.id, reason);
       toast.success(kind === "contacted" ? t("customer360.contacted") : t("customer360.dismissed"));
       setDismissOpen(false);
-      onChanged?.({ ...opportunity, ...updated, customer: opportunity.customer });
+      // L5: POST responses serialize the row WITHOUT the customer include, so
+      // contactability/expires/actioned_by come back null — never let a
+      // mutation wipe fields the card already had from the list query.
+      onChanged?.({
+        ...opportunity, ...updated,
+        customer: opportunity.customer,
+        contactability: updated.contactability ?? opportunity.contactability,
+        expires_at: updated.expires_at ?? opportunity.expires_at,
+        actioned_by: updated.actioned_by ?? opportunity.actioned_by,
+        resolved_by: updated.resolved_by ?? opportunity.resolved_by,
+      });
     } catch {
       toast.error(t("customer360.actionFailed"));
     } finally {

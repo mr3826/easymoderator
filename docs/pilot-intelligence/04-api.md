@@ -130,12 +130,18 @@ server-side). Opportunity notes were rejected as a second notes authority —
 ### `GET /customer-intelligence/opportunities/summary?days=30`
 
 ```json
-{ "window_days": 30, "detected": 41, "by_status": { "OPEN": 9, "ACTIONED": 4, "CONVERTED": 12, "DISMISSED": 6, "EXPIRED": 10 },
+{ "window_days": 30, "detected": 41, "truncated": false,
+  "by_status": { "OPEN": 9, "ACTIONED": 4, "CONVERTED": 12, "DISMISSED": 6, "EXPIRED": 10 },
   "by_strength": { "HIGH": 30, "MEDIUM": 11 }, "conversion_rate": 0.429,
   "median_minutes_to_action": 35, "median_minutes_to_order": 180,
   "converted_outcomes": { "delivered": 8, "returned": 2, "cancelled": 1, "in_progress": 1,
     "orders_scanned": 12, "complete": true } }
 ```
+
+`truncated` (M09 continuation) is true when the scan hit its 20 000-row cap.
+The scan is ordered `detected_at DESC`, so truncation always drops the OLDEST
+detections: every figure then describes the newest 20 000 and consumers render
+them as lower bounds (the UI appends `+`).
 
 `conversion_rate` is converted ÷ (converted + dismissed + expired), and `null`
 when nothing is resolved yet. No revenue is claimed.

@@ -50,8 +50,12 @@ export default function OpportunitySummaryPanel({
 
   const { by_status: byStatus, converted_outcomes: outcomes } = data;
   const resolved = byStatus.CONVERTED + byStatus.DISMISSED + byStatus.EXPIRED;
-  const bounded = !outcomes.complete;
-  const plus = (n: number) => `${formatCount(n, language)}${bounded ? "+" : ""}`;
+  // M2: the scan cap truncates the funnel itself (newest-first), so EVERY
+  // figure — not only outcomes — becomes a visible lower bound.
+  const truncated = data.truncated === true;
+  const bounded = truncated || !outcomes.complete;
+  const plus = (n: number) => `${formatCount(n, language)}${bounded && n > 0 ? '+' : ''}`;
+  const outcomePlus = (n: number) => `${formatCount(n, language)}${!outcomes.complete && n > 0 ? '+' : ''}`;
   const dismissEntries = Object.entries(data.dismissed_by_reason ?? {});
 
   return (
@@ -59,9 +63,14 @@ export default function OpportunitySummaryPanel({
       <h3 id="opportunity-summary-heading" className="mb-3 text-base font-semibold text-em-text-primary">
         {t("customer360.summary.title", { days: formatCount(days, language) })}
       </h3>
+      {truncated && (
+        <p className="mb-3 text-xs text-em-warning-700" role="note" data-testid="summary-scan-truncated">
+          {t("customer360.summary.scanTruncated", { cap: formatCount(20000, language) })}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
         <Card label={t("customer360.summary.detected")} definition={t("customer360.summary.detectedHelp")}>
-          <Value>{formatCount(data.detected, language)}</Value>
+          <Value>{plus(data.detected)}</Value>
         </Card>
         <Card label={t("customer360.summary.conversionRate")} definition={t("customer360.summary.conversionRateHelp")}>
           <Value>
@@ -95,9 +104,9 @@ export default function OpportunitySummaryPanel({
       <h4 className="mt-4 mb-2 text-sm font-semibold text-em-text-primary">{t("customer360.summary.funnel")}</h4>
       <ul className="flex flex-wrap gap-2 text-sm" aria-label={t("customer360.summary.funnel")}>
         {(["OPEN", "ACTIONED", "CONVERTED", "DISMISSED", "EXPIRED"] as const).map((status) => (
-          <li key={status} className="rounded-lg border border-em-border bg-em-bg-muted px-3 py-2 tabular-nums">
+          <li key={status} data-testid={`summary-funnel-${status}`} className="rounded-lg border border-em-border bg-em-bg-muted px-3 py-2 tabular-nums">
             <span className="text-em-text-secondary">{t(`customer360.filters.statuses.${status}`)}: </span>
-            <span className="font-medium text-em-text-primary">{formatCount(byStatus[status], language)}</span>
+            <span className="font-medium text-em-text-primary">{plus(byStatus[status])}</span>
           </li>
         ))}
       </ul>
@@ -119,16 +128,16 @@ export default function OpportunitySummaryPanel({
       )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Card label={t("customer360.summary.delivered")} definition={t("customer360.summary.deliveredHelp")}>
-          <Value>{plus(outcomes.delivered)}</Value>
+          <Value>{outcomePlus(outcomes.delivered)}</Value>
         </Card>
         <Card label={t("customer360.summary.returned")} definition={t("customer360.summary.returnedHelp")}>
-          <Value>{plus(outcomes.returned)}</Value>
+          <Value>{outcomePlus(outcomes.returned)}</Value>
         </Card>
         <Card label={t("customer360.summary.cancelled")} definition={t("customer360.summary.cancelledHelp")}>
-          <Value>{plus(outcomes.cancelled)}</Value>
+          <Value>{outcomePlus(outcomes.cancelled)}</Value>
         </Card>
         <Card label={t("customer360.summary.inProgress")} definition={t("customer360.summary.inProgressHelp")}>
-          <Value>{plus(outcomes.in_progress)}</Value>
+          <Value>{outcomePlus(outcomes.in_progress)}</Value>
         </Card>
       </div>
       <p className="mt-2 text-xs text-em-text-secondary">{t("customer360.summary.noRevenue")}</p>

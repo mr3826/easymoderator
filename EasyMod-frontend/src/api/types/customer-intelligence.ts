@@ -344,6 +344,8 @@ export interface ProductDemand {
 export interface OpportunitySummary {
   window_days: number;
   detected: number;
+  /** M2: true when the scan hit its 20000-row cap (newest-first) — every figure is a lower bound. */
+  truncated: boolean;
   by_status: Record<'OPEN' | 'ACTIONED' | 'CONVERTED' | 'DISMISSED' | 'EXPIRED', number>;
   by_strength: Record<'HIGH' | 'MEDIUM', number>;
   dismissed_by_reason: Record<string, number>;

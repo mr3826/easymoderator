@@ -37,7 +37,7 @@ describe('phone normalization and variants', () => {
     });
 
     test('variants cover the spellings orders are stored with', () => {
-        expect(phoneVariants('+8801711111111')).toEqual(['01711111111', '+8801711111111', '8801711111111']);
+        expect(phoneVariants('+8801711111111')).toEqual(['01711111111', '+8801711111111', '8801711111111', '1711111111']);
     });
 
     test('an invalid number never produces a variant, so it can never associate two records', () => {

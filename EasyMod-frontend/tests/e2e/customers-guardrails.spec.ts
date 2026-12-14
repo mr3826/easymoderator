@@ -193,7 +193,7 @@ async function setupRoutes(page: Page, options: { pilot?: boolean; legacyCustome
         // leads count rides the existing overview fixture (open_opportunities).
         if (path === '/api/customer-intelligence/opportunities/summary' && method === 'GET') {
             return route.fulfill({ json: json({
-                window_days: 30, detected: 4,
+                window_days: 30, detected: 4, truncated: false,
                 by_status: { OPEN: 1, ACTIONED: 1, CONVERTED: 2, DISMISSED: 0, EXPIRED: 0 },
                 by_strength: { HIGH: 3, MEDIUM: 1 },
                 dismissed_by_reason: {},

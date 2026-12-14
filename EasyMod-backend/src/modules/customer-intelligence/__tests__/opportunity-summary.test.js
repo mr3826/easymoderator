@@ -63,7 +63,27 @@ describe('opportunities summary — converted_outcomes', () => {
         expect(s.converted_outcomes).toEqual({
             delivered: 0, returned: 0, cancelled: 0, in_progress: 0, orders_scanned: 0, complete: true,
         });
+        expect(s.truncated).toBe(false);
         expect(orderFindAll).not.toHaveBeenCalled();
+    });
+
+    it('marks the WHOLE scan truncated (deterministic newest-first order) at the cap, not just outcomes (M2)', async () => {
+        const rows = Array.from({ length: 20000 }, (_, i) => opp({
+            status: i % 2 ? 'CONVERTED' : 'OPEN',
+            converted_order_id: null,
+        }));
+        const findAll = mockOpportunities(rows);
+        mockOrders([]);
+
+        const s = await opportunityService.summary('shop-1', { days: 90, now: new Date('2026-12-14T00:00:00Z') });
+
+        expect(s.truncated).toBe(true);
+        expect(s.converted_outcomes.complete).toBe(false);
+        // Deterministic scan window: newest detections first.
+        expect(findAll.mock.calls[0][0].order).toEqual([['detected_at', 'DESC'], ['id', 'ASC']]);
+        // Injectable clock: window edge derives from the passed now, not Date.now().
+        const since = findAll.mock.calls[0][0].where.detected_at[Op.gte];
+        expect(since.getTime()).toBe(Date.parse('2026-12-14T00:00:00Z') - 90 * 86400000);
     });
 
     it('computes conversion_rate over resolved only and keeps the additive shape stable', async () => {
@@ -83,7 +103,7 @@ describe('opportunities summary — converted_outcomes', () => {
         // 2 converted / 4 resolved = 0.5; the OPEN row does not dilute it.
         expect(s.conversion_rate).toBe(0.5);
         expect(Object.keys(s).sort()).toEqual([
-            'by_status', 'by_strength', 'converted_outcomes', 'conversion_rate', 'detected',
+            'by_status', 'by_strength', 'converted_outcomes', 'conversion_rate', 'detected', 'truncated',
             'dismissed_by_reason', 'median_minutes_to_action', 'median_minutes_to_order', 'window_days',
         ].sort());
         expect(s.by_status).toEqual({ OPEN: 1, ACTIONED: 0, CONVERTED: 2, DISMISSED: 1, EXPIRED: 1 });

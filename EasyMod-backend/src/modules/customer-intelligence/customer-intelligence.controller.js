@@ -77,7 +77,8 @@ const listOpportunities = async (req, res, next) => {
 
 const opportunitySummary = async (req, res, next) => {
     try {
-        const data = await opportunityService.summary(shopIdOf(req), req.query);
+        // Only the validated window is forwarded; the scan clock stays server-side.
+        const data = await opportunityService.summary(shopIdOf(req), { days: req.query.days });
         res.json({ success: true, data });
     } catch (error) {
         next(error);

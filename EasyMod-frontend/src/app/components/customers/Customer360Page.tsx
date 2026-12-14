@@ -165,7 +165,13 @@ function CustomerList({
       setTotal(result.total);
       setSegmentMeta({
         definition: result.segment ? result.segment_definition : undefined,
-        lowerBound: Boolean(result.segment) && result.segment_coverage?.complete === false,
+        // M3: membership is a lower bound when EITHER the candidate scan OR
+        // the shared order scan truncated — a missed member has no row to
+        // carry its own '+'.
+        lowerBound: Boolean(result.segment) && (
+          result.segment_coverage?.complete === false
+          || result.segment_coverage?.order_coverage_complete === false
+        ),
         definitions: result.segment_definitions,
       });
       setState("ready");
@@ -482,7 +488,9 @@ export default function Customer360Page() {
   const segmentParam = SEGMENT_CHIPS.includes(params.get("segment") as CustomerSegment)
     ? (params.get("segment") as CustomerSegment)
     : "";
-  const [segment, setSegment] = useState<CustomerSegment | "">("");
+  // Deep link is the initial value (L6): the first fetch is already scoped,
+  // no unfiltered flash. The effect keeps state synced on later URL changes.
+  const [segment, setSegment] = useState<CustomerSegment | "">(segmentParam);
   // ?segment= is the only source of truth — keep the state synced so the list,
   // chips and the shared enrichment always agree.
   useEffect(() => { setSegment(segmentParam); }, [segmentParam]);
@@ -585,7 +593,9 @@ export default function Customer360Page() {
     setParams(nextParams, { replace: true });
   };
 
-  const hasFilters = Boolean(searchInput.trim() || phoneInput.trim() || channelFilter !== "all");
+  // L7: a segment IS a filter — the clear affordance and the empty-state
+  // message must agree with it.
+  const hasFilters = Boolean(searchInput.trim() || phoneInput.trim() || channelFilter !== "all") || Boolean(segment);
   const openOpportunityCount = opportunityCount ?? (overviewState.state === "ready"
     ? overviewState.data?.open_opportunities ?? null
     : null);
@@ -763,7 +773,7 @@ export default function Customer360Page() {
                 {CUSTOMER_CHANNELS.map((channel) => <option key={channel} value={channel}>{t(`customers.channels.${channel}`, { defaultValue: channel === "instagram" ? "Instagram" : channel })}</option>)}
               </select>
               {hasFilters && (
-                <EmButton variant="secondary" onClick={() => { setSearchInput(""); setPhoneInput(""); setChannelFilter("all"); }} className="gap-1.5">
+                <EmButton variant="secondary" onClick={() => { setSearchInput(""); setPhoneInput(""); setChannelFilter("all"); selectSegment(""); }} className="gap-1.5">
                   <X className="h-4 w-4" aria-hidden="true" />{t("customers.clearFilters")}
                 </EmButton>
               )}
@@ -779,7 +789,7 @@ export default function Customer360Page() {
               channel={channelFilter}
               segment={segment}
               refreshKey={refreshKey}
-              hasFilters={hasFilters || Boolean(segment)}
+              hasFilters={hasFilters}
               canDelete={canDelete}
               onEdit={(customer) => {
                 setCreateOpen(false);

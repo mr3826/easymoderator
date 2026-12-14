@@ -53,3 +53,64 @@ No migrations (88), no new flags, no writes to orders/customers/identity, no cla
 semantics, no workflow edits, no ai/consent changes, no automatic sends, no threshold tuning.
 PR2 adds no nav badge (documented in `useNavBadges`), no tab renames, no route-level
 permission changes — every new read stays behind the existing pilot gate + JWT shop binding.
+
+## Independent review round (security + adversarial, 2026-12-14)
+
+Two read-only reviewer subagents ran against the merged+PR2 diff.
+
+**Security review:** no HIGH. All 3 MEDIUM remediated in commit 4a5ac29d — (M1)
+activation now enforces the documented NODE_ENV=production refusal; (M2) session
+logout moved into a single try/finally covering EVERY authenticated exit path
+(flag tracks real signin success); (M3) the verification battery off-mode
+cross-tenant probe now expects the router-gate 409 (middleware order: feature
+gate precedes controller 404) — as written it could never pass flag-off, and the
+unit mock was aligned to the same order. NIT: findAmbiguousPhoneOwners got a
+defensive 2000-row cap. Tenant scoping, include double-binding, PII-free
+logs/metrics, ADR-0005/0008/0009 posture, openapi/validator parity and script
+secret hygiene were explicitly checked and passed.
+
+**Adversarial review:** 1 HIGH + 4 MEDIUM, all remediated on this branch:
+
+- **H1 (double-conversion via non-canonical co-owner spelling):** the fan-out in
+  loadOrdersForCustomers is normalization-complete (phones keyed by
+  normalizeBdMobile) while the variant IN-queries are not. Fix: fan-out rows now
+  carry phone_match_ambiguous when owners>1, convertLiveOpportunities treats the
+  flag OR owners>1 as ambiguous, and phoneVariants() gained the zero-stripped
+  form 1XXXXXXXXX (the exact spelling phoneSearchConditions already treats as the
+  same number) so hook + owner-count + order-scope all see it. New integration
+  pin: co-owner stored as 1711111111 converts NOTHING (hook 0, sweep ambiguous).
+  Residual (documented): stored phones with internal punctuation beyond the
+  variant set need a normalized generated column — deferred (migration-free
+  mission).
+- **M2 (summary cap only bounded outcomes):** scan ordered detected_at DESC + id
+  (deterministic newest-N), top-level truncated flag, summary() takes a now clock
+  (controller forwards only validated days), FE bounds detected/funnel chips too
+  and renders a scan-truncated note; openapi + 04-api document it.
+- **M3 (segment membership silently bounded by order-scan truncation):** FE
+  lowerBound now ORs segment_coverage.complete and order_coverage_complete.
+- **M4 (sweep conversion read silently capped):** convertLiveOpportunities uses
+  the coverage variant; scanTruncated flows into detector result +
+  conversion_scan_truncated_shops aggregate.
+- **M5 (raw enum codes on history rows):** ORDER_CREATED / NO_ACTIVITY /
+  NO_ORDER_AFTER_FOLLOW_UP / UNKNOWN labels added en+bn.
+- Correctness LOW/NIT: POST-merge keeps contactability/expires/customer (L5);
+  ?segment= deep link no longer flashes the unfiltered first page (L6);
+  clearFilters resets the segment and counts it as a filter (L7); item quantity
+  guard finite/>0 (L8); rotationWindow non-finite clock guard (L4); suppression
+  sweep ordered oldest-live-first + capped log (L3); runStartedAt uses real wall
+  clock for the no-resurrection window (L2); deterministic (non-ICU) tiebreakers
+  (N1); raw-count plural convention + {{n}} interpolation so Bengali numerals
+  keep formatting (N4); plus() never renders a vacuous 0+ (N6); unused param
+  removed from findAmbiguousPhoneOwners (N2).
+
+Recorded follow-ups (not fixed here, both honest and bounded):
+L9 — dashboard leads source re-reads status+overview at the 60s pulse cadence;
+the overview read is the heaviest dashboard source — a slower dedicated cadence
+(~300s, courier-style) is worth a scoped follow-up once pilot traffic exists.
+L10 — join-path order_coverage_complete is per-page while scan-path is per-scan;
+the same field covers different populations. Now surfaced identically (M3) but
+worth unifying if segments ever page server-side.
+
+Validation after remediation: backend 62 suites / 844 tests PASS; full vitest
+2086/2086 PASS; Playwright customers-guardrails + customer-intelligence +
+dashboard-commerce-signals 39/39 PASS (workers=1); locale parity re-verified.

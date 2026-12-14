@@ -99,7 +99,7 @@ export default function ProductDemandTable({
                   <td className="px-4 py-3 text-xs text-em-text-secondary">
                     {line.variants.length === 0
                       ? t("customer360.demand.noVariants")
-                      : line.variants.map((v) => `${v.variant_id.slice(0, 8)} · ${t("customer360.demand.variantOrders", { count: formatCount(v.ordered_units, language) })}`).join(" / ")}
+                      : line.variants.map((v) => `${v.variant_id.slice(0, 8)} · ${t("customer360.demand.variantOrders", { count: v.ordered_units, n: formatCount(v.ordered_units, language) })}`).join(" / ")}
                   </td>
                 </tr>
               ))}
@@ -109,7 +109,7 @@ export default function ProductDemandTable({
       )}
 
       <p className="mt-3 text-xs text-em-text-secondary" data-testid="demand-variant-questions">
-        {t("customer360.demand.variantQuestions", { count: formatCount(data.variant_questions.opportunities, language) })}
+        {t("customer360.demand.variantQuestions", { count: data.variant_questions.opportunities, n: formatCount(data.variant_questions.opportunities, language) })}
         {" "}{data.variant_questions.linked_to_products === false && t("customer360.demand.variantQuestionsUnlinked")}
       </p>
       <p className="mt-1 text-xs text-em-text-secondary" data-testid="demand-coverage">

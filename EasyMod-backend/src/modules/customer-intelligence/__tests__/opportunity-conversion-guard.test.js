@@ -119,7 +119,7 @@ describe('CI-01 sweep guard — convertLiveOpportunities', () => {
 
         const result = await opportunityService.convertLiveOpportunities('shop-1');
 
-        expect(result).toEqual({ converted: 0, ambiguousSkipped: 2 });
+        expect(result).toEqual({ converted: 0, ambiguousSkipped: 2, scanTruncated: false });
         expect(entities.CustomerOpportunity.update).not.toHaveBeenCalled();
         expect(metrics.increment).toHaveBeenCalledWith('opportunity.conversion_ambiguous');
     });
@@ -137,7 +137,7 @@ describe('CI-01 sweep guard — convertLiveOpportunities', () => {
 
         const result = await opportunityService.convertLiveOpportunities('shop-1');
 
-        expect(result).toEqual({ converted: 1, ambiguousSkipped: 0 });
+        expect(result).toEqual({ converted: 1, ambiguousSkipped: 0, scanTruncated: false });
     });
 
     test('ambiguous PHONE_MATCH candidate is skipped in favor of a linked candidate', async () => {

@@ -1160,14 +1160,18 @@
       "NO_INBOUND_MESSAGE": "কাস্টমার কখনো মেসেজ করেননি",
       "NOT_A_MESSAGING_CHANNEL": "মেসেজিং চ্যানেল নয়"
     },
-    "resolutionReasons": {
-      "NOT_INTERESTED": "আগ্রহী নন",
-      "ALREADY_HANDLED": "আগেই সম্পন্ন",
-      "NOT_A_REAL_REQUEST": "আসল অনুরোধ নয়",
-      "OTHER": "অন্যান্য",
-      "OPTED_OUT": "কাস্টমার মেসেজ বন্ধ করেছেন",
-      "CUSTOMER_DECLINED": "কাস্টমার অস্বীকার করেছেন"
-    },
+      "resolutionReasons": {
+        "NOT_INTERESTED": "আগ্রহী নন",
+        "ALREADY_HANDLED": "আগেই সম্পন্ন",
+        "NOT_A_REAL_REQUEST": "আসল অনুরোধ নয়",
+        "OTHER": "অন্যান্য",
+        "OPTED_OUT": "কাস্টমার মেসেজ বন্ধ করেছেন",
+        "CUSTOMER_DECLINED": "কাস্টমার অস্বীকার করেছেন",
+        "ORDER_CREATED": "অর্ডার হয়েছে",
+        "NO_ACTIVITY": "চুপ হয়ে গেছে",
+        "NO_ORDER_AFTER_FOLLOW_UP": "ফলো-আপের পর অর্ডার হয়নি",
+        "UNKNOWN": "কারণ রেকর্ড নেই"
+      },
     "summary": {
       "title": "লিডের ফলাফল — গত {{days}} দিন",
       "window": "সময়সীমা",
@@ -1176,6 +1180,7 @@
       "funnel": "লিডগুলোর কী হয়েছে",
       "unavailable": "লিড পরিসংখ্যান এখন পাওয়া যাচ্ছে না।",
       "unavailableRate": "পাওয়া যাচ্ছে না",
+      "scanTruncated": "লিডের ইতিহাস {{cap}} রেকর্ডের স্ক্যান ছাড়িয়ে গেছে। নিচের সংখ্যাগুলো সাম্প্রতিকতম লিড নিয়ে এবং কমপক্ষে এত (+)।",
       "detected": "লিড পাওয়া গেছে",
       "detectedHelp": "যেসব কাস্টমার কেনার শক্ত সিগন্যাল দিয়ে চুপ হয়ে গেছে। সিগন্যাল মাত্র শুরু, নিশ্চয়তা নয়।",
       "conversionRate": "লিড → অর্ডার",
@@ -1214,11 +1219,11 @@
       "deliveredUnits": "ডেলিভারিকৃত একক",
       "variants": "রেকর্ডকৃত ভ্যারিয়েন্ট",
       "noVariants": "—",
-      "variantOrders": "{{count}}টি অর্ডার",
+      "variantOrders": "{{n}}টি অর্ডার",
       "deleted": "মুছে গেছে",
       "deletedProduct": "মুছে যাওয়া পণ্য",
       "deletedHelp": "পণ্যটি মুছে গেলেও রেকর্ডকৃত নাম ও চাহিদা সত্য থাকে।",
-      "variantQuestions": "{{count}}টি লিডে সাইজ/রং বা অন্য ভ্যারিয়েন্টের প্রশ্ন হয়েছে",
+      "variantQuestions": "{{n}}টি লিডে সাইজ/রং বা অন্য ভ্যারিয়েন্টের প্রশ্ন হয়েছে",
       "variantQuestionsUnlinked": "এই প্রশ্নগুলো নির্দিষ্ট কোনো পণ্যের সাথে যুক্ত নয়।",
       "coverage": "{{opportunities}}টি লিড সিগন্যাল, {{events}}টি স্টোরফ্রন্ট ইভেন্ট, {{orders}}টি অর্ডার স্ক্যান হয়েছে।",
       "coveragePartial": "একটি স্ক্যান সীমায় পৌঁছেছে — নিচের সংখ্যাগুলো কমপক্ষে এত (+)।",
