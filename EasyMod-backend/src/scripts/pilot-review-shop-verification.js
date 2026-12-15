@@ -20,7 +20,10 @@
  */
 
 const env = process.env;
-const API = env.API_INTERNAL_BASE_URL || 'http://127.0.0.1:3000';
+// The seed workflow executes this inside a fresh `docker run` container where
+// 127.0.0.1 has no API — the battery must ride the real production edge, same
+// as the browser does. Local/lab runs can still override explicitly.
+const API = env.PILOT_VERIFY_API_URL || env.API_URL || 'http://127.0.0.1:3000';
 const APP_URL = env.APP_URL || 'https://app.easymod.tech';
 const MERCHANT_EMAIL = 'merchant@easymod.tech';
 
