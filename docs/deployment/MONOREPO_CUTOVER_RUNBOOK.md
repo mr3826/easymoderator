@@ -215,3 +215,70 @@ checks before the next cutover.
 
 The placeholders above are operator inputs, not credentials and must never be
 replaced in committed documentation.
+
+## Release-window preflight (`release-window-plan`)
+
+Before ANY two-stage dispatch, generate the plan from live facts instead of
+reconstructing digest relationships by hand (the 2026-12-14/15 window proved
+why — three fail-closed dispatches came from manual input mistakes):
+
+```bash
+node EasyMod-backend/scripts/release-window-plan.js \
+  --candidate <full-main-sha> \
+  --floor-backend sha256:<qualified-floor-be> --floor-frontend sha256:<qualified-floor-fe> \
+  --ssh-target ubuntu@<host> --ssh-key ~/.ssh/easymod_oci_deploy \
+  --owner <agent-id> [--claim-lease]
+```
+
+It verifies: candidate == main tip; exact-SHA qualification lanes + Security
+Scan; candidate `:sha` tags resolve to arm64 images whose revision labels
+equal the candidate (host pull, content-addressed); the floor pair is
+reader-only, arm64 and an ancestor of the candidate; the running incumbent is
+classified (floor / candidate / other writer); lease-based exclusive ownership
+(plain `docker rmi` only — force-remove detaches `RepoDigests` from running
+images and breaks the deploy guard); competing release runs; live gate and
+runtime baseline. Output: complete Stage 1 (unless already on floor) and Stage
+2 `workflow_dispatch` input JSONs, or fail-closed blockers BEFORE dispatch.
+Floor digests are inputs from the last receipt (never re-derived from "latest",
+which is a writer). After deploying, the lease is released (`--release-lease`).
+
+### Why the two-stage (floor rehearsal → paired promotion) contract is kept
+
+Evaluation 2026-12-15, per the CI/CD recovery mission §6. The guard set is
+intentional, not accidental:
+
+1. Stage 2 requires `expected_rollback_*` == the pair RUNNING on the host
+   (rehearsal proof — the deploy job refuses to promote when the live
+   containers drifted from the rehearsed rollback state).
+2. Stage 2 additionally requires that rollback revision to be READER-ONLY
+   (no `reply-confidence.service.js` writer surface) and a merge-base ancestor
+   of the candidate, and re-verifies the candidate carries the writer
+   projection.
+
+Together they guarantee every promotion is preceded by a proven, healthy
+restore to a recovery revision that cannot leak writer-AI behaviour — the
+property the reader/writer split exists for (hardened message projection,
+reply-confidence gating). Replacing it with "promote directly, roll back to
+the previous writer" would delete the rehearsal and let a promotion roll back
+onto an image whose reader-safety was never re-proven in production. The
+original reader/writer transition is ALSO the reason the current floor
+(ad79cd9c lineage) is older than recent writer releases — trimming the
+contract is an architecture exception requiring independent security review;
+it was NOT taken. Operational fragility instead moved into tooling: the
+preflight above emits the exact inputs, and the guard messages now have a
+documented failure-class table (this receipt + 07-receipt incident notes).
+
+### Failure-aware retry policy (window-observed classes)
+
+| Class | Signature | Disposition |
+| --- | --- | --- |
+| Deterministic test failure | `Customer360.test.tsx` async pin | fix source; never rerun |
+| Invalid two-stage inputs | "rehearsed rollback digest", "not a reader-only recovery revision" | re-run preflight; restore floor first; never swap writer for floor |
+| Security/compat rejection | projection/ancestor guard errors | satisfy the contract or stop — do not widen inputs |
+| Transient infra | QEMU `signal 4 (Illegal instruction)` exit 132 in emulated arm64 layer; runner cache collisions | bounded targeted retry of THAT job; if the head moved, qualify the new head instead (superseded) |
+| Host state drift | "running services are not backed by content-addressed images" | re-pull the running digests (restores `RepoDigests`, no restart); investigate which tool force-removed tags |
+| Flaky lane on exact SHA | rerun flips success/failure, no source delta | one full rerun max per head, then root-cause |
+
+Reuse (`reuse_qualification=true`) is honored only when the qualification
+record is still valid per `verify-candidate-qualification.js` TTL/security
+rules — the platform enforces this server-side; never hand-approve around it.

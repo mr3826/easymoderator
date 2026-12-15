@@ -114,3 +114,31 @@ worth unifying if segments ever page server-side.
 Validation after remediation: backend 62 suites / 844 tests PASS; full vitest
 2086/2086 PASS; Playwright customers-guardrails + customer-intelligence +
 dashboard-commerce-signals 39/39 PASS (workers=1); locale parity re-verified.
+
+## Deployment windows (2026-12-14/15) — see 07-receipt.md for the full record
+
+Two-stage paired promotions executed under ADR-0017 (arm -> dispatch -> approve
+-> verify -> disarm + read-back):
+
+| Stage | Run | Deployment | Result |
+| --- | --- | --- | --- |
+| Promotion A stage 1 restore-floor | 49387488735 | 8548208590 | success — host proven on floor pair |
+| Promotion A stage 2 paired -> a3663098 | 49389938093 | 8548740110 | success; full battery green |
+| Promotion B stage 1 restore-floor | 49412999565 | 8551308187 | success |
+| Promotion B stage 2 paired -> 78b0ebb4 | 49417411396 | 8552066207 | success; final runtime verified |
+| Fail-closed (no host change) | 49401547679, 49404888123 a1-a3, 49413991074 | — | invalid two-stage inputs / flaky lane / RepoDigests incident — every class root-caused in 07-receipt.md |
+| Seed re-dispatch | 49420479211 | 8552137854 | `META_REVIEW_SEED=PASS`, `PRODUCT_GROUNDING=PASS` (PR #392 idempotency proved live) |
+| Activation | enable 21:13:47 / disable 00:03:07 UTC | — | both audited `admin:pilot_features_update`; read-backs true/false |
+
+Post-window runtime: `78b0ebb4`, migrations 88, BE+worker @113a6c9a / FE @00ff65fe
+(== qualified digests), WEB_SESSIONS=true, AUTH-20=0, 0 ERROR log lines, all
+gated walls 401, M12 continuity (catalog 200 / unknown slug 404), sweep ticks
+10-min aligned (shops:1 with flag -> suppressed:1 at the opt-out tick ->
+shops:0 after disable). Synthetic chain: 3 fixtures, 2 conversions via real
+checkout (delivered + cancelled), 1 system suppression; zero non-review rows.
+Gate restored false + read-back; host lease released.
+
+Release tooling proven: `release-window-plan.js` (13 tests) — live run correctly
+collapsed to stage-2-only after the floor restore and flagged the incident;
+failure-class + retry table added to `docs/deployment/MONOREPO_CUTOVER_RUNBOOK.md`;
+architecture decision (keep two-stage) recorded there with evidence.
