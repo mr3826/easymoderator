@@ -241,6 +241,10 @@ export const router = createBrowserRouter([
 			{ path: "/orders", Component: withSuspense(Orders) },
 			{ path: "/customers", Component: withSuspense(Customers) },
 			{ path: "/customers/:customerId", Component: withSuspense(CustomerDetailPage) },
+			// M12 D8 (SF-15): Storefront promoted to a first-class workspace
+			// destination rendering the same manager. /manage-shop/storefront
+			// stays intact so existing bookmarks and the Settings hub keep working.
+			{ path: "/storefront", Component: withSuspense(StorefrontManager) },
 			{ path: "/knowledge", loader: () => redirect("/manage-shop/faqs") },
 			// Retired reports route: redirect bookmarks safely to the action-first dashboard.
 			{ path: "/reports", loader: () => redirect("/dashboard") },

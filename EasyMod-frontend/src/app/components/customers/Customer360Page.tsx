@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Loader2, Pencil, Search, Sparkles, Trash2, U
 import { MotionConfig } from "motion/react";
 import { toast } from "sonner";
 import { getCustomerOverview, listCustomers360, listOpportunities } from "@/api/domains/customer-intelligence";
-import type { Customer360ListItem, CustomerOverview, Opportunity } from "@/api/types/customer-intelligence";
+import type { Customer360ListItem, CustomerOverview, CustomerSegment, Opportunity, OpportunityListStatus, OpportunitySort, OpportunityStrength } from "@/api/types/customer-intelligence";
 import type { ChannelType } from "@/api/types/customer";
 import { apiClient } from "@/api";
 import { useAuth } from "@/features/auth/AuthProvider";
@@ -14,17 +14,29 @@ import { PageHeader } from "../dashboard/PageHeader";
 import { EmButton } from "../dashboard/EmButton";
 import RtoNetworkSettings from "../RtoNetworkSettings";
 import OpportunityCard from "./OpportunityCard";
+import InsightsTab from "./InsightsTab";
 import { formatCount, formatMoney, formatRelative, initialOf, stateStyles } from "./customerDisplay";
 import { normalizeBengaliDigits } from "@/shared/lib/normalizeBengaliDigits";
 import { CustomerDeleteDialog, CustomerRecordDialog, isDuplicateCustomerError, type CustomerRecordDraft } from "./CustomerRecordDialogs";
 
 const PAGE_SIZE = 20;
-type Tab = "all" | "opportunities";
-type ListStatus = { state: "loading" | "ready" | "error"; total: number };
+type Tab = "all" | "opportunities" | "insights";
+type ListStatus = {
+  state: "loading" | "ready" | "error";
+  total: number;
+  lowerBound?: boolean;
+  definitions?: Record<CustomerSegment, string>;
+};
 type OverviewState = { state: "loading" | "ready" | "error"; data: CustomerOverview | null };
 type CustomerChannelFilter = ChannelType | "all";
 
 const CUSTOMER_CHANNELS: ChannelType[] = ["facebook", "instagram", "messenger", "telegram", "webchat", "manual"];
+
+// CI-06 chips. Definitions and coverage come from the SERVER per response —
+// the labels here are UI names only, never a second definition authority.
+const SEGMENT_CHIPS: CustomerSegment[] = [
+  "repeat_buyer", "new_buyer", "interested", "inactive", "follow_up_due", "returned_history",
+];
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [debounced, setDebounced] = useState(value);
@@ -91,6 +103,7 @@ function CustomerList({
   search,
   phone,
   channel,
+  segment,
   refreshKey,
   hasFilters,
   canDelete,
@@ -101,6 +114,7 @@ function CustomerList({
   search: string;
   phone: string;
   channel: CustomerChannelFilter;
+  segment: CustomerSegment | "";
   refreshKey: number;
   hasFilters: boolean;
   canDelete: boolean;
@@ -115,10 +129,19 @@ function CustomerList({
   const [rows, setRows] = useState<Customer360ListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [segmentMeta, setSegmentMeta] = useState<{
+    definition?: string; lowerBound: boolean; definitions?: Record<CustomerSegment, string>;
+  } | null>(null);
   const requestRef = useRef(0);
 
-  useEffect(() => setPage(1), [search, phone, channel]);
-  useEffect(() => { onStatus?.({ state, total }); }, [state, total, onStatus]);
+  useEffect(() => setPage(1), [search, phone, channel, segment]);
+  useEffect(() => {
+    onStatus?.({
+      state, total,
+      lowerBound: segmentMeta?.lowerBound,
+      definitions: segmentMeta?.definitions,
+    });
+  }, [state, total, segmentMeta, onStatus]);
 
   const load = useCallback(async () => {
     const request = ++requestRef.current;
@@ -130,6 +153,7 @@ function CustomerList({
         search: search || undefined,
         phone: phone || undefined,
         channel_type: channel === "all" ? undefined : channel,
+        segment: segment || undefined,
       });
       if (request !== requestRef.current) return;
       const lastPage = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
@@ -139,6 +163,17 @@ function CustomerList({
       }
       setRows(result.data);
       setTotal(result.total);
+      setSegmentMeta({
+        definition: result.segment ? result.segment_definition : undefined,
+        // M3: membership is a lower bound when EITHER the candidate scan OR
+        // the shared order scan truncated — a missed member has no row to
+        // carry its own '+'.
+        lowerBound: Boolean(result.segment) && (
+          result.segment_coverage?.complete === false
+          || result.segment_coverage?.order_coverage_complete === false
+        ),
+        definitions: result.segment_definitions,
+      });
       setState("ready");
     } catch {
       if (request !== requestRef.current) return;
@@ -146,7 +181,7 @@ function CustomerList({
       setTotal(0);
       setState("error");
     }
-  }, [page, search, phone, channel, refreshKey]);
+  }, [page, search, phone, channel, segment, refreshKey]);
 
   useEffect(() => {
     void load();
@@ -171,14 +206,28 @@ function CustomerList({
   }
   if (!rows.length) {
     return (
-      <div className="rounded-2xl border border-em-border bg-em-bg-surface p-10 text-center">
-        <Users className="mx-auto mb-3 h-12 w-12 text-em-text-secondary" aria-hidden="true" />
-        <p className="text-em-text-secondary">{hasFilters ? t("customer360.emptySearch") : t("customer360.empty")}</p>
+      <div>
+        {segmentMeta?.definition && (
+          <p className="mb-3 text-xs text-em-text-secondary" data-testid="customer-segment-notice">
+            {segmentMeta.definition}
+            {segmentMeta.lowerBound && ` ${t("customer360.segments.lowerBound")}`}
+          </p>
+        )}
+        <div className="rounded-2xl border border-em-border bg-em-bg-surface p-10 text-center">
+          <Users className="mx-auto mb-3 h-12 w-12 text-em-text-secondary" aria-hidden="true" />
+          <p className="text-em-text-secondary">{hasFilters ? t("customer360.emptySearch") : t("customer360.empty")}</p>
+        </div>
       </div>
     );
   }
 
   const open = (id: string) => navigate(`/customers/${encodeURIComponent(id)}`);
+  const segmentNotice = segmentMeta && (
+    <p className="mb-3 text-xs text-em-text-secondary" data-testid="customer-segment-notice">
+      {segmentMeta.definition}
+      {segmentMeta.lowerBound && ` ${t("customer360.segments.lowerBound")}`}
+    </p>
+  );
   const channelLabel = (value: ChannelType) => t(`customers.channels.${value}`, { defaultValue: value === "instagram" ? "Instagram" : value });
   const ordersCountLabel = (customer: Customer360ListItem) => t("customer360.ordersCount", {
     delivered: `${formatCount(customer.delivered_orders, language)}${customer.order_coverage?.complete === false ? "+" : ""}`,
@@ -195,6 +244,7 @@ function CustomerList({
 
   return (
     <>
+      {segmentNotice}
       <ul className="space-y-3 md:hidden" data-testid="customer-list-mobile">
         {rows.map((customer) => (
           <li key={customer.id} className="rounded-2xl border border-em-border bg-em-bg-surface shadow-sm">
@@ -279,55 +329,127 @@ function CustomerList({
 }
 
 function OpportunityList({ onCount }: { onCount: (n: number | null) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = i18n?.language ?? "en";
+  const [status, setStatus] = useState<OpportunityListStatus>("LIVE");
+  const [strength, setStrength] = useState<OpportunityStrength | "">("");
+  const [sort, setSort] = useState<OpportunitySort>("priority");
+  const [sortDefinition, setSortDefinition] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<Opportunity[]>([]);
   const [total, setTotal] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
 
+  useEffect(() => setPage(1), [status, strength, sort]);
+
   const load = useCallback(async () => {
     setState("loading");
     onCount(null);
     try {
-      const result = await listOpportunities({ status: "LIVE", page, pageSize: PAGE_SIZE });
+      const result = await listOpportunities({
+        status,
+        strength: strength || undefined,
+        sort,
+        page,
+        pageSize: PAGE_SIZE,
+      });
       setRows(result.data);
       setTotal(result.total);
-      onCount(result.total);
+      setSortDefinition(result.sort_definition ?? null);
+      // The tab badge means LIVE leads: only the unfiltered live query updates it.
+      if (status === "LIVE" && !strength) onCount(result.total);
       setState("ready");
     } catch {
       setState("error");
     }
-  }, [page, onCount]);
+  }, [page, status, strength, sort, onCount]);
 
   useEffect(() => { void load(); }, [load]);
 
+  const filterBar = (
+    <div className="flex flex-wrap items-center gap-2" data-testid="opportunity-filters">
+      <label className="flex items-center gap-2 text-sm text-em-text-secondary">
+        {t("customer360.filters.status")}
+        <select
+          value={status}
+          onChange={(event) => setStatus(event.target.value as OpportunityListStatus)}
+          aria-label={t("customer360.filters.status")}
+          className="min-h-11 rounded-xl border border-em-border bg-em-bg-surface px-3 text-sm text-em-text-primary focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light"
+        >
+          {(["LIVE", "OPEN", "ACTIONED", "RESOLVED", "CONVERTED", "DISMISSED", "EXPIRED"] as OpportunityListStatus[]).map((key) => (
+            <option key={key} value={key}>{t(`customer360.filters.statuses.${key}`)}</option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-2 text-sm text-em-text-secondary">
+        {t("customer360.filters.strength")}
+        <select
+          value={strength}
+          onChange={(event) => setStrength(event.target.value as OpportunityStrength | "")}
+          aria-label={t("customer360.filters.strength")}
+          className="min-h-11 rounded-xl border border-em-border bg-em-bg-surface px-3 text-sm text-em-text-primary focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light"
+        >
+          <option value="">{t("customer360.filters.anyStrength")}</option>
+          <option value="HIGH">{t("customer360.strength.HIGH")}</option>
+          <option value="MEDIUM">{t("customer360.strength.MEDIUM")}</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-2 text-sm text-em-text-secondary">
+        {t("customer360.filters.sort")}
+        <select
+          value={sort}
+          onChange={(event) => setSort(event.target.value as OpportunitySort)}
+          aria-label={t("customer360.filters.sort")}
+          title={sortDefinition ?? undefined}
+          className="min-h-11 rounded-xl border border-em-border bg-em-bg-surface px-3 text-sm text-em-text-primary focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light"
+        >
+          <option value="priority">{t("customer360.filters.sorts.priority")}</option>
+          <option value="recent">{t("customer360.filters.sorts.recent")}</option>
+        </select>
+      </label>
+      {sortDefinition && (
+        <p className="basis-full text-xs text-em-text-secondary" data-testid="opportunity-sort-definition">{sortDefinition}</p>
+      )}
+    </div>
+  );
+
   if (state === "loading") {
     return (
-      <div className="bg-em-bg-surface rounded-2xl border border-em-border p-10 text-center" role="status">
-        <Loader2 className="w-8 h-8 animate-spin text-em-violet-700 mx-auto mb-3" />
+      <div className="space-y-3">
+        {filterBar}
+        <div className="bg-em-bg-surface rounded-2xl border border-em-border p-10 text-center" role="status">
+          <Loader2 className="w-8 h-8 animate-spin text-em-violet-700 mx-auto mb-3" />
+        </div>
       </div>
     );
   }
   if (state === "error") {
     return (
-      <div className="bg-em-bg-surface rounded-2xl border border-em-danger-700/20 p-8 text-center" role="alert">
-        <p className="text-em-danger-700 font-medium mb-3">{t("customer360.loadFailed")}</p>
-        <button type="button" onClick={() => void load()} className="px-4 py-2 rounded-lg bg-em-midnight-900 text-white text-sm">
-          {t("customer360.retry")}
-        </button>
+      <div className="space-y-3">
+        {filterBar}
+        <div className="bg-em-bg-surface rounded-2xl border border-em-danger-700/20 p-8 text-center" role="alert">
+          <p className="text-em-danger-700 font-medium mb-3">{t("customer360.loadFailed")}</p>
+          <button type="button" onClick={() => void load()} className="px-4 py-2 rounded-lg bg-em-midnight-900 text-white text-sm">
+            {t("customer360.retry")}
+          </button>
+        </div>
       </div>
     );
   }
   if (!rows.length) {
     return (
-      <div className="bg-em-bg-surface rounded-2xl border border-em-border p-10 text-center">
-        <Sparkles className="w-12 h-12 text-em-text-secondary mx-auto mb-3" aria-hidden="true" />
-        <p className="text-em-text-secondary max-w-md mx-auto">{t("customer360.emptyOpportunities")}</p>
+      <div className="space-y-3">
+        {filterBar}
+        <div className="bg-em-bg-surface rounded-2xl border border-em-border p-10 text-center">
+          <Sparkles className="w-12 h-12 text-em-text-secondary mx-auto mb-3" aria-hidden="true" />
+          <p className="text-em-text-secondary max-w-md mx-auto">{t("customer360.emptyOpportunities")}</p>
+        </div>
       </div>
     );
   }
   return (
-    <>
+    <div className="space-y-3">
+      {filterBar}
       <div className="grid gap-3 lg:grid-cols-2" data-testid="opportunity-list">
         {rows.map((opportunity) => (
           <OpportunityCard
@@ -335,20 +457,21 @@ function OpportunityList({ onCount }: { onCount: (n: number | null) => void }) {
             opportunity={opportunity}
             onChanged={(updated) => {
               const stillLive = updated.status === "OPEN" || updated.status === "ACTIONED";
-              setRows((prev) => (stillLive
-                ? prev.map((o) => (o.id === updated.id ? updated : o))
-                : prev.filter((o) => o.id !== updated.id)));
-              if (!stillLive) {
+              if (status === "LIVE" && !stillLive) {
+                // Live view: the row left the set.
+                setRows((prev) => prev.filter((o) => o.id !== updated.id));
                 const next = Math.max(0, total - 1);
                 setTotal(next);
                 onCount(next);
+              } else {
+                setRows((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
               }
             }}
           />
         ))}
       </div>
       <Pagination page={page} total={total} onPage={setPage} />
-    </>
+    </div>
   );
 }
 
@@ -359,7 +482,18 @@ export default function Customer360Page() {
   const [params, setParams] = useSearchParams();
   const { currentShop } = useAuth();
   const canDelete = ["owner", "admin"].includes(String(currentShop?.role ?? "").toLowerCase());
-  const tab: Tab = params.get("tab") === "opportunities" ? "opportunities" : "all";
+  const tab: Tab = ["opportunities", "insights"].includes(String(params.get("tab")))
+    ? (params.get("tab") as Tab)
+    : "all";
+  const segmentParam = SEGMENT_CHIPS.includes(params.get("segment") as CustomerSegment)
+    ? (params.get("segment") as CustomerSegment)
+    : "";
+  // Deep link is the initial value (L6): the first fetch is already scoped,
+  // no unfiltered flash. The effect keeps state synced on later URL changes.
+  const [segment, setSegment] = useState<CustomerSegment | "">(segmentParam);
+  // ?segment= is the only source of truth — keep the state synced so the list,
+  // chips and the shared enrichment always agree.
+  useEffect(() => { setSegment(segmentParam); }, [segmentParam]);
   const [searchInput, setSearchInput] = useState("");
   const [phoneInput, setPhoneInput] = useState("");
   const [channelFilter, setChannelFilter] = useState<CustomerChannelFilter>("all");
@@ -449,10 +583,19 @@ export default function Customer360Page() {
   const setTab = (next: Tab) => {
     const nextParams = new URLSearchParams(params);
     if (next === "all") nextParams.delete("tab"); else nextParams.set("tab", next);
+    nextParams.delete("segment");
     setParams(nextParams, { replace: true });
   };
 
-  const hasFilters = Boolean(searchInput.trim() || phoneInput.trim() || channelFilter !== "all");
+  const selectSegment = (next: CustomerSegment | "") => {
+    const nextParams = new URLSearchParams(params);
+    if (next === "") nextParams.delete("segment"); else nextParams.set("segment", next);
+    setParams(nextParams, { replace: true });
+  };
+
+  // L7: a segment IS a filter — the clear affordance and the empty-state
+  // message must agree with it.
+  const hasFilters = Boolean(searchInput.trim() || phoneInput.trim() || channelFilter !== "all") || Boolean(segment);
   const openOpportunityCount = opportunityCount ?? (overviewState.state === "ready"
     ? overviewState.data?.open_opportunities ?? null
     : null);
@@ -529,7 +672,7 @@ export default function Customer360Page() {
         <div className="space-y-3">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div role="tablist" aria-label={t("customer360.title")} className="inline-flex self-start rounded-xl border border-em-border bg-em-bg-surface p-1">
-            {(["all", "opportunities"] as Tab[]).map((key) => (
+            {(["all", "opportunities", "insights"] as Tab[]).map((key) => (
               <button
                 key={key}
                 id={`customers-tab-${key}`}
@@ -550,7 +693,7 @@ export default function Customer360Page() {
                   <span className={`ml-2 inline-flex min-w-[1.5rem] justify-center px-1.5 rounded-full text-xs ${
                     tab === key ? "bg-em-bg-surface/20" : "bg-em-success-100 text-em-success-700"
                   }`}>
-                    {formatCount(listStatus.total, language)}
+                    {formatCount(listStatus.total, language)}{listStatus.lowerBound ? "+" : ""}
                   </span>
                 )}
                 {key === "opportunities" && openOpportunityCount !== null && (
@@ -569,6 +712,31 @@ export default function Customer360Page() {
             </EmButton>
           )}
           </div>
+          {tab === "all" && (
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("customer360.segments.title")} data-testid="customer-segments">
+              <button
+                type="button"
+                onClick={() => selectSegment("")}
+                aria-pressed={segment === ""}
+                className={`px-3 py-1.5 rounded-full text-sm font-medium border ${segment === "" ? "bg-em-violet-600 text-white border-em-violet-600" : "border-em-border bg-em-bg-surface text-em-text-primary hover:bg-em-bg-muted"}`}
+              >
+                {t("customer360.segments.all")}
+              </button>
+              {SEGMENT_CHIPS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => selectSegment(segment === key ? "" : key)}
+                  aria-pressed={segment === key}
+                  title={listStatus.definitions?.[key]}
+                  data-testid={`customer-segment-${key}`}
+                  className={`px-3 py-1.5 rounded-full text-sm font-medium border ${segment === key ? "bg-em-violet-600 text-white border-em-violet-600" : "border-em-border bg-em-bg-surface text-em-text-primary hover:bg-em-bg-muted"}`}
+                >
+                  {t(`customer360.segments.${key}`)}
+                </button>
+              ))}
+            </div>
+          )}
           {tab === "all" && (
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_12rem_auto]">
               <div className="relative">
@@ -605,7 +773,7 @@ export default function Customer360Page() {
                 {CUSTOMER_CHANNELS.map((channel) => <option key={channel} value={channel}>{t(`customers.channels.${channel}`, { defaultValue: channel === "instagram" ? "Instagram" : channel })}</option>)}
               </select>
               {hasFilters && (
-                <EmButton variant="secondary" onClick={() => { setSearchInput(""); setPhoneInput(""); setChannelFilter("all"); }} className="gap-1.5">
+                <EmButton variant="secondary" onClick={() => { setSearchInput(""); setPhoneInput(""); setChannelFilter("all"); selectSegment(""); }} className="gap-1.5">
                   <X className="h-4 w-4" aria-hidden="true" />{t("customers.clearFilters")}
                 </EmButton>
               )}
@@ -619,6 +787,7 @@ export default function Customer360Page() {
               search={search}
               phone={phone}
               channel={channelFilter}
+              segment={segment}
               refreshKey={refreshKey}
               hasFilters={hasFilters}
               canDelete={canDelete}
@@ -630,7 +799,7 @@ export default function Customer360Page() {
               onDelete={setDeleteCustomer}
               onStatus={setListStatus}
             />
-          ) : <OpportunityList onCount={setOpportunityCount} />}
+          ) : tab === "opportunities" ? <OpportunityList onCount={setOpportunityCount} /> : <InsightsTab />}
         </div>
       </div>
     </div>

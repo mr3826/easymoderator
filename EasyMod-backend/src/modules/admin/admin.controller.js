@@ -78,6 +78,32 @@ exports.setShopStatus = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
+// M01 AUTH-01: operator account suspension lever (SUPER_ADMIN only). The
+// audit row and the credential invalidation share one transaction: if the
+// strict revocation cache cannot be confirmed the whole operation fails
+// closed with 503 — no half-suspended account, no un-audited suspension.
+exports.setUserStatus = async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    const { status } = req.body;
+    if (status === 'suspended' && String(userId) === String(req.user.userId)) {
+      throw new AppError('You cannot suspend your own account.', 400, 'ADMIN_SELF_SUSPENSION');
+    }
+    const { sequelize } = require('../../utils/database/database-setup');
+    const after = await sequelize.transaction(async (transaction) => {
+      const { before, after: next } = await adminService.setUserStatus(userId, status, { transaction });
+      await AuditService.logOperation({
+        userId: req.user.userId, shopId: null,
+        action: status === 'suspended' ? 'admin:suspend_user' : 'admin:reactivate_user',
+        resourceType: 'USER', resourceId: userId,
+        oldValues: before, newValues: next, ...auditCtx(req),
+      }, { transaction, required: true });
+      return next;
+    });
+    ok(res, after);
+  } catch (e) { next(e); }
+};
+
 exports.addCredits = async (req, res, next) => {
   try {
     const { shopId } = req.params;

@@ -127,6 +127,17 @@ export function localizedProductText(
   return { name, description };
 }
 
+export function productSearchText(product: StorefrontPublicProduct): string {
+  return [
+    product.name,
+    product.name_en,
+    product.name_bn,
+    product.description,
+    product.description_en,
+    product.description_bn,
+  ].filter((value): value is string => typeof value === "string").join(" ").toLowerCase();
+}
+
 export function getStorefrontErrorCode(error: unknown): string | undefined {
   if (!isObject(error)) return undefined;
   if (typeof error.code === "string") return error.code;
@@ -139,26 +150,79 @@ export function getStorefrontErrorCode(error: unknown): string | undefined {
 export function getStorefrontErrorStatus(error: unknown): number | undefined {
   if (!isObject(error)) return undefined;
   if (typeof error.statusCode === "number") return error.statusCode;
+  if (typeof error.status === "number") return error.status;
   const response = isObject(error.response) ? error.response : undefined;
+  if (typeof response?.statusCode === "number") return response.statusCode;
   return typeof response?.status === "number" ? response.status : undefined;
 }
 
-export function getStorefrontErrorMessage(error: unknown, fallback: string): string {
+interface LocalizedSystemMessage {
+  bn: string;
+  en: string;
+}
+
+// P1-3: every mapped system-error branch must speak the buyer/merchant locale —
+// a Bangla page can never surface a hardcoded English server-shape message.
+const SYSTEM_ERROR_MESSAGES: Record<"rate" | "unpublished" | "stock" | "price" | "product" | "conflict" | "badRequest", LocalizedSystemMessage> = {
+  rate: {
+    en: "Too many requests were received. Wait a moment before trying again.",
+    bn: "অনেকগুলো অনুরোধ এসেছে। একটু পরে আবার চেষ্টা করুন।",
+  },
+  unpublished: {
+    en: "This storefront is unpublished or is no longer available.",
+    bn: "এই স্টোরফ্রন্ট আনপাবলিশ বা আর পাওয়া যাচ্ছে না।",
+  },
+  stock: {
+    en: "Stock changed while you were checking out. Review the cart and try again.",
+    bn: "আপনার চেকআউটের সময় স্টক পরিবর্তন হয়েছে। কার্ট পর্যালোচনা করে আবার চেষ্টা করুন।",
+  },
+  price: {
+    en: "A product price changed. Review the current storefront prices and try again.",
+    bn: "একটি পণ্যের দাম পরিবর্তন হয়েছে। বর্তমান দামগুলো দেখে আবার চেষ্টা করুন।",
+  },
+  product: {
+    en: "A product in this cart is no longer available in this storefront. Refresh the page and review your cart.",
+    bn: "এই কার্টের একটি পণ্য আর এই স্টোরফ্রন্টে নেই। পেজ রিফ্রেশ করে কার্ট পর্যালোচনা করুন।",
+  },
+  conflict: {
+    en: "The cart could not be confirmed because product availability or price changed. Review the cart and try again.",
+    bn: "পণ্যের স্টক বা দাম পরিবর্তনের কারণে কার্ট নিশ্চিত করা যায়নি। কার্ট পর্যালোচনা করে আবার চেষ্টা করুন।",
+  },
+  badRequest: {
+    en: "The request could not be accepted. Check the highlighted details and try again.",
+    bn: "অনুরোধটি গ্রহণ করা যায়নি। হাইলাইট করা তথ্য দেখে আবার চেষ্টা করুন।",
+  },
+};
+
+function localizedSystemMessage(key: keyof typeof SYSTEM_ERROR_MESSAGES, lang?: string): string {
+  const entry = SYSTEM_ERROR_MESSAGES[key];
+  return lang && lang.toLowerCase().startsWith("bn") ? entry.bn : entry.en;
+}
+
+export function formatStorefrontMoney(value: number, language: string): string {
+  return new Intl.NumberFormat(language.toLowerCase().startsWith("bn") ? "bn-BD" : "en-BD", {
+    style: "currency",
+    currency: "BDT",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+export function getStorefrontErrorMessage(error: unknown, fallback: string, lang?: string): string {
   const status = getStorefrontErrorStatus(error);
   const code = getStorefrontErrorCode(error)?.toUpperCase() ?? "";
   const message = isObject(error) && typeof error.message === "string" ? error.message : fallback;
 
   if (status === 429 || code.includes("RATE_LIMIT")) {
-    return "Too many requests were received. Wait a moment before trying again.";
+    return localizedSystemMessage("rate", lang);
   }
   if (code.includes("UNPUBLISHED") || code.includes("NOT_PUBLISHED")) {
-    return "This storefront is unpublished or is no longer available.";
+    return localizedSystemMessage("unpublished", lang);
   }
   if (code.includes("STOCK") || code.includes("OUT_OF_STOCK")) {
-    return "Stock changed while you were checking out. Review the cart and try again.";
+    return localizedSystemMessage("stock", lang);
   }
   if (code.includes("PRICE")) {
-    return "A product price changed. Review the current storefront prices and try again.";
+    return localizedSystemMessage("price", lang);
   }
   if (
     code.includes("INVALID_PRODUCT")
@@ -166,14 +230,14 @@ export function getStorefrontErrorMessage(error: unknown, fallback: string): str
     || code.includes("PRODUCT_NOT_FOUND")
     || (code.includes("PRODUCT") && code.includes("INVALID"))
   ) {
-    return "A product in this cart is no longer available in this storefront. Refresh the page and review your cart.";
+    return localizedSystemMessage("product", lang);
   }
-  if (status === 404) return "This storefront is unpublished or is no longer available.";
+  if (status === 404) return localizedSystemMessage("unpublished", lang);
   if (status === 409) {
-    return "The cart could not be confirmed because product availability or price changed. Review the cart and try again.";
+    return localizedSystemMessage("conflict", lang);
   }
   if (status === 400) {
-    return message || "The request could not be accepted. Check the highlighted details and try again.";
+    return message || localizedSystemMessage("badRequest", lang);
   }
   return message;
 }
@@ -255,6 +319,69 @@ export function readProductDeepLink(search: string): string | undefined {
   const params = new URLSearchParams(search);
   const value = (params.get("p") || "").trim();
   return /^[0-9a-fA-F][0-9a-fA-F-]{7,63}$/.test(value) ? value : undefined;
+}
+
+const BENGALI_DIGITS = "০১২৩৪৫৬৭৮৯";
+
+/**
+ * M12 D5 (SF-10): normalize a buyer-entered BD mobile to canonical 01XXXXXXXXX.
+ * Mirrors the backend `extractMobile` authority: transliterate Bangla digits,
+ * strip formatting separators and the +88/88 country code, prepend the leading
+ * 0. Returns null when the result is not a valid BD mobile so callers keep the
+ * raw input visible and show an honest validation message. Checkout always
+ * submits the canonical form.
+ */
+export function normalizeBuyerPhone(input: string): string | null {
+  if (typeof input !== "string") return null;
+  let digits = input
+    .trim()
+    .replace(/[০-৯]/g, (d) => String(BENGALI_DIGITS.indexOf(d)))
+    .replace(/[\s().-]/g, "")
+    .replace(/^\+/, "");
+  if (/^8801[3-9]\d{8}$/.test(digits)) digits = digits.slice(2);
+  else if (/^88/.test(digits) && digits.length >= 12) digits = digits.slice(2);
+  if (!digits.startsWith("0") && digits.length === 10) digits = `0${digits}`;
+  return /^01[3-9]\d{8}$/.test(digits) ? digits : null;
+}
+
+/**
+ * M12 D3c (SF-03 client leg): a pending-checkout marker survives a reload so a
+ * buyer whose response was lost can recover the SAME committed order instead of
+ * placing a duplicate. Only the idempotency key + slug are stored (no PII); the
+ * server's checkout-status endpoint resolves the committed order by key.
+ */
+const PENDING_CHECKOUT_KEY = "em-storefront-pending-checkout";
+
+export interface PendingCheckoutMarker {
+  slug: string;
+  key: string;
+  savedAt: number;
+}
+
+export function savePendingCheckout(slug: string, key: string): void {
+  try {
+    window.localStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ slug, key, savedAt: Date.now() }));
+  } catch { /* blocked storage: recovery simply unavailable */ }
+}
+
+export function loadPendingCheckout(slug: string): PendingCheckoutMarker | null {
+  try {
+    const raw = window.localStorage.getItem(PENDING_CHECKOUT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingCheckoutMarker;
+    if (!parsed || parsed.slug !== slug || typeof parsed.key !== "string") return null;
+    // A marker older than 24h is stale — the buyer has likely moved on.
+    if (typeof parsed.savedAt !== "number" || Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingCheckout(): void {
+  try {
+    window.localStorage.removeItem(PENDING_CHECKOUT_KEY);
+  } catch { /* ignore */ }
 }
 
 export interface HandoffSummaryInput {

@@ -68,6 +68,7 @@ describe('password policy', () => {
         lowercase: 'AUDITPASS987X!',
         digit: 'AuditPassword!',
         special: 'AuditPass987x',
+        maxBytes: 'A'.repeat(73),
       }[rule.id];
 
       expect(rule.test(counterexample)).toBe(false);

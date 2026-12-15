@@ -36,8 +36,12 @@ const KNOWN_PATHS = new Set([
     '/api/notifications/in-app', '/api/shop/business-info', '/api/shop/ai-settings',
     '/api/conversation', '/api/inbox/actions', '/api/channels/meta',
     '/api/commercial/claims', '/api/commercial/billing-standing', '/api/public/commercial-contract',
+    // CI-17: gated leads source reads pilot status first; OFF here means the
+    // overview call never fires — this entry only legitimizes that read.
+    '/api/customer-intelligence/status',
     '/api/order/counts', '/api/conversation/needs-reply-count',
     '/api/product/stock-exceptions', '/api/shop/delivery/readiness',
+    '/api/addons',
 ]);
 const KNOWN_PATTERNS = [
     /^\/api\/conversation\/[\w-]+$/,
@@ -202,6 +206,9 @@ async function setupRoutes(page: Page, initial: Partial<Fixture> = {}) {
             return route.abort();
         }
         if (path === '/api/csrf') return route.fulfill({ json: json({ csrfToken: 'csrf-test' }) });
+        if (path === '/api/customer-intelligence/status') {
+            return route.fulfill({ json: json({ customer_intelligence: false, order_confidence_mode: 'off' }) });
+        }
         if (path === '/api/auth/me') {
             if (!state.signedIn) return route.fulfill({ status: 401, json: { success: false } });
             return route.fulfill({ json: json({ user: mockUser, currentShop: mockShop, allShops: [mockShop] }) });
@@ -213,6 +220,13 @@ async function setupRoutes(page: Page, initial: Partial<Fixture> = {}) {
         if (path === '/api/setup/status') return route.fulfill({ json: json({ complete: true, isComplete: true, completedCount: 4, totalCount: 4, progressPercent: 100, tasks: [] }) });
         if (path === '/api/subscription') return route.fulfill({ json: json({ plan: 'MERCHANT', status: 'active', contract: 'DELIVERED_ORDER' }) });
         if (path === '/api/notifications/in-app') return route.fulfill({ json: json([]) });
+        if (path === '/api/addons') {
+            // M12 D8: DashboardLayout's entitlement hook reads addons; default
+            // STOREFRONT not enabled → rail unchanged. (shell-guardrails pattern)
+            return route.fulfill({ json: json({ shop_id: 'shop-1', role: 'owner', addons: [
+                { code: 'STOREFRONT', name: 'Storefront', category: 'commerce', availability: 'pilot_approval_required', billing_terms: 'not_activated', price_bdt_monthly: null, summary: '', limits: [], eligible: false, enabled: false, enabled_at: null },
+            ] }) });
+        }
         if (path === '/api/conversation' && method === 'GET') {
             return route.fulfill({ json: json({ conversations: [], ai_reply_mode: 'MANUAL', pagination: { total: 0, page: 1, pageSize: 100, totalPages: 1 } }) });
         }

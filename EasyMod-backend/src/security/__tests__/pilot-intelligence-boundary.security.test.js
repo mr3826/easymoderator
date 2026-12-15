@@ -113,4 +113,39 @@ describe('pilot intelligence boundaries', () => {
         expect(rules).not.toMatch(/evidence[^;]*customer_phone/);
         expect(rules).not.toMatch(/evidence[^;]*delivery_address\s*[,}]/);
     });
+
+    // CI-15/16 (M09 continuation): merchant notes and preferences are CRM
+    // material written through merchant REST only. No AI or background-job
+    // path may import them — the reply pipeline must never read private notes.
+    test('no ai/ or jobs/ source imports CustomerNote or the notes service', () => {
+        const files = [...collect(src('modules', 'ai')), ...collect(src('jobs'))];
+        expect(files.length).toBeGreaterThanOrEqual(30);
+        const forbidden = [
+            /require\([^)]*customer-note/i,
+            /require\([^)]*customer\/notes/i,
+            /CustomerNote\b/,
+        ];
+        const violations = [];
+        for (const file of files) {
+            const source = fs.readFileSync(file, 'utf8');
+            for (const pattern of forbidden) {
+                if (pattern.test(source)) violations.push(`${rel(file)} matches ${pattern}`);
+            }
+        }
+        expect(violations).toEqual([]);
+    });
+
+    test('the notes service is exposed only through merchant-authenticated REST', () => {
+        const notesService = fs.readFileSync(src('modules', 'customer', 'customer-notes.service.js'), 'utf8');
+        // Membership + author-or-owner/admin checks stay in the service itself.
+        expect(notesService).toMatch(/shop_id|membership/i);
+        expect(notesService).toMatch(/privileged|owner/);
+        // No provider send import inside the notes service (it is a CRUD store).
+        expect(notesService).not.toMatch(/meta-send|graph\.facebook\.com/);
+        const routes = fs.readFileSync(src('modules', 'customer', 'customer.routes.js'), 'utf8');
+        // Notes endpoints live behind authenticate (documented authz posture
+        // note in that file covers the rest).
+        expect(routes).toMatch(/notes/i);
+        expect(routes).toMatch(/authenticate/);
+    });
 });

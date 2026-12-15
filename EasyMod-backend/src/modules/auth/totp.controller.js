@@ -73,6 +73,11 @@ const verify = async (req, res, next) => {
             }],
         });
         if (!user) throw new AppError('User not found', 404);
+        // M01 AUTH-01: a suspension placed while a challenge was in flight
+        // must block completion, not just issuance.
+        if (user.is_active === false) {
+            throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+        }
         if (Number(user.token_version) !== challenge.tokenVersion) {
             throw new AppError('Invalid or expired session. Please login again.', 401);
         }
@@ -112,36 +117,15 @@ const verify = async (req, res, next) => {
         // Include tokenVersion so 2FA-issued sessions honour the same revocation
         // check as the normal login path (auth.middleware.js) — a password reset
         // must kill a 2FA session too.
-        const accessToken = generateAccessToken({
-            userId: user.id,
-            email: user.email,
-            shopId,
-            tokenVersion: user.token_version,
+        // ADR-0016: issue through the shared web credential path — this
+        // closes the pre-existing inline divergence (the helper also clears
+        // the rotation-replay marker and creates the channel-web session).
+        const { accessToken, refreshToken } = await require('./auth.service').issueWebTokenPair(user, shopId, {
             mfaVerified: true,
             bootstrapOperator: isInitialBootstrapUser,
-            ...(temporaryPasswordAuthData
-                ? {
-                    passwordChangeRequired: true,
-                    temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
-                }
-                : {}),
+            temporaryPasswordAuthData,
+            req,
         });
-        const refreshToken = generateRefreshToken({
-            userId: user.id,
-            tokenVersion: user.token_version,
-            mfaVerified: true,
-            bootstrapOperator: isInitialBootstrapUser,
-            ...(temporaryPasswordAuthData
-                ? {
-                    passwordChangeRequired: true,
-                    temporaryPasswordExpiresAt: temporaryPasswordAuthData.temporaryPasswordExpiresAt,
-                }
-                : {}),
-        });
-
-        // Use SHA-256 for refresh token storage (not bcrypt - too expensive for high-entropy tokens)
-        const hashedRefreshToken = require('crypto').createHash('sha256').update(refreshToken).digest('hex');
-        await user.update({ refresh_token: hashedRefreshToken });
 
         // Set httpOnly cookies - never return tokens in response body
         setAuthCookies(res, accessToken, refreshToken, req);
@@ -158,15 +142,17 @@ const verify = async (req, res, next) => {
 
 /**
  * POST /auth/2fa/disable
- * Disable 2FA after verifying the current token.
- * Body: { token }
+ * Disable 2FA after verifying the current token and the account password.
+ * Body: { token, password }
  */
 const disable = async (req, res, next) => {
     try {
         const { userId } = req.user;
-        const { token } = req.body;
+        const { token, password } = req.body;
         if (!token) throw new AppError('token is required', 400);
-        const result = await totpService.disableTotp(userId, String(token));
+        // M01 AUTH-10: password re-auth is mandatory to strip MFA.
+        if (!password) throw new AppError('password is required', 400);
+        const result = await totpService.disableTotp(userId, String(token), String(password));
         res.status(200).json({ success: true, data: result });
     } catch (error) {
         next(error);

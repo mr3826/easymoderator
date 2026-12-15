@@ -1,0 +1,69 @@
+  console.log
+    ✅ BullMQ queue handles initialized
+
+      at QueueManager.log [as initializeQueues] (src/jobs/queue-manager.js:102:17)
+
+(node:19584) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth.test.js (7.208 s)
+  Auth API
+    POST /api/auth/signup
+      × never rolls back a committed transaction when post-commit persistence fails; signup still returns credentials and records degraded state (5 ms)
+      ○ skipped creates the delivered-order MERCHANT subscription in the signup transaction
+      ○ skipped still rolls back and rethrows the ORIGINAL error when the transaction fails before commit
+      ○ skipped forwards landing source/offer attribution to signup_completed and the CRM lead
+      ○ skipped keeps historical attribution defaults when source/offer are absent
+      ○ skipped rejects non-slug signup source/offer at the validator
+      ○ skipped should return 400 when email is missing
+      ○ skipped should return 400 when password is too short
+      ○ skipped should reject signup without explicit terms consent before creating an account
+      ○ skipped should reject an explicit false terms value before creating an account
+      ○ skipped should require a boolean consent value
+      ○ skipped should reject prototype-polluted consent fields before creating an account
+      ○ skipped should not inherit consent from a polluted global object prototype
+    POST /api/auth/signin
+      ○ skipped should return 401 for invalid credentials
+      ○ skipped should return 200 and set httpOnly cookies on valid login
+      ○ skipped allows only the marked initial operator to authenticate without a shop
+      ○ skipped continues to reject an unmarked shop-less account
+      ○ skipped rejects an unmarked shop-less account with 403 even when TOTP is enabled (no pre-boundary challenge)
+      ○ skipped filters inactive shop memberships without excluding shop-less Growth users
+      ○ skipped should return 400 when email is missing
+      ○ skipped allows a valid temporary password only into the forced-change flow
+      ○ skipped rejects a temporary password after its expiry
+      ○ skipped changes the temporary password, clears its state, and revokes the temporary session
+    Account Lockout
+      ○ skipped should lock account after 5 failed attempts
+    POST /api/auth/logout
+      ○ skipped should return 401 without a token
+      ○ skipped should return 200 and blacklist token on valid logout
+      ○ skipped should reject requests with a blacklisted token
+    POST /api/auth/refresh
+      ○ skipped should return 400 when refresh_token is missing
+      ○ skipped should work with refresh_token from httpOnly cookie only
+      ○ skipped fails closed when the Growth role store is unavailable for a bootstrap refresh
+    Token Version - Password Reset Invalidation
+      ○ skipped should reject token with mismatched token_version
+    2FA Security
+      ○ skipped should rate limit 2FA verify attempts
+
+  ● Auth API › POST /api/auth/signup › never rolls back a committed transaction when post-commit persistence fails; signup still returns credentials and records degraded state
+
+    db connection blip
+
+    [0m [90m 277 |[39m                 token_version[33m:[39m [35m1[39m[33m,[39m
+     [90m 278 |[39m                 update[33m:[39m jest[33m.[39mfn()
+    [31m[1m>[22m[39m[90m 279 |[39m                     [33m.[39mmockRejectedValueOnce([36mnew[39m [33mError[39m([32m'db connection blip'[39m)) [90m// last_logged_shop_id[39m
+     [90m     |[39m                                            [31m[1m^[22m[39m
+     [90m 280 |[39m                     [33m.[39mmockRejectedValueOnce([36mnew[39m [33mError[39m([32m'db connection blip'[39m)) [90m// refresh slot[39m
+     [90m 281 |[39m                     [33m.[39mmockResolvedValue(undefined)[33m,[39m
+     [90m 282 |[39m             }[33m;[39m[0m
+
+      at Object.<anonymous> (src/modules/auth/__tests__/auth.test.js:279:44)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 31 skipped, 32 total
+Snapshots:   0 total
+Time:        7.409 s, estimated 9 s
+Ran all test suites matching src/modules/auth/__tests__/auth.test.js with tests matching "post-commit".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

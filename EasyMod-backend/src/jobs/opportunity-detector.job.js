@@ -32,7 +32,12 @@ class OpportunityDetectorJob {
             attributes: ['shop_id'],
             limit: MAX_SHOPS_PER_RUN,
         });
-        const results = { shops: shops.length, created: 0, updated: 0, converted: 0, expired: 0, failed: 0, dryRun };
+        const results = {
+            shops: shops.length, created: 0, updated: 0, converted: 0, expired: 0, failed: 0, dryRun,
+            suppressed: 0, conversion_ambiguous_skipped: 0, conversion_scan_truncated_shops: 0,
+            conversations_total: 0, conversations_scanned: 0, messages_truncated_shops: 0,
+            lock_skipped_shops: 0, max_duration_ms: 0,
+        };
         if (dryRun) return results;
 
         const now = runDate instanceof Date ? runDate : new Date(runDate);
@@ -43,6 +48,14 @@ class OpportunityDetectorJob {
                 results.updated += outcome.updated;
                 results.converted += outcome.converted;
                 results.expired += outcome.expired;
+                results.suppressed += outcome.suppressed || 0;
+                results.conversion_ambiguous_skipped += outcome.conversion_ambiguous_skipped || 0;
+                if (outcome.conversion_scan_truncated) results.conversion_scan_truncated_shops += 1;
+                results.conversations_total += outcome.conversations_total || 0;
+                results.conversations_scanned += outcome.conversations_scanned || 0;
+                if (outcome.messages_truncated) results.messages_truncated_shops += 1;
+                if (outcome.lockSkipped) results.lock_skipped_shops += 1;
+                results.max_duration_ms = Math.max(results.max_duration_ms, outcome.durationMs || 0);
             } catch (error) {
                 // One shop's failure must not stop the others; the next run retries.
                 results.failed += 1;

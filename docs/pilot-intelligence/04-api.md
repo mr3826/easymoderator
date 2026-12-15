@@ -34,10 +34,21 @@ answers.
 | `page` | int ≥ 1 | 1 |
 | `pageSize` | 1–50 | 20 |
 | `search` | ≤ 100 chars; name or phone (a full BD mobile matches any stored spelling) | — |
+| `phone` | ≤ 40 chars; spelling-tolerant phone substring filter | — |
+| `channel_type` | one of the customer channel types | — |
 | `view` | `all` \| `opportunities` (customers with a live opportunity) | `all` |
+| `segment` | CI-06 server-side segment: `repeat_buyer`, `new_buyer`, `interested`, `inactive`, `follow_up_due`, `returned_history`. Mutually exclusive with `view=opportunities` (400). | — |
 
 The body is flat, like the existing `/customer` list:
-`{ success, data: Customer360ListItem[], total, page, pageSize }`.
+`{ success, data: Customer360ListItem[], total, page, pageSize,
+segment_definitions, segment_definitions_version }`.
+The FULL segment→definition map (`customer-segments/1.0.0`) travels on every
+list response so chip tooltips have one authority — the UI never redefines a
+segment. When `segment` is used the response additionally carries `segment`,
+`segment_definition` and `segment_coverage`. Non-`interested` segments scan at
+most **2000** candidate customers per request: when `segment_coverage.complete=false`,
+`total` is a LOWER BOUND and per-row N+ counts stay honest (ADR-0005: segments
+are derived at read time, never stored, no AI score).
 
 ```json
 {
@@ -45,6 +56,9 @@ The body is flat, like the existing `/customer` list:
   "profile_pic": null, "first_seen_at": "…",
   "state": "REPEAT_BUYER", "state_reasons": [{ "code": "MULTIPLE_DELIVERIES", "params": { "delivered": 3 } }],
   "total_orders": 4, "delivered_orders": 3, "returned_orders": 0, "delivered_value": 4500,
+  "first_delivered_at": "…", "last_delivered_at": "…", "last_delivered_at_approximate": false,
+  "contact_window_open": true,
+  "order_coverage": { "scanned": 4, "total": 4, "cap": 5000, "complete": true },
   "last_order_at": "…", "last_activity_at": "…",
   "open_opportunity": { "id": "…", "status": "OPEN", "strength": "HIGH", "reasons": ["PURCHASE_INTENT"] }
 }
@@ -60,23 +74,28 @@ id is indistinguishable from a missing one. The `data` object contains:
 | `customer` | Identity, `page`, `last_activity_at`, `last_inbound_at` |
 | `contactability` | `{ platform, window_open, window_closes_at, reason }`. Advisory only: sends are still decided by the policy engine. `reason` ∈ `WITHIN_24H_WINDOW`, `OUTSIDE_24H_WINDOW`, `OPTED_OUT`, `NO_INBOUND_MESSAGE`, `NOT_A_MESSAGING_CHANNEL`. |
 | `state`, `state_reasons`, `state_rules_version` | e.g. `customer-state/1.0.0` |
-| `summary` | `total_orders`, `delivered_orders`, `returned_orders`, `cancelled_orders`, `in_progress_orders`, `ordered_value`, `delivered_value`, `first_order_at`, `last_order_at`, `last_delivered_at` |
+| `summary` | `total_orders`, `delivered_orders`, `returned_orders`, `cancelled_orders`, `in_progress_orders`, `ordered_value`, `delivered_value`, `first_order_at`, `last_order_at`, `last_delivered_at`, `first_delivered_at`, `last_delivered_at_approximate` (CI-10: `true` when the last delivered time came from `updated_at`, not a recorded `delivered_at`) |
 | `rto_signal` | `{ available, tier: clear\|verify\|block, risk_score, list: SHOP_LIST\|NETWORK_LIST\|null, network: { shops_reported, total_attempts, rto_rate } }`, or `{ available:false, reason }` |
-| `orders[]` | Up to 50: `id, order_number, created_at, total, order_status, payment_status, delivery_status, delivery_provider, outcome, link: CUSTOMER\|PHONE_MATCH, confidence` |
+| `orders[]` | Up to 50: `id, order_number, created_at, total, order_status, payment_status, delivery_status, delivery_provider, outcome, link: CUSTOMER\|PHONE_MATCH, phone_match_ambiguous (CI-10: the PHONE_MATCH number is shared by >1 customer in this shop — association evidence, not identity), confidence` |
 | `conversations[]` | Up to 20, with `customer_messages` counts |
 | `opportunities[]` | Up to 10, serialized like the opportunity list |
-| `timeline[]` | Up to 60 events, newest first: `CUSTOMER_FIRST_SEEN`, `CONVERSATION`, `ORDER_PLACED`, `COURIER_BOOKED`, `ORDER_DELIVERED`, `ORDER_RETURNED`, `ORDER_CANCELLED`, `OPPORTUNITY_DETECTED`, `OPPORTUNITY_CONVERTED`, `OPPORTUNITY_DISMISSED`, `OPPORTUNITY_EXPIRED`. `approximate_time: true` marks a time taken from `updated_at`. |
+| `timeline[]` | Up to 60 events, newest first: `CUSTOMER_FIRST_SEEN`, `CONVERSATION`, `ORDER_PLACED`, `COURIER_BOOKED`, `ORDER_DELIVERED`, `ORDER_RETURNED`, `ORDER_CANCELLED`, `OPPORTUNITY_DETECTED`, `OPPORTUNITY_CONVERTED`, `OPPORTUNITY_DISMISSED`, `OPPORTUNITY_EXPIRED`. `approximate_time: true` marks a time taken from `updated_at`. Order events carry `link` and `phone_match_ambiguous` (CI-10) so the merchant can tell an observed fact from a phone-based association. |
 
 ### `GET /customer-intelligence/opportunities`
 
 Query parameters:
 
-- `status`: `LIVE` (OPEN and ACTIONED, the default) or one of `OPEN`,
-  `ACTIONED`, `CONVERTED`, `DISMISSED`, `EXPIRED`;
+- `status`: `LIVE` (OPEN and ACTIONED, the default), one of `OPEN`,
+  `ACTIONED`, `CONVERTED`, `DISMISSED`, `EXPIRED`, or `RESOLVED`
+  (CI-08 alias = CONVERTED+DISMISSED+EXPIRED — the history view);
+- `strength` (CI-08): `HIGH` | `MEDIUM`;
+- `sort` (CI-08): `priority` (default, unchanged behavior) = strength then
+  newest signal; `recent` = newest signal first. The response echoes `sort`
+  and `sort_definition` so the UI labels the order it actually received;
 - `page`;
 - `pageSize` (≤ 50).
 
-The body is flat: `{ success, data: Opportunity[], total, page, pageSize }`.
+The body is flat: `{ success, data: Opportunity[], total, page, pageSize, sort, sort_definition }`.
 
 ```json
 {
@@ -87,7 +106,9 @@ The body is flat: `{ success, data: Opportunity[], total, page, pageSize }`.
   "product_refs": [{ "product_id": "…", "name": "Black Panjabi", "quantity": 2 }],
   "customer_id": "…", "conversation_id": "…",
   "first_signal_at": "…", "last_signal_at": "…", "detected_at": "…",
-  "actioned_at": null, "converted_order_id": null, "resolved_at": null, "resolution_reason": null,
+  "actioned_at": null, "actioned_by": null, "converted_order_id": null, "resolved_at": null,
+  "resolved_by": null, "resolution_reason": null,
+  "expires_at": "…", "contactability": { "platform": "facebook", "window_open": true, "window_closes_at": "…", "reason": "WITHIN_24H_WINDOW" },
   "detector_version": "opportunity-detector/1.0.0",
   "recommended_action": { "code": "REPLY_IN_INBOX", "window_closes_at": "…" },
   "customer": { "id": "…", "name": "Karim", "channel_type": "messenger" }
@@ -98,16 +119,96 @@ The body is flat: `{ success, data: Opportunity[], total, page, pageSize }`.
 `WAIT_FOR_CUSTOMER_MESSAGE`, `DO_NOT_CONTACT` or `CONTACT_BY_PHONE`. It is
 `null` for a resolved opportunity. Signals never contain message text.
 
+CI-08 additive fields: `expires_at` is the deadline the next sweep will use
+(OPEN: `last_signal_at + 7d`, ACTIONED: `actioned_at + 14d`, terminal rows:
+`null` — derived from the expiry constants, never stored); `contactability`
+is the same advisory object the detail exposes (`null` when no customer row
+is attached); `actioned_by` / `resolved_by` are user UUIDs (no name resolution
+server-side). Opportunity notes were rejected as a second notes authority —
+`/customer/:id/notes` is the single notes surface.
+
 ### `GET /customer-intelligence/opportunities/summary?days=30`
 
 ```json
-{ "window_days": 30, "detected": 41, "by_status": { "OPEN": 9, "ACTIONED": 4, "CONVERTED": 12, "DISMISSED": 6, "EXPIRED": 10 },
+{ "window_days": 30, "detected": 41, "truncated": false,
+  "by_status": { "OPEN": 9, "ACTIONED": 4, "CONVERTED": 12, "DISMISSED": 6, "EXPIRED": 10 },
   "by_strength": { "HIGH": 30, "MEDIUM": 11 }, "conversion_rate": 0.429,
-  "median_minutes_to_action": 35, "median_minutes_to_order": 180 }
+  "median_minutes_to_action": 35, "median_minutes_to_order": 180,
+  "converted_outcomes": { "delivered": 8, "returned": 2, "cancelled": 1, "in_progress": 1,
+    "orders_scanned": 12, "complete": true } }
 ```
+
+`truncated` (M09 continuation) is true when the scan hit its 20 000-row cap.
+The scan is ordered `detected_at DESC`, so truncation always drops the OLDEST
+detections: every figure then describes the newest 20 000 and consumers render
+them as lower bounds (the UI appends `+`).
 
 `conversion_rate` is converted ÷ (converted + dismissed + expired), and `null`
 when nothing is resolved yet. No revenue is claimed.
+
+`converted_outcomes` (additive, M09) extends the funnel past ORDER_CREATED to
+the real delivery result of each converted order, classified by the SAME shared
+classifier as Customer 360 and Order Confidence (`order-outcome.js`) — so a
+dispatched cancellation reads `cancelled`, never `returned`, and a
+`partial_delivered` order stays `in_progress`. `complete:false` is honest
+incompleteness: the opportunity scan hit its 20000-row cap, a CONVERTED row has
+no order reference, or a referenced order no longer exists. One shop-scoped
+order read, no new writes, no new flags.
+
+`dismissed_by_reason` (additive, CI-08) groups DISMISSED rows by
+`resolution_reason` — merchant reasons AND the system suppression reasons
+`OPTED_OUT` / `CUSTOMER_DECLINED` from CI-03, which merchants never set
+themselves. A shop's opt-outs therefore become visible in the funnel.
+
+### `GET /customer-intelligence/overview`
+
+Pilot overview cards (already implemented; now documented). Definitions and
+coverage flags travel in the payload; the `order_linkage` definition states
+that phone-only matches are EXCLUDED from these counts while the customers
+list documents them per row — the UI must show both definitions side by side.
+
+### `GET /customer-intelligence/product-demand?days=30`
+
+CI-13. Three SEPARATE denominators, never blended; no fabricated linkage; no
+revenue claim:
+
+```json
+{ "window_days": 30, "since": "…", "basis_version": "product-demand/1.0.0",
+  "top": [{ "product_id": "…", "product_name": "Black Panjabi", "product_missing": false,
+    "inquiry_opportunities": 7, "inquiry_units": 11,
+    "view_events": 140, "cart_events": 22,
+    "ordered_units": 18, "delivered_units": 15,
+    "variants": [{ "variant_id": "…", "cart_events": 4, "ordered_units": 6, "delivered_units": 5 }] }],
+  "variant_questions": { "opportunities": 9, "linked_to_products": false },
+  "coverage": { "opportunities": { "scanned": 41, "cap": 5000, "complete": true },
+    "funnel_events": { "scanned": 800, "cap": 10000, "complete": true },
+    "orders": { "scanned": 60, "total": 60, "cap": 5000, "complete": true },
+    "order_items_scanned": 96, "complete": true },
+  "definitions": { "…": "one honest sentence per metric" } }
+```
+
+- Inquiries come from opportunity `product_refs` (recorded signals); message
+  signals carry no product id, so variant QUESTIONS stay a shop-level count
+  with `linked_to_products:false` — never pinned to a product.
+- Funnel counts are recorded public `storefront_product_view` /
+  `storefront_add_to_cart` events (per event, not unique visitors); variant
+  split only where `metadata.variant_id` was recorded.
+- Order counts join orders⋈`order_items`; `delivered_units` uses the shared
+  classifier. Variant split only from recorded `order_items.variant_id`.
+- A deleted product keeps its recorded name and reports
+  `product_missing:true`; scans are capped (5000 opportunities, 10000 events,
+  5000 orders) and truncation lands in `coverage` — an incomplete scan makes
+  every figure a lower bound. Top 50 products by ordered, then inquiry,
+  then id (deterministic).
+
+## Storefront merchant stats (CI-11 alignment)
+
+`GET /storefront/manage/stats?days=7` — the response's `delivered_orders` /
+`delivered_revenue_bdt` (and the per-campaign delivered lines) now follow the
+shared `order-outcome.js` classifier instead of a raw `order_status ===
+'delivered'` string, and carry `classification: "order-outcome/1"`. Field
+names are unchanged; consumers get provenance, so this view, Customer 360 and
+Order Confidence can never disagree about what a delivered order means.
 
 ### `POST /customer-intelligence/opportunities/:id/contacted`
 

@@ -19,6 +19,7 @@ const growthWorkflowMigration = require('../../database/migrations/20260913_002_
 const growthFollowupsMigration = require('../../database/migrations/20260913_003_growth_os_followups');
 const growthNotesMigration = require('../../database/migrations/20260913_004_growth_os_notes');
 const temporaryPasswordMigration = require('../../database/migrations/20260914_001_add_temporary_password_controls');
+const storefrontReceiptCapabilityMigration = require('../../database/migrations/20261212_001_storefront_receipt_capability');
 const founderPilotSchemaMigrations = [
     require('../../database/migrations/20261101_001_founder_pilot_addons'),
     require('../../database/migrations/20261101_002_ai_reply_shadow_ledger'),
@@ -53,6 +54,9 @@ const syncDatabase = async () => {
         // omits. Apply the migration-only schemas required by the current
         // runtime explicitly before the WIPE workflow primes migration history.
         await sequelize.sync();
+        // Keep sync non-destructive: repair only the additive receipt ciphertext
+        // column for existing SQLite tables instead of enabling global alter mode.
+        await storefrontReceiptCapabilityMigration.up(sequelize);
         await missingProductionTablesMigration.up(sequelize);
         await schemaDriftMigration.up(sequelize);
         await courierClaimMigration.up(sequelize);

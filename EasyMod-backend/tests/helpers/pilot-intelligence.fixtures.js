@@ -173,6 +173,7 @@ function createFixtures(label) {
                 });
             }
             await Order.destroy({ where: { shop_id: { [Op.in]: shopIds } } });
+            await sequelize.query('DELETE FROM product_variants WHERE product_id IN (SELECT id FROM products WHERE shop_id IN (:shopIds))', { replacements: { shopIds } });
             await sequelize.query('DELETE FROM products WHERE shop_id IN (:shopIds)', { replacements: { shopIds } });
             await Customer.destroy({ where: { shop_id: { [Op.in]: shopIds } } });
             await AuditLog.destroy({ where: { shop_id: { [Op.in]: shopIds } } });

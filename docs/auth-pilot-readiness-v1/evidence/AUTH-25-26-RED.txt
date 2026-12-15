@@ -1,0 +1,237 @@
+  console.log
+    🔴 Redis clients initialised (real ioredis)
+
+      at Object.log (src/config/redis.js:67:13)
+
+  console.log
+    {"level":"WARN","message":"VAPID keys not configured — web push disabled","timestamp":"2026-12-11T10:51:58.488Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"FIREBASE_SERVICE_ACCOUNT_JSON not set — FCM mobile push disabled","timestamp":"2026-12-11T10:51:58.523Z","service":"easymod-api","environment":"test","requestId":"PushNotification","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ BullMQ queue handles initialized
+
+      at QueueManager.log [as initializeQueues] (src/jobs/queue-manager.js:102:17)
+
+  console.log
+    ✅ Session store: Redis
+
+      at log (src/middleware/session.middleware.js:34:17)
+
+  console.log
+    {"level":"INFO","message":"[Sentry] SENTRY_DSN not set — error tracking disabled","timestamp":"2026-12-11T10:52:00.101Z","service":"easymod-api","environment":"test","requestId":"Sentry","shop_id":null,"user_id":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ Redis RateLimit (DB 12) connected
+
+      at EventEmitter.log (src/config/redis.js:50:44)
+
+  console.log
+    ✅ Redis connected successfully
+
+      at EventEmitter.log (src/utils/redis-client.js:110:21)
+
+  console.log
+    ✅ Redis ready for commands
+
+      at EventEmitter.log (src/utils/redis-client.js:122:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T10:52:00.929Z","service":"easymod-api","environment":"test","requestId":"590dce83-3430-4e02-bb00-c9d238855d09","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T10:52:01.470Z","service":"easymod-api","environment":"test","requestId":"590dce83-3430-4e02-bb00-c9d238855d09","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":526,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T10:52:01.498Z","service":"easymod-api","environment":"test","requestId":"2e99ac27-2a5c-4e61-9ca0-0b1f60dd0932","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T10:52:01.518Z","service":"easymod-api","environment":"test","requestId":"0a8d5a4e-643d-4f5e-b9d8-445a19b633e7","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T10:52:01.564Z","service":"easymod-api","environment":"test","requestId":"2e99ac27-2a5c-4e61-9ca0-0b1f60dd0932","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":51,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"WARN","message":"Refresh already in progress. Please retry.","timestamp":"2026-12-11T10:52:01.590Z","service":"easymod-api","environment":"test","requestId":"0a8d5a4e-643d-4f5e-b9d8-445a19b633e7","shop_id":null,"user_id":null,"name":"AppError","status":409,"code":"AUTH_REFRESH_CONFLICT","details":{},"stack":"AppError: Refresh already in progress. Please retry.\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:1023:19)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:126:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T10:52:01.598Z","service":"easymod-api","environment":"test","requestId":"0a8d5a4e-643d-4f5e-b9d8-445a19b633e7","shop_id":null,"user_id":null,"statusCode":409,"method":"POST","path":"/api/auth/refresh","durationMs":72,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T10:52:01.616Z","service":"easymod-api","environment":"test","requestId":"f8f473dc-8a2f-4ba4-b192-1df85bd50360","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    ✅ Redis Cache (DB 11) connected
+
+      at EventEmitter.log (src/config/redis.js:50:44)
+
+  console.error
+    [OPS-ALERT] Web refresh-token replay revoked a session — Rotation-replay detected on /api/auth/refresh; all credentials for the user were invalidated.
+
+    [0m [90m 72 |[39m [36masync[39m [36mfunction[39m opsAlert(title[33m,[39m { detail [33m=[39m [32m''[39m[33m,[39m level [33m=[39m [32m'error'[39m[33m,[39m context [33m=[39m {} } [33m=[39m {}) {
+     [90m 73 |[39m     [36mconst[39m line [33m=[39m detail [33m?[39m [32m`${title} — ${detail}`[39m [33m:[39m title[33m;[39m
+    [31m[1m>[22m[39m[90m 74 |[39m     [36mif[39m (level [33m===[39m [32m'error'[39m) console[33m.[39merror([32m`[OPS-ALERT] ${line}`[39m)[33m;[39m
+     [90m    |[39m                                    [31m[1m^[22m[39m
+     [90m 75 |[39m     [36melse[39m console[33m.[39mwarn([32m`[OPS-ALERT] ${line}`[39m)[33m;[39m
+     [90m 76 |[39m
+     [90m 77 |[39m     [36mif[39m ([33m![39mshouldFanOut(title[33m,[39m [33mDate[39m[33m.[39mnow())) [36mreturn[39m[33m;[39m[0m
+
+      at error (src/utils/ops-alert.js:74:36)
+      at opsAlert (src/modules/auth/auth.controller.js:195:23)
+
+  console.log
+    {"level":"WARN","message":"Refresh token reuse detected. This session has been revoked.","timestamp":"2026-12-11T10:52:01.681Z","service":"easymod-api","environment":"test","requestId":"f8f473dc-8a2f-4ba4-b192-1df85bd50360","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"AUTH_REFRESH_REPLAY_DETECTED","details":{},"stack":"AppError: Refresh token reuse detected. This session has been revoked.\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:953:37)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:126:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T10:52:01.683Z","service":"easymod-api","environment":"test","requestId":"f8f473dc-8a2f-4ba4-b192-1df85bd50360","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":62,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T10:52:02.132Z","service":"easymod-api","environment":"test","requestId":"c223de5e-308e-4cb3-86fa-53d4e41b9280","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T10:52:02.647Z","service":"easymod-api","environment":"test","requestId":"c223de5e-308e-4cb3-86fa-53d4e41b9280","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":513,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T10:52:02.659Z","service":"easymod-api","environment":"test","requestId":"75f6b0bb-35cd-46f4-832e-e13a395eb1b6","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T10:52:02.686Z","service":"easymod-api","environment":"test","requestId":"75f6b0bb-35cd-46f4-832e-e13a395eb1b6","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/refresh","durationMs":22,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T10:52:02.697Z","service":"easymod-api","environment":"test","requestId":"8b47d4ef-5611-4e5c-826a-245ec4c2e549","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/signin","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T10:52:03.184Z","service":"easymod-api","environment":"test","requestId":"8b47d4ef-5611-4e5c-826a-245ec4c2e549","shop_id":null,"user_id":null,"statusCode":200,"method":"POST","path":"/api/auth/signin","durationMs":485,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Incoming request","timestamp":"2026-12-11T10:52:03.194Z","service":"easymod-api","environment":"test","requestId":"b9d894dc-b1d3-45f9-ae84-4c127bcf23d7","shop_id":null,"user_id":null,"method":"POST","path":"/api/auth/refresh","query":{},"ip":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.error
+    [OPS-ALERT] Web refresh-token replay revoked a session — Rotation-replay detected on /api/auth/refresh; all credentials for the user were invalidated.
+
+    [0m [90m 72 |[39m [36masync[39m [36mfunction[39m opsAlert(title[33m,[39m { detail [33m=[39m [32m''[39m[33m,[39m level [33m=[39m [32m'error'[39m[33m,[39m context [33m=[39m {} } [33m=[39m {}) {
+     [90m 73 |[39m     [36mconst[39m line [33m=[39m detail [33m?[39m [32m`${title} — ${detail}`[39m [33m:[39m title[33m;[39m
+    [31m[1m>[22m[39m[90m 74 |[39m     [36mif[39m (level [33m===[39m [32m'error'[39m) console[33m.[39merror([32m`[OPS-ALERT] ${line}`[39m)[33m;[39m
+     [90m    |[39m                                    [31m[1m^[22m[39m
+     [90m 75 |[39m     [36melse[39m console[33m.[39mwarn([32m`[OPS-ALERT] ${line}`[39m)[33m;[39m
+     [90m 76 |[39m
+     [90m 77 |[39m     [36mif[39m ([33m![39mshouldFanOut(title[33m,[39m [33mDate[39m[33m.[39mnow())) [36mreturn[39m[33m;[39m[0m
+
+      at error (src/utils/ops-alert.js:74:36)
+      at opsAlert (src/modules/auth/auth.controller.js:195:23)
+
+  console.log
+    {"level":"WARN","message":"Refresh token reuse detected. This session has been revoked.","timestamp":"2026-12-11T10:52:03.243Z","service":"easymod-api","environment":"test","requestId":"b9d894dc-b1d3-45f9-ae84-4c127bcf23d7","shop_id":null,"user_id":null,"name":"AppError","status":401,"code":"AUTH_REFRESH_REPLAY_DETECTED","details":{},"stack":"AppError: Refresh token reuse detected. This session has been revoked.\n    at Object.validateRefreshToken (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.service.js:953:37)\n    at processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at refresh (D:\\easymod\\_wt-auth-pilot-20261211\\EasyMod-backend\\src\\modules\\auth\\auth.controller.js:126:24)","method":"POST","url":"/api/auth/refresh","clientIp":"::ffff:127.0.0.1"}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+  console.log
+    {"level":"INFO","message":"Response sent","timestamp":"2026-12-11T10:52:03.246Z","service":"easymod-api","environment":"test","requestId":"b9d894dc-b1d3-45f9-ae84-4c127bcf23d7","shop_id":null,"user_id":null,"statusCode":401,"method":"POST","path":"/api/auth/refresh","durationMs":47,"client":null}
+
+      at StructuredLogger.log (src/utils/structured-logger.js:64:21)
+
+(node:17672) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth-web-session.integration.test.js (14.056 s)
+  M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis)
+    × loser retry with a still-stale jar cookie after a 409 does NOT revoke the winner session (1573 ms)
+    × replaying a pre-login token after a fresh sign-in is benign, not replay (1559 ms)
+    ○ skipped two concurrent refreshes with the identical cookie: one wins, one 409s, no revocation
+    ○ skipped replaying an already-rotated token revokes all credentials, audits, and is surfaced with its own code
+    ○ skipped login-supersession is NOT replay: a fresh browser sign-in never revokes the new session
+    ○ skipped sequential single-client rotation keeps working (happy path)
+  M01 web session — AUTH-02 honest revocation (PostgreSQL + Redis)
+    ○ skipped revoke-all kills access + refresh for EVERY browser immediately
+    ○ skipped revoke-others signs every other credential out and keeps the caller working
+    ○ skipped GET sessions reports the single-slot web model honestly
+    ○ skipped logout blast radius is pinned: other browsers lose refresh now, access until expiry
+    ○ skipped M01 AUTH-05: signup creates one consistent account and the issued cookies refresh end-to-end
+    ○ skipped M01 AUTH-04: a shop switch in one browser does not drag another browser refresh context
+  M01 web session — AUTH-01 account suspension enforcement (PostgreSQL + Redis)
+    ○ skipped web signin rejects a suspended account with 403 ACCOUNT_SUSPENDED and issues no cookies
+    ○ skipped native signin rejects a suspended account (shared resolver)
+    ○ skipped a suspended account cannot complete or restart a TOTP challenge
+    ○ skipped an in-flight web access token of a suspended account is refused at the perimeter
+    ○ skipped the web refresh cookie of a suspended account cannot rotate credentials
+    ○ skipped admin setUserStatus suspends immediately and reactivation restores sign-in
+
+  ● M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis) › loser retry with a still-stale jar cookie after a 409 does NOT revoke the winner session
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 409
+    Received: 401
+
+    [0m [90m 245 |[39m             [33m.[39mpost([32m'/api/auth/refresh'[39m)
+     [90m 246 |[39m             [33m.[39m[36mset[39m([32m'Cookie'[39m[33m,[39m [[32m`refresh_token=${refreshCookie}`[39m])[33m;[39m
+    [31m[1m>[22m[39m[90m 247 |[39m         expect(retry[33m.[39mstatus)[33m.[39mtoBe([35m409[39m)[33m;[39m
+     [90m     |[39m                              [31m[1m^[22m[39m
+     [90m 248 |[39m         expect(retry[33m.[39mbody[33m.[39mcode)[33m.[39mtoBe([32m'AUTH_REFRESH_CONFLICT'[39m)[33m;[39m
+     [90m 249 |[39m         expect(retry[33m.[39mbody[33m.[39mcode)[33m.[39mnot[33m.[39mtoBe([32m'AUTH_REFRESH_REPLAY_DETECTED'[39m)[33m;[39m
+     [90m 250 |[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth-web-session.integration.test.js:247:30)
+
+  ● M01 web session — AUTH-03 refresh rotation concurrency (PostgreSQL + Redis) › replaying a pre-login token after a fresh sign-in is benign, not replay
+
+    expect(received).not.toBe(expected) // Object.is equality
+
+    Expected: not "AUTH_REFRESH_REPLAY_DETECTED"
+
+    [0m [90m 282 |[39m             [33m.[39m[36mset[39m([32m'Cookie'[39m[33m,[39m [[32m`refresh_token=${oldCookie}`[39m])[33m;[39m
+     [90m 283 |[39m         expect(replay[33m.[39mstatus)[33m.[39mtoBe([35m401[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 284 |[39m         expect(replay[33m.[39mbody[33m.[39mcode)[33m.[39mnot[33m.[39mtoBe([32m'AUTH_REFRESH_REPLAY_DETECTED'[39m)[33m;[39m
+     [90m     |[39m                                      [31m[1m^[22m[39m
+     [90m 285 |[39m
+     [90m 286 |[39m         [36mconst[39m after [33m=[39m [36mawait[39m [33mUser[39m[33m.[39mfindByPk(fixture[33m.[39muser[33m.[39mid)[33m;[39m
+     [90m 287 |[39m         expect(after[33m.[39mtoken_version)[33m.[39mtoBe(fixture[33m.[39muser[33m.[39mtoken_version)[33m;[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth-web-session.integration.test.js:284:38)
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 16 skipped, 18 total
+Snapshots:   0 total
+Time:        14.188 s, estimated 20 s
+Ran all test suites matching src/modules/auth/__tests__/auth-web-session.integration.test.js with tests matching "stale jar|pre-login token".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

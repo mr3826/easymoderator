@@ -1,0 +1,157 @@
+(node:20900) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/totp.controller.security.test.js
+  ● TOTP shop-context security › M01 AUTH-10: refuses a disable request that omits the password
+
+    expect(jest.fn()).toHaveBeenCalledWith(...expected)
+
+    Expected: ObjectContaining {"status": 400}
+
+    Number of calls: 0
+
+    [0m [90m 76 |[39m     [36mawait[39m controller[33m.[39mdisable(req[33m,[39m res[33m,[39m next)[33m;[39m
+     [90m 77 |[39m
+    [31m[1m>[22m[39m[90m 78 |[39m     expect(next)[33m.[39mtoHaveBeenCalledWith(expect[33m.[39mobjectContaining({ status[33m:[39m [35m400[39m }))[33m;[39m
+     [90m    |[39m                  [31m[1m^[22m[39m
+     [90m 79 |[39m     expect(totpService[33m.[39mdisableTotp)[33m.[39mnot[33m.[39mtoHaveBeenCalled()[33m;[39m
+     [90m 80 |[39m   })[33m;[39m
+     [90m 81 |[39m[0m
+
+      at Object.toHaveBeenCalledWith (src/modules/auth/__tests__/totp.controller.security.test.js:78:18)
+
+  ● TOTP shop-context security › M01 AUTH-10: forwards the password for re-auth to the service
+
+    expect(jest.fn()).toHaveBeenCalledWith(...expected)
+
+    Expected: "user-1", "123456", "hunter2!"
+    Received: "user-1", "123456"
+
+    Number of calls: 1
+
+    [0m [90m 89 |[39m
+     [90m 90 |[39m     expect(next)[33m.[39mnot[33m.[39mtoHaveBeenCalled()[33m;[39m
+    [31m[1m>[22m[39m[90m 91 |[39m     expect(totpService[33m.[39mdisableTotp)[33m.[39mtoHaveBeenCalledWith(mockUser[33m.[39mid[33m,[39m [32m'123456'[39m[33m,[39m [32m'hunter2!'[39m)[33m;[39m
+     [90m    |[39m                                     [31m[1m^[22m[39m
+     [90m 92 |[39m   })[33m;[39m
+     [90m 93 |[39m
+     [90m 94 |[39m   it([32m'M01 AUTH-10: refuses TOTP completion for an account suspended mid-challenge'[39m[33m,[39m [36masync[39m () [33m=>[39m {[0m
+
+      at Object.toHaveBeenCalledWith (src/modules/auth/__tests__/totp.controller.security.test.js:91:37)
+
+(node:13700) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/totp.service.test.js
+  ● TOTP Service Security › M01 enable hardening (replay claim + session invalidation) › claims the enrollment code once — a replayed enable is refused
+
+    expect(received).rejects.toThrow(expected)
+
+    Expected pattern: /already used/
+    Received message: "No TOTP setup in progress. Call /2fa/setup first."
+
+        [0m [90m 327 |[39m
+         [90m 328 |[39m     [36mconst[39m settings [33m=[39m user[33m.[39msettings [33m||[39m {}[33m;[39m
+        [31m[1m>[22m[39m[90m 329 |[39m     [36mif[39m ([33m![39msettings[33m.[39mtotp_pending) [36mthrow[39m [36mnew[39m [33mAppError[39m([32m'No TOTP setup in progress. Call /2fa/setup first.'[39m[33m,[39m [35m400[39m)[33m;[39m
+         [90m     |[39m                                       [31m[1m^[22m[39m
+         [90m 330 |[39m
+         [90m 331 |[39m     [36mconst[39m secret [33m=[39m decryptSecret(settings[33m.[39mtotp_pending)[33m;[39m
+         [90m 332 |[39m     [36mif[39m ([33m![39mverifyTotp(secret[33m,[39m token)) [36mthrow[39m [36mnew[39m [33mAppError[39m([32m'Invalid TOTP token'[39m[33m,[39m [35m400[39m)[33m;[39m[0m
+
+      at Object.enableTotp (src/modules/auth/totp.service.js:329:39)
+      at Object.<anonymous> (src/modules/auth/__tests__/totp.service.test.js:256:13)
+      at Object.toThrow (node_modules/expect/build/index.js:2155:20)
+      at Object.toThrow (src/modules/auth/__tests__/totp.service.test.js:257:26)
+
+  ● TOTP Service Security › M01 enable hardening (replay claim + session invalidation) › routes enable through invalidateUserSessions in the caller transaction and audits it
+
+    expect(jest.fn()).toHaveBeenCalledWith(...expected)
+
+    Expected: "user-1", {"transaction": {"LOCK": {"UPDATE": "UPDATE"}}}
+
+    Number of calls: 0
+
+    [0m [90m 264 |[39m             [36mawait[39m totpService[33m.[39menableTotp([32m'user-1'[39m[33m,[39m token)[33m;[39m
+     [90m 265 |[39m
+    [31m[1m>[22m[39m[90m 266 |[39m             expect(mockInvalidateUserSessions)[33m.[39mtoHaveBeenCalledWith([32m'user-1'[39m[33m,[39m {
+     [90m     |[39m                                                [31m[1m^[22m[39m
+     [90m 267 |[39m                 transaction[33m:[39m mockTransaction[33m,[39m
+     [90m 268 |[39m             })[33m;[39m
+     [90m 269 |[39m             expect(mockAuditLog)[33m.[39mtoHaveBeenCalledWith([0m
+
+      at Object.toHaveBeenCalledWith (src/modules/auth/__tests__/totp.service.test.js:266:48)
+
+  ● TOTP Service Security › M01 enable hardening (replay claim + session invalidation) › enable no longer just nulls the refresh slot without bumping the revocation epoch
+
+    expect(received).toBeUndefined()
+
+    Received: null
+
+    [0m [90m 281 |[39m
+     [90m 282 |[39m             [36mconst[39m lastUpdate [33m=[39m mockUser[33m.[39mupdate[33m.[39mmock[33m.[39mcalls[33m.[39mat([33m-[39m[35m1[39m)[[35m0[39m][33m;[39m
+    [31m[1m>[22m[39m[90m 283 |[39m             expect(lastUpdate[33m.[39mrefresh_token)[33m.[39mtoBeUndefined()[33m;[39m
+     [90m     |[39m                                              [31m[1m^[22m[39m
+     [90m 284 |[39m         })[33m;[39m
+     [90m 285 |[39m     })[33m;[39m
+     [90m 286 |[39m[0m
+
+      at Object.toBeUndefined (src/modules/auth/__tests__/totp.service.test.js:283:46)
+
+  ● TOTP Service Security › M01 disable requires password re-auth › refuses a disable that carries only a valid TOTP code
+
+    expect(received).rejects.toMatchObject()
+
+    Received promise resolved instead of rejected
+    Resolved to value: {"disabled": true}
+
+    [0m [90m 290 |[39m             [36mconst[39m token [33m=[39m currentTotpToken(secret)[33m;[39m
+     [90m 291 |[39m
+    [31m[1m>[22m[39m[90m 292 |[39m             [36mawait[39m expect(totpService[33m.[39mdisableTotp([32m'user-1'[39m[33m,[39m token[33m,[39m [32m'wrong-password'[39m))
+     [90m     |[39m                   [31m[1m^[22m[39m
+     [90m 293 |[39m                 [33m.[39mrejects[33m.[39mtoMatchObject({ status[33m:[39m [35m401[39m[33m,[39m code[33m:[39m [32m'AUTH_INVALID_CURRENT_PASSWORD'[39m })[33m;[39m
+     [90m 294 |[39m             expect(mockUser[33m.[39msettings[33m.[39mtotp_enabled)[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 295 |[39m             expect(mockInvalidateUserSessions)[33m.[39mnot[33m.[39mtoHaveBeenCalled()[33m;[39m[0m
+
+      at expect (node_modules/expect/build/index.js:2116:15)
+      at Object.expect (src/modules/auth/__tests__/totp.service.test.js:292:19)
+
+  ● TOTP Service Security › M01 disable requires password re-auth › refuses a disable with no password at all
+
+    expect(received).rejects.toMatchObject()
+
+    Received promise resolved instead of rejected
+    Resolved to value: {"disabled": true}
+
+    [0m [90m 300 |[39m             [36mconst[39m token [33m=[39m currentTotpToken(secret)[33m;[39m
+     [90m 301 |[39m
+    [31m[1m>[22m[39m[90m 302 |[39m             [36mawait[39m expect(totpService[33m.[39mdisableTotp([32m'user-1'[39m[33m,[39m token))
+     [90m     |[39m                   [31m[1m^[22m[39m
+     [90m 303 |[39m                 [33m.[39mrejects[33m.[39mtoMatchObject({ status[33m:[39m [35m401[39m[33m,[39m code[33m:[39m [32m'AUTH_INVALID_CURRENT_PASSWORD'[39m })[33m;[39m
+     [90m 304 |[39m         })[33m;[39m
+     [90m 305 |[39m[0m
+
+      at expect (node_modules/expect/build/index.js:2116:15)
+      at Object.expect (src/modules/auth/__tests__/totp.service.test.js:302:19)
+
+  ● TOTP Service Security › M01 disable requires password re-auth › accepts password + code and still invalidates sessions and audits
+
+    expect(jest.fn()).toHaveBeenCalledWith(...expected)
+
+    Expected: ObjectContaining {"action": "TOTP_DISABLED", "resourceType": "USER"}, Anything
+
+    Number of calls: 0
+
+    [0m [90m 313 |[39m                 transaction[33m:[39m mockTransaction[33m,[39m
+     [90m 314 |[39m             })[33m;[39m
+    [31m[1m>[22m[39m[90m 315 |[39m             expect(mockAuditLog)[33m.[39mtoHaveBeenCalledWith(
+     [90m     |[39m                                  [31m[1m^[22m[39m
+     [90m 316 |[39m                 expect[33m.[39mobjectContaining({ action[33m:[39m [32m'TOTP_DISABLED'[39m[33m,[39m resourceType[33m:[39m [32m'USER'[39m })[33m,[39m
+     [90m 317 |[39m                 expect[33m.[39manything()[33m,[39m
+     [90m 318 |[39m             )[33m;[39m[0m
+
+      at Object.toHaveBeenCalledWith (src/modules/auth/__tests__/totp.service.test.js:315:34)
+
+Test Suites: 2 failed, 2 total
+Tests:       8 failed, 13 passed, 21 total
+Snapshots:   0 total
+Time:        2.003 s
+Ran all test suites matching src/modules/auth/__tests__/totp.service.test.js|src/modules/auth/__tests__/totp.controller.security.test.js.
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

@@ -77,10 +77,16 @@ const mockModel = {
 jest.mock('src/utils/database/database-setup', () => ({
     sequelize: {
         define: jest.fn(() => ({ ...mockModel })),
-        transaction: jest.fn(() => Promise.resolve({
-            commit: jest.fn(),
-            rollback: jest.fn()
-        })),
+        // Per-call transaction objects that track their terminal state, like
+        // real Sequelize 6 (tx.finished === 'commit' after commit()) — the
+        // M01 AUTH-05 tests assert a committed transaction is never rolled back.
+        transaction: jest.fn(() => {
+            const tx = {
+                commit: jest.fn(async () => { tx.finished = 'commit'; }),
+                rollback: jest.fn(async () => { tx.finished = 'rollback'; }),
+            };
+            return Promise.resolve(tx);
+        }),
         authenticate: jest.fn(() => Promise.resolve()),
         sync: jest.fn(() => Promise.resolve()),
         literal: jest.fn((str) => str)
@@ -255,6 +261,161 @@ describe('Auth API', () => {
                 conversations_limit: -1,
                 status: 'active',
             }), expect.objectContaining({ transaction: expect.any(Object) }));
+        });
+
+        // M01 AUTH-16: consent evidence is persisted, not just validated.
+        it('persists durable terms acceptance (version + timestamp + association) inside the signup transaction', async () => {
+            const user = {
+                ...mockUser,
+                id: 'consent-user',
+                email: 'consent@example.test',
+                update: jest.fn(() => Promise.resolve()),
+            };
+            const shop = { id: 'consent-shop', unique_code: 'CON1', shop_name: 'C', name: 'C' };
+            User.findOne.mockResolvedValueOnce(null);
+            User.create.mockResolvedValueOnce(user);
+            Tenant.create.mockResolvedValueOnce({ id: 'consent-tenant' });
+            Shop.findOne.mockResolvedValue(null);
+            Shop.create.mockResolvedValueOnce(shop);
+            UserShop.create.mockResolvedValueOnce({});
+            Subscription.create.mockResolvedValueOnce({ id: 'consent-sub' });
+            const AuditService = require('src/modules/audit/audit.service');
+            const logSpy = jest.spyOn(AuditService, 'logOperation').mockResolvedValue(undefined);
+
+            try {
+                await authService.createUserWithShop({
+                    email: user.email,
+                    password: 'correct-password',
+                    full_name: 'Consent',
+                    shop_name: 'C',
+                    accepted_terms: true,
+                });
+
+                const createArg = User.create.mock.calls.at(-1)[0];
+                expect(createArg.settings.terms_acceptance).toMatchObject({
+                    version: expect.any(String),
+                    source: 'signup_form',
+                });
+                expect(Date.parse(createArg.settings.terms_acceptance.accepted_at)).not.toBeNaN();
+                expect(createArg.settings.terms_acceptance.version).toBe(require('../auth.constants').TERMS_VERSION);
+
+                expect(logSpy).toHaveBeenCalledWith(expect.objectContaining({
+                    action: 'TERMS_ACCEPTED',
+                    resourceType: 'USER',
+                    resourceId: 'consent-user',
+                }));
+            } finally {
+                logSpy.mockRestore();
+            }
+        });
+
+        // ── M01 AUTH-05: post-commit failures never roll back a committed tx ──
+        it('never rolls back a committed transaction when post-commit persistence fails; signup still returns credentials and records degraded state', async () => {
+            const AuditService = require('src/modules/audit/audit.service');
+            const opsAlertModule = require('src/utils/ops-alert');
+            const logSpy = jest.spyOn(AuditService, 'logOperation').mockResolvedValue(undefined);
+            const alertSpy = jest.spyOn(opsAlertModule, 'opsAlert').mockResolvedValue(undefined);
+
+            const user = {
+                ...mockUser,
+                id: 'signup-degraded',
+                email: 'degraded@example.test',
+                token_version: 1,
+                update: jest.fn()
+                    .mockRejectedValueOnce(new Error('db connection blip')) // last_logged_shop_id
+                    .mockRejectedValueOnce(new Error('db connection blip')) // refresh slot
+                    .mockResolvedValue(undefined),
+            };
+            const shop = { id: 'signup-shop-2', unique_code: 'SIG2', shop_name: 'S', name: 'S' };
+            User.findOne.mockResolvedValueOnce(null);
+            User.create.mockResolvedValueOnce(user);
+            Tenant.create.mockResolvedValueOnce({ id: 'signup-tenant-2' });
+            Shop.findOne.mockResolvedValue(null);
+            Shop.create.mockResolvedValueOnce(shop);
+            UserShop.create.mockResolvedValueOnce({});
+            Subscription.create.mockResolvedValueOnce({ id: 'signup-sub-2' });
+
+            try {
+                const result = await authService.createUserWithShop({
+                    email: user.email,
+                    password: 'correct-password',
+                    full_name: 'Degraded',
+                    shop_name: 'S',
+                    accepted_terms: true,
+                });
+
+                // Honest degraded SUCCESS: account + shop committed, tokens issued.
+                expect(typeof result.accessToken).toBe('string');
+                expect(typeof result.refreshToken).toBe('string');
+
+                const { sequelize } = require('src/utils/database/database-setup');
+                const tx = (await sequelize.transaction.mock.results.at(-1).value);
+                expect(tx.commit).toHaveBeenCalled();
+                expect(tx.rollback).not.toHaveBeenCalled();
+
+                expect(logSpy).toHaveBeenCalledWith(expect.objectContaining({
+                    action: 'SIGNUP_POST_COMMIT_DEGRADED',
+                }));
+                expect(alertSpy).toHaveBeenCalled();
+            } finally {
+                logSpy.mockRestore();
+                alertSpy.mockRestore();
+            }
+        });
+
+        it('still rolls back and rethrows the ORIGINAL error when the transaction fails before commit', async () => {
+            User.findOne.mockResolvedValueOnce(null);
+            User.create.mockRejectedValueOnce(new Error('db exploded pre-commit'));
+            // Nothing after User.create runs; queue no further Once mocks.
+
+            await expect(authService.createUserWithShop({
+                email: 'pre-commit@example.test',
+                password: 'correct-password',
+                full_name: 'Pre',
+                shop_name: 'S',
+                accepted_terms: true,
+            })).rejects.toThrow('db exploded pre-commit');
+
+            const { sequelize } = require('src/utils/database/database-setup');
+            const tx = (await sequelize.transaction.mock.results.at(-1).value);
+            expect(tx.rollback).toHaveBeenCalledTimes(1);
+            expect(tx.commit).not.toHaveBeenCalled();
+        });
+
+        // ── M01 AUTH-13: 72-byte password ceiling at every new-credential entry ──
+        it('validators reject >72-byte new passwords at signup, reset, and change; boundary passes', async () => {
+            const { signupValidator, resetPasswordValidator, changePasswordValidator } = require('../auth.validator');
+            const base = {
+                email: 'longpw@example.test',
+                full_name: 'Long',
+                accepted_terms: true,
+            };
+
+            await expect(signupValidator.validateAsync({
+                ...base, password: 'A'.repeat(70) + 'Zx9!', // 74 bytes
+            })).rejects.toThrow(/too long|72 bytes/i);
+
+            await expect(signupValidator.validateAsync({
+                ...base, password: 'আ'.repeat(23) + 'A!1', // exactly 72 bytes (69+3)
+            })).resolves.toBeTruthy();
+
+            await expect(signupValidator.validateAsync({
+                ...base, password: 'আ'.repeat(24) + 'Zx9!', // 75 bytes
+            })).rejects.toThrow(/too long|72 bytes/i);
+
+            await expect(resetPasswordValidator.validateAsync({
+                token: 't', password: 'Aa1!' + 'x'.repeat(69), // 73 bytes, other classes fine
+            })).rejects.toThrow(/too long|72 bytes/i);
+
+            await expect(changePasswordValidator.validateAsync({
+                currentPassword: 'Legacy-Short-1!', newPassword: 'Aa1!' + 'x'.repeat(69),
+            })).rejects.toThrow(/too long|72 bytes/i);
+
+            // currentPassword keeps NO cap: legacy >72-byte credentials must
+            // still be verifiable for the change flow.
+            await expect(changePasswordValidator.validateAsync({
+                currentPassword: 'আ'.repeat(30), newPassword: 'Fresh-Short-1!',
+            })).resolves.toBeTruthy();
         });
 
         it('forwards landing source/offer attribution to signup_completed and the CRM lead', async () => {

@@ -86,6 +86,11 @@ function setupRoutes(page: any, state: State) {
             return json(200, { success: true, data: { items, generated_at: new Date().toISOString(), partial: false, counts: { by_bucket: { '1': 1, '2': 1 }, views: { attention: 2, unassigned: 1, mine: 1, handoff: 1, recovery: 1 }, total: 2, returned: items.length } } });
         }
         // customer-intelligence 360 (gated) — count calls to prove flag-off = zero reads
+        if (path === '/api/customer-intelligence/overview') {
+            state.gatedCalls += 1;
+            if (!state.ciFlag) return json(409, { success: false, error: { code: 'FEATURE_DISABLED' } });
+            return json(200, { success: true, data: { total_records: 2, buyers: 1, repeat_buyers: 0, new_buyers: 0, open_opportunities: 1, scanned_orders: 3, total_linked_orders: 3, order_scan_cap: 1000, coverage_complete: true, definitions: { buyers: '', repeat_buyers: '', new_buyers: '', open_opportunities: 'Open or actioned opportunities.', order_linkage: '' } } });
+        }
         if (path.startsWith('/api/customer-intelligence/customers/')) {
             state.gatedCalls += 1;
             if (!state.ciFlag) return json(403, { success: false, error: { code: 'FEATURE_DISABLED' } });

@@ -17,6 +17,11 @@ process.env.MOBILE_API_ENABLED = 'true';
 jest.mock('src/utils/cache.service', () => ({
     get: jest.fn(async () => null),
     set: jest.fn(async () => true),
+    // M01 AUTH-11 perimeter helper: subscription status reads in these tests
+    // always resolve "active" (the suspension gate itself is covered by
+    // auth-token-version.security.test.js).
+    getForShop: jest.fn(async () => 'active'),
+    setForShop: jest.fn(async () => true),
 }));
 
 const mockUser = { id: 'user-1', token_version: 1 };
@@ -24,6 +29,7 @@ const mockUserShopFindOne = jest.fn();
 jest.mock('src/modules/entities', () => ({
     User: { findByPk: jest.fn(async () => mockUser) },
     UserShop: { findOne: (...args) => mockUserShopFindOne(...args) },
+    Subscription: { findOne: jest.fn(async () => ({ status: 'active' })) },
 }));
 
 jest.mock('src/modules/auth/auth.service', () => ({

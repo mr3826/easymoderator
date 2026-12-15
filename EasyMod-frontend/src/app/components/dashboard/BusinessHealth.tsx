@@ -10,16 +10,22 @@
  * delivered-charges fact, a different fact, so no duplication exists.
  * Clear or absent standing renders nothing; an unreadable standing renders a
  * neutral status — never a false overdue.
- * Deliberately absent: customer opportunities (per-shop pilot flag) and any
- * placeholder analytics (reports is unreliable).
- * Source failure renders the honest Unavailable state, never 0.
+ * CI-17: the leads tile renders ONLY with a pilot-ON context (flag off or the
+ * status read failed → the prop is absent, matching the original D8 doctrine).
+ * Deliberately absent otherwise: any placeholder analytics (reports is
+ * unreliable). Source failure renders the honest Unavailable state, never 0.
  */
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Boxes, Truck, Wallet } from "lucide-react";
+import { AlertTriangle, Boxes, Sparkles, Truck, Wallet } from "lucide-react";
 import type { StockExceptions } from "@/api/types/dashboard";
 import type { BillingStanding } from "@/api/domains/billingStanding";
 import type { CashPosition } from "./types";
+
+export interface LeadOpportunities {
+  /** OPEN+ACTIONED from the overview authority; null = read failed (never 0). */
+  count: number | null;
+}
 
 interface BusinessHealthProps {
   /** C2/D2 bounded scan; null = source failed (never 0). */
@@ -31,6 +37,12 @@ interface BusinessHealthProps {
   billingStanding?: BillingStanding | null;
   formatCount: (n: number) => string;
   formatCurrency: (n: number) => string;
+  /**
+   * CI-17 pilot gate: ABSENT (undefined/null) means the shop has no customer
+   * intelligence context or the status read failed — then NO leads tile renders
+   * (the D8 no-opportunities pin). Present = flag ON; count null = Unavailable.
+   */
+  leadOpportunities?: LeadOpportunities | null;
 }
 
 /** A capped/incomplete scan is a lower bound — render `N+`, never bare N. */
@@ -61,7 +73,7 @@ function Tile({ icon: Icon, label, value, note, to, viewLabel }: {
   );
 }
 
-export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPosition, billingStanding, formatCount, formatCurrency }: BusinessHealthProps) {
+export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPosition, billingStanding, formatCount, formatCurrency, leadOpportunities }: BusinessHealthProps) {
   const { t } = useTranslation();
   const unavailable = t("dashboard.businessHealth.unavailable");
   const inTransit = cashPosition?.inTransit ?? null;
@@ -134,6 +146,16 @@ export function BusinessHealth({ stockExceptions, deliveryExceptionCount, cashPo
           to="/orders"
           viewLabel={t("dashboard.businessHealth.viewOrders")}
         />
+        {leadOpportunities && (
+          <Tile
+            icon={Sparkles}
+            label={t("dashboard.businessHealth.leads")}
+            value={leadOpportunities.count === null ? unavailable : formatCount(leadOpportunities.count)}
+            note={t("dashboard.businessHealth.leadsHelp")}
+            to="/customers?tab=opportunities"
+            viewLabel={t("dashboard.businessHealth.viewCustomers")}
+          />
+        )}
       </div>
       <p role="note" className="mt-3 text-xs text-em-text-secondary">
         {t("dashboard.pulse.cashPosition.derivationNote")}

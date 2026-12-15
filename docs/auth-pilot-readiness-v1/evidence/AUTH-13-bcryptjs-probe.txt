@@ -1,0 +1,3 @@
+bcryptjs installed version: 3.0.3
+ASCII 78B vs 78B differing at byte 71: compare=false
+Bangla 90B vs 90B sharing first 72 bytes: compare=true  <- TRUE proves silent 72-byte truncation (no throw)

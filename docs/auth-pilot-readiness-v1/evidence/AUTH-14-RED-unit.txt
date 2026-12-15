@@ -1,0 +1,68 @@
+(node:24912) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth.security.test.js (42.834 s)
+  Auth Security Fixes
+    Token Version - Password Reset Invalidation
+      ○ skipped should reject access token after password reset (token_version incremented)
+      ○ skipped rejects a concurrent replay when the atomic token claim loses the race
+      ○ skipped should allow access with new token after password reset
+    2FA Verify - httpOnly Cookies Security
+      ○ skipped should NOT return tokens in 2FA verify response body
+    Refresh Token - Requires shopId
+      ○ skipped should reject refresh when user has no last_logged_shop_id
+    Refresh Token - SHA-256 Hashing
+      ○ skipped should use SHA-256 hash for refresh token comparison
+    Session Creation - Token Not Exposed
+      ○ skipped should NOT return sessionToken in create session response
+    2FA Verify - Rate Limiting
+      ○ skipped should rate limit 2FA verify attempts
+    Logout - Cookie Clearing
+      ○ skipped should clear cookies on logout
+    Token Blacklist - digest keys (M01 AUTH-14)
+      × stores only a SHA-256 digest key after logout — never the raw JWT (318 ms)
+      √ still honours a legacy raw-key entry during the transition window
+      × recognises the digest key as authoritative (1 ms)
+    Token Blacklist - TTL Calculation
+      ○ skipped should not extend TTL for expired tokens
+
+  ● Auth Security Fixes › Token Blacklist - digest keys (M01 AUTH-14) › stores only a SHA-256 digest key after logout — never the raw JWT
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+    [0m [90m 515 |[39m             [36mconst[39m blacklistKeys [33m=[39m [33mObject[39m[33m.[39mkeys(redisStore)[33m.[39mfilter((k) [33m=>[39m k[33m.[39mstartsWith([32m'token_blacklist:'[39m))[33m;[39m
+     [90m 516 |[39m             expect(blacklistKeys[33m.[39mlength)[33m.[39mtoBeGreaterThan([35m0[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 517 |[39m             expect(blacklistKeys[33m.[39mevery((k) [33m=>[39m [35m/^[a-z_]+:[a-f0-9]{64}$/[39m[33m.[39mtest(k)))[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m     |[39m                                                                                  [31m[1m^[22m[39m
+     [90m 518 |[39m             [36mconst[39m digest [33m=[39m crypto[33m.[39mcreateHash([32m'sha256'[39m)[33m.[39mupdate(accessToken)[33m.[39mdigest([32m'hex'[39m)[33m;[39m
+     [90m 519 |[39m             expect(blacklistKeys)[33m.[39mtoContain([32m`token_blacklist:${digest}`[39m)[33m;[39m
+     [90m 520 |[39m         })[33m;[39m[0m
+
+      at Object.toBe (src/modules/auth/__tests__/auth.security.test.js:517:82)
+
+  ● Auth Security Fixes › Token Blacklist - digest keys (M01 AUTH-14) › recognises the digest key as authoritative
+
+    expect(received).resolves.toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+    [0m [90m 531 |[39m             [36mconst[39m digest [33m=[39m crypto[33m.[39mcreateHash([32m'sha256'[39m)[33m.[39mupdate(token)[33m.[39mdigest([32m'hex'[39m)[33m;[39m
+     [90m 532 |[39m             redisStore[[32m`token_blacklist:${digest}`[39m] [33m=[39m [32m'1'[39m[33m;[39m
+    [31m[1m>[22m[39m[90m 533 |[39m             [36mawait[39m expect(authService[33m.[39misTokenBlacklisted(token))[33m.[39mresolves[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m     |[39m                                                                          [31m[1m^[22m[39m
+     [90m 534 |[39m             [36mawait[39m expect(authService[33m.[39misTokenBlacklisted([32m'never.blacklisted.token'[39m))[33m.[39mresolves[33m.[39mtoBe([36mfalse[39m)[33m;[39m
+     [90m 535 |[39m             [36mdelete[39m redisStore[[32m`token_blacklist:${digest}`[39m][33m;[39m
+     [90m 536 |[39m         })[33m;[39m[0m
+
+      at Object.toBe (node_modules/expect/build/index.js:2140:20)
+      at Object.toBe (src/modules/auth/__tests__/auth.security.test.js:533:74)
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 10 skipped, 1 passed, 13 total
+Snapshots:   0 total
+Time:        43.024 s
+Ran all test suites matching src/modules/auth/__tests__/auth.security.test.js with tests matching "digest keys".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

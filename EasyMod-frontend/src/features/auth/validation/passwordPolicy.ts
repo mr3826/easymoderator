@@ -12,7 +12,7 @@
 
 export interface PasswordRule {
   /** Stable id, also used as the strength-meter criterion key. */
-  id: 'length' | 'uppercase' | 'lowercase' | 'digit' | 'special';
+  id: 'length' | 'uppercase' | 'lowercase' | 'digit' | 'special' | 'maxBytes';
   test: (value: string) => boolean;
   message: string;
   /** True when the backend rejects the password without it. */
@@ -49,6 +49,15 @@ export const PASSWORD_RULES: PasswordRule[] = [
     id: 'special',
     test: (v) => /[^A-Za-z0-9]/.test(v),
     message: 'Password must contain at least one special character',
+    requiredByApi: true,
+  },
+  {
+    // M01 AUTH-13: bcrypt silently truncates at 72 UTF-8 bytes, so longer new
+    // passwords could collapse into equivalents. The API rejects them; the
+    // client must say so before submit. 72 bytes = 24 Bangla characters.
+    id: 'maxBytes',
+    test: (v) => new TextEncoder().encode(v).length <= 72,
+    message: 'Password is too long (max 72 bytes — about 24 Bangla characters)',
     requiredByApi: true,
   },
 ];

@@ -36,6 +36,8 @@ router.post('/ops/test-alert', superOnly, ctrl.sendTestAlert);
 
 // Mutations (SUPER_ADMIN only)
 router.patch('/shops/:shopId/status', superOnly, ctrl.setShopStatus);
+// M01 AUTH-01: account-level suspension (audited, invalidates all credentials).
+router.patch('/users/:userId/status', superOnly, ctrl.setUserStatus);
 router.patch('/shops/:shopId/billing', superOnly, ctrl.changePlan);
 router.post('/shops/:shopId/add-credits', superOnly, ctrl.addCredits);
 router.patch('/shops/:shopId/channels/:channelId/reconnect', superOnly, ctrl.markChannelReconnect);

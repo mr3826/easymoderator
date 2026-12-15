@@ -11,6 +11,57 @@ describe('auth cookie domain resolution', () => {
         return require('../auth-cookies');
     };
 
+    // M01 AUTH-09 hygiene: cookie lifetimes follow the EFFECTIVE JWT lifetimes.
+    test('cookie maxAge follows configured JWT expiries (production-style 15m/7d)', () => {
+        jest.resetModules();
+        jest.doMock('../../config/config', () => ({
+            env: 'production',
+            cookieDomain: null,
+            legacyCookieDomain: null,
+            jwtAccessExpiresIn: '15m',
+            jwtRefreshExpiresIn: '7d',
+        }));
+        const { setAuthCookies } = require('../auth-cookies');
+        const cookies = [];
+        const res = {
+            cookie: (name, value, options) => cookies.push({ name, value, options }),
+            clearCookie: jest.fn(),
+        };
+
+        setAuthCookies(res, 'a', 'r', { hostname: 'easymod.tech', headers: { host: 'easymod.tech' } });
+
+        expect(cookies[0].options.maxAge).toBe(15 * 60 * 1000);
+        expect(cookies[1].options.maxAge).toBe(7 * 24 * 60 * 60 * 1000);
+
+        jest.dontMock('../../config/config');
+        jest.resetModules();
+    });
+
+    test('unparseable expiry config falls back to the historical constants', () => {
+        jest.resetModules();
+        jest.doMock('../../config/config', () => ({
+            env: 'production',
+            cookieDomain: null,
+            legacyCookieDomain: null,
+            jwtAccessExpiresIn: 'garbage',
+            jwtRefreshExpiresIn: undefined,
+        }));
+        const { setAuthCookies } = require('../auth-cookies');
+        const cookies = [];
+        const res = {
+            cookie: (name, value, options) => cookies.push({ name, value, options }),
+            clearCookie: jest.fn(),
+        };
+
+        setAuthCookies(res, 'a', 'r', { hostname: 'easymod.tech', headers: { host: 'easymod.tech' } });
+
+        expect(cookies[0].options.maxAge).toBe(24 * 60 * 60 * 1000);
+        expect(cookies[1].options.maxAge).toBe(7 * 24 * 60 * 60 * 1000);
+
+        jest.dontMock('../../config/config');
+        jest.resetModules();
+    });
+
     const requestForHost = (host) => ({
         hostname: host,
         headers: { host }

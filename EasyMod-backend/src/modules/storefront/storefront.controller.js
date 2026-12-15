@@ -100,4 +100,8 @@ module.exports = {
         );
         res.status(201).json({ success: true, data });
     }),
+    getCheckoutStatus: wrap(async (req, res) => {
+        const data = await storefrontService.getCheckoutStatus(req.params.slug, req.params.key);
+        res.json({ success: true, data });
+    }),
 };

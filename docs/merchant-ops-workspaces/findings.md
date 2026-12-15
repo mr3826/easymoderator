@@ -317,3 +317,64 @@ Production deploy run 41537253598 (target=all, DEPLOY-91c0558e token, PRODUCTION
 Remaining external dependency: authenticated production merchant journeys require the SEED_ADMIN_* review-account credentials held only as unreadable GitHub Actions secrets; that verification is therefore handed to the founder/holder rather than claimed.
 
 Mission-committed surfaces (full history preserved on main): Orders worklist and lifecycle/courier contracts incl. the closed tracking_unavailable disposition and the pending→confirmed fix; Customers verified worklist with fail-closed RTO disclosure (A4-G3-05); brand-token and Hind Siliguri typography convergence; payment webhook terminal-receipt ordering; delivery webhook single-row lock (0A000 root cause); the drift migration; and this repository-visible evidence ledger.
+
+## M09 verification — Customer Intelligence ledger reconciliation (2026-12-13)
+
+Validation-first review for mission `M09_CUSTOMER_INTELLIGENCE`. Rows below are reconciled
+against CURRENT source on main `03e902a5` — historical rows above are never rewritten.
+
+| ID | Disposition now | Evidence |
+|---|---|---|
+| A4-G2-10 | **CLOSED (was OPEN) — fixed 2026-11-02, ledger never reconciled.** The shared classifier treats a dispatched courier cancellation as CANCELLED, never RETURNED, and `RETURN_STATUSES` now equals the tracking side's returned set. | `customer-intelligence/order-outcome.js:25` (`RETURN_STATUSES={'returned','partial_returned'}`), `:43-52` (dispatched cancel → CANCELLED) agreeing with `delivery/delivery-tracking.service.js:33` (`isReturnedStatus = ['returned','partial_returned']`). Landed in PR #233 → `af48a7ee`, deployed 2026-11-02 in the `91c0558e` release (run 41537253598). Tests: `order-outcome.test.js` "does not include a dispatched courier cancellation in returned-order stats"; re-pinned 2026-12-13 by `opportunity-summary.test.js` "counts a DISPATCHED cancellation as cancelled" + real-PG integration case. |
+| A4-G2-12 | **CLOSED (was OPEN) — fixed 2026-11-02.** Cross-shop aggregation requires a verified server context; arbitrary phone probes stay local-only. | `rto-shield/rto-shield.service.js` `getNetworkStats` `trustedContext` gate; `rto-shield.network.test.js` "aggregates … (trustedContext: true)" + "does not aggregate an arbitrary phone without a verified server context". Same #233 release lineage. |
+| A4-G2-16 | **CLOSED (fixed part) — 2026-11-02.** `partial_delivered` is IN_PROGRESS for the classifier and never receives `delivered_at`; cancel-then-later-return resolves by the terminal provider status on the same shared rule. | `order-outcome.js:48` (partial_delivered → IN_PROGRESS), `delivery-tracking.service.js:232-243` (`delivered_at` only on exact `delivered`; partial → processing/partially_fulfilled). Tests: `order-outcome.test.js` "partial delivery is not included in delivered order counts or value"; `opportunity-summary.test.js` A4-G2-16 pin. |
+| A4-G2-43 | **DEFER (residual, commercial semantics).** Full-value billing line on `partial_returned` is an ADR-0011 delivered-order commercial-contract question, not a classifier divergence: classification itself is now shared and consistent. | Owner note: founder/commercial decision per ADR-0011; `delivery-tracking.service.js:527` `isPartialDelivery` guard already blocks full COD settlement on partial delivery. No code change in M09 (scope: read-model only). |
+| A4-G2-41 | **DEFER (unchanged posture).** Owner shop-deletion cascade stays outside workspace UI and untriggered; account-erasure policy is its own decision track. | Row above (2026-11-02) remains authoritative; M09 touched nothing in shop deletion/erasure paths. |
+
+Not absorbed by M09 (stays owned elsewhere): FU-PC-01…04 and the products-side Option-A
+acceptance remain exactly as previously recorded. The 2026-11-02 rows' historical wording
+stands as the record of what was true then; this section is the dated reconciliation of
+what is true now.
+
+### What M09 actually found open
+The only genuine capability gap on the Customer Intelligence surface: `opportunity.service.js
+summary()` (the already-approved `GET /opportunities/summary` read model) had zero direct
+test coverage and its funnel stopped at ORDER_CREATED — while the per-customer chain already
+existed (`customer-360.service.js buildTimeline`). Fixed additively in mission branch
+`feat/customer-intelligence-m09-20261213`: `converted_outcomes` block computed through the
+shared classifier, one shop-scoped order read, honest `complete:false` at the 20000-row cap.
+No route/flag/write/migration/classifier-semantics changes. Mission record:
+`docs/customer-intelligence-m09-v1/`.
+
+---
+
+## Dated reconciliation — M09 CONTINUATION (issue #389), 2026-12-13
+
+Authority: ADR-0017. Baseline main `8b121fef`. Mission record:
+`docs/customer-intelligence-m09-continuation-v1/` (20-item CI map + design records).
+This adds to — never rewrites — the history above.
+
+* **A4-G2-10 / A4-G2-16 (semantics extension, CLOSED for the storefront surface)** —
+  `storefront.service.js getMerchantStats` compared raw `order_status==='delivered'`
+  (the last non-classifier delivered-money path outside billing). Now computed through the
+  shared `order-outcome.js` classifier with `classification:'order-outcome/1'` provenance;
+  partial-delivered, courier-status and cancel-after-dispatch edge cases read identically to
+  Customer 360. Response field names unchanged; divergence cases unit-tested.
+* **A4-G2-12-adjacent (conversion integrity, CLOSED for the conversion path)** — the CI-01
+  guards (hook refuses multi-match unlinked conversions; sweep shop-wide phone-owner check)
+  mean `customer.phone_match_ambiguous` can no longer silently fan a CONVERSION across
+  customers. The display-side fan-out stays by design (ADR-0005 read-time association).
+* **Opt-out enforcement gap (FIXED, was never a ledger row)** — live opportunities survived a
+  mid-flight opt-out/decline; now system-suppressed (CI-03) with `resolved_by=null` and
+  sweep-wide bounded pass; consent-vs-detector phrase-set divergence documented, unchanged.
+* **A4-G2-41 (export/erasure policy)** — remains DEFER per ADR-0011/founder policy; a bounded
+  gap record now lives in `02-findings.md` §CI-15/16 (no data-export endpoint by design;
+  founder decision needed for commercial policy).
+* **A4-G2-43** — remains DEFER (ADR-0011 commercial surface; untouched).
+* **CI-12 voluntary contact requests** — DESIGN RECORDED, implementation DEFERRED by founder
+  decision 2026-12-13 (consequential consent decision; see `02-findings.md` §CI-12).
+* Detector fairness (CI-05 rotation), coverage metrics (CI-04), segments (CI-06),
+  product-demand denominators (CI-13), provenance flags (CI-10), contract additions (CI-08)
+  and ops scripts (CI-20) are new capability — none existed as ledger rows; dispositions and
+  evidence in the mission folder. Migrations stay **88**. No new flags, sends, or writes to
+  identity (ADR-0005 preserved).

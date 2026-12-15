@@ -49,7 +49,9 @@ const getWebhookSecret = async (req, webhookType = 'default', integrationId = nu
       logger.error('Secret lookup failed', { integrationId, error: err.message });
     }
   }
-  if (req.headers['x-webhook-secret']) return req.headers['x-webhook-secret'];
+  // M01 AUTH-19: a webhook HMAC secret must never be resolvable from a
+  // client-supplied header — an attacker who controls the header controls the
+  // "signature" check. Secret sources are server configuration only.
   const envKey = `${webhookType.toUpperCase()}_WEBHOOK_SECRET`;
   return process.env[envKey] || null;
 };

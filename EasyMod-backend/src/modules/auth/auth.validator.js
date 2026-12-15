@@ -1,5 +1,19 @@
 const Joi = require('joi');
 
+// M01 AUTH-13: bcrypt silently truncates at 72 UTF-8 bytes, so NEW
+// credentials beyond the budget must be refused up front (distinct long
+// passwords could otherwise verify as equivalent). Sign-in/currentPassword
+// keep NO cap — legacy credentials must remain verifiable.
+const PASSWORD_MAX_BYTES = 72;
+const passwordByteCap = (value, helpers) =>
+    Buffer.byteLength(String(value), 'utf8') <= PASSWORD_MAX_BYTES
+        ? value
+        : helpers.error('any.passwordBytes');
+const PASSWORD_BYTES_MESSAGES = {
+    'any.passwordBytes': 'Password is too long (max 72 bytes — about 24 Bangla characters). Shorten it slightly.',
+};
+
+
 const signupValidator = Joi.object({
     email: Joi.string()
         .email({ tlds: { allow: false } })
@@ -14,11 +28,13 @@ const signupValidator = Joi.object({
         .pattern(/[A-Z]/, 'uppercase')
         .pattern(/[0-9]/, 'digit')
         .pattern(/[^A-Za-z0-9]/, 'special')
+        .custom(passwordByteCap)
         .required()
         .messages({
             'string.min': 'Password must be at least 8 characters long',
             'string.pattern.name': 'Password must contain at least one {{#name}} character',
-            'any.required': 'Password is required'
+            'any.required': 'Password is required',
+            ...PASSWORD_BYTES_MESSAGES,
         }),
     full_name: Joi.string()
         .trim()
@@ -102,11 +118,13 @@ const resetPasswordValidator = Joi.object({
         .pattern(/[A-Z]/, 'uppercase')
         .pattern(/[0-9]/, 'digit')
         .pattern(/[^A-Za-z0-9]/, 'special')
+        .custom(passwordByteCap)
         .required()
         .messages({
             'string.min': 'Password must be at least 8 characters long',
             'string.pattern.name': 'Password must contain at least one {{#name}} character',
-            'any.required': 'Password is required'
+            'any.required': 'Password is required',
+            ...PASSWORD_BYTES_MESSAGES,
     })
 });
 
@@ -122,11 +140,13 @@ const changePasswordValidator = Joi.object({
         .pattern(/[A-Z]/, 'uppercase')
         .pattern(/[0-9]/, 'digit')
         .pattern(/[^A-Za-z0-9]/, 'special')
+        .custom(passwordByteCap)
         .required()
         .messages({
             'string.min': 'Password must be at least 8 characters long',
             'string.pattern.name': 'Password must contain at least one {{#name}} character',
-            'any.required': 'New password is required'
+            'any.required': 'New password is required',
+            ...PASSWORD_BYTES_MESSAGES,
         })
 }).unknown(false);
 

@@ -47,6 +47,11 @@ module.exports = {
     mobileAiDraftsEnabled: process.env.MOBILE_AI_DRAFTS_ENABLED === 'true',
     mobileInboxWritesEnabled: process.env.MOBILE_INBOX_WRITES_ENABLED === 'true' || process.env.NODE_ENV === 'test',
     mobileProductMutationsEnabled: process.env.MOBILE_PRODUCT_MUTATIONS_ENABLED === 'true' || process.env.NODE_ENV === 'test',
+    // M01 D-AUTH-04 / ADR-0016: gates ISSUANCE of channel-aware web sessions
+    // ONLY. Acceptance of web-sid tokens is unconditional in
+    // auth.middleware.js so rollback to this image with the flag off still
+    // honors already-issued browser sessions (no forced re-login).
+    webSessionsEnabled: process.env.WEB_SESSIONS_ENABLED === 'true' || process.env.NODE_ENV === 'test',
     corsOrigins: process.env.CORS_ORIGINS
         ? process.env.CORS_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean)
         : [],

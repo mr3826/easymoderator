@@ -29,6 +29,7 @@ tags:
   - name: Webhooks
   - name: CustomerIntelligence
   - name: OrderConfidence
+  - name: Storefront
   - name: Admin
 paths:
   /category/:
@@ -1816,17 +1817,46 @@ paths:
           content:
             application/json:
               example: { success: true, data: { customer_intelligence: true, order_confidence_mode: shadow } }
+  /customer-intelligence/overview:
+    get:
+      tags: [CustomerIntelligence]
+      summary: Pilot overview cards — record counts, open opportunities and bounded LINKED-order segments
+      description: >
+        buyers/repeat_buyers/new_buyers count ONLY orders whose customer_id links to a customer
+        (order_linkage definition). Phone-only matches are excluded here by design; the customers
+        list documents them per row instead. new_buyers is null (not 0) when order coverage or
+        delivered timestamps are incomplete.
+      responses:
+        '200':
+          description: 'Flat body { success, data: { total_records, buyers, repeat_buyers, new_buyers, open_opportunities, scanned_orders, total_linked_orders, order_scan_cap, coverage_complete, definitions } }'
+        '409': { description: FEATURE_DISABLED }
   /customer-intelligence/customers:
     get:
       tags: [CustomerIntelligence]
-      summary: Customer 360 list (computed state, order counts, delivered value, open opportunity)
+      summary: Customer 360 list (computed state, order counts, delivered value, open opportunity, CI-06 segments)
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
         - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
         - { name: search, in: query, schema: { type: string, maxLength: 100 }, description: Name or phone }
+        - { name: phone, in: query, schema: { type: string, maxLength: 40 }, description: Phone substring, spelling-tolerant }
+        - { name: channel_type, in: query, schema: { type: string }, description: One of the customer channel types }
         - { name: view, in: query, schema: { type: string, enum: [all, opportunities], default: all } }
+        - name: segment
+          in: query
+          description: >
+            Server-side segment (M09 continuation CI-06). repeat_buyer (delivered>=2), new_buyer
+            (first delivered within 30 days; undated deliveries never counted), interested (live
+            opportunity — exact SQL join, same as view=opportunities), inactive (>90 days, same
+            inputs as the lifecycle state), follow_up_due (live opportunity AND open 24h contact
+            window), returned_history (returned>=1). Mutually exclusive with view=opportunities (400).
+            Non-join segments scan at most 2000 candidates; then total is a LOWER BOUND and
+            segment_coverage.complete=false. Derived at read time, never stored (ADR-0005).
+          schema:
+            type: string
+            enum: [repeat_buyer, new_buyer, interested, inactive, follow_up_due, returned_history]
       responses:
-        '200': { description: 'Flat body { success, data[], total, page, pageSize }' }
+        '200': { description: 'Flat body { success, data[], total, page, pageSize, segment_definitions, segment_definitions_version } (+ segment, segment_definition, segment_coverage when segment is used). The full segment map travels on every list response so chip tooltips have one authority. Rows additively carry first_delivered_at, last_delivered_at, last_delivered_at_approximate and contact_window_open.' }
+        '400': { description: segment combined with view=opportunities }
         '409': { description: FEATURE_DISABLED }
   /customer-intelligence/customers/{customerId}:
     get:
@@ -1841,13 +1871,23 @@ paths:
   /customer-intelligence/opportunities:
     get:
       tags: [CustomerIntelligence]
-      summary: Sales opportunities
+      summary: Sales opportunities (filterable, sortable; CI-08)
       parameters:
-        - { name: status, in: query, schema: { type: string, enum: [LIVE, OPEN, ACTIONED, CONVERTED, DISMISSED, EXPIRED], default: LIVE } }
+        - name: status
+          in: query
+          description: RESOLVED is an alias for CONVERTED+DISMISSED+EXPIRED (the history view).
+          schema: { type: string, enum: [LIVE, OPEN, ACTIONED, CONVERTED, DISMISSED, EXPIRED, RESOLVED], default: LIVE }
+        - name: strength
+          in: query
+          schema: { type: string, enum: [HIGH, MEDIUM] }
+        - name: sort
+          in: query
+          description: priority (default) = strength then newest signal; recent = newest signal. The response echoes sort + sort_definition.
+          schema: { type: string, enum: [priority, recent], default: priority }
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
         - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
       responses:
-        '200': { description: 'Flat body { success, data[], total, page, pageSize }' }
+        '200': { description: 'Flat body { success, data[], total, page, pageSize, sort, sort_definition }. Rows additively carry expires_at, contactability, actioned_by, resolved_by.' }
   /customer-intelligence/opportunities/summary:
     get:
       tags: [CustomerIntelligence]
@@ -1855,7 +1895,71 @@ paths:
       parameters:
         - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 180, default: 30 } }
       responses:
-        '200': { description: Summary }
+        '200':
+          description: 'Summary; converted_outcomes extends CONVERTED opportunities to shared-classifier delivery outcomes (M09)'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      window_days: { type: integer }
+                      detected: { type: integer }
+                      truncated:
+                        type: boolean
+                        description: 'Additive (M09 continuation M2). True when the scan hit its 20000-row cap; the scan is ordered detected_at DESC, so truncation always drops the OLDEST detections and every figure here describes the newest N — consumers render them as lower bounds.'
+                      by_status: { type: object }
+                      by_strength: { type: object }
+                      dismissed_by_reason:
+                        type: object
+                        description: 'Additive (M09 CI-08). DISMISSED rows grouped by resolution_reason — includes the system reasons OPTED_OUT / CUSTOMER_DECLINED from the merchant action API and the CI-03 suppression sweep.'
+                      conversion_rate: { type: number, nullable: true }
+                      median_minutes_to_action: { type: integer, nullable: true }
+                      median_minutes_to_order: { type: integer, nullable: true }
+                      converted_outcomes:
+                        type: object
+                        description: 'Additive (M09). Outcomes of converted orders via the shared classifier; complete=false when the scan hit its 20000-row cap, a CONVERTED row lacks an order reference, or a referenced order no longer exists.'
+                        properties:
+                          delivered: { type: integer }
+                          returned: { type: integer }
+                          cancelled: { type: integer }
+                          in_progress: { type: integer }
+                          orders_scanned: { type: integer }
+                          complete: { type: boolean }
+  /customer-intelligence/product-demand:
+    get:
+      tags: [CustomerIntelligence]
+      summary: CI-13 product/variant demand — three SEPARATE denominators, no fabricated linkage, no revenue claim
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 180, default: 30 } }
+      responses:
+        '200':
+          description: >
+            Flat body { success, data }. data.top rows: product_id, product_name (null when the
+            product row is gone), product_missing, inquiry_opportunities/inquiry_units (opportunity
+            product_refs), view_events/cart_events (recorded funnel events), ordered_units/
+            delivered_units (order items; delivered via the SHARED classifier). variants[] only
+            from recorded variant ids. data.variant_questions is shop-level with
+            linked_to_products=false (message signals carry no product id). data.coverage reports
+            per-scan scanned/total/cap/complete — incomplete scans make every figure a lower
+            bound. data.definitions states each denominator's meaning.
+        '409': { description: FEATURE_DISABLED }
+  /storefront/manage/stats:
+    get:
+      tags: [Storefront]
+      summary: Merchant storefront funnel stats (visits, carts, orders, delivered)
+      description: >
+        CI-11: delivered_orders/delivered_revenue_bdt follow the shared order-outcome
+        classifier (delivery_status/delivered_at aware) and the response carries
+        classification: order-outcome/1. Field names unchanged.
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 90, default: 7 } }
+      responses:
+        '200': { description: 'Flat { success, data: { days, since, visits, add_to_carts, handoff_copies, orders, unique_customers, delivered_orders, delivered_revenue_bdt, classification, campaign_refs[], campaigns[] } }' }
+        '401': { description: Unauthenticated }
   /customer-intelligence/opportunities/{opportunityId}/contacted:
     post:
       tags: [CustomerIntelligence]

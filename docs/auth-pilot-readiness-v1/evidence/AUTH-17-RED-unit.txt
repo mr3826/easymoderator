@@ -1,0 +1,110 @@
+(node:26356) Warning: `--localstorage-file` was provided without a valid path
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL src/modules/auth/__tests__/auth.security.test.js
+  Auth Security Fixes
+    Token Version - Password Reset Invalidation
+      ○ skipped should reject access token after password reset (token_version incremented)
+      ○ skipped rejects a concurrent replay when the atomic token claim loses the race
+      ○ skipped should allow access with new token after password reset
+    M01 AUTH-08 reset email honesty and strict invalidation
+      ○ skipped audits + alerts and reports sent:false when the provider rejects the reset email
+      ○ skipped keeps the HTTP response generically successful despite delivery failure (anti-enumeration)
+      ○ skipped fails closed (503 + rollback) when the strict revocation cache cannot be confirmed
+    M01 AUTH-17 auth audit events
+      × records SIGNIN_SUCCESS without any credential material on success (64 ms)
+      × records SIGNIN_FAILED with a code (not message content) on rejection (19 ms)
+      × engages ACCOUNT_LOCKED audit + ops alert when the attempt threshold trips (24 ms)
+      × records PASSWORD_RESET_REQUESTED only for existing accounts, and COMPLETED on success (5 ms)
+    2FA Verify - httpOnly Cookies Security
+      ○ skipped should NOT return tokens in 2FA verify response body
+    Refresh Token - Requires shopId
+      ○ skipped should reject refresh when user has no last_logged_shop_id
+    Refresh Token - SHA-256 Hashing
+      ○ skipped should use SHA-256 hash for refresh token comparison
+    Session Creation - Token Not Exposed
+      ○ skipped should NOT return sessionToken in create session response
+    2FA Verify - Rate Limiting
+      ○ skipped should rate limit 2FA verify attempts
+    Logout - Cookie Clearing
+      ○ skipped should clear cookies on logout
+    Token Blacklist - digest keys (M01 AUTH-14)
+      ○ skipped stores only a SHA-256 digest key after logout — never the raw JWT
+      ○ skipped still honours a legacy raw-key entry during the transition window
+      ○ skipped recognises the digest key as authoritative
+    Token Blacklist - TTL Calculation
+      ○ skipped should not extend TTL for expired tokens
+
+  ● Auth Security Fixes › M01 AUTH-17 auth audit events › records SIGNIN_SUCCESS without any credential material on success
+
+    expect(received).toContain(expected) // indexOf
+
+    Expected value: "SIGNIN_SUCCESS"
+    Received array: []
+
+    [0m [90m 408 |[39m                 [33m.[39msend({ email[33m:[39m [32m'test@example.com'[39m[33m,[39m password[33m:[39m [32m'correct-password'[39m })[33m;[39m
+     [90m 409 |[39m             expect(res[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 410 |[39m             expect(actions())[33m.[39mtoContain([32m'SIGNIN_SUCCESS'[39m)[33m;[39m
+     [90m     |[39m                               [31m[1m^[22m[39m
+     [90m 411 |[39m             [36mconst[39m successCall [33m=[39m logSpy[33m.[39mmock[33m.[39mcalls
+     [90m 412 |[39m                 [33m.[39mmap(([payload]) [33m=>[39m payload)
+     [90m 413 |[39m                 [33m.[39mfind((payload) [33m=>[39m payload[33m.[39maction [33m===[39m [32m'SIGNIN_SUCCESS'[39m)[33m;[39m[0m
+
+      at Object.toContain (src/modules/auth/__tests__/auth.security.test.js:410:31)
+
+  ● Auth Security Fixes › M01 AUTH-17 auth audit events › records SIGNIN_FAILED with a code (not message content) on rejection
+
+    expect(received).toContain(expected) // indexOf
+
+    Expected value: "SIGNIN_FAILED"
+    Received array: []
+
+    [0m [90m 423 |[39m                 [33m.[39msend({ email[33m:[39m [32m'test@example.com'[39m[33m,[39m password[33m:[39m [32m'wrong-password'[39m })[33m;[39m
+     [90m 424 |[39m             expect(res[33m.[39mstatus)[33m.[39mtoBe([35m401[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 425 |[39m             expect(actions())[33m.[39mtoContain([32m'SIGNIN_FAILED'[39m)[33m;[39m
+     [90m     |[39m                               [31m[1m^[22m[39m
+     [90m 426 |[39m             [36mconst[39m failCall [33m=[39m logSpy[33m.[39mmock[33m.[39mcalls
+     [90m 427 |[39m                 [33m.[39mmap(([payload]) [33m=>[39m payload)
+     [90m 428 |[39m                 [33m.[39mfind((payload) [33m=>[39m payload[33m.[39maction [33m===[39m [32m'SIGNIN_FAILED'[39m)[33m;[39m[0m
+
+      at Object.toContain (src/modules/auth/__tests__/auth.security.test.js:425:31)
+
+  ● Auth Security Fixes › M01 AUTH-17 auth audit events › engages ACCOUNT_LOCKED audit + ops alert when the attempt threshold trips
+
+    expect(received).toContain(expected) // indexOf
+
+    Expected value: "ACCOUNT_LOCKED"
+    Received array: []
+
+    [0m [90m 438 |[39m                     [33m.[39msend({ email[33m:[39m [32m'lockme@example.test'[39m[33m,[39m password[33m:[39m [32m'wrong-password'[39m })[33m;[39m
+     [90m 439 |[39m             }
+    [31m[1m>[22m[39m[90m 440 |[39m             expect(actions())[33m.[39mtoContain([32m'ACCOUNT_LOCKED'[39m)[33m;[39m
+     [90m     |[39m                               [31m[1m^[22m[39m
+     [90m 441 |[39m             expect(alertSpy)[33m.[39mtoHaveBeenCalledWith(
+     [90m 442 |[39m                 expect[33m.[39mstringContaining([32m'lockout'[39m)[33m,[39m
+     [90m 443 |[39m                 expect[33m.[39manything()[33m,[39m[0m
+
+      at Object.toContain (src/modules/auth/__tests__/auth.security.test.js:440:31)
+
+  ● Auth Security Fixes › M01 AUTH-17 auth audit events › records PASSWORD_RESET_REQUESTED only for existing accounts, and COMPLETED on success
+
+    expect(received).toContain(expected) // indexOf
+
+    Expected value: "PASSWORD_RESET_REQUESTED"
+    Received array: []
+
+    [0m [90m 458 |[39m                 [33m.[39msend({ email[33m:[39m [32m'test@example.com'[39m })[33m;[39m
+     [90m 459 |[39m             expect(forgot[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 460 |[39m             expect(actions())[33m.[39mtoContain([32m'PASSWORD_RESET_REQUESTED'[39m)[33m;[39m
+     [90m     |[39m                               [31m[1m^[22m[39m
+     [90m 461 |[39m
+     [90m 462 |[39m             [90m// Unknown email: generic 200, NO requested-audit.[39m
+     [90m 463 |[39m             logSpy[33m.[39mmockClear()[33m;[39m[0m
+
+      at Object.toContain (src/modules/auth/__tests__/auth.security.test.js:460:31)
+
+Test Suites: 1 failed, 1 total
+Tests:       4 failed, 16 skipped, 20 total
+Snapshots:   0 total
+Time:        3.78 s, estimated 5 s
+Ran all test suites matching src/modules/auth/__tests__/auth.security.test.js with tests matching "AUTH-17".
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

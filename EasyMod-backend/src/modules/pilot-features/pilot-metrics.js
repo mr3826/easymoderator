@@ -21,6 +21,16 @@ const KNOWN = new Set([
     'opportunity.detector_shop_failed',
     'opportunity.detector_lock_skipped',
     'opportunity.conversion_hook_failed',
+    // CI-01: an unlinked order's phone matched several customers, so nothing
+    // converted (never silently attributed). CI-03: live rows suppressed by the
+    // sweep after opt-out / decline. Counters carry no shop or phone data.
+    'opportunity.conversion_ambiguous',
+    'opportunity.suppressed_opt_out',
+    'opportunity.suppressed_declined',
+    // CI-01 closure: a storefront checkout's phone matches several customers
+    // (same number, different stored spellings), so the ORDER is left
+    // unlinked instead of silently attributed to one of them. Name only.
+    'order.storefront_association_ambiguous',
     'customer.phone_match_ambiguous',
     'order_confidence.evaluated.READY',
     'order_confidence.evaluated.VERIFY',

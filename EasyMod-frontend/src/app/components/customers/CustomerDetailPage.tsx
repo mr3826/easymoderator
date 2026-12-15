@@ -274,7 +274,10 @@ export function Customer360DetailPage() {
             <Stat label={t("customer360.detail.orderedValue")} value={formatOrderValue(summary.ordered_value)} />
             <Stat label={t("customer360.detail.deliveredValue")} value={formatOrderValue(summary.delivered_value)} />
             <Stat label={t("customer360.detail.lastOrder")} value={formatRelative(summary.last_order_at, language)} />
-            <Stat label={t("customer360.detail.lastDelivery")} value={formatRelative(summary.last_delivered_at, language)} />
+            <Stat
+              label={t("customer360.detail.lastDelivery")}
+              value={`${formatRelative(summary.last_delivered_at, language)}${summary.last_delivered_at && summary.last_delivered_at_approximate ? ` · ${t("customer360.timeline.approximate")}` : ""}`}
+            />
           </div>
           <p className="text-xs text-em-text-secondary mt-3">{t("customer360.detail.valueNote")}</p>
         </Section>
@@ -338,6 +341,15 @@ export function Customer360DetailPage() {
                       <Link2 className="w-3 h-3" aria-hidden="true" /> {t("customer360.detail.matchedByPhone")}
                     </span>
                   )}
+                  {order.phone_match_ambiguous && (
+                    <span
+                      data-testid={`order-ambiguous-${order.id}`}
+                      className="px-2 py-0.5 rounded-full text-xs font-medium bg-em-warning-100 text-em-warning-700"
+                      title={t("customer360.detail.ambiguousMatchHelp")}
+                    >
+                      {t("customer360.detail.ambiguousMatch")}
+                    </span>
+                  )}
                   {order.confidence && (
                     <span className="px-2 py-0.5 rounded-full text-xs bg-em-success-100 text-em-success-700">
                       {t(`orderConfidence.decisions.${order.confidence.decision}`)}
@@ -392,6 +404,7 @@ export function Customer360DetailPage() {
                   <p className="text-xs text-em-text-secondary">
                     {formatDateTime(event.at, language)}
                     {event.approximate_time ? ` · ${t("customer360.timeline.approximate")}` : ""}
+                    {event.phone_match_ambiguous ? ` · ${t("customer360.detail.ambiguousMatch")}` : ""}
                   </p>
                 </li>
               ))}

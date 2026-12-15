@@ -94,7 +94,17 @@ const Session = sequelize.define('Session', {
         type: DataTypes.INTEGER,
         allowNull: false,
         defaultValue: 0,
-        comment: 'Rotation counter for the native refresh token lineage; incremented on every rotation'
+        comment: 'Rotation counter for the refresh token lineage; incremented on every rotation'
+    },
+    // M01 D-AUTH-04 (ADR-0016): session channel partition. 'native' is the
+    // default so every pre-existing row keeps native semantics; web browser
+    // sessions stamp 'web'. The middleware treats the ROW's channel as
+    // authoritative and cross-checks the token's `chan` claim.
+    channel: {
+        type: DataTypes.STRING(10),
+        allowNull: false,
+        defaultValue: 'native',
+        comment: 'Session channel partition: native (mobile device) | web (browser session)'
     }
 }, {
     tableName: 'user_sessions',
@@ -116,6 +126,12 @@ const Session = sequelize.define('Session', {
         },
         {
             fields: ['is_active']
+        },
+        {
+            // M01 ADR-0016: backs per-channel active-session counts.
+            fields: ['user_id', 'channel'],
+            name: 'idx_user_sessions_user_channel_active',
+            partial: { where: 'is_active = true' }
         }
     ]
 });

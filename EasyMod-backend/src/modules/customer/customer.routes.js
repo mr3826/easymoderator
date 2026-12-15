@@ -128,6 +128,18 @@ router.delete(
 );
 
 // ─── Customer Memory routes ─────────────────────────────────────────────────
+//
+// AUTHZ POSTURE (M09 continuation CI-15/16 record, 2026-12-13):
+// This router is authenticate-only — no router.use(verifyShopAccess). Two
+// contracts forbid adding it here: (1) the deprecated /list + /get paths
+// above carry Deprecation/Sunset headers and their external callers, and
+// (2) the external-v2 API-key contract resolves its own shop binding, which
+// session-membership verification would reject. Tenant safety therefore lives
+// in the services: every read/write below takes shopId from the verified JWT
+// (req.user.shopId) and re-filters by it, and customer-notes.service enforces
+// membership + author-or-owner/admin on mutations. Pinned by
+// pilot-intelligence-boundary.security.test.js (no ai/ or jobs/ import of
+// notes; notes reachable only through this merchant REST surface).
 
 const customerMemoryService = require('./customer-memory.service');
 

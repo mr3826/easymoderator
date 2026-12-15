@@ -105,6 +105,14 @@ const StorefrontReceipt = sequelize.define('StorefrontReceipt', {
         allowNull: false,
         unique: true,
     },
+    // M12 D1 (SF-01/SF-13): AES-256-GCM ciphertext of the random per-order
+    // receipt token, so an idempotent replay returns the ORIGINAL token even
+    // after key rotation. NULL on legacy rows (hash-only lookup still resolves
+    // their issued links forever; replay re-derives the legacy payload-HMAC).
+    token_encrypted: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+    },
     order_id: {
         type: DataTypes.UUID,
         allowNull: false,

@@ -75,7 +75,23 @@ counters, so they reset on restart. Read deltas, per instance.
 | `opportunity.detector_lock_skipped` | Another instance held the shop lock | Informational |
 | `opportunity.created` / `converted` / `dismissed` / `expired` / `actioned` | Funnel | — |
 | `opportunity.conversion_hook_failed` | The post-commit convert failed; the sweep converts later | > 0 sustained |
+| `opportunity.conversion_ambiguous` | CI-01: an unlinked order's phone matched several customers, so **nothing converted** (hook or sweep) | Sustained > 0: duplicate customer rows worth reconciling |
+| `opportunity.suppressed_opt_out` / `suppressed_declined` | CI-03: live rows the customer resolved mid-flight (system dismissal, `resolved_by=null`) | Informational |
 | `customer.phone_match_ambiguous` | One phone matches several customers in a shop | Informational (data quality) |
+
+CI-05 scan caps (rotated, no Redis state, no migration): each 10-minute sweep
+per shop reads at most `MAX_CONVERSATIONS=200` conversations (newest
+`updated_at` first), `MAX_MESSAGES=5000` messages and
+`MAX_LIVE_FOR_CONVERSION=500` live rows. When more conversations exist, the
+window **rotates on a deterministic 10-minute slot**
+(`slot = floor(now/600000) % ceil(total/200)`), so every conversation is
+scanned within `ceil(total/200)` slots — a shop above the cap is not starved.
+`detector_shop_complete` therefore carries `conversations_total`,
+`conversations_scanned`, `slice_offset`, `rotation_slices`,
+`messages_truncated`, `conversion_ambiguous_skipped`, `suppressed`,
+`durationMs`; `detector_run_complete` aggregates them. A persistent
+`messages_truncated=true` means a single shop needs a per-customer message
+budget — raise an issue, do not tune thresholds blindly.
 
 Structured log events carry ids and codes only:
 

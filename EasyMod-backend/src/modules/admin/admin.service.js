@@ -781,6 +781,42 @@ async function getShopConfidenceQualification(shopId) {
   return { shopId: shop.id, generatedAt: new Date().toISOString(), ...verdict };
 }
 
+/**
+ * M01 AUTH-01: operator-level account suspension lever.
+ * Suspending flips users.is_active AND routes through the shared session
+ * invalidation service in the same transaction, so every web/native access
+ * token and refresh credential for the account dies immediately (strict
+ * Redis read-back — the operation fails closed if the revocation cache
+ * cannot be confirmed). Reactivation only clears the flag.
+ */
+async function setUserStatus(userId, status, { transaction = null } = {}) {
+  if (!['suspended', 'active'].includes(status)) throw new AppError('status must be suspended|active', 400);
+  const { sequelize } = require('../../utils/database/database-setup');
+  const { invalidateUserSessions } = require('../auth/session-invalidation.service');
+
+  const run = async (t) => {
+    const existing = await User.findByPk(userId, { attributes: ['id', 'is_active'], transaction: t });
+    if (!existing) throw new AppError('User not found', 404);
+    const wasActive = existing.is_active !== false;
+
+    await User.update({ is_active: status === 'active' }, { where: { id: userId }, transaction: t });
+    if (status === 'suspended') {
+      await invalidateUserSessions(userId, { transaction: t });
+    }
+    return { before: { is_active: wasActive }, after: { is_active: status === 'active' } };
+  };
+
+  const result = transaction ? await run(transaction) : await sequelize.transaction(run);
+
+  // The perimeter caches the account state under a parallel 60 s key; drop it
+  // on both transitions so the effect is immediate in either direction.
+  if (typeof cacheService.delete === 'function') {
+    await Promise.resolve(cacheService.delete(`user:${userId}:active`)).catch(() => {});
+  }
+
+  return result;
+}
+
 module.exports = {
   // reads
   getDashboard, getMetaIdentityReadiness, listShops, getShopOverview,
@@ -788,5 +824,5 @@ module.exports = {
   getShopConfidenceRollup, getShopConfidenceQualification,
   // mutations
   setShopStatus, addCredits, changePlan, markChannelReconnect,
-  emergencyDisableAi, resumeAiEmergencyStop,
+  emergencyDisableAi, resumeAiEmergencyStop, setUserStatus,
 };

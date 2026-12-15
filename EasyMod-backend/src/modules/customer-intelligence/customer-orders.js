@@ -88,9 +88,15 @@ async function loadOrdersForCustomers(shopId, customers, { since = null, transac
             continue;
         }
         const owners = customerIdsByPhone.get(normalizeBdMobile(order.customer_phone)) || [];
+        // CI-01: the normalized fan-out is the authority on how many customers
+        // own this phone. When >1, mark the row — the conversion sweep must
+        // treat it as ambiguous even if its stored-spelling owner count only
+        // sees one (phones are stored verbatim; variants are not exhaustive).
         if (owners.length > 1) metrics.increment('customer.phone_match_ambiguous');
         for (const customerId of owners) {
-            byCustomer.get(customerId).push({ ...order, link: 'PHONE_MATCH' });
+            byCustomer.get(customerId).push({
+                ...order, link: 'PHONE_MATCH', phone_match_ambiguous: owners.length > 1 || undefined,
+            });
         }
     }
     return byCustomer;

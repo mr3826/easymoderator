@@ -15,6 +15,7 @@ const {
   GrowthOsProspect,
   GrowthOsProspectEvent,
   GrowthOsUserRole,
+  Session,
   Shop,
   Tenant,
   User,
@@ -273,6 +274,10 @@ async function ensureUser(definition, passwordHash, shop) {
     settings: {},
     last_logged_shop_id: definition.role ? null : shop.id,
   });
+  // ADR-0016: browser logins now persist user_sessions rows; a seed run must
+  // start from a clean lineage or stale rows consume the web session cap and
+  // confuse the stale-session fixture.
+  await Session.destroy({ where: { user_id: user.id } });
 
   if (definition.role) {
     // Growth identities are global internal accounts and must not retain an
@@ -522,4 +527,9 @@ main()
   })
   .finally(async () => {
     await sequelize.close().catch(() => {});
+    // M01: enableTotp now uses the revocation cache + replay-claim clients, so
+    // the seed must close BOTH Redis stacks or the process never exits and the
+    // browser-E2E runner hangs waiting for it (CI 30-min timeout).
+    try { await require('../utils/redis-client').closeRedis?.(); } catch (_) { /* teardown best-effort */ }
+    try { await require('../config/redis').closeAllRedis?.(); } catch (_) { /* teardown best-effort */ }
   });

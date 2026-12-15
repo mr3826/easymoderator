@@ -12,6 +12,8 @@ const api = vi.hoisted(() => ({
   listCustomers360: vi.fn(),
   getCustomer360: vi.fn(),
   listOpportunities: vi.fn(),
+  getOpportunitySummary: vi.fn(),
+  getProductDemand: vi.fn(),
   markOpportunityContacted: vi.fn(),
   dismissOpportunity: vi.fn(),
 }));
@@ -203,7 +205,7 @@ describe('Customer 360 list', () => {
     const row = await screen.findByTestId('customer-row-c-1');
     fireEvent.click(within(row).getByRole('button', { name: 'Rahim Uddin' }));
     expect(await screen.findByText('Back to customers')).toBeInTheDocument();
-    expect(api.getCustomer360).toHaveBeenCalledWith('c-1');
+    await waitFor(() => expect(api.getCustomer360).toHaveBeenCalledWith('c-1'));
   });
 
   it('opens the customer edit dialog from the 360 row action', async () => {
@@ -494,5 +496,131 @@ describe('Customer detail', () => {
     expect(await screen.findByRole('dialog', { name: 'Customer Details' })).toBeInTheDocument();
     expect(legacyApi.getCustomer).toHaveBeenCalledWith('c-legacy');
     expect(api.getCustomer360).not.toHaveBeenCalled();
+  });
+});
+
+describe('M09 continuation UI (CI-02/06/08/13)', () => {
+  const summaryPayload = {
+    window_days: 30, detected: 4, truncated: false,
+    by_status: { OPEN: 1, ACTIONED: 1, CONVERTED: 2, DISMISSED: 0, EXPIRED: 0 },
+    by_strength: { HIGH: 3, MEDIUM: 1 },
+    dismissed_by_reason: { NOT_INTERESTED: 1 },
+    conversion_rate: null, median_minutes_to_action: null, median_minutes_to_order: null,
+    converted_outcomes: { delivered: 2, returned: 1, cancelled: 0, in_progress: 0, orders_scanned: 3, complete: false },
+  };
+  const demandPayload = {
+    window_days: 30, since: '2026-11-14T00:00:00Z', basis_version: 'product-demand/1.0.0',
+    top: [{ product_id: 'p-1', product_name: null, product_missing: true, inquiry_opportunities: 2, inquiry_units: 3, view_events: 9, cart_events: 1, ordered_units: 4, delivered_units: 2, variants: [{ variant_id: 'v-11111111-0000-4000-8000-000000000001', cart_events: 1, ordered_units: 2, delivered_units: 1 }] }],
+    variant_questions: { opportunities: 1, linked_to_products: false },
+    coverage: { opportunities: { scanned: 4, cap: 5000, complete: true }, funnel_events: { scanned: 10, cap: 10000, complete: true }, orders: { scanned: 4, total: 4, cap: 5000, complete: true }, order_items_scanned: 5, complete: true },
+    definitions: {},
+  };
+
+  it('segment chip requests the server segment and renders its definition + lower-bound notice', async () => {
+    api.listCustomers360.mockResolvedValue({
+      data: [customer()], total: 1, page: 1, pageSize: 20,
+      segment: 'follow_up_due',
+      segment_definition: 'Open opportunity inside the 24h contact window.',
+      segment_coverage: { customers_scanned: 2000, customers_total: 2100, cap: 2000, complete: false },
+    });
+    renderAt('/customers');
+    await screen.findByTestId('customer-table');
+    fireEvent.click(screen.getByTestId('customer-segment-follow_up_due'));
+    await waitFor(() => expect(api.listCustomers360).toHaveBeenLastCalledWith(expect.objectContaining({ segment: 'follow_up_due' })));
+    const notice = await screen.findByTestId('customer-segment-notice');
+    expect(notice).toHaveTextContent('Open opportunity inside the 24h contact window.');
+    // Scan truncated → explicit lower-bound sentence (never a bare confident count).
+    expect(notice).toHaveTextContent('lower bound');
+  });
+
+  it('renders the definition tooltips from the server map on every list response', async () => {
+    api.listCustomers360.mockResolvedValue({
+      data: [customer()], total: 1, page: 1, pageSize: 20,
+      segment_definitions: { repeat_buyer: 'Two or more delivered orders.', new_buyer: 'First delivered in 30 days.', interested: 'Has an open opportunity.', inactive: 'No activity for 90 days.', follow_up_due: 'Open window with a live lead.', returned_history: 'At least one returned order.' },
+    });
+    renderAt('/customers');
+    const chip = await screen.findByTestId('customer-segment-repeat_buyer');
+    await waitFor(() => expect(chip).toHaveAttribute('title', 'Two or more delivered orders.'));
+  });
+
+  it('deep-links ?tab=insights and shows nulls as Unavailable, never 0', async () => {
+    api.listCustomers360.mockResolvedValue({ data: [customer()], total: 1, page: 1, pageSize: 20 });
+    api.getOpportunitySummary.mockResolvedValue(summaryPayload);
+    api.getProductDemand.mockResolvedValue(demandPayload);
+    renderAt('/customers?tab=insights');
+    const summary = await screen.findByTestId('opportunity-summary');
+    expect(summary).toHaveTextContent('Unavailable'); // conversion rate null
+    expect(summary).not.toHaveTextContent('Lead → order 0');
+    // complete:false → lower-bound `+` on outcome counts.
+    expect(summary).toHaveTextContent('2+');
+    expect(await screen.findByTestId('product-demand')).toBeInTheDocument();
+    expect(api.getOpportunitySummary).toHaveBeenCalledWith(30);
+    expect(api.getProductDemand).toHaveBeenCalledWith({ days: 30 });
+  });
+
+  it('M2: scan-cap truncation bounds EVERY figure, not just outcomes', async () => {
+    api.getOpportunitySummary.mockResolvedValue({
+      ...summaryPayload,
+      truncated: true, detected: 20000,
+      converted_outcomes: { ...summaryPayload.converted_outcomes, complete: false },
+    });
+    api.getProductDemand.mockResolvedValue(demandPayload);
+    renderAt('/customers?tab=insights');
+    const summary = await screen.findByTestId('opportunity-summary');
+    expect(await screen.findByTestId('summary-scan-truncated')).toHaveTextContent('20,000-record scan');
+    // detected AND funnel chips carry the bound marker; zero buckets stay bare "0".
+    expect(summary).toHaveTextContent('20,000+');
+    expect(summary).toHaveTextContent('Open: 1+');
+    // Zero buckets stay bare "0" — no vacuous "0+" claims.
+    expect(within(summary).getByTestId('summary-funnel-EXPIRED')).toHaveTextContent(/^Expired:\s*0$/);
+  });
+
+  it('M3: per-customer order truncation also marks segment totals as lower bounds', async () => {
+    api.listCustomers360.mockResolvedValue({
+      data: [customer()], total: 9, page: 1, pageSize: 20,
+      segment: 'repeat_buyer', segment_definition: 'Two+ delivered orders.',
+      segment_coverage: { customers_scanned: 2000, customers_total: 2000, cap: 2000, complete: true, order_coverage_complete: false },
+    });
+    renderAt('/customers');
+    await screen.findByTestId('customer-segment-repeat_buyer');
+    await waitFor(() => expect(screen.getByTestId('customers-tab-all')).toHaveTextContent('9+'));
+    expect(await screen.findByTestId('customer-segment-notice')).toHaveTextContent('lower bound');
+  });
+
+  it('demand table keeps three denominators separate, flags deleted products and unlinked variant questions', async () => {
+    api.getOpportunitySummary.mockResolvedValue(summaryPayload);
+    api.getProductDemand.mockResolvedValue(demandPayload);
+    renderAt('/customers?tab=insights');
+    const row = await screen.findByTestId('demand-row-p-1');
+    expect(row).toHaveTextContent('Deleted product');
+    expect(row).toHaveTextContent('deleted');
+    expect(row).toHaveTextContent('9'); // views stay their own column
+    const questions = await screen.findByTestId('demand-variant-questions');
+    expect(questions).toHaveTextContent('not tied to a specific product');
+    expect(screen.getByTestId('demand-coverage')).toHaveTextContent('Scanned 4 lead signals, 10 storefront events, 4 orders');
+  });
+
+  it('opportunity cards surface the derived expiry and contactability window', async () => {
+    api.listOpportunities.mockResolvedValue({ data: [opportunity({
+      expires_at: '2026-12-20T00:00:00Z',
+      contactability: { platform: 'messenger', window_open: true, window_closes_at: '2026-12-14T09:00:00Z', reason: 'WITHIN_24H_WINDOW' },
+    })], total: 1, page: 1, pageSize: 20 });
+    renderAt('/customers?tab=opportunities');
+    expect(await screen.findByTestId('opportunity-expires-op-1')).toBeInTheDocument();
+    expect(screen.getByTestId('opportunity-contactability-op-1')).toHaveTextContent('Messaging window open until');
+  });
+
+  it('history view labels terminal rows with their resolution reason', async () => {
+    api.listOpportunities.mockResolvedValue({ data: [opportunity({
+      status: 'DISMISSED', expires_at: null, contactability: null,
+      resolved_at: '2026-12-10T00:00:00Z', resolved_by: 'user-1', resolution_reason: 'NOT_INTERESTED', recommended_action: null,
+    })], total: 1, page: 1, pageSize: 20 });
+    renderAt('/customers?tab=opportunities');
+    fireEvent.change(await screen.findByLabelText('Status'), { target: { value: 'RESOLVED' } });
+    await waitFor(() => expect(api.listOpportunities).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'RESOLVED' })));
+    const resolvedRow = await screen.findByTestId('opportunity-resolution-op-1');
+    expect(resolvedRow).toHaveTextContent('Resolved: Not interested');
+    // Terminal rows get no action buttons (read-only history).
+    expect(screen.queryByTestId('opportunity-contactability-op-1')).not.toBeInTheDocument();
   });
 });

@@ -34,6 +34,18 @@ router.get('/list', recoveryAuthenticate, shopController.getUserShops);
 // POST /shop/create - Create new shop
 router.post('/create', recoveryAuthenticate, shopCreateValidator, shopController.createShop);
 
+// ADR-0016: per-session shop context switch (web). recoveryAuthenticate so a
+// stale current-shop membership can never BLOCK switching to a shop the user
+// CAN access (registered before the blanket router.use(authenticate) — A7
+// WS-01: after it, the default membership check shadowed this escape hatch);
+// the handler enforces target membership itself.
+router.post(
+  '/switch',
+  recoveryAuthenticate,
+  validate({ body: Joi.object({ shopId: Joi.string().uuid().required() }).unknown(false) }),
+  shopController.switchShop,
+);
+
 // All remaining shop routes require active membership for the token's shop.
 router.use(authenticate);
 

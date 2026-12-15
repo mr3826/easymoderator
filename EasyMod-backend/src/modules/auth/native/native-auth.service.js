@@ -206,6 +206,11 @@ const verifyTwoFactor = async ({ tempToken, token }, req) => {
 
     const user = await User.findByPk(userId);
     if (!user) throw new AppError('User not found', 404);
+    // M01 AUTH-01: a suspension placed while a challenge was in flight must
+    // block completion, not just issuance.
+    if (user.is_active === false) {
+        throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+    }
     if (Number(user.token_version) !== challenge.tokenVersion) {
         throw new AppError('Invalid or expired session. Please login again.', 401);
     }
@@ -252,6 +257,13 @@ const refresh = async (refreshTokenBody, req) => {
     const session = sid ? await Session.findByPk(sid) : null;
 
     if (!session || session.user_id !== userId) {
+        throw new AppError('Invalid or expired refresh token', 401);
+    }
+
+    // ADR-0016: native lineage operations never touch a WEB-channel row — a
+    // forged-or-confused native token for a web sid must not rotate, revoke,
+    // or reuse-flag the browser's session.
+    if (session.channel === 'web') {
         throw new AppError('Invalid or expired refresh token', 401);
     }
 
@@ -303,6 +315,10 @@ const refresh = async (refreshTokenBody, req) => {
     // refreshing (ADR M-004).
     const user = await User.findByPk(userId);
     if (!user) throw new AppError('Invalid or expired refresh token', 401);
+    // M01 AUTH-01: a suspended account cannot extend native credentials.
+    if (user.is_active === false) {
+        throw new AppError('This account is suspended. Contact support.', 401, 'ACCOUNT_SUSPENDED');
+    }
     if (user.token_version !== decoded.tokenVersion) {
         throw new AppError('Invalid or expired refresh token', 401);
     }
@@ -414,6 +430,7 @@ const logoutWithRefreshToken = async (refreshToken, req) => {
     const session = await Session.findByPk(sid);
     const isCurrentToken = session
         && session.is_active
+        && session.channel !== 'web' // ADR-0016: native logout proof never acts on web rows
         && session.user_id === userId
         && hashToken(refreshToken) === session.refresh_token_hash
         && generation === session.refresh_token_generation;
@@ -449,6 +466,13 @@ const logout = async (req, refreshToken = req.body?.refresh_token) => {
         throw new AppError('This endpoint requires a native session token or refresh_token.', 400);
     }
 
+    // ADR-0016 / A7 WS-08: proof-less native logout must not act on a
+    // web-channel row — same refusal semantics as the other native ops.
+    const row = await Session.findByPk(sid);
+    if (!row || row.channel === 'web') {
+        throw new AppError('This endpoint requires a native session token or refresh_token.', 401);
+    }
+
     if (token) {
         await authService.blacklistToken(token, req.user);
     }
@@ -475,7 +499,9 @@ const switchShop = async (req, shopId) => {
     }
 
     const session = await Session.findByPk(sid);
-    if (!session || !hasUnexpiredSession(session) || session.user_id !== req.user.userId) {
+    // ADR-0016: web sessions switch shops through /api/shop/switch; native
+    // rebinding refuses web-channel rows.
+    if (!session || !hasUnexpiredSession(session) || session.user_id !== req.user.userId || session.channel === 'web') {
         throw new AppError('Session not found or has been revoked.', 404);
     }
 

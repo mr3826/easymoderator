@@ -6,6 +6,7 @@ const { getPilotFeatures } = require('../pilot-features/pilot-features.service')
 const customer360 = require('./customer-360.service');
 const opportunityService = require('./opportunity.service');
 const overviewService = require('./customer-intelligence-overview.service');
+const productDemandService = require('./product-demand.service');
 
 // Tenant comes from the verified JWT only (req.user.shopId), never from input.
 const shopIdOf = (req) => req.user.shopId;
@@ -76,7 +77,17 @@ const listOpportunities = async (req, res, next) => {
 
 const opportunitySummary = async (req, res, next) => {
     try {
-        const data = await opportunityService.summary(shopIdOf(req), req.query);
+        // Only the validated window is forwarded; the scan clock stays server-side.
+        const data = await opportunityService.summary(shopIdOf(req), { days: req.query.days });
+        res.json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+};
+
+const getProductDemand = async (req, res, next) => {
+    try {
+        const data = await productDemandService.getProductDemand(shopIdOf(req), req.query);
         res.json({ success: true, data });
     } catch (error) {
         next(error);
@@ -127,6 +138,7 @@ module.exports = {
     getCustomer,
     listOpportunities,
     opportunitySummary,
+    getProductDemand,
     markContacted,
     dismissOpportunity,
 };

@@ -65,7 +65,31 @@ export interface Customer360ListItem {
   order_coverage?: CustomerOrderCoverage;
   last_order_at: string | null;
   last_activity_at: string | null;
+  /** CI-06/CI-14: earliest recorded DELIVERED order time (null = not provable). */
+  first_delivered_at: string | null;
+  /** CI-02/CI-10: latest delivered time; approximate = updated_at fallback. */
+  last_delivered_at?: string | null;
+  last_delivered_at_approximate?: boolean;
+  /** CI-06 follow_up_due input: 24h contact window currently open. */
+  contact_window_open?: boolean;
   open_opportunity: { id: string; status: OpportunityStatus; strength: OpportunityStrength; reasons: string[] } | null;
+}
+
+/** CI-06: server-defined segments; membership + definitions come from the API. */
+export type CustomerSegment =
+  | 'repeat_buyer'
+  | 'new_buyer'
+  | 'interested'
+  | 'inactive'
+  | 'follow_up_due'
+  | 'returned_history';
+
+export interface SegmentCoverage {
+  customers_scanned: number;
+  customers_total: number;
+  cap: number | null;
+  complete: boolean;
+  order_coverage_complete?: boolean;
 }
 
 export interface Customer360ListResponse {
@@ -73,6 +97,12 @@ export interface Customer360ListResponse {
   total: number;
   page: number;
   pageSize: number;
+  /** The full server-authoritative segment map, on EVERY list response. */
+  segment_definitions?: Record<CustomerSegment, string>;
+  segment_definitions_version?: string;
+  segment?: CustomerSegment;
+  segment_definition?: string;
+  segment_coverage?: SegmentCoverage;
 }
 
 export interface Contactability {
@@ -111,6 +141,13 @@ export interface Opportunity {
   last_signal_at: string;
   detected_at: string;
   actioned_at: string | null;
+  /** CI-08: the deadline the next expiry sweep will use (derived, null terminal). */
+  expires_at?: string | null;
+  /** CI-08: advisory contactability of the attached customer (null if none). */
+  contactability?: Contactability | null;
+  /** CI-08: acting/resolving user ids (no server-side name resolution). */
+  actioned_by?: string | null;
+  resolved_by?: string | null;
   converted_order_id: string | null;
   resolved_at: string | null;
   resolution_reason: string | null;
@@ -118,11 +155,17 @@ export interface Opportunity {
   customer: { id: string; name: string | null; channel_type: ChannelType } | null;
 }
 
+/** CI-08 list controls; RESOLVED = CONVERTED+DISMISSED+EXPIRED. */
+export type OpportunityListStatus = 'LIVE' | OpportunityStatus | 'RESOLVED';
+export type OpportunitySort = 'priority' | 'recent';
+
 export interface OpportunityListResponse {
   data: Opportunity[];
   total: number;
   page: number;
   pageSize: number;
+  sort?: OpportunitySort;
+  sort_definition?: string;
 }
 
 export interface CommerceSummary {
@@ -136,6 +179,10 @@ export interface CommerceSummary {
   first_order_at: string | null;
   last_order_at: string | null;
   last_delivered_at: string | null;
+  /** CI-06/CI-14: earliest recorded DELIVERED order time (null = not provable). */
+  first_delivered_at?: string | null;
+  /** CI-10: last_delivered_at came from the row's update time, not delivered_at. */
+  last_delivered_at_approximate?: boolean;
   order_coverage?: CustomerOrderCoverage;
 }
 
@@ -150,6 +197,8 @@ export interface CustomerOrderRow {
   delivery_provider: string | null;
   outcome: OrderOutcome;
   link: 'CUSTOMER' | 'PHONE_MATCH';
+  /** CI-10: PHONE_MATCH whose normalized number is shared by >1 customer. */
+  phone_match_ambiguous?: boolean;
   confidence: { decision: ConfidenceDecision; resolution: string | null; last_gate_result: string | null; outcome: string | null } | null;
 }
 
@@ -167,6 +216,7 @@ export interface TimelineEvent {
   customer_messages?: number;
   approximate_time?: boolean;
   link?: 'CUSTOMER' | 'PHONE_MATCH';
+  phone_match_ambiguous?: boolean;
 }
 
 export interface RtoSignal {
@@ -239,4 +289,75 @@ export interface OrderConfidenceDecision {
   outcome?: string | null;
   outcome_at?: string | null;
   history?: Array<{ at: string; event: string; decision?: string; from?: string; reasons?: string[]; actor?: string | null; method?: string | null }>;
+}
+
+/** CI-13: product/variant demand — three separate denominators, never blended. */
+export interface ProductDemandScanCoverage {
+  scanned: number;
+  total?: number;
+  cap: number;
+  complete: boolean;
+}
+
+export interface ProductDemandVariant {
+  variant_id: string;
+  cart_events: number;
+  ordered_units: number;
+  delivered_units: number;
+}
+
+export interface ProductDemandLine {
+  product_id: string;
+  product_name: string | null;
+  product_missing: boolean;
+  inquiry_opportunities: number;
+  inquiry_units: number;
+  view_events: number;
+  cart_events: number;
+  ordered_units: number;
+  delivered_units: number;
+  variants: ProductDemandVariant[];
+}
+
+export interface ProductDemand {
+  window_days: number;
+  since: string;
+  basis_version: string;
+  top: ProductDemandLine[];
+  variant_questions: { opportunities: number; linked_to_products: false };
+  coverage: {
+    opportunities: ProductDemandScanCoverage;
+    funnel_events: ProductDemandScanCoverage;
+    orders: ProductDemandScanCoverage;
+    order_items_scanned: number;
+    complete: boolean;
+  };
+  definitions: Record<string, string>;
+}
+
+/**
+ * CI-02 (GET /opportunities/summary): funnel + delivery outcomes over the
+ * window. conversion_rate is resolved-only and null when nothing resolved
+ * (never 0); medians null when unmeasurable. converted_outcomes dedupes order
+ * references; complete:false + orders_scanned make truncation visible.
+ */
+export interface OpportunitySummary {
+  window_days: number;
+  detected: number;
+  /** M2: true when the scan hit its 20000-row cap (newest-first) — every figure is a lower bound. */
+  truncated: boolean;
+  by_status: Record<'OPEN' | 'ACTIONED' | 'CONVERTED' | 'DISMISSED' | 'EXPIRED', number>;
+  by_strength: Record<'HIGH' | 'MEDIUM', number>;
+  dismissed_by_reason: Record<string, number>;
+  conversion_rate: number | null;
+  median_minutes_to_action: number | null;
+  median_minutes_to_order: number | null;
+  converted_outcomes: {
+    delivered: number;
+    returned: number;
+    cancelled: number;
+    in_progress: number;
+    orders_scanned: number;
+    complete: boolean;
+  };
 }

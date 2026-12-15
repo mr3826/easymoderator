@@ -68,6 +68,11 @@ message text**.
   is lost, because the 72-hour lookback catches up.
 - The per-run bounds are 200 conversations and 5,000 messages per shop, and a
   very busy shop has older threads skipped. This is documented as a pilot
-  limit.
+  limit. Since the M09 continuation (CI-05, 2026-12-13) the bound rotates:
+  each run scans a deterministic 10-minute slice of the capped window
+  (`floor(now/600000) % ceil(total/200)`), so a skipped tail is scanned on a
+  later tick instead of being starved while newer threads stay active. Shops
+  within the cap always scan slice 0 — identical behavior to before, and the
+  invariance is pinned in tests. No new state, no migration.
 - The Bangla literals inherit the classifier's existing "pending native QA"
   status.

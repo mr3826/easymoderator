@@ -1,0 +1,10 @@
+# M01 final gate battery summaries (branch head 07f7f9b2)
+## unit (npm test)
+Test Suites: 495 passed, 495 total
+Tests:       2 skipped, 7327 passed, 7329 total
+## integration (real PG16+Redis7)
+Test Suites: 52 passed, 52 total
+Tests:       444 passed, 444 total
+## security static (test:security; npm ERR tail = known forceExit trap, suites complete)
+Test Suites: 61 passed, 61 total
+Tests:       1059 passed, 1059 total

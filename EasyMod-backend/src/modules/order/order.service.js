@@ -486,15 +486,50 @@ const returnIdempotentReplay = (order, payloadHash) => {
     return order;
 };
 
-const findOrCreateStorefrontCustomer = async (shopId, orderData, transaction) => {
+/**
+ * CI-01 closure (issue #389): storefront checkout association.
+ *
+ * The checkout boundary normalizes the phone, but customers are stored with
+ * the RAW spelling each intake path saw (unique index is (shop_id, phone) on
+ * the raw string). An exact-match findOne therefore:
+ *   - misses same-number customers stored in other spellings (so a real
+ *     existing customer is never linked and a duplicate row is created), and
+ *   - when several customers own one number in different spellings, hard-links
+ *     the order to whichever row matches the canonical form — a silent,
+ *     arbitrary identity attribution the ADR-0005 read-time association
+ *     explicitly forbids at WRITE time.
+ * Search all known spellings instead: a unique match links (also stopping the
+ * duplicate creation), and an ambiguous match links NOTHING — the order keeps
+ * its raw phone and every read model treats it as an unlinked PHONE_MATCH
+ * candidate under the existing ambiguity guards. Never throws into checkout.
+ */
+const findOrCreateStorefrontCustomer = async (shopId, orderData, transaction, logger = null) => {
     await acquireStorefrontCustomerLock(shopId, orderData.customer_phone, transaction);
+    const { phoneVariants } = require('../customer-intelligence/order-outcome');
+    const metrics = require('../pilot-features/pilot-metrics');
+    const variants = phoneVariants(orderData.customer_phone);
     const query = {
-        where: { shop_id: shopId, phone: orderData.customer_phone },
+        where: {
+            shop_id: shopId,
+            phone: variants.length ? { [Op.in]: variants } : orderData.customer_phone,
+        },
         transaction,
     };
     if (transaction?.LOCK?.UPDATE) query.lock = transaction.LOCK.UPDATE;
-    const existing = await Customer.findOne(query);
-    if (existing) return existing;
+    const matches = variants.length
+        ? await Customer.findAll(query)
+        : [await Customer.findOne(query)].filter(Boolean);
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+        metrics.increment('order.storefront_association_ambiguous');
+        const detail = {
+            shopId,
+            customer_ids: matches.map((c) => c.id),
+            // ids only — the phone itself never enters the log line
+        };
+        if (logger && typeof logger.warn === 'function') logger.warn('order.storefront_association_ambiguous', detail);
+        return null;
+    }
     return Customer.create({
         shop_id: shopId,
         name: orderData.customer_name,
@@ -533,6 +568,12 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
     validateSelection = null,
     createStorefrontCustomer = false,
     strictIdempotencyRead = false,
+    // M12 D2 (SF-02): additive, optional commercial-terms assertion. Invoked
+    // inside the transaction AFTER live totals are computed and BEFORE
+    // Order.create, so a caller (storefront checkout) can reject buyer-
+    // confirmed-total drift against the commit truth. Null for every other
+    // caller — no behavior change outside the storefront seam.
+    assertCommercialTerms = null,
 } = {}) => {
     const initialLocation = parseDeliveryLocation(orderData?.delivery_location);
     if (Object.keys(initialLocation.provider_destination || {}).length > 0) {
@@ -664,6 +705,13 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
             orderData.delivery_fee
         );
 
+        // 2b. M12 D2: caller-asserted commercial terms against the LIVE
+        // in-transaction totals (storefront buyer-confirmed total + delivery
+        // re-resolution). Throws before any order row is written.
+        if (typeof assertCommercialTerms === 'function') {
+            await assertCommercialTerms({ transaction, totals, orderData });
+        }
+
         // 3. Validate COD order amount
         if (codOrder) {
             validateCodOrderAmount(totals.total);
@@ -691,6 +739,12 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
                 productName,
                 product_name: productName,
                 name: productName,
+                // M12 SF-17: additive purchase-time Bangla name + structured
+                // variant labels so the customer receipt renders them without
+                // re-reading (possibly renamed) live catalog rows.
+                name_bn: vi.productInstance?.name_bn || null,
+                option_name: vi.variantInstance?.option_name || null,
+                option_value: vi.variantInstance?.option_value || null,
                 quantity: vi.quantity,
                 price: vi.price,
                 total: vi.total,
@@ -709,7 +763,7 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
         }
 
         const storefrontCustomer = createStorefrontCustomer
-            ? await findOrCreateStorefrontCustomer(shopId, orderData, transaction)
+            ? await findOrCreateStorefrontCustomer(shopId, orderData, transaction, logger)
             : null;
 
         // 6. Create Order
@@ -745,13 +799,31 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
         // 6. Create Order Items and update stock atomically
         await createOrderItemsAndDeductStock(order.id, validItems, shopId, transaction);
 
-        // 7. Final usage limit check before commit (defense in depth)
-        await subscriptionService.checkOrderLimit(shopId);
+        // 7. Storefront usage is reserved in the same transaction as the order.
+        // The subscription row lock in trackUsage serializes concurrent orders;
+        // a rejected reservation rolls back the order and stock together.
+        const usageTrackedInTransaction = Boolean(createStorefrontCustomer && requestId);
+        if (usageTrackedInTransaction) {
+            const usageResult = await subscriptionService.trackUsage(
+                shopId,
+                'orders',
+                1,
+                requestId,
+                { resourceId: order.id },
+                { transaction },
+            );
+            order.usage_transaction_id = usageResult.transactionId;
+            await order.save({ transaction });
+        } else {
+            // Preserve the existing manual-order limit path. Storefront orders
+            // use the atomic reservation above instead.
+            await subscriptionService.checkOrderLimit(shopId);
+        }
 
         await transaction.commit();
 
         // 8. Track usage after successful commit
-        await trackOrderUsage(order, shopId, requestId, logger);
+        if (!usageTrackedInTransaction) await trackOrderUsage(order, shopId, requestId, logger);
         try {
             require('../analytics/funnel-events.service')
                 .recordInternalFunnelEvent({
@@ -893,6 +965,7 @@ const createOrderInternal = async (shopId, orderData, requestId = null, authoriz
 const createStorefrontCodOrder = async (shopId, orderData, requestId, {
     payloadHash,
     validateSelection,
+    assertCommercialTerms = null,
 } = {}) => {
     if (!shopId || typeof requestId !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(requestId)) {
         throw new AppError('A valid storefront idempotency key is required', 400, 'IDEMPOTENCY_KEY_REQUIRED');
@@ -919,6 +992,7 @@ const createStorefrontCodOrder = async (shopId, orderData, requestId, {
         validateSelection,
         createStorefrontCustomer: true,
         strictIdempotencyRead: true,
+        assertCommercialTerms,
     });
 };
 

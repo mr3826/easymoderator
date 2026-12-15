@@ -1,0 +1,31 @@
+{
+  "name": "merchant-stats-en-1440x900",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "screenshot": "docs/storefront-excellence-v1/artifacts/storefront-m12-final-20261212/merchant-stats-en-1440x900.png",
+  "screenshotMode": "element",
+  "axe": {
+    "scopes": [
+      "full-page",
+      ".em-storefront"
+    ],
+    "fullPage": {
+      "violations": 0,
+      "details": []
+    },
+    "scoped": {
+      "violations": 0,
+      "details": []
+    }
+  },
+  "overflow": {
+    "documentClientWidth": 1440,
+    "documentScrollWidth": 1440,
+    "horizontalOverflowPx": 0,
+    "maxRightOverflowPx": 0,
+    "maxLeftOverflowPx": 1,
+    "offenders": []
+  }
+}
