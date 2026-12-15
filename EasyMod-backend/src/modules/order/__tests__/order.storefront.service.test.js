@@ -4,7 +4,7 @@ const mockOrder = { findOne: jest.fn(), create: jest.fn() };
 const mockOrderItem = { create: jest.fn(), findAll: jest.fn() };
 const mockProduct = { findAll: jest.fn() };
 const mockProductVariant = { findAll: jest.fn() };
-const mockCustomer = { findOne: jest.fn(), create: jest.fn() };
+const mockCustomer = { findOne: jest.fn(), findAll: jest.fn(), create: jest.fn() };
 const mockUserShop = { findOne: jest.fn() };
 const mockSubscriptionService = { checkOrderLimit: jest.fn(), trackUsage: jest.fn() };
 const mockRto = { checkPhone: jest.fn() };
@@ -84,6 +84,7 @@ beforeEach(() => {
     mockSubscriptionService.trackUsage.mockResolvedValue({ transactionId: 'usage-1' });
     mockRto.checkPhone.mockResolvedValue({ flagged: false, tier: 'allow' });
     mockCustomer.findOne.mockResolvedValue(null);
+    mockCustomer.findAll.mockResolvedValue([]);
     mockCustomer.create.mockResolvedValue({ id: 'customer-storefront' });
     mockProductVariant.findAll.mockResolvedValue([]);
     transactionFactory = () => ({
@@ -291,5 +292,65 @@ describe('storefront COD order authority', () => {
             .toMatchObject({ code: 'INSUFFICIENT_STOCK' });
         expect(stock).toBe(0);
         expect(mockOrder.create).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('CI-01 closure — storefront checkout customer association', () => {
+    const baseProduct = {
+        id: 'product-a', shop_id: 'shop-a', name: 'T-Shirt', price: '100.00',
+        quantity: 50, track_quantity: false, allow_backorder: true, is_active: true, in_stock: true,
+    };
+    let seq = 0;
+    const key = () => `checkout-key-link-${String(++seq).padStart(6, '0')}`;
+    const makeOrder = (overrides = {}) => orderService.createStorefrontCodOrder(
+        'shop-a', { ...requestData({ items: [{ product_id: 'product-a', quantity: 1 }] }), ...overrides }, key(),
+        { payloadHash: HASH_A, validateSelection: validSelection },
+    );
+
+    beforeEach(() => {
+        mockProduct.findAll.mockResolvedValue([{ ...baseProduct }]);
+        mockProductVariant.findAll.mockResolvedValue([]);
+    });
+
+    test('a single match found under any known spelling links the order (and creates no duplicate)', async () => {
+        // Buyer typed +8801712345678 → boundary canonicalizes to 01712345678.
+        // The only customer owning it stores the +88 spelling.
+        const variantOwner = { id: 'customer-variant', phone: '+8801712345678' };
+        mockCustomer.findAll.mockResolvedValue([variantOwner]);
+
+        const order = await makeOrder();
+
+        expect(order.customer_id).toBe('customer-variant');
+        expect(mockCustomer.create).not.toHaveBeenCalled();
+        expect(mockCustomer.findOne).not.toHaveBeenCalled();
+    });
+
+    test('several customers owning the number: order links NOTHING, creates nothing new, logs ids only', async () => {
+        mockCustomer.findAll.mockResolvedValue([
+            { id: 'customer-a', phone: '01712345678' },
+            { id: 'customer-b', phone: '8801712345678' },
+        ]);
+
+        const order = await makeOrder();
+
+        // The order still commits (checkout UX unaffected) — just unattributed:
+        // read models treat it as an unlinked PHONE_MATCH candidate under the
+        // existing ambiguity guards instead of a silent write-time identity pick.
+        expect(order.customer_id).toBeNull();
+        expect(mockCustomer.create).not.toHaveBeenCalled();
+        const warnCalls = mockLogger.warn.mock.calls.filter((c) => c[0] === 'order.storefront_association_ambiguous');
+        expect(warnCalls).toHaveLength(1);
+        expect(warnCalls[0][1]).toMatchObject({ shopId: 'shop-a', customer_ids: ['customer-a', 'customer-b'] });
+        expect(JSON.stringify(warnCalls[0][1])).not.toMatch(/01712345678/); // no phone in the log payload
+    });
+
+    test('no match at all still creates the storefront customer (unchanged intake behavior)', async () => {
+        mockCustomer.findAll.mockResolvedValue([]);
+        const order = await makeOrder();
+        expect(order.customer_id).toBe('customer-storefront');
+        expect(mockCustomer.create).toHaveBeenCalledTimes(1);
+        expect(mockCustomer.create.mock.calls[0][0]).toMatchObject({
+            shop_id: 'shop-a', channel_type: 'webchat', phone: '01712345678',
+        });
     });
 });
