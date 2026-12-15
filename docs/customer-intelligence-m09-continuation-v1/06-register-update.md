@@ -1,13 +1,14 @@
 # M09 Continuation — Feature Register Update (issue #389)
 
 Status ceiling: **`M09_CONTINUATION_DEPLOYED_RUNTIME_VERIFIED_FOUNDER_REVIEW_READY`**
-— to be marked ACHIEVED only in `07-receipt.md` after the single window
-(`04-deployment-pack.md`) plus the authenticated runtime battery completes.
-Not founder-accepted; no `PILOT_GO`; founder UAT (`05-uat-script.md`) PENDING.
+— **ACHIEVED 2026-12-15**; full evidence in [07-receipt.md](07-receipt.md)
+(two paired promotions to `78b0ebb4`, audited activation round-trip, live
+battery + synthetic chain, incidents disclosed). Not founder-accepted; no
+`PILOT_GO`; founder UAT (`05-uat-script.md`) PENDING.
 
-PR1 (backend) merged as main `f5b660f9` (PR #390). PR2 = this branch
-(`feat/customer-intelligence-m09-continuation-frontend`). Production baseline:
-`35621fd9` pair.
+PR1 (backend) merged as main `f5b660f9` (PR #390); PR2 merged as `a3663098`
+(PR #391); follow-ups #392–#394; deployed `78b0ebb4`. Production baseline was
+the `35621fd9` pair.
 
 ## Register entries (customer intelligence, continuation)
 

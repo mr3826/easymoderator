@@ -19,7 +19,7 @@ system reasons).
 | `04-deployment-pack.md` | window procedure (complete: PR2 adds no procedure change) |
 | `05-uat-script.md` | founder flag-ON journeys |
 | `06-register-update.md` | register entry |
-| `07-receipt.md` | deployment receipt (post-window) |
+| `07-receipt.md` | deployment receipt — ACHIEVED 2026-12-15 (deployed `78b0ebb4`, full battery + synthetic chain + incidents disclosed) |
 | `captures/` | CI-18 visual captures (en/bn × 390/1440) |
 
 ## The 20-item map (CI-01 … CI-20)
@@ -45,7 +45,7 @@ system reasons).
 | CI-17 dashboard lead tile | **SHIPPED (PR2)**: BusinessHealth fifth tile from the gated `overview.open_opportunities`; flag-off/status-fail → NO tile and no overview read (J9 pin split in `BusinessHealth.test.tsx`); nav badge deliberately stays absent | `useDashboardData.ts`, `BusinessHealth.tsx` |
 | CI-18 premium Customers UX | **SHIPPED (PR2)**: Insights tab + segment chips w/ server tooltips + `?segment=` deep link, filter bar + sort echo, expiry/window/reason chips on cards, ambiguous + approximate chips on detail, en/bn lockstep + captures | `Customer360Page.tsx`, `OpportunityCard.tsx`, `InsightsTab.tsx` |
 | CI-19 verification | PR1 unit+integration+CI lanes green; PR2 FE unit suite + 3 guardrails specs (37 journeys incl. 6 new) + captures; CI full lanes on exact head authoritative | tests |
-| CI-20 deploy + activation + authenticated verify | ONE window after both PRs; ops scripts NEW, PR2 adds no script change | `scripts/` |
+| CI-20 deploy + activation + authenticated verify | **DONE** — two paired promotions (a3663098 → 78b0ebb4), audited enable/disable, seed `META_REVIEW_SEED=PASS`, live battery + synthetic chain verified, gate restored false → `07-receipt.md` | `scripts/` |
 
 Out of scope (plan §Out of scope, verbatim): no migrations, flags, providers,
 Meta permissions, order-outcome semantics change, automatic sends, identity
