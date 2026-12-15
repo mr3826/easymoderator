@@ -277,12 +277,13 @@ describe('mobile Quick Manual Order creation contract', () => {
                 channel: 'mobile_manual',
                 order_status: 'confirmed',
                 payment_status: 'pending',
-                fulfillment_status: 'pending',
                 items: [{ product_id: 'prod-1', quantity: 2, price: 600 }],
                 delivery_fee: 60,
             }),
             'idem-create-1'
         );
+        const manualOrderPayload = orderService.createOrder.mock.calls[0][2];
+        expect(manualOrderPayload).not.toHaveProperty('fulfillment_status');
         expect(AuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
             action: 'ORDER_CREATED',
             resource_type: 'order',
@@ -307,6 +308,24 @@ describe('mobile Quick Manual Order creation contract', () => {
 
         expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 400 }));
         expect(orderService.createOrder).not.toHaveBeenCalled();
+    });
+
+    test('accepts and ignores legacy client-supplied pending fulfillment status', async () => {
+        orderService.createOrder.mockResolvedValue({ id: 'ord-created-2', order_number: 'ORD-998', total: 600 });
+        await controller.createManualOrder({
+            body: {
+                customer_phone: '01911000000',
+                items: [{ product_id: 'prod-1', quantity: 1, price: 600 }],
+                fulfillment_status: 'pending',
+            },
+            headers: { 'x-idempotency-key': 'idem-create-2' },
+            user: { userId: 'user-a' },
+            shop: { id: 'shop-a' },
+        }, response(), jest.fn());
+
+        expect(orderService.createOrder).toHaveBeenCalledTimes(1);
+        const legacyPayload = orderService.createOrder.mock.calls[0][2];
+        expect(legacyPayload).not.toHaveProperty('fulfillment_status');
     });
 
     test('rejects manual order creation when items list is missing or empty', async () => {

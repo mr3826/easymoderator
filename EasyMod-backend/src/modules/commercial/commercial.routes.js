@@ -17,5 +17,6 @@ router.use(verifyShopAccess);
 router.get('/contract', commercialController.getContract);
 router.get('/claims', commercialController.getClaims);
 router.get('/billing-lines', commercialController.getBillingLines);
+router.get('/billing-standing', commercialController.getBillingStanding);
 
 module.exports = router;

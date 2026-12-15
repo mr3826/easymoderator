@@ -21,6 +21,12 @@ vi.mock('@/api', () => ({
 }));
 
 // ── Mock the direct domain imports used by the new dashboard modules ────────
+// Billing standing (D8 content signal): a clear, settled read — BusinessHealth
+// overdue/unavailable states are pinned per-component in BusinessHealth.test.
+vi.mock('@/api/domains/billingStanding', () => ({
+  useBillingStanding: () => ({ isPending: true, isPaused: false, isError: false, data: undefined }),
+}));
+
 // useDashboardData: C2 stock exceptions. ConnectionHealth: Meta channels +
 // courier readiness. Defaults are honest EMPTY reads; failure-path overrides
 // happen inside individual tests.

@@ -38,7 +38,7 @@ const keyPattern = /^[A-Za-z][\w-]*(?:\.[A-Za-z][\w-]*)+$/;
 const translationFiles = sourceFiles(SRC);
 // Variable names are file-local, so initializers resolve within their own file.
 // A single global name map conflates unrelated declarations that happen to share
-// a name (e.g. `decision` in Claim.tsx and BillingStandingBanner.tsx) and pulled
+// a name (e.g. `decision` in Claim.tsx and other surfaces) and pulled
 // key-shaped non-translation strings — claim registry ids and validator labels —
 // into the used-key set as false positives.
 const variableInitializers = new Map<string, Map<string, Array<{ initializer: ts.Expression; file: string }>>>();

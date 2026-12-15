@@ -8,9 +8,11 @@
  */
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import CourierBookingModal from '../CourierBookingModal';
 import { apiClient } from '@/api';
+import { toast } from 'sonner';
 import type { Order } from '@/api/types/order';
 
 vi.mock('@/api', () => ({
@@ -72,8 +74,16 @@ const eligibility = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const RouteProbe = () => {
+  const location = useLocation();
+  return <div data-testid="route">{location.pathname}</div>;
+};
+
 const renderModal = () => render(
-  <CourierBookingModal order={order} onClose={vi.fn()} onBooked={vi.fn()} />,
+  <MemoryRouter initialEntries={['/orders']}>
+    <CourierBookingModal order={order} onClose={vi.fn()} onBooked={vi.fn()} />
+    <RouteProbe />
+  </MemoryRouter>,
 );
 
 const bookButton = () => screen.getByRole('button', { name: /courier\.bookButton/ });
@@ -197,5 +207,67 @@ describe('CourierBookingModal destination coverage', () => {
     fireEvent.click(bookButton());
 
     await waitFor(() => expect(screen.getByLabelText('courier.deliveryArea.searchPlaceholder')).toBeInTheDocument());
+  });
+});
+
+describe('CourierBookingModal billing standing errors (ADR-0011 C5)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (apiClient.getCourierEligibility as any).mockResolvedValue(eligibility({ decision: 'SERVICEABLE', reason_code: 'AREA_MATCHED', enforced: false }));
+    (apiClient.confirmCourierDestination as any).mockResolvedValue({});
+    (apiClient.getProviderAreas as any).mockResolvedValue([]);
+    (apiClient.getPathaoCities as any).mockResolvedValue([]);
+    (apiClient.getPathaoZones as any).mockResolvedValue([]);
+    (apiClient.getPathaoAreas as any).mockResolvedValue([]);
+  });
+
+  async function bookAndCaptureToast(err: unknown) {
+    (apiClient.bookCourier as any).mockRejectedValue(err);
+    renderModal();
+    fireEvent.click(screen.getByRole('button', { name: 'redx' }));
+    await waitFor(() => expect(screen.getByText(/courier\.eligibility\.serviceable/)).toBeInTheDocument());
+    fireEvent.click(bookButton());
+    await waitFor(() => expect(apiClient.bookCourier).toHaveBeenCalled());
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    return (toast.error as any).mock.calls[0] as [string, Record<string, any>?];
+  }
+
+  it('maps the 402 booking block to localized copy with a pay action (never raw echo)', async () => {
+    const [message, options] = await bookAndCaptureToast({
+      statusCode: 402,
+      code: 'BILLING_OVERDUE_BOOKING_BLOCKED',
+      message: 'New courier bookings and automated AI replies are paused until payment. Pay now: https://app.easymoderator.com/subscription',
+    });
+    expect(message).toBe('courier.errors.billingOverdue');
+    expect(message).not.toMatch(/paused until payment/i);
+    expect(options?.action?.label).toBe('courier.errors.billingAction');
+  });
+
+  it('the pay action navigates to /subscription', async () => {
+    const [, options] = await bookAndCaptureToast({
+      statusCode: 402,
+      code: 'BILLING_OVERDUE_BOOKING_BLOCKED',
+      message: 'raw english echo must not render',
+    });
+    // The captured action drives the router the modal is mounted in.
+    options.action.onClick();
+    await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent('/subscription'));
+  });
+
+  it('maps the 503 unreadable standing to neutral copy — never a false overdue', async () => {
+    const [message] = await bookAndCaptureToast({
+      statusCode: 503,
+      code: 'BILLING_STANDING_UNAVAILABLE',
+      message: 'Billing standing could not be verified, so courier booking is blocked.',
+    });
+    expect(message).toBe('courier.errors.billingUnavailable');
+    expect(message).not.toMatch(/overdue/i);
+  });
+
+  it('leaves non-billing failures on the generic booking copy path', async () => {
+    const [message, options] = await bookAndCaptureToast({ statusCode: 502, message: 'provider gateway timeout' });
+    expect(message).toBe('courier.errors.bookingFailed');
+    expect(options?.action).toBeUndefined();
+    expect(screen.getByTestId('route')).toHaveTextContent('/orders');
   });
 });

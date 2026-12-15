@@ -1869,7 +1869,7 @@ test('RESUME authoring: interaction_resolved at ADD_MORE re-creates the decision
     expect(sent.normalizedMessage.text).toMatch(/pick an option below|নিচের অপশন/u);
 });
 
-test('RESUME authoring: typed resume meta (order_session resumed) at ORDER_SUMMARY gets the summary chips (confirmEligible true, no option line)', async () => {
+test('RESUME authoring: typed resume meta (order_session resumed) at ORDER_SUMMARY gets the summary chips + option line (confirmEligible true)', async () => {
     mockHandleOrderFlow.mockResolvedValue({
         handled: true, response: 'Review: 1650 total — confirm?', confidence: 1.0,
         meta: { order_session: 'resumed', step: 'ORDER_SUMMARY', session_id: 'sess-9' },
@@ -1890,7 +1890,8 @@ test('RESUME authoring: typed resume meta (order_session resumed) at ORDER_SUMMA
         kind: 'CHECKOUT_DECISION', confirmEligible: true,
     }));
     const sent = mockSendMessage.mock.calls[0][0];
-    expect(sent.normalizedMessage.text).not.toMatch(/pick an option below|নিচের অপশন/iu);
+    // §5-revised: chips shipped without an option line was the copy gap.
+    expect(sent.normalizedMessage.text).toMatch(/pick an option below|নিচের অপশন/u);
 });
 
 test('RESUME authoring: resume landing on a capture step authors no proposal', async () => {
@@ -1916,6 +1917,70 @@ test('RESUME authoring byte-identity: flag ON but no row authored ⇒ no option 
         id: 'sess-9', current_step: 'ADD_MORE', status: 'ACTIVE', step_data: {},
     });
     mockCreateProposal.mockResolvedValueOnce(null);
+
+    await processMessageJob(makeJob());
+
+    const sent = mockSendMessage.mock.calls[0][0];
+    expect(sent.normalizedMessage.text).not.toMatch(/pick an option below|নিচের অপশন/iu);
+});
+
+// §5-revised: resume and support turns author rows + ship chips too — the copy
+// must name the taps on those kinds as well.
+test('RESUME authoring: question_deferred turn authors CHECKOUT_RESUME and appends the option line', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Jeans are 1200tk — what size?', confidence: 1.0,
+        meta: { order_session: 'question_deferred', resume_step: 'COLLECTING_ADDRESS', session_id: 'sess-10' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-10', current_step: 'COLLECTING_ADDRESS', status: 'ACTIVE', step_data: {},
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-resume', options: [] });
+    mockRenderQuickReplies.mockResolvedValue({
+        quick_replies: [{ title: 'Continue order', content_type: 'text', payload: TAP }],
+        textFallback: '1) Continue order',
+    });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'CHECKOUT_RESUME',
+    }));
+    const sent = mockSendMessage.mock.calls[0][0];
+    expect(sent.normalizedMessage.text).toMatch(/pick an option below|নিচের অপশন/u);
+});
+
+test('RESUME authoring: suspended_for_handoff turn authors HUMAN_SUPPORT and appends the option line', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Sending this to a human shortly.', confidence: 1.0,
+        meta: { order_session: 'suspended_for_handoff', session_id: 'sess-11' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-11', current_step: 'COLLECTING_ADDRESS', status: 'ACTIVE', step_data: {},
+    });
+    mockCreateProposal.mockResolvedValue({ interactionId: 'iid-support', options: [] });
+    mockRenderQuickReplies.mockResolvedValue({
+        quick_replies: [{ title: 'Talk to support', content_type: 'text', payload: TAP }],
+        textFallback: '1) Talk to support',
+    });
+
+    await processMessageJob(makeJob());
+
+    expect(mockCreateProposal).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'HUMAN_SUPPORT',
+    }));
+    const sent = mockSendMessage.mock.calls[0][0];
+    expect(sent.normalizedMessage.text).toMatch(/pick an option below|নিচের অপশন/u);
+});
+
+test('RESUME authoring: a row without an interactionId sends no option line (never advertise an unsent tap)', async () => {
+    mockHandleOrderFlow.mockResolvedValue({
+        handled: true, response: 'Jeans are 1200tk — what size?', confidence: 1.0,
+        meta: { order_session: 'question_deferred', resume_step: 'COLLECTING_ADDRESS', session_id: 'sess-12' },
+    });
+    mockGetSessionForInteraction.mockResolvedValue({
+        id: 'sess-12', current_step: 'COLLECTING_ADDRESS', status: 'ACTIVE', step_data: {},
+    });
+    mockCreateProposal.mockResolvedValueOnce({ options: [] });
 
     await processMessageJob(makeJob());
 

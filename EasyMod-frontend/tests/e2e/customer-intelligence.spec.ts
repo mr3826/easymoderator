@@ -331,9 +331,10 @@ async function setup(page: Page, { role = 'owner', pilot = true }: { role?: Role
     if (path === '/api/shop/ai-settings') return route.fulfill(json({ automation_mode: 'MANUAL' }));
     if (path === '/api/audit' && method === 'POST') return route.fulfill(json({ id: 'audit-1' }, 201));
 
-    // ADR-0011: the authenticated app mounts the billing-standing banner, whose
-    // ClaimProvider evaluates usage-banner claims, and resolves the public
-    // contract. Empty decisions are fail-closed (the banner renders nothing).
+    // ADR-0011: authenticated surfaces mount ClaimProviders (the shell banner
+    // is retired; standing is per-surface), which evaluate usage-banner claims
+    // and resolve the public contract. Empty decisions are fail-closed (no
+    // claim copy renders).
     if (path === '/api/commercial/claims' && method === 'GET') {
       return route.fulfill(json({
         surface: searchParams.get('surface') ?? 'usage-banner',
@@ -343,6 +344,7 @@ async function setup(page: Page, { role = 'owner', pilot = true }: { role?: Role
         decisions: [],
       }));
     }
+    if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill(json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4173/subscription', claimId: 'billing.overdue_policy' }));
     if (path === '/api/public/commercial-contract' && method === 'GET') {
       return route.fulfill(json({
         contract_version: '1.0.0',

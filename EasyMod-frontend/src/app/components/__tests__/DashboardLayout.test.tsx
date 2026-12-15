@@ -52,7 +52,7 @@ vi.mock('../../../features/auth/AuthProvider', () => ({
   useOptionalAuth: () => ({ currentShop: { id: 'shop-a', shop_name: 'Shop A' } }),
 }))
 
-vi.mock('../BillingStandingBanner', () => ({ default: () => null }))
+
 vi.mock('../InstallPrompt', () => ({ default: () => null }))
 vi.mock('../BrandLogo', () => ({ default: () => <span>EasyModerator</span> }))
 vi.mock('../LanguageToggle', () => ({ default: () => null }))

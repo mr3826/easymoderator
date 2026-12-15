@@ -8,6 +8,7 @@
 
 const mockEvaluateClaim = jest.fn();
 const mockListBillingLines = jest.fn();
+const mockHasOverdueBalance = jest.fn();
 
 jest.mock('../claim-gate.service', () => ({
     evaluateClaim: (...args) => mockEvaluateClaim(...args),
@@ -16,6 +17,12 @@ jest.mock('../claim-gate.service', () => ({
 
 jest.mock('../commercial-query.service', () => ({
     listBillingLines: (...args) => mockListBillingLines(...args),
+}));
+
+jest.mock('../billing-standing.service', () => ({
+    hasOverdueBalance: (...args) => mockHasOverdueBalance(...args),
+    billingPayUrl: () => 'https://app.easymoderator.test/subscription',
+    OVERDUE_CLAIM_ID: 'billing.overdue_policy',
 }));
 
 const { AppError } = require('../../../utils/AppError');
@@ -226,5 +233,78 @@ describe('GET /api/commercial/billing-lines', () => {
         await controller.getBillingLines(makeReq({ shop: null, query: { invoiceId: 'inv-1' } }), makeRes(), next);
         expect(next.mock.calls[0][0].status).toBe(403);
         expect(mockListBillingLines).not.toHaveBeenCalled();
+    });
+});
+
+describe('GET /api/commercial/billing-standing', () => {
+    it('returns the clear standing shape with contract metadata', async () => {
+        mockHasOverdueBalance.mockResolvedValue(false);
+        const res = makeRes();
+        await controller.getBillingStanding(makeReq({
+            query: { shopId: OTHER_SHOP_ID },
+            headers: { 'x-shop-id': OTHER_SHOP_ID },
+        }), res, jest.fn());
+
+        expect(mockHasOverdueBalance).toHaveBeenCalledWith(SHOP_ID);
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({
+            success: true,
+            data: {
+                overdue: false,
+                contractVersion: COMMERCIAL_CONTRACT_VERSION,
+                dueDays: COMMERCIAL_CONTRACT.dueDays,
+                payUrl: 'https://app.easymoderator.test/subscription',
+                claimId: 'billing.overdue_policy',
+            },
+        });
+    });
+
+    it('returns overdue=true with the same shape and no amounts or PII', async () => {
+        mockHasOverdueBalance.mockResolvedValue(true);
+        const res = makeRes();
+        await controller.getBillingStanding(makeReq(), res, jest.fn());
+
+        expect(res.body.data).toEqual({
+            overdue: true,
+            contractVersion: COMMERCIAL_CONTRACT_VERSION,
+            dueDays: COMMERCIAL_CONTRACT.dueDays,
+            payUrl: 'https://app.easymoderator.test/subscription',
+            claimId: 'billing.overdue_policy',
+        });
+        const serialized = JSON.stringify(res.body);
+        expect(serialized).not.toMatch(/amount|invoice_id|customer|phone|email/i);
+    });
+
+    it('rejects a request without shop context', async () => {
+        const next = jest.fn();
+        await controller.getBillingStanding(makeReq({ shop: null }), makeRes(), next);
+        expect(next.mock.calls[0][0]).toBeInstanceOf(AppError);
+        expect(next.mock.calls[0][0].status).toBe(403);
+        expect(mockHasOverdueBalance).not.toHaveBeenCalled();
+    });
+
+    it('passes AppErrors through unchanged (fail closed, never false-clear)', async () => {
+        mockHasOverdueBalance.mockRejectedValue(
+            new AppError('Billing standing model is unavailable', 503, 'BILLING_STANDING_UNAVAILABLE'),
+        );
+        const next = jest.fn();
+        const res = makeRes();
+        await controller.getBillingStanding(makeReq(), res, next);
+
+        expect(next.mock.calls[0][0]).toBeInstanceOf(AppError);
+        expect(next.mock.calls[0][0].status).toBe(503);
+        expect(next.mock.calls[0][0].code).toBe('BILLING_STANDING_UNAVAILABLE');
+        expect(res.json).not.toHaveBeenCalled();
+    });
+
+    it('wraps unexpected evaluation failures as 503 BILLING_STANDING_UNAVAILABLE', async () => {
+        mockHasOverdueBalance.mockRejectedValue(new Error('connection reset'));
+        const next = jest.fn();
+        const res = makeRes();
+        await controller.getBillingStanding(makeReq(), res, next);
+
+        expect(next.mock.calls[0][0]).toBeInstanceOf(AppError);
+        expect(next.mock.calls[0][0].status).toBe(503);
+        expect(next.mock.calls[0][0].code).toBe('BILLING_STANDING_UNAVAILABLE');
     });
 });
