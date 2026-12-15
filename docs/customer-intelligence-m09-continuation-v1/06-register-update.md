@@ -2,7 +2,7 @@
 
 Status ceiling: **`M09_CONTINUATION_DEPLOYED_RUNTIME_VERIFIED_FOUNDER_REVIEW_READY`**
 — **ACHIEVED 2026-12-15**; full evidence in [07-receipt.md](07-receipt.md)
-(two paired promotions to `78b0ebb4`, audited activation round-trip, live
+(three paired promotions ending at `eda3ef4c` incl. the CI-01 checkout-association closure (PR #396), audited activation round-trip, live
 battery + synthetic chain, incidents disclosed). Not founder-accepted; no
 `PILOT_GO`; founder UAT (`05-uat-script.md`) PENDING.
 
