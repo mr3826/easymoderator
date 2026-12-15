@@ -10,35 +10,46 @@ Not founder-accepted; no `PILOT_GO`. Founder UAT: `05-uat-script.md`.
 - **Deployed runtime: `78b0ebb48560f47af925bd24378daa5600f45657`** — BE+worker
   `sha256:113a6c9a8a5505db…`, FE `sha256:00ff65fea80aee10…` (host inspect ==
   qualified candidate digests; Growth carried `9c904dc2…`). Migrations **88**
-  unchanged (no migration in scope). `main` is two test/script-only commits
-  ahead (`d945d0fe`), zero runtime delta to the deployed pair.
-- Promotion A (→ `a3663098`): stage 1 restore-floor run **49387488735** +
-  stage 2 paired promotion **49389938093** (deployment 854?; approval
-  recorded), environment-approval + job-level assertions, deployed ~21:21.
+  unchanged (no migration in scope). Commits AFTER the deployed SHA are
+  non-runtime by content: #393 (`ffe3c611` test file only), #394 (`d945d0fe`
+  ops scripts + new planner — never imported by the API/worker), #395
+  (`5020e812` docs), and this branch's CI-01 receipt corrections (docs). The
+  deployed pair serves all application code through `78b0ebb4`; the CI-01
+  checkout-association fix ships as its own qualified promotion (see addendum).
+- Promotion A (→ `a3663098`): stage 1 restore-floor run **49387488735**
+  (deployment 8548208590 approved 20:43:16Z, job 20:50:00→20:51:19Z success);
+  stage 2 paired promotion **49389938093** (deployment 8548740110 approved
+  21:05:05Z, deploy job 21:05:52→**21:08:07Z success**; backend container
+  startedAt 21:07:55Z).
 - Promotion B (→ `78b0ebb4`): floor restore run **49412999565** (deployment
-  8551308187, host proven ON floor `5a308ae6`/`9f1262d5`, version `ad79cd9c`),
-  paired promotion run **49417411396** (deployment 8552066207), deploy job
-  success ~23:31. Reuse qualification honoured (`Qualify candidate
-  verification record` success; verification lanes re-ran as the contract
-  dictates on dispatch reuse).
+  8551308187 approved 22:43:16Z, job 22:54:05→22:55:35Z; host proven ON floor
+  `5a308ae6`/`9f1262d5`, version `ad79cd9c`); stage 2 first attempt run
+  49413991074 (deployment 8551643793 approved 23:09:22Z) **failed its
+  pre-deploy guard** — the RepoDigests incident below, zero host mutation;
+  after repair, paired promotion **49417411396** (deployment 8552066207
+  approved 23:29:39Z, deploy job 23:30:14→**23:31:53Z success**). Seed
+  workflow run 49420479211 environment-approved 23:33:17Z (deployment
+  8552137854). Reuse qualification honoured (Qualify job success; verification
+  lanes re-ran per the contract).
 - Fail-closed attempts disclosed (each stopped BEFORE host mutation):
-  49401547679 (stage-2 inputs used floor pair while writer ran → rehearsed-
-  rollback mismatch guard), 49404888123 a1 (same class), a2 (flaky
-  `Customer360` unit pin → fixed by #393), a3 (candidate image lane re-run
-  collision — superseded by fresh dispatch), 49413991074 (pre-deploy guard
-  rejected after the RepoDigests incident below). Zero partial deploys.
+  49401547679 (stage-2 dispatched with floor digests while the writer pair ran
+  → rehearsed-rollback mismatch guard), 49404888123 a1 (same class), a2
+  (flaky `Customer360` unit pin → fixed by #393), a3 (build lane failed on
+  rerun collision — superseded by fresh dispatch), 49413991074 (pre-deploy
+  guard rejected after the RepoDigests incident below). Zero partial deploys.
 - Rollback manifests: `/opt/easymod/.cutover-rollback/49417411396-1` (+
   49412999565-1, 49413991074-1). Qualified floor pair unchanged:
   BE `sha256:5a308ae6597a…` / FE `sha256:9f1262d5c3da…` (ad79cd9c lineage).
 
 ## Gate discipline (ADR-0017)
 arm (true, read back) → dispatch → environment approvals WITH comments
-(8551308187, 8552066207 + promotion-A pair) → job-level assertions →
+(8548208590, 8548740110, 8551308187, 8551643793 — the approved-but-failed-
+closed attempt, 8552066207, 8552137854) → job-level assertions →
 **disarm + read-back `false`** ✓. Exclusive ownership: host lease
 `/opt/easymod/.deploy-lease.json` (owner `claude-m09c-window`) — released at
 receipt close.
 
-## Runtime verification battery (production, 00:04–00:16 UTC)
+## Runtime verification battery (production, 21:20–23:36 + 23:53–00:16 UTC across promotions A and B)
 | Check | Result |
 |---|---|
 | Revision | `/api/version` → `78b0ebb4`, startedAt 23:31:43Z, **88** migrations ✓ |
