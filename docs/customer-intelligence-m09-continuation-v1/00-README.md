@@ -26,7 +26,7 @@ system reasons).
 
 | Item | Disposition at PR1 | Where |
 | --- | --- | --- |
-| CI-01 association ambiguity | **FIXED (conversion path)**: hook refuses multi-match unlinked conversions; sweep shop-wide phone-owner guard; display association (ADR-0005 PHONE_MATCH) unchanged | `opportunity.service.js`, tests |
+| CI-01 association ambiguity | **FIXED (conversion path + checkout association, PR #396, deployed eda3ef4c)**: hook refuses multi-match unlinked conversions; sweep shop-wide phone-owner guard; display association (ADR-0005 PHONE_MATCH) unchanged | `opportunity.service.js`, tests |
 | CI-02 lead→delivery view | verified existing (#387 `converted_outcomes`) | summary API |
 | CI-03 opt-out suppression | **IMPROVED**: mid-flight OPTED_OUT/declined resolve live rows (system CAS, `resolved_by=null`) + bounded sweep-wide pass | `opportunity.service.js` |
 | CI-04 latency/false-positive measurement | **MEASURED** (additive metrics on shop+run complete events; tuning without evidence stays forbidden) | runbook §3 |

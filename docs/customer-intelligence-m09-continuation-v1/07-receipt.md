@@ -122,3 +122,58 @@ transient infra (superseded candidate, bounded targeted retry per §7); E seed
 idempotency → #392 proved live above. Deterministic preflight →
 `release-window-plan.js` (13 tests). Promotion job SUCCEEDED on the deployed
 SHA. Gate restored false + read-back. Receipt + runbook committed (this PR).
+
+---
+
+## Addendum 2026-12-15 — CI-01 checkout-association closure + final deployed SHA
+
+**Current deployed runtime: `eda3ef4c77ff8764c95c6e62e4b9c57431727ff9`** — BE+worker
+`sha256:631c1b3b1a4a5b53…`, FE `sha256:16dbfce38a48a110…` (host inspect ==
+buildx-pushed candidate digests; Growth carried), migrations 88, gate restored
+false + read-back, lease released. Everything the windows above describe is
+subsumed: this runtime = #390–#396 code through the CI-01 closure below.
+
+- **CI-01 second half closed (PR #396):**
+`findOrCreateStorefrontCustomer` matched the canonical string exactly while
+customers keep raw intake spellings ((shop_id, phone) unique index permits
+co-owners) — a shared phone could therefore be hard-attributed to the
+canonical-form row at order-creation time (the conversion guards alone did not
+prevent this). Variant-aware search now: unique owner -> link (also fixes the
+missed-variant duplicate creation), several owners -> order commits UNLINKED
+(customer_id null) under the existing read-time PHONE_MATCH semantics,
+counted `order.storefront_association_ambiguous`, logged ids-only.
+Reproduced + pinned in unit (3 cases) and real-PG integration (505/505).
+- **Promotion chronology (this close):** push build run 49481394563 attempt 1
+FAILED in the emulated arm64 `apk upgrade && npm ci` layer with exit 132
+(same transient QEMU class as f5b660f9 on 12-14; second occurrence — one
+bounded full rerun per policy succeeded, attempt 2 all-green incl. Backend
+integration); FE tree unchanged -> forced build-only run 49484372911 at
+gate=false published `frontend:eda3ef4c` + recorded candidate
+qualification; floor restore run 49487277317 (deployment 8560199559 approved
+07:25:00Z, job 07:2x->07:2x success, host proven on floor pair + RepoDigests
+intact); paired promotion run 49488104336 (deployment 8560433094 approved
+~07:37Z, deploy job success ~07:40Z; container startedAt 07:40:32Z); post-
+deploy: version eda3ef4c, walls 401, catalog 200, ready 200, 0 ERROR lines.
+- **Host ghcr pull-credential expiry** made the preflight planner probe fail
+(denied) — deploy jobs are unaffected (they log in with their own token
+mid-job); an ephemeral login was used for the probes and revoked afterwards.
+Follow-up: give the planner a credential-free fallback (accept buildx-pushed
+digests with provenance from the build job log when host auth is absent).
+
+### Founder review state (left READY, flag ON)
+
+- Pilot flag `customer_intelligence=true` on the review shop (audited enable,
+deployment of ADR-0017 authority), `action_queue=false` preserved, all other
+flags untouched. Review login `merchant@easymod.tech` (password delivered
+out-of-band by the close report, rotated; stored as GH secret for future seed
+runs; no TOTP on this synthetic account).
+- One LIVE demo lead was seeded (`ci20-review-live Demo Buyer`) so the Leads
+tab shows a real HIGH card; the earlier three `ci20-49417411396` fixtures
+supply History/Insights content (2 converted orders, 1 OPTED_OUT dismissal).
+- Verified via a real authenticated session over the public edge (07:53Z):
+status 200 flag=true; overview open_opportunities=1 (dashboard leads tile);
+customers list 8 rows + full segment_definitions; segment=interested -> the
+demo buyer; Leads card HIGH with expires_at + WITHIN_24H_WINDOW contactability
++ sort_definition; History 3 rows; summary {delivered:1, cancelled:1,
+orders_scanned:2, complete:true}, dismissed_by_reason {OPTED_OUT:1}, rate
+0.667, truncated:false; product-demand 5 rows coverage complete; detail 200.
