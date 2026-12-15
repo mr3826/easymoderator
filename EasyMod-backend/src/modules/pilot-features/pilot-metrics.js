@@ -27,6 +27,10 @@ const KNOWN = new Set([
     'opportunity.conversion_ambiguous',
     'opportunity.suppressed_opt_out',
     'opportunity.suppressed_declined',
+    // CI-01 closure: a storefront checkout's phone matches several customers
+    // (same number, different stored spellings), so the ORDER is left
+    // unlinked instead of silently attributed to one of them. Name only.
+    'order.storefront_association_ambiguous',
     'customer.phone_match_ambiguous',
     'order_confidence.evaluated.READY',
     'order_confidence.evaluated.VERIFY',

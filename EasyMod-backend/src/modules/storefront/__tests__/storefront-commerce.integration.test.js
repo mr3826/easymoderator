@@ -457,4 +457,36 @@ describe('storefront real-database checkout integrity', () => {
         await expect(storefrontService.getReceipt(result.receipt_token))
             .rejects.toMatchObject({ code: 'RECEIPT_NOT_FOUND' });
     });
+
+    test('CI-01 closure: shared phone links NO customer at checkout; single-owner variant spelling links without duplicating', async () => {
+        const record = await storefrontService.getPublicStorefrontRecord(storefront.slug);
+
+        // Two customers, one normalized number, two RAW spellings — permitted
+        // by the (shop_id, phone) unique index and reachable in production
+        // through webhook vs manual intake.
+        const shared = '01711099001';
+        const custA = await Customer.create({ shop_id: shopA.id, name: 'CI-01 A', phone: shared, channel_type: 'manual', channel_user_id: `ci01-a-${shared}` });
+        const custB = await Customer.create({ shop_id: shopA.id, name: 'CI-01 B', phone: `+88${shared}`, channel_type: 'webchat', channel_user_id: `ci01-b-${shared}` });
+
+        const ambiguous = await storefrontService.checkout(record, buyer(shared), checkoutKey(), openGate);
+        const ambiguousOrder = await orderByNumber(ambiguous.order_number);
+        // Deterministic canonical-form pick is EXACTLY the misattribution this
+        // closes — neither A nor B owns the order now; it stays an unlinked
+        // PHONE_MATCH candidate for the read models.
+        expect(ambiguousOrder.customer_id).toBeNull();
+        expect(ambiguousOrder.customer_phone).toBe(shared);
+        // No third "duplicate owner" row was created either.
+        expect(await Customer.count({ where: { shop_id: shopA.id, phone: [shared, `+88${shared}`] } })).toBe(2);
+        void [custA, custB];
+
+        // Unambiguous case: sole owner stored in the +88 spelling; checkout
+        // arrives with the canonical spelling and must link that row INSTEAD
+        // of creating a duplicate (pre-fix this created a second row).
+        const sole = '01711099002';
+        const custC = await Customer.create({ shop_id: shopA.id, name: 'CI-01 C', phone: `+88${sole}`, channel_type: 'manual', channel_user_id: `ci01-c-${sole}` });
+        const linked = await storefrontService.checkout(record, buyer(sole), checkoutKey(), openGate);
+        const linkedOrder = await orderByNumber(linked.order_number);
+        expect(linkedOrder.customer_id).toBe(custC.id);
+        expect(await Customer.count({ where: { shop_id: shopA.id, phone: [sole, `+88${sole}`] } })).toBe(1);
+    });
 });

@@ -486,15 +486,50 @@ const returnIdempotentReplay = (order, payloadHash) => {
     return order;
 };
 
-const findOrCreateStorefrontCustomer = async (shopId, orderData, transaction) => {
+/**
+ * CI-01 closure (issue #389): storefront checkout association.
+ *
+ * The checkout boundary normalizes the phone, but customers are stored with
+ * the RAW spelling each intake path saw (unique index is (shop_id, phone) on
+ * the raw string). An exact-match findOne therefore:
+ *   - misses same-number customers stored in other spellings (so a real
+ *     existing customer is never linked and a duplicate row is created), and
+ *   - when several customers own one number in different spellings, hard-links
+ *     the order to whichever row matches the canonical form — a silent,
+ *     arbitrary identity attribution the ADR-0005 read-time association
+ *     explicitly forbids at WRITE time.
+ * Search all known spellings instead: a unique match links (also stopping the
+ * duplicate creation), and an ambiguous match links NOTHING — the order keeps
+ * its raw phone and every read model treats it as an unlinked PHONE_MATCH
+ * candidate under the existing ambiguity guards. Never throws into checkout.
+ */
+const findOrCreateStorefrontCustomer = async (shopId, orderData, transaction, logger = null) => {
     await acquireStorefrontCustomerLock(shopId, orderData.customer_phone, transaction);
+    const { phoneVariants } = require('../customer-intelligence/order-outcome');
+    const metrics = require('../pilot-features/pilot-metrics');
+    const variants = phoneVariants(orderData.customer_phone);
     const query = {
-        where: { shop_id: shopId, phone: orderData.customer_phone },
+        where: {
+            shop_id: shopId,
+            phone: variants.length ? { [Op.in]: variants } : orderData.customer_phone,
+        },
         transaction,
     };
     if (transaction?.LOCK?.UPDATE) query.lock = transaction.LOCK.UPDATE;
-    const existing = await Customer.findOne(query);
-    if (existing) return existing;
+    const matches = variants.length
+        ? await Customer.findAll(query)
+        : [await Customer.findOne(query)].filter(Boolean);
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+        metrics.increment('order.storefront_association_ambiguous');
+        const detail = {
+            shopId,
+            customer_ids: matches.map((c) => c.id),
+            // ids only — the phone itself never enters the log line
+        };
+        if (logger && typeof logger.warn === 'function') logger.warn('order.storefront_association_ambiguous', detail);
+        return null;
+    }
     return Customer.create({
         shop_id: shopId,
         name: orderData.customer_name,
@@ -728,7 +763,7 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
         }
 
         const storefrontCustomer = createStorefrontCustomer
-            ? await findOrCreateStorefrontCustomer(shopId, orderData, transaction)
+            ? await findOrCreateStorefrontCustomer(shopId, orderData, transaction, logger)
             : null;
 
         // 6. Create Order
