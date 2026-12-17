@@ -176,7 +176,7 @@ describe('opportunity lifecycle', () => {
             order_status: 'confirmed',
             payment_status: 'paid',
             items: [{ product_id: product.id, quantity: 1 }],
-        });
+        }, null, { testAuthority: true });
         const opportunity = await CustomerOpportunity.findOne({ where: { shop_id: shop.id, customer_id: customer.id } });
         expect(opportunity).toMatchObject({ status: 'CONVERTED', converted_order_id: order.id });
     });
