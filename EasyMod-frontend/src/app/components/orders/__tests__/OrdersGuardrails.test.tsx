@@ -22,6 +22,13 @@ vi.mock('react-router-dom', async () => {
 vi.mock('@/api', () => ({
   apiClient: {
     getOrders: vi.fn(),
+    getOrdersPage: vi.fn(),
+    getOrderActivity: vi.fn().mockResolvedValue({ order_id: '', events: [] }),
+    amendOrder: vi.fn(),
+    downloadOrdersCsv: vi.fn(),
+    getReturnRequests: vi.fn(),
+    setReturnStatus: vi.fn(),
+    initiateReturn: vi.fn(),
     getOrderCounts: vi.fn(),
     getProducts: vi.fn(),
     getPaymentConfig: vi.fn(),
@@ -63,7 +70,7 @@ const counts = (overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(apiClient.getOrders).mockResolvedValue([order()] as never);
+  vi.mocked(apiClient.getOrdersPage).mockResolvedValue({ rows: [order()], meta: { total: 1, page: 1, limit: 20, pages: 1 } } as never);
   vi.mocked(apiClient.getOrderCounts).mockResolvedValue(counts() as never);
   vi.mocked(apiClient.getProducts).mockResolvedValue([] as never);
   vi.mocked(apiClient.getPaymentConfig).mockResolvedValue({ success: true, data: [{ gateway: 'cod', is_enabled: true }] } as never);
@@ -119,7 +126,7 @@ describe('cancellation uses the cancel endpoint', () => {
     // Cancel through updateOrder threw 409 every time and left the order active
     // with its stock unrestored.
     const source = order();
-    vi.mocked(apiClient.getOrders).mockResolvedValue([source] as never);
+    vi.mocked(apiClient.getOrdersPage).mockResolvedValue({ rows: [source], meta: { total: 1, page: 1, limit: 20, pages: 1 } } as never);
     vi.mocked(apiClient.cancelOrder).mockResolvedValue({ ...source, status: 'cancelled' } as never);
     renderOrders();
     const detailButtons = await screen.findAllByRole('button', { name: /view detail/i });
@@ -133,9 +140,9 @@ describe('cancellation uses the cancel endpoint', () => {
 
 describe('payment reconciliation honesty', () => {
   it('renders the COD reconciliation alert and never claims settlement', async () => {
-    vi.mocked(apiClient.getOrders).mockResolvedValue([order({
+    vi.mocked(apiClient.getOrdersPage).mockResolvedValue({ rows: [order({
       metadata: { payment_reconciliation: { required: true, code: 'COD_COURIER_COLLECTION_REVIEW_REQUIRED' } },
-    })] as never);
+    })], meta: { total: 1, page: 1, limit: 20, pages: 1 } } as never);
     renderOrders();
     const detailButtons = await screen.findAllByRole('button', { name: /view detail/i });
     fireEvent.click(detailButtons[0]);

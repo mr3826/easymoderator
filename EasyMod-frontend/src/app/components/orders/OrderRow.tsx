@@ -24,7 +24,7 @@ interface OrderRowProps {
 }
 
 export function OrderRow({ order, formatCurrency, formatDate, onViewDetail, onDispatch }: OrderRowProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const canDispatch = canBookCourierForOrder(order);
   const paymentLabel = order.payment_status
     ? t(`orders.paymentStatus.${order.payment_status.toLowerCase()}`, { defaultValue: order.payment_status })
@@ -43,7 +43,8 @@ export function OrderRow({ order, formatCurrency, formatDate, onViewDetail, onDi
     : t("orders.fulfillment.providerUnavailable");
   const paymentMethod = order.payment_method || t("orders.paymentMethod.unknown");
   const itemSummary = order.items.length > 0
-    ? order.items.slice(0, 2).map((item) => `${item.productName} × ${item.quantity}`).join(", ")
+    // m-15 (M08 review): quantities localize with the row language (bn digits beside bn text).
+    ? order.items.slice(0, 2).map((item) => `${item.productName} × ${new Intl.NumberFormat(i18n.language === "bn" ? "bn-BD" : "en-US").format(item.quantity)}`).join(", ")
       + (order.items.length > 2 ? ` ${t("orders.additionalItems", { count: order.items.length - 2 })}` : "")
     : t("orders.row.noProduct");
   const expectedCollection = getExpectedCourierCollection(order);
@@ -131,7 +132,7 @@ interface OrderTableRowProps extends OrderRowProps {
 }
 
 export function OrderTableRow({ order, selected, formatCurrency, formatDate, onViewDetail, onDispatch }: OrderTableRowProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const canDispatch = canBookCourierForOrder(order);
   const paymentLabel = order.payment_status
     ? t(`orders.paymentStatus.${order.payment_status.toLowerCase()}`, { defaultValue: order.payment_status })
@@ -149,7 +150,8 @@ export function OrderTableRow({ order, selected, formatCurrency, formatDate, onV
     ? t(`orders.provider.${provider}`, { defaultValue: order.delivery_provider })
     : t("orders.fulfillment.providerUnavailable");
   const itemSummary = order.items.length > 0
-    ? order.items.slice(0, 2).map((item) => `${item.productName} × ${item.quantity}`).join(", ")
+    // m-15 (M08 review): quantities localize with the row language (bn digits beside bn text).
+    ? order.items.slice(0, 2).map((item) => `${item.productName} × ${new Intl.NumberFormat(i18n.language === "bn" ? "bn-BD" : "en-US").format(item.quantity)}`).join(", ")
       + (order.items.length > 2 ? ` ${t("orders.additionalItems", { count: order.items.length - 2 })}` : "")
     : t("orders.row.noProduct");
   const expectedCollection = getExpectedCourierCollection(order);

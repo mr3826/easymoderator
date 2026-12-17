@@ -6,6 +6,7 @@ import type { Order } from '@/api/types/order'
 
 const navigate = vi.hoisted(() => vi.fn())
 const mockedAuth = vi.hoisted(() => ({ role: 'owner' }))
+const getOrdersMock = vi.hoisted(() => vi.fn())
 
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>()
@@ -14,7 +15,19 @@ vi.mock('react-router-dom', async (importOriginal) => {
 
 vi.mock('@/api', () => ({
   apiClient: {
-    getOrders: vi.fn().mockResolvedValue([]),
+    getOrders: getOrdersMock,
+    // M08 ORD-18: the workspace reads the paged authority; delegate so every
+    // existing getOrders stub keeps working, with an honest meta envelope.
+    getOrdersPage: vi.fn(async () => {
+      const rows = await getOrdersMock()
+      return { rows, meta: { total: rows.length, page: 1, limit: 20, pages: 1 } }
+    }),
+    getOrderActivity: vi.fn().mockResolvedValue({ order_id: 'o1', events: [] }),
+    amendOrder: vi.fn(),
+    downloadOrdersCsv: vi.fn().mockResolvedValue({ truncated: false }),
+    getReturnRequests: vi.fn().mockResolvedValue([]),
+    setReturnStatus: vi.fn(),
+    initiateReturn: vi.fn(),
     getOrderCounts: vi.fn().mockResolvedValue({
       total: 0, to_confirm: 0, to_pack: 0, booked: 0, in_transit: 0, needs_action: 0, returned: 0, delivered: 0,
     }),
@@ -213,7 +226,7 @@ describe('Orders', () => {
     fireEvent.change(await screen.findByRole('combobox', { name: 'Order status' }), { target: { value: 'completed' } })
 
     await waitFor(() => {
-      expect(apiClient.getOrders).toHaveBeenLastCalledWith(expect.objectContaining({
+      expect(apiClient.getOrdersPage).toHaveBeenLastCalledWith(expect.objectContaining({
         order_status: 'completed',
         payment_status: undefined,
         fulfillment_status: undefined,
@@ -221,14 +234,14 @@ describe('Orders', () => {
     })
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Payment status' }), { target: { value: 'paid' } })
-    await waitFor(() => expect(apiClient.getOrders).toHaveBeenLastCalledWith(expect.objectContaining({
+    await waitFor(() => expect(apiClient.getOrdersPage).toHaveBeenLastCalledWith(expect.objectContaining({
       order_status: 'completed',
       payment_status: 'paid',
       fulfillment_status: undefined,
     })))
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Fulfillment status' }), { target: { value: 'fulfilled' } })
-    await waitFor(() => expect(apiClient.getOrders).toHaveBeenLastCalledWith(expect.objectContaining({
+    await waitFor(() => expect(apiClient.getOrdersPage).toHaveBeenLastCalledWith(expect.objectContaining({
       order_status: 'completed',
       payment_status: 'paid',
       fulfillment_status: 'fulfilled',
@@ -256,7 +269,7 @@ describe('Orders', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Created date' }), { target: { value: 'today' } })
 
     await waitFor(() => {
-      const params = vi.mocked(apiClient.getOrders).mock.lastCall?.[0]
+      const params = vi.mocked(apiClient.getOrdersPage).mock.lastCall?.[0]
       expect(params?.start_date).toEqual(expect.any(String))
       expect(params?.end_date).toEqual(expect.any(String))
       const startDate = params?.start_date
@@ -280,7 +293,7 @@ describe('Orders', () => {
     expect(await screen.findByText('ORD-OLD')).toBeInTheDocument()
     fireEvent.change(screen.getByRole('combobox', { name: 'Order status' }), { target: { value: 'cancelled' } })
 
-    await waitFor(() => expect(apiClient.getOrders).toHaveBeenLastCalledWith(expect.objectContaining({ order_status: 'cancelled' })))
+    await waitFor(() => expect(apiClient.getOrdersPage).toHaveBeenLastCalledWith(expect.objectContaining({ order_status: 'cancelled' })))
     expect(screen.getByRole('status')).toHaveTextContent('Loading orders')
     expect(screen.queryByText('ORD-OLD')).not.toBeInTheDocument()
     resolveNext?.([])
@@ -304,21 +317,21 @@ describe('Orders', () => {
   it('seeds the worklist bucket from a dashboard deep link (?bucket=to_pack)', async () => {
     const { apiClient } = await import('@/api')
     render(<MemoryRouter initialEntries={['/orders?bucket=to_pack']}><Orders /></MemoryRouter>)
-    await waitFor(() => expect(apiClient.getOrders).toHaveBeenLastCalledWith(expect.objectContaining({ delivery_bucket: 'to_pack' })))
+    await waitFor(() => expect(apiClient.getOrdersPage).toHaveBeenLastCalledWith(expect.objectContaining({ delivery_bucket: 'to_pack' })))
     expect(screen.getByTestId('orders-bucket-to_pack')).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('seeds the payment filter from a dashboard deep link (?payment=pending)', async () => {
     const { apiClient } = await import('@/api')
     render(<MemoryRouter initialEntries={['/orders?payment=pending']}><Orders /></MemoryRouter>)
-    await waitFor(() => expect(apiClient.getOrders).toHaveBeenLastCalledWith(expect.objectContaining({ payment_status: 'pending' })))
+    await waitFor(() => expect(apiClient.getOrdersPage).toHaveBeenLastCalledWith(expect.objectContaining({ payment_status: 'pending' })))
   })
 
   it('fails closed to All for an unknown bucket deep link', async () => {
     const { apiClient } = await import('@/api')
     render(<MemoryRouter initialEntries={['/orders?bucket=bogus']}><Orders /></MemoryRouter>)
-    await waitFor(() => expect(apiClient.getOrders).toHaveBeenCalled())
-    expect(vi.mocked(apiClient.getOrders).mock.lastCall?.[0]?.delivery_bucket).toBeUndefined()
+    await waitFor(() => expect(apiClient.getOrdersPage).toHaveBeenCalled())
+    expect(vi.mocked(apiClient.getOrdersPage).mock.lastCall?.[0]?.delivery_bucket).toBeUndefined()
     expect(screen.getByTestId('orders-bucket-all')).toHaveAttribute('aria-pressed', 'true')
   })
 })

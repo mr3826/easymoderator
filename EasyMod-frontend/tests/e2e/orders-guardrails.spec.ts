@@ -35,6 +35,8 @@ const orders = [
 const KNOWN_PATHS = new Set([
     '/api/csrf', '/api/auth/me', '/api/auth/signin', '/api/product', '/api/payment/config',
     '/api/notifications/in-app', '/api/subscription', '/api/order/counts', '/api/order',
+    // M08 ORD-16/14: server export + returns workspace endpoints.
+    '/api/order/export', '/api/order/returns',
     '/api/conversation', '/api/commercial/claims', '/api/commercial/billing-standing', '/api/public/commercial-contract',
 
     // A6 W3: Phase 1 shell/dashboard read sources (D1 badges, D6 chip, D7 readiness).
@@ -42,6 +44,11 @@ const KNOWN_PATHS = new Set([
 ]);
 const KNOWN_PATTERNS = [
     /^\/api\/order\/[^/]+$/,
+    // M08 ORD-17/19/14: per-order activity, amendment, return lifecycle.
+    /^\/api\/order\/[^/]+\/activity$/,
+    /^\/api\/order\/[^/]+\/amend$/,
+    /^\/api\/order\/[^/]+\/return$/,
+    /^\/api\/order\/[^/]+\/return\/status$/,
     /^\/api\/order\/[^/]+\/courier\/eligibility$/,
     /^\/api\/order-confidence\/orders\/[^/]+$/,
     /^\/api\/conversation\/[^/]+\/messages$/,

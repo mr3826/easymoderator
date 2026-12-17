@@ -7,6 +7,11 @@ export interface OrderItem {
   productName: string;
   quantity: number;
   price: number;
+  // M08 ORD-18/19: purchase-time variant snapshot facts (null = product-level line).
+  variantId?: string | null;
+  variantName?: string | null;
+  optionName?: string | null;
+  optionValue?: string | null;
 }
 
 export interface DeliveryAddress {

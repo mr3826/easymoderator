@@ -1164,18 +1164,18 @@
       "NO_INBOUND_MESSAGE": "Customer has never messaged you",
       "NOT_A_MESSAGING_CHANNEL": "Not a messaging channel"
     },
-      "resolutionReasons": {
-        "NOT_INTERESTED": "Not interested",
-        "ALREADY_HANDLED": "Already handled",
-        "NOT_A_REAL_REQUEST": "Not a real request",
-        "OTHER": "Other",
-        "OPTED_OUT": "Customer opted out",
-        "CUSTOMER_DECLINED": "Customer declined",
-        "ORDER_CREATED": "Order placed",
-        "NO_ACTIVITY": "Went quiet",
-        "NO_ORDER_AFTER_FOLLOW_UP": "No order after follow-up",
-        "UNKNOWN": "No reason recorded"
-      },
+    "resolutionReasons": {
+      "NOT_INTERESTED": "Not interested",
+      "ALREADY_HANDLED": "Already handled",
+      "NOT_A_REAL_REQUEST": "Not a real request",
+      "OTHER": "Other",
+      "OPTED_OUT": "Customer opted out",
+      "CUSTOMER_DECLINED": "Customer declined",
+      "ORDER_CREATED": "Order placed",
+      "NO_ACTIVITY": "Went quiet",
+      "NO_ORDER_AFTER_FOLLOW_UP": "No order after follow-up",
+      "UNKNOWN": "No reason recorded"
+    },
     "summary": {
       "title": "Lead outcomes — last {{days}} days",
       "window": "Window",
@@ -3968,7 +3968,8 @@
       "noExportData": "No orders available to export.",
       "paymentMethodRequired": "Select the verified payment method",
       "phoneRequired": "Customer phone is required",
-      "updateStatus": "Failed to update order status"
+      "updateStatus": "Failed to update order status",
+      "exportFailed": "Export failed"
     },
     "expectedCollectionUnknown": "Unknown",
     "export": "Export",
@@ -4003,7 +4004,7 @@
     "labels": {
       "sku": "SKU"
     },
-    "listScope": "Showing up to the latest 100 matching orders; the API does not provide a total count.",
+    "listScope": "Matching orders, newest first",
     "loadError": "Orders could not be loaded. Your previous results are not shown.",
     "loading": "Loading orders…",
     "noMatches": "No orders match these filters.",
@@ -4098,7 +4099,68 @@
     "subtitle": "Manage customer orders and fulfillment",
     "title": "Orders",
     "toolbarLabel": "Order worklist filters",
-    "channelStorefront": "Shopping link"
+    "channelStorefront": "Shopping link",
+    "pagination": {
+      "aria": "Orders pagination",
+      "summary": "Page {{page}} of {{pages}} · {{total}} results",
+      "prev": "Previous",
+      "next": "Next"
+    },
+    "returns": {
+      "title": "Returns",
+      "empty": "No return requests",
+      "noReason": "No reason given",
+      "unavailable": "Returns could not be loaded",
+      "approve": "Approve",
+      "reject": "Reject",
+      "receive": "Mark received",
+      "decided": {
+        "approved": "Return approved — mark received once the goods are back",
+        "rejected": "Return rejected",
+        "received": "Goods received — stock returned to the recorded lines"
+      },
+      "decideFailed": "Could not update the return",
+      "record": "Record return",
+      "recorded": "Return request recorded",
+      "status": {
+        "pending_approval": "Pending approval",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "received": "Received",
+        "refunded": "Refunded"
+      },
+      "recordFailed": "Could not record the return"
+    },
+    "amend": {
+      "title": "Amend order",
+      "edit": "Amend",
+      "save": "Save amendment",
+      "discount": "Discount (BDT)",
+      "saved": "Amendment saved",
+      "failed": "Amendment refused"
+    },
+    "activity": {
+      "title": "Activity",
+      "empty": "No recorded activity yet",
+      "kind": {
+        "created": "Created",
+        "update": "Updated",
+        "amendment": "Amended",
+        "order_created": "Created",
+        "order_updated": "Updated",
+        "order_confirmed": "Confirmed",
+        "order_cancelled": "Cancelled",
+        "order_amended": "Amended",
+        "order_confirm_effect_failed": "A confirmation step failed"
+      },
+      "unavailable": "Activity could not be loaded"
+    },
+    "exportStatus": {
+      "working": "Preparing export…",
+      "done": "Export downloaded",
+      "truncated": "Export hit the 5,000-row cap — narrow the filters for the rest",
+      "ownerOnly": "Only the owner or an admin can export the full order list"
+    }
   },
   "payment": {
     "provider": {

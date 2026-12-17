@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Loader2, Package as PackageIcon, XCircle, Plus, Search, Download, ChevronDown, X, AlertTriangle } from "lucide-react";
+import { Loader2, Package as PackageIcon, XCircle, Plus, Search, Download, RotateCcw, X, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/api";
 import { getErrorMessage } from "@shared/lib/http/errors";
@@ -48,6 +48,15 @@ const CONVERSATION_TO_ORDER_CHANNEL = new Map<string, string>([
   ['web', 'webchat'],
   ['webchat', 'webchat'],
 ]);
+
+// M08 ORD-14: return lifecycle tones — pending approval is a warning, the
+// decision states are neutral/positive, rejected is muted, received green.
+const RETURN_STATUS_TONE: Record<string, string> = {
+  pending_approval: 'bg-em-warning-100 text-em-warning-700',
+  approved: 'bg-em-info-100 text-em-info-700',
+  received: 'bg-em-success-100 text-em-success-700',
+  rejected: 'bg-em-bg-muted text-em-text-secondary',
+};
 
 const statusColors = {
   draft: 'bg-em-bg-muted text-em-text-secondary',
@@ -125,9 +134,8 @@ export default function Orders() {
   // them as dashes rather than inventing zeros.
   const [worklistCounts, setWorklistCounts] = useState<OrderWorklistCounts | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [showExportMenu, setShowExportMenu] = useState(false);
-  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const createOrderRetryKeysRef = useRef(new Map<string, string>());
+  const returnsDialogRef = useRef<HTMLDivElement | null>(null);
   const [showCreateOrder, setShowCreateOrder] = useState(false);
   const [paymentMethodChoices, setPaymentMethodChoices] = useState<string[]>(['cod']);
   const [paymentMethodsLoadFailed, setPaymentMethodsLoadFailed] = useState(false);
@@ -135,7 +143,24 @@ export default function Orders() {
   const [paymentMethodCorrection, setPaymentMethodCorrection] = useState('');
   const [paymentMethodCorrectionUnavailable, setPaymentMethodCorrectionUnavailable] = useState(false);
   const [isUpdatingPaymentMethod, setIsUpdatingPaymentMethod] = useState(false);
-  const [showProductSelector, setShowProductSelector] = useState(false);
+  // M08 ORD-18: server pagination authority — the workspace lists what the
+  // server says exists (honest total), not a silent first-100 page.
+  const [page, setPage] = useState(1);
+  const [pageMeta, setPageMeta] = useState<{ total: number; page: number; limit: number; pages: number } | null>(null);
+  // M08 ORD-14/17/19: returns workspace, amendment editor, activity feed.
+  const [showReturns, setShowReturns] = useState(false);
+  useDialogFocus(returnsDialogRef, showReturns);
+  const [returnRequests, setReturnRequests] = useState<Awaited<ReturnType<typeof apiClient.getReturnRequests>>['rows'] | null>(null);
+  const [returnsMeta, setReturnsMeta] = useState<{ total: number; page: number; limit: number; pages: number } | null>(null);
+  const [returnsPage, setReturnsPage] = useState(1);
+  const [returnsLoadFailed, setReturnsLoadFailed] = useState(false);
+  const [amendOpen, setAmendOpen] = useState(false);
+  const [amendDraft, setAmendDraft] = useState<{ items: Array<{ product_id: string; variant_id: string | null; name: string; quantity: number }>; discount: string; note: string } | null>(null);
+  const [isAmending, setIsAmending] = useState(false);
+  const [activityEvents, setActivityEvents] = useState<Awaited<ReturnType<typeof apiClient.getOrderActivity>>['events'] | null>(null);
+  const [activityFailed, setActivityFailed] = useState(false);
+  // m-14: bump after an amendment so the merchant sees the event they created.
+  const [activityRefresh, setActivityRefresh] = useState(0);
   const [detailNote, setDetailNote] = useState('');
   const [conversationSnippets, setConversationSnippets] = useState<string[]>([]);
   // FE-08: id of the conversation that VERIFIEDLY belongs to this order's
@@ -278,6 +303,9 @@ export default function Orders() {
 
   const formatCurrency = (value: number) => currencyFormatter.format(Number(value || 0));
   const formatDate = (value: string) => new Date(value).toLocaleString(i18n.language === 'bn' ? 'bn-BD' : 'en-US');
+  // M08 ORD-18: counts render with Bengali numerals under the bn locale — the
+  // same Intl authority the currency formatter uses, no Latin digits in Bangla copy.
+  const formatCount = (value: number) => new Intl.NumberFormat(i18n.language === 'bn' ? 'bn-BD' : 'en-US').format(Number(value) || 0);
   const paymentMethodLabel = (gateway: string) => {
     const labels: Record<string, string> = {
       cod: t('orders.paymentMethod.cod'),
@@ -364,7 +392,13 @@ export default function Orders() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Fetch orders whenever filters or debounced search change
+  // M08 ORD-18: any filter change starts over at page 1 (the server total
+  // belongs to the NEW filter — stale pages of an old result set never show).
+  useEffect(() => {
+    setPage(1);
+  }, [dateFilter, appliedSearchQuery, orderStatusFilter, fulfillmentStatusFilter, paymentStatusFilter, deliveryBucket]);
+
+  // Fetch orders whenever filters, debounced search, or the page change
   useEffect(() => {
     const controller = new AbortController();
     const fetchOrders = async () => {
@@ -373,20 +407,24 @@ export default function Orders() {
         setLoadError(false);
         setOrders([]);
         const dateRange = resolveDateRange(dateFilter);
-        const fetchedOrders = await apiClient.getOrders({
+        const fetched = await apiClient.getOrdersPage({
           search: appliedSearchQuery || undefined,
           ...dateRange,
           order_status: orderStatusFilter === 'all' ? undefined : orderStatusFilter,
           payment_status: paymentStatusFilter === 'all' ? undefined : paymentStatusFilter,
           fulfillment_status: fulfillmentStatusFilter === 'all' ? undefined : fulfillmentStatusFilter,
           delivery_bucket: deliveryBucket === 'all' ? undefined : deliveryBucket,
-          page: 1,
-          limit: 100,
+          page,
+          limit: 20,
         });
-        if (!controller.signal.aborted) setOrders(fetchedOrders);
+        if (!controller.signal.aborted) {
+          setOrders(fetched.rows);
+          setPageMeta(fetched.meta);
+        }
       } catch (err: unknown) {
         if (controller.signal.aborted) return;
         setOrders([]);
+        setPageMeta(null);
         setLoadError(true);
         toast.error(getErrorMessage(err, t('orders.errors.loadFailed')));
       } finally {
@@ -395,7 +433,7 @@ export default function Orders() {
     };
     fetchOrders();
     return () => controller.abort();
-  }, [dateFilter, appliedSearchQuery, orderStatusFilter, fulfillmentStatusFilter, paymentStatusFilter, deliveryBucket, retryCount]);
+  }, [dateFilter, appliedSearchQuery, orderStatusFilter, fulfillmentStatusFilter, paymentStatusFilter, deliveryBucket, page, retryCount]);
 
   // Chip counts are shop-wide, so they do not depend on the active filters —
   // they refresh when the underlying data changes, not when a chip is clicked.
@@ -509,59 +547,134 @@ export default function Orders() {
     }
   };
 
-  const buildCsv = (rows: Record<string, string | number>[]) => {
-    const headers = Object.keys(rows[0] || {});
-    const escapeCsv = (value: string | number) => {
-      const text = String(value ?? '');
-      if (text.includes(',') || text.includes('"') || text.includes('\n')) {
-        return `"${text.replace(/"/g, '""')}"`;
-      }
-      return text;
-    };
-
-    const lines = [headers.join(',')];
-    rows.forEach((row) => {
-      lines.push(headers.map((header) => escapeCsv(row[header] ?? '')).join(','));
+  // M08 ORD-17: seed the amendment editor from the current order lines.
+  const openAmend = () => {
+    if (!selectedOrder) return;
+    setAmendDraft({
+      items: selectedOrder.items.map((item) => ({
+        product_id: item.productId,
+        variant_id: item.variantId ?? null,
+        name: item.productName + (item.variantName ? ` · ${item.variantName}` : ''),
+        quantity: item.quantity,
+      })),
+      discount: String((selectedOrder as { discount?: number }).discount ?? 0),
+      note: selectedOrder.note ?? '',
     });
-
-    return lines.join('\n');
+    setAmendOpen(true);
   };
 
-  const downloadFile = (content: string, filename: string, type: string) => {
-    const blob = new Blob([content], { type });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+  const submitAmend = async () => {
+    if (!selectedOrder || !amendDraft) return;
+    setIsAmending(true);
+    try {
+      const updated = await apiClient.amendOrder(selectedOrder.id, {
+        items: amendDraft.items.map((line) => ({
+          product_id: line.product_id,
+          ...(line.variant_id ? { variant_id: line.variant_id } : {}),
+          quantity: Math.max(1, Number(line.quantity) || 1),
+        })),
+        discount: Number(amendDraft.discount) || 0,
+        note: amendDraft.note,
+      });
+      setSelectedOrder(updated);
+      setAmendOpen(false);
+      setAmendDraft(null);
+      setActivityRefresh((n) => n + 1);
+      setRetryCount((n) => n + 1);
+      toast.success(t('orders.amend.saved'));
+    } catch (err: unknown) {
+      // The server refuses post-dispatch/post-payment amendments (409) and the
+      // reconciliation is stock-safe — surface the reason, never a silent fail.
+      toast.error(getErrorMessage(err, t('orders.amend.failed')));
+    } finally {
+      setIsAmending(false);
+    }
   };
 
-  const handleExport = (format: 'csv' | 'excel') => {
-    if (orders.length === 0) {
-      toast.error(t('orders.errors.noExportData'));
-      setShowExportMenu(false);
-      return;
+  // M08 ORD-19: load durable activity history when a detail opens.
+  useEffect(() => {
+    if (!selectedOrder) { setActivityEvents(null); setActivityFailed(false); setAmendOpen(false); return; }
+    let cancelled = false;
+    setActivityEvents(null);
+    setActivityFailed(false);
+    apiClient.getOrderActivity(selectedOrder.id)
+      .then((res) => { if (!cancelled) setActivityEvents(res.events); })
+      .catch(() => { if (!cancelled) { setActivityEvents(null); setActivityFailed(true); } });
+    return () => { cancelled = true; };
+  }, [selectedOrder?.id, activityRefresh]);
+
+  // M08 ORD-16 (D13): export is the SERVER authority — the same filters, the
+  // full shop scope (≤5000 honest cap, truncation disclosed), formula-escaped.
+  // The old client-side export silently produced a CSV of the loaded page and
+  // five columns only; that whole path is gone.
+  const [isExporting, setIsExporting] = useState(false);
+  const handleExport = async () => {
+    setIsExporting(true);
+    try {
+      const dateRange = resolveDateRange(dateFilter);
+      const { truncated } = await apiClient.downloadOrdersCsv({
+        search: appliedSearchQuery || undefined,
+        ...dateRange,
+        order_status: orderStatusFilter === 'all' ? undefined : orderStatusFilter,
+        payment_status: paymentStatusFilter === 'all' ? undefined : paymentStatusFilter,
+        fulfillment_status: fulfillmentStatusFilter === 'all' ? undefined : fulfillmentStatusFilter,
+        delivery_bucket: deliveryBucket === 'all' ? undefined : deliveryBucket,
+      });
+      if (truncated) toast.info(t('orders.exportStatus.truncated'));
+      else toast.success(t('orders.exportStatus.done'));
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, t('orders.errors.exportFailed')));
+    } finally {
+      setIsExporting(false);
     }
+  };
 
-    if (format === 'excel') {
-      toast.info(t('orders.errors.csvFallback'));
+  // M08 ORD-14: open/refetch the returns workspace and record a lifecycle
+  // decision. Approvals never claim restock — only "received" does, and the
+  // server refuses non-owner/admin decisions with 403 the UI surfaces honestly.
+  const openReturnsPanel = async (page = 1) => {
+    setShowReturns(true);
+    setReturnsLoadFailed(false);
+    setReturnsPage(page);
+    try {
+      const result = await apiClient.getReturnRequests({ page, limit: 50 });
+      setReturnRequests(result.rows);
+      setReturnsMeta(result.meta);
+    } catch (err: unknown) {
+      setReturnRequests(null);
+      setReturnsMeta(null);
+      setReturnsLoadFailed(true);
+      toast.error(getErrorMessage(err, t('orders.returns.unavailable')));
     }
+  };
 
-    const rows = orders.map((order) => ({
-      id: order.id,
-      customer: order.customerName,
-      total: order.total,
-      status: order.status,
-      channel: order.channel,
-      createdAt: order.createdAt
-    }));
+  // M08 ORD-14: record a return request straight from the order detail.
+  const recordOrderReturn = async (orderId: string) => {
+    try {
+      await apiClient.initiateReturn(orderId);
+      toast.success(t('orders.returns.recorded'));
+      void openReturnsPanel();
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, t('orders.returns.recordFailed')));
+    }
+  };
 
-    const csv = buildCsv(rows);
-    downloadFile(csv, 'orders.csv', 'text/csv');
-    setShowExportMenu(false);
+  const decideReturn = async (
+    orderId: string,
+    status: 'approved' | 'rejected' | 'received',
+  ) => {
+    try {
+      const result = await apiClient.setReturnStatus(orderId, status);
+      setReturnRequests((prev) => (prev || []).map((row) => (
+        row.orderId === orderId ? { ...row, returnStatus: result.returnStatus } : row
+      )));
+      if (status === 'received') setRetryCount((n) => n + 1);
+      // M-7: each decision says what it did — approval never implies the
+      // goods (or stock) came back; receipt confirms restock.
+      toast.success(t(`orders.returns.decided.${status}`));
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, t('orders.returns.decideFailed')));
+    }
   };
 
   const addProductToOrder = (product: Product, quantity: number = 1) => {
@@ -590,7 +703,6 @@ export default function Orders() {
         ]
       });
     }
-    setShowProductSelector(false);
   };
 
   const removeProductFromOrder = (productId: string) => {
@@ -755,7 +867,9 @@ export default function Orders() {
                       active ? 'bg-white/20' : 'bg-em-bg-muted text-em-text-secondary'
                     }`}
                   >
-                    {bucket.count === undefined ? '—' : bucket.count}
+                    {/* M08 ORD-18: counts localize to the active script —
+                        ৪৭ beside Bangla labels, Latin digits beside English. */}
+                    {bucket.count === undefined ? '—' : formatCount(bucket.count)}
                   </span>
                 </button>
               );
@@ -765,30 +879,26 @@ export default function Orders() {
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setShowExportMenu(!showExportMenu)}
-                  disabled={isLoading || loadError || orders.length === 0}
-                  aria-haspopup="menu"
-                  aria-expanded={showExportMenu}
+                  onClick={handleExport}
+                  disabled={isLoading || loadError || isExporting || !canCorrectPaymentMethod}
+                  aria-busy={isExporting}
+                  title={canCorrectPaymentMethod ? undefined : t('orders.exportStatus.ownerOnly')}
                   className={`flex min-h-11 items-center gap-2 rounded-lg border border-em-border-strong bg-em-bg-surface px-3 text-sm text-em-violet-700 hover:bg-em-bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
+                  data-testid="orders-export"
                 >
                   <Download className="h-4 w-4" />
-                  {t('orders.export')}
-                  <ChevronDown className="h-4 w-4" />
+                  {isExporting ? t('orders.exportStatus.working') : t('orders.export')}
                 </button>
-                {showExportMenu && (
-                  <>
-                    <div className="fixed inset-0 z-[9]" onClick={() => setShowExportMenu(false)} />
-                    <div ref={exportMenuRef} className="absolute right-0 z-10 mt-2 w-40 rounded-lg border border-em-border bg-em-bg-surface shadow-lg">
-                      <button onClick={() => handleExport('csv')} className="w-full px-4 py-2 text-left text-sm text-em-violet-700 hover:bg-em-bg-muted">
-                        {t('orders.exportCSV')}
-                      </button>
-                      <button onClick={() => handleExport('excel')} className="w-full border-t border-em-border px-4 py-2 text-left text-sm text-em-violet-700 hover:bg-em-bg-muted">
-                        {t('orders.exportExcel')}
-                      </button>
-                    </div>
-                  </>
-                )}
               </div>
+              <button
+                type="button"
+                onClick={() => openReturnsPanel()}
+                className={`flex min-h-11 items-center gap-2 rounded-lg border border-em-border-strong bg-em-bg-surface px-3 text-sm text-em-violet-700 hover:bg-em-bg-muted ${FOCUS_RING}`}
+                data-testid="orders-returns-open"
+              >
+                <RotateCcw className="h-4 w-4" />
+                {t('orders.returns.title')}
+              </button>
               <EmButton variant="primary" onClick={() => setShowCreateOrder(true)} className="gap-2">
                 <Plus className="h-4 w-4" />
                 {t('orders.createOrder')}
@@ -949,6 +1059,44 @@ export default function Orders() {
                   </tbody>
                 </table>
               </div>
+              {/* M08 ORD-18: honest server pagination. The count is the total
+                  the CURRENT filters match — not the length of this page — and
+                  numbers localize to bn-BD digits beside Bangla copy (the
+                  Latin-numeral/Bangla-text mix a raw interpolation would
+                  produce here reads as machine output to the merchant). */}
+              {pageMeta && !loadError && (
+                <nav
+                  className="flex flex-wrap items-center justify-between gap-3 border-t border-em-border px-4 py-3"
+                  aria-label={t('orders.pagination.aria')}
+                  data-testid="orders-pagination"
+                >
+                  <p className="text-xs text-em-text-secondary" data-testid="orders-pagination-summary">
+                    {t('orders.pagination.summary', {
+                      page: formatCount(pageMeta.page),
+                      pages: formatCount(pageMeta.pages),
+                      total: formatCount(pageMeta.total),
+                    })}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      disabled={isLoading || pageMeta.page <= 1}
+                      className={`min-h-11 rounded-lg border border-em-border-strong px-3 text-sm text-em-text-primary hover:bg-em-bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
+                    >
+                      {t('orders.pagination.prev')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPage((p) => p + 1)}
+                      disabled={isLoading || pageMeta.page >= pageMeta.pages}
+                      className={`min-h-11 rounded-lg border border-em-border-strong px-3 text-sm text-em-text-primary hover:bg-em-bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
+                    >
+                      {t('orders.pagination.next')}
+                    </button>
+                  </div>
+                </nav>
+              )}
             </div>
           </>
         )}
@@ -1333,63 +1481,102 @@ export default function Orders() {
         </div>
       )}
 
-      {/* Product Selector Modal */}
-      {showProductSelector && (
+      {/* M08 ORD-14 (D9): the returns workspace — ONE lifecycle (rows of the
+          authoritative order_returns table). Approval never means receipt:
+          restock happens on the explicit "received" decision. The dead legacy
+          product-selector modal that used to occupy this slot is deleted. */}
+      {showReturns && (
         <div
           className="fixed inset-0 bg-em-midnight-950/60 flex items-center justify-center z-[60] p-4"
-          onKeyDown={(e) => { if (e.key === 'Escape') setShowProductSelector(false); }}
-          onClick={(e) => { if (e.target === e.currentTarget) setShowProductSelector(false); }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('orders.returns.title')}
+          data-testid="returns-panel"
+          ref={returnsDialogRef}
+          onKeyDown={(e) => { if (e.key === 'Escape') setShowReturns(false); }}
+          onClick={(e) => { if (e.target === e.currentTarget) setShowReturns(false); }}
         >
           <div className="bg-em-bg-surface rounded-xl max-w-2xl w-full max-h-[80vh] overflow-hidden flex flex-col">
             <div className="px-6 py-4 border-b border-em-border flex items-center justify-between">
-              <h3 className="text-lg font-bold text-em-text-primary">{t('orders.selectProduct.title')}</h3>
+              <h3 className="text-lg font-bold text-em-text-primary">{t('orders.returns.title')}</h3>
               <button
-                onClick={() => setShowProductSelector(false)}
+                onClick={() => setShowReturns(false)}
                 className="text-em-text-secondary hover:text-em-text-primary"
+                aria-label={t('common.close')}
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-6">
-              <div className="space-y-3">
-                {products.map((product) => (
-                  <button
-                    key={product.id}
-                    onClick={() => addProductToOrder(product)}
-                    className="w-full flex items-center gap-4 p-4 border border-em-border rounded-lg hover:border-em-violet-600 hover:bg-em-success-100 transition-colors text-left"
-                  >
-                    <div className="w-12 h-12 bg-em-bg-muted rounded-lg flex items-center justify-center">
-                      <PackageIcon className="w-6 h-6 text-em-text-secondary" />
-                    </div>
-                    <div className="flex-1">
-                      <p className="font-medium text-em-text-primary">{product.name}</p>
-                      <p className="text-sm text-em-text-secondary">{t('orders.labels.sku')}: {product.sku} • {product.category}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-semibold text-em-text-primary">{formatCurrency(product.price)}</p>
-                      <p className="text-xs text-em-success-700">{product.stock ? t('orders.selectProduct.inStock') : t('orders.selectProduct.outOfStock')}</p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-
-              <div className="mt-6 p-4 bg-em-bg-muted rounded-lg border border-em-border">
-                <p className="text-sm text-em-text-primary mb-3 flex items-center gap-2">
-                  <Plus className="w-4 h-4" />
-                  {t('orders.selectProduct.createNew')}
-                </p>
-                <button
-                  onClick={() => {
-                    setShowProductSelector(false);
-                    setShowCreateOrder(false);
-                    navigate('/products/add');
-                  }}
-                  className="w-full px-4 py-2 bg-em-bg-surface border border-em-border-strong text-em-text-primary rounded-lg hover:bg-em-bg-muted transition-colors"
-                >
-                  {t('orders.selectProduct.createButton')}
-                </button>
-              </div>
+              {returnsLoadFailed ? (
+                <div className="p-4 rounded-lg bg-em-warning-100 text-em-warning-800 text-sm" role="alert" data-testid="returns-unavailable">
+                  {t('orders.returns.unavailable')}
+                  <button onClick={() => openReturnsPanel()} className="ml-2 underline font-medium">{t('common.retry')}</button>
+                </div>
+              ) : returnRequests === null ? (
+                <p className="text-sm text-em-text-secondary py-6 text-center">{t('common.loading')}</p>
+              ) : returnRequests.length === 0 ? (
+                <p className="text-sm text-em-text-secondary py-6 text-center" data-testid="returns-empty">{t('orders.returns.empty')}</p>
+              ) : (
+                <ul className="space-y-3">
+                  {returnRequests.map((row) => (
+                    <li key={String(row.returnRef ?? row.orderId)} className="border border-em-border rounded-lg p-4" data-testid={`return-row-${row.orderId}`}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-medium text-em-text-primary">
+                            {row.orderNumber} · {row.customerName} <span className="text-em-text-secondary">({row.customerPhone})</span>
+                          </p>
+                          <p className="text-sm text-em-text-secondary mt-1">{row.returnReason || t('orders.returns.noReason')}</p>
+                          <p className="text-xs text-em-text-secondary mt-1">{row.returnRef} · {formatDate(row.returnRequestedAt)}</p>
+                        </div>
+                        <span className={`shrink-0 text-xs px-2 py-1 rounded-full ${RETURN_STATUS_TONE[row.returnStatus] ?? 'bg-em-bg-muted text-em-text-secondary'}`} data-testid={`return-status-${row.orderId}`}>
+                          {t(`orders.returns.status.${row.returnStatus}`, { defaultValue: row.returnStatus })}
+                        </span>
+                      </div>
+                      {/* m-13: decisions are owner/admin (server enforces; the
+                          UI does not dangle buttons that can only 403). */}
+                      {canCorrectPaymentMethod && (
+                        <div className="mt-3 flex items-center gap-2">
+                          {row.returnStatus === 'pending_approval' && (
+                            <>
+                              <button onClick={() => decideReturn(row.orderId, 'approved')} className={`min-h-11 rounded-lg bg-em-success-700 px-4 text-sm text-white hover:bg-em-success-800 ${FOCUS_RING}`} data-testid={`return-approve-${row.orderId}`}>
+                                {t('orders.returns.approve')}
+                              </button>
+                              <button onClick={() => decideReturn(row.orderId, 'rejected')} className={`min-h-11 rounded-lg border border-em-border-strong px-4 text-sm text-em-text-primary hover:bg-em-bg-muted ${FOCUS_RING}`} data-testid={`return-reject-${row.orderId}`}>
+                                {t('orders.returns.reject')}
+                              </button>
+                            </>
+                          )}
+                          {/* M-6: approved AND legacy refunded can be received. */}
+                          {(row.returnStatus === 'approved' || row.returnStatus === 'refunded') && (
+                            <button onClick={() => decideReturn(row.orderId, 'received')} className={`min-h-11 rounded-lg bg-em-violet-600 px-4 text-sm text-white hover:bg-em-violet-700 ${FOCUS_RING}`} data-testid={`return-receive-${row.orderId}`}>
+                              {t('orders.returns.receive')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {/* M08 review M-5: honest returns pagination — never a capped
+                  first page presented as the whole set. */}
+              {returnsMeta && returnsMeta.pages > 1 && returnRequests && returnRequests.length > 0 && (
+                <nav className="mt-4 flex items-center justify-between border-t border-em-border pt-3" aria-label={t('orders.pagination.aria')}>
+                  <p className="text-xs text-em-text-secondary">
+                    {t('orders.pagination.summary', {
+                      page: formatCount(returnsMeta.page),
+                      pages: formatCount(returnsMeta.pages),
+                      total: formatCount(returnsMeta.total),
+                    })}
+                  </p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => openReturnsPanel(returnsPage - 1)} disabled={returnsPage <= 1} className={`min-h-11 rounded-lg border border-em-border-strong px-3 text-sm ${FOCUS_RING} disabled:opacity-50`}>{t('orders.pagination.prev')}</button>
+                    <button type="button" onClick={() => openReturnsPanel(returnsPage + 1)} disabled={returnsPage >= (returnsMeta?.pages || 1)} className={`min-h-11 rounded-lg border border-em-border-strong px-3 text-sm ${FOCUS_RING} disabled:opacity-50`}>{t('orders.pagination.next')}</button>
+                  </div>
+                </nav>
+              )}
             </div>
           </div>
         </div>
@@ -1628,10 +1815,17 @@ export default function Orders() {
               <h3 className="font-semibold text-em-text-primary mb-3">{t('orders.detailModal.itemsSection')}</h3>
               <div className="border border-em-border rounded-lg divide-y divide-em-border">
                 {selectedOrder.items.map((item, index) => (
-                  <div key={index} className="p-4 flex justify-between items-center">
+                  <div key={`${item.productId}-${item.variantId ?? index}`} className="p-4 flex justify-between items-center" data-testid={`detail-item-${index}`}>
                     <div className="flex-1">
                       <p className="font-medium text-em-text-primary">{item.productName}</p>
-                      <p className="text-sm text-em-text-secondary">{t('orders.detailModal.quantity')}: {item.quantity}</p>
+                      {/* M08 ORD-18: the variant the customer actually bought —
+                          snapshot from purchase time, never a live re-read. */}
+                      {(item.variantName || item.optionValue) && (
+                        <p className="text-sm text-em-text-secondary" data-testid={`detail-item-variant-${index}`}>
+                          {item.variantName || item.optionValue}
+                        </p>
+                      )}
+                      <p className="text-sm text-em-text-secondary">{t('orders.detailModal.quantity')}: {formatCount(item.quantity)}</p>
                     </div>
                     <p className="text-em-text-primary font-semibold">
                       {formatCurrency(item.price * item.quantity)}
@@ -1644,6 +1838,119 @@ export default function Orders() {
                 <span>{t('orders.detailModal.total')}:</span>
                 <span className="text-em-violet-700">{formatCurrency(selectedOrder.total)}</span>
               </div>
+            </div>
+
+            {/* M08 ORD-17: controlled amendment. Offered only in states the
+                server will actually accept (pre-dispatch, unpaid). The editor
+                is quantity-only for existing lines; the server reconciles
+                stock through the deduction provenance and refuses after a
+                courier claim or payment — surfaced as a 409 toast, never a
+                silent no-op. */}
+            {['draft', 'pending', 'confirmed', 'processing'].includes(selectedOrder.status)
+              && (selectedOrder.payment_status?.toLowerCase() !== 'paid') && !selectedOrder.delivery_tracking_code && (
+              <div className="mb-6" data-testid="order-amend-section">
+                {!amendOpen ? (
+                  <button
+                    type="button"
+                    onClick={openAmend}
+                    className={`min-h-11 rounded-lg border border-em-border-strong bg-em-bg-surface px-4 text-sm text-em-violet-700 hover:bg-em-bg-muted ${FOCUS_RING}`}
+                  >
+                    {t('orders.amend.edit')}
+                  </button>
+                ) : amendDraft && (
+                  <div className="rounded-lg border border-em-border p-4">
+                    <h3 className="font-semibold text-em-text-primary mb-3">{t('orders.amend.title')}</h3>
+                    <div className="space-y-2">
+                      {amendDraft.items.map((line, idx) => (
+                        <div key={`${line.product_id}-${line.variant_id ?? idx}`} className="flex items-center justify-between gap-2">
+                          <span className="flex-1 text-sm text-em-text-primary">{line.name}</span>
+                          <label className="sr-only" htmlFor={`amend-qty-${idx}`}>{t('orders.detailModal.quantity')}</label>
+                          <input
+                            id={`amend-qty-${idx}`}
+                            type="number"
+                            min={1}
+                            value={line.quantity}
+                            onChange={(e) => setAmendDraft((draft) => draft && ({
+                              ...draft,
+                              items: draft.items.map((l, i) => (i === idx ? { ...l, quantity: Number(e.target.value) } : l)),
+                            }))}
+                            className="w-20 rounded-lg border border-em-border-strong bg-em-bg-surface px-2 py-1 text-sm"
+                            data-testid={`amend-qty-${idx}`}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-3">
+                      <label className="block text-xs font-semibold text-em-text-primary" htmlFor="amend-discount">{t('orders.amend.discount')}</label>
+                      <input
+                        id="amend-discount"
+                        type="number"
+                        min={0}
+                        value={amendDraft.discount}
+                        onChange={(e) => setAmendDraft((draft) => draft && ({ ...draft, discount: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-em-border-strong bg-em-bg-surface px-3 py-2 text-sm"
+                        data-testid="amend-discount"
+                      />
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={submitAmend}
+                        disabled={isAmending}
+                        className="min-h-11 flex-1 rounded-lg bg-em-violet-600 px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        data-testid="amend-save"
+                      >
+                        {isAmending ? t('orders.loading') : t('orders.amend.save')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setAmendOpen(false); setAmendDraft(null); }}
+                        disabled={isAmending}
+                        className="min-h-11 rounded-lg border border-em-border-strong px-4 text-sm text-em-text-primary hover:bg-em-bg-muted disabled:opacity-50"
+                      >
+                        {t('common.cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* M08 ORD-14: return decision, inline, for delivered orders. */}
+            {selectedOrder.status === 'delivered' && (
+              <div className="mb-6" data-testid="order-return-section">
+                <button
+                  type="button"
+                  onClick={() => void recordOrderReturn(selectedOrder.id)}
+                  className={`min-h-11 rounded-lg border border-em-border-strong bg-em-bg-surface px-4 text-sm text-em-violet-700 hover:bg-em-bg-muted ${FOCUS_RING}`}
+                >
+                  {t('orders.returns.record')}
+                </button>
+              </div>
+            )}
+
+            {/* M08 ORD-19: durable activity history (creation/update/amend/
+                confirm-effect failures). Honest empty state when none. */}
+            <div className="mb-6" data-testid="order-activity-section">
+              <h3 className="font-semibold text-em-text-primary mb-3">{t('orders.activity.title')}</h3>
+              {activityFailed ? (
+                <p className="text-sm text-em-warning-700" role="alert" data-testid="order-activity-unavailable">
+                  {t('orders.activity.unavailable')}
+                </p>
+              ) : activityEvents === null ? (
+                <p className="text-sm text-em-text-secondary">{t('common.loading')}</p>
+              ) : activityEvents.length === 0 ? (
+                <p className="text-sm text-em-text-secondary" data-testid="order-activity-empty">{t('orders.activity.empty')}</p>
+              ) : (
+                <ul className="space-y-2">
+                  {activityEvents.map((event, idx) => (
+                    <li key={`${event.at ?? 'e'}-${idx}`} className="text-sm text-em-text-primary border border-em-border rounded-lg p-3" data-testid={`activity-event-${idx}`}>
+                      <span className="font-medium">{t(`orders.activity.kind.${event.kind}`, { defaultValue: event.kind })}</span>
+                      {event.at && <span className="ml-2 text-xs text-em-text-secondary">{formatDate(event.at)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             {/* RTO Shield v2 — renders nothing unless this shop has the pilot */}

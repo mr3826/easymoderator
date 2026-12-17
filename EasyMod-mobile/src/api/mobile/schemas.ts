@@ -320,6 +320,21 @@ export const mobileProductSchema = z
     images: z.array(z.string()).optional(),
     description: z.string().nullable().optional(),
     is_active: z.boolean().optional(),
+    // M08 ORD-11: active variant truth (id, option, price, stock). Empty when the
+    // product is product-level (then a manual order line carries no variant_id).
+    variants: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            option_name: z.string().nullable().optional(),
+            option_value: z.string().nullable().optional(),
+            price: z.number().nonnegative(),
+            quantity: z.number().int(),
+          })
+          .passthrough(),
+      )
+      .optional(),
     created_at: z.string().nullable().optional(),
     updated_at: z.string().nullable().optional(),
   })

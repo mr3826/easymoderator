@@ -184,6 +184,8 @@ export function useCancelOrder() {
 export interface ManualOrderItem {
   product_id?: string;
   id?: string;
+  // M08 ORD-11: required by the order core when the product carries variants.
+  variant_id?: string;
   name?: string;
   quantity: number;
   price: number;
