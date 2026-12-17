@@ -34,6 +34,10 @@ jest.mock('../../entities', () => ({
     OrderReturn: {
         create: jest.fn()
     },
+    // M08 ORD-01: every creation path now consults the variant catalog.
+    ProductVariant: {
+        findAll: jest.fn().mockResolvedValue([])
+    },
     Channel: {
         findOne: jest.fn()
     }
@@ -106,6 +110,10 @@ jest.mock('../../entities', () => ({
     },
     OrderReturn: {
         create: jest.fn()
+    },
+    // M08 ORD-01: every creation path now consults the variant catalog.
+    ProductVariant: {
+        findAll: jest.fn().mockResolvedValue([])
     },
     Channel: {
         findOne: jest.fn()
@@ -390,7 +398,9 @@ describe('Order Service', () => {
 
         it('accepts equivalent payment ID aliases and resolves the canonical shop gateway', async () => {
             const replay = createMockOrder({ id: 'existing-order' });
-            UserShop.findOne = jest.fn().mockResolvedValue({ id: 'user-shop-1' });
+            // M08 ORD-13 (F-18): opening a paid order is an owner/admin act
+            // with recorded evidence — the alias test keeps that shape.
+            UserShop.findOne = jest.fn().mockResolvedValue({ id: 'user-shop-1', role: 'owner' });
             PaymentConfig.findOne.mockResolvedValue({ gateway: 'bkash' });
             Order.findOne.mockResolvedValue(replay);
 
@@ -399,6 +409,7 @@ describe('Order Service', () => {
                 paymentMethodId: 'online-config-1',
                 payment_method_id: 'online-config-1',
                 payment_status: 'paid',
+                payment_evidence: 'gateway-txn-991',
             }, 'same-payment-aliases');
 
             expect(result).toBe(replay);
@@ -1145,8 +1156,11 @@ describe('Order Service', () => {
         });
     });
 
+    // M08 ORD-03/04 (F-04): confirmOrder is one locked transaction — draft OR
+    // pending confirmable, already-confirmed is an idempotent replay that
+    // re-fires nothing, invoice written in the same transaction.
     describe('confirmOrder', () => {
-        it('should confirm order successfully', async () => {
+        it('confirms a draft order in-transaction with its invoice', async () => {
             const mockOrder = createMockOrder({
                 order_status: 'draft',
                 total: 150
@@ -1155,23 +1169,51 @@ describe('Order Service', () => {
             Order.findOne = jest.fn().mockResolvedValue(mockOrder);
             UserShop.findOne = jest.fn().mockResolvedValue({ id: 'user-shop-1' });
 
-            const result = await orderService.confirmOrder('user-1', 'shop-1', 'order-1');
+            await orderService.confirmOrder('order-1', 'user-1', 'shop-1');
 
-            expect(mockOrder.update).toHaveBeenCalledWith({ order_status: 'confirmed' });
-            expect(Invoice.create).toHaveBeenCalled();
+            expect(mockOrder.update).toHaveBeenCalledWith(
+                { order_status: 'confirmed' },
+                expect.objectContaining({ transaction: expect.anything() }),
+            );
+            expect(Invoice.create).toHaveBeenCalledWith(
+                expect.objectContaining({ shop_id: 'shop-1', invoice_type: 'Order' }),
+                expect.objectContaining({ transaction: expect.anything() }),
+            );
         });
 
-        it('should throw error when order not in draft status', async () => {
-            const mockOrder = createMockOrder({
-                order_status: 'confirmed'
-            });
+        it('accepts the pending create state (draft|pending -> confirmed)', async () => {
+            const mockOrder = createMockOrder({ order_status: 'pending', total: 99 });
+            Order.findOne = jest.fn().mockResolvedValue(mockOrder);
+            UserShop.findOne = jest.fn().mockResolvedValue({ id: 'user-shop-1' });
 
+            await orderService.confirmOrder('order-1', 'user-1', 'shop-1');
+
+            expect(mockOrder.update).toHaveBeenCalledWith(
+                { order_status: 'confirmed' },
+                expect.any(Object),
+            );
+        });
+
+        it('replays an already-confirmed order as success without re-firing effects', async () => {
+            const mockOrder = createMockOrder({ order_status: 'confirmed', total: 150 });
+            Order.findOne = jest.fn().mockResolvedValue(mockOrder);
+            UserShop.findOne = jest.fn().mockResolvedValue({ id: 'user-shop-1' });
+            Invoice.create = jest.fn().mockResolvedValue({});
+
+            await orderService.confirmOrder('order-1', 'user-1', 'shop-1');
+
+            expect(mockOrder.update).not.toHaveBeenCalled();
+            expect(Invoice.create).not.toHaveBeenCalled();
+        });
+
+        it('rejects confirmation from a lifecycle state with 409 + code', async () => {
+            const mockOrder = createMockOrder({ order_status: 'completed' });
             Order.findOne = jest.fn().mockResolvedValue(mockOrder);
             UserShop.findOne = jest.fn().mockResolvedValue({ id: 'user-shop-1' });
 
             await expect(orderService.confirmOrder('order-1', 'user-1', 'shop-1'))
                 .rejects
-                .toThrow('Cannot confirm order with status: confirmed');
+                .toMatchObject({ status: 409, code: 'ORDER_CONFIRM_TRANSITION_INVALID' });
         });
 
         it('should throw error when order not found', async () => {
@@ -1765,13 +1807,15 @@ describe('Order Service', () => {
             }));
             OrderItem.create = jest.fn().mockResolvedValue({ id: 'item-1' });
 
+            // M08 ORD-13 (F-21): no implicit test-env authorization escape —
+            // the test lane is declared explicitly.
             return orderService.createOrderInternal('shop-1', {
                 customer_name: 'Test',
                 customer_phone: '01712345678',
                 items: [{ product_id: 'prod-1', quantity: 1 }],
                 payment_status: 'pending',
                 ...orderDataOverrides,
-            });
+            }, null, { testAuthority: true });
         };
 
         it.each(['confirmed', 'processing', 'draft', 'pending'])(

@@ -26,6 +26,8 @@ jest.mock('../../entities', () => ({
     UserShop: {},
     OrderReturn: {},
     CourierDispatch: {},
+    // M08 ORD-01: every creation path now consults the variant catalog.
+    ProductVariant: { findAll: jest.fn().mockResolvedValue([]) },
 }));
 jest.mock('../../../utils/database/database-setup', () => ({
     sequelize: {

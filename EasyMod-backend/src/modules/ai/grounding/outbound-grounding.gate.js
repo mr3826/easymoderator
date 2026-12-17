@@ -328,7 +328,19 @@ const feeAmountMatches = (text) => {
         const end = start + match[0].length;
         if (occupied.some(([occupiedStart, occupiedEnd]) => start < occupiedEnd && end > occupiedStart)) continue;
         const clause = claimClauseAt(source, start);
-        if (!POLICY_FEE_LABEL.test(clause)) continue;
+        // M08 ORD-10 (F-28): fee-labelled amounts entered claims already; a
+        // predicate-formed product price with no currency token ("Jacket is
+        // only 60") escaped grounded verification entirely. Pure juxtaposition
+        // ("Jacket 60") stays out deliberately — indistinguishable from
+        // sizes/quantities/dates, and over-blocking would degrade real replies
+        // (recorded limitation).
+        const clauseOffset = source.indexOf(clause, Math.max(0, start - clause.length));
+        const relativeIndex = clauseOffset >= 0 ? start - clauseOffset : start;
+        // A long digit run is a phone/tracking reference, never a poisha
+        // amount ("returns to seller at 01722222222").
+        const isIdentifierRun = match[0].replace(/[\s,]/g, '').length >= 7;
+        if (isIdentifierRun) continue;
+        if (!POLICY_FEE_LABEL.test(clause) && !hasProductPricePredicate(clause, relativeIndex)) continue;
         matches.push(match);
     }
     return matches.sort((a, b) => a.index - b.index);

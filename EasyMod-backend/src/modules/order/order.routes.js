@@ -33,8 +33,12 @@ router.post('/delete', validate(orderValidator.legacyDelete), orderController.de
 router.post('/draft', validate(orderValidator.createOrder), orderController.createDraftOrder);
 router.post('/confirm', validate(orderValidator.confirmOrder), orderController.confirmOrder);
 
-// Bug #7: bulk order creation — must be before /:id to avoid param capture
-router.post('/bulk', orderController.bulkCreateOrders);
+// Bug #7: bulk order creation — must be before /:id to avoid param capture.
+// M08 ORD-12 (F-12): canonical row validation + batch idempotency identity.
+router.post('/bulk', validate(orderValidator.bulkCreateOrders), orderController.bulkCreateOrders);
+
+// M08 ORD-16 (F-26): backend filtered export — static path before /:id.
+router.get('/export', validate(orderValidator.exportOrders), orderController.exportOrders);
 
 // D3: Return requests — static path must be before /:id to avoid param capture
 router.get('/returns', orderController.getReturnRequests);
@@ -59,7 +63,11 @@ router.post('/:orderId/courier', orderController.bookCourier);
 router.post('/:orderId/book-courier', orderController.bookCourier);
 // D3: Return automation endpoints
 router.post('/:orderId/return', orderController.initiateReturn);
-router.patch('/:orderId/return/status', orderController.updateReturnStatus);
+router.patch('/:orderId/return/status', validate(orderValidator.updateReturnStatus), orderController.updateReturnStatus);
+// M08 ORD-17: controlled amendment surface (stock-reconciled line/amount edits).
+router.patch('/:id/amend', validate(orderValidator.amendOrder), orderController.amendOrder);
+// M08 ORD-19: durable activity history for the detail view.
+router.get('/:id/activity', validate(orderValidator.getOrderById), orderController.getOrderActivity);
 router.delete('/:id', validate(orderValidator.deleteOrder), orderController.deleteOrderById);
 
 module.exports = router;

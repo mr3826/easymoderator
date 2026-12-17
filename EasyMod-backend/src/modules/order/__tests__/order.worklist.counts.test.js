@@ -144,9 +144,14 @@ describe('listOrders delivery_bucket filter', () => {
         await orderService.listOrders(USER_ID, SHOP_ID, { delivery_bucket: 'booked', search: 'ORD-1' });
 
         const where = whereOf();
+        // M08 ORD-09: the OR additionally matches the order row's snapshot
+        // name/phone (unlinked intake orders), still inside the same shop
+        // scope and still AND-ed with the bucket.
         expect(where[Op.or]).toEqual([
             { order_number: { [Op.iLike]: '%ORD-1%' } },
             { customer_id: { [Op.in]: ['cust-1', 'cust-2'] } },
+            { customer_name: { [Op.iLike]: '%ORD-1%' } },
+            { customer_phone: { [Op.iLike]: '%ORD-1%' } },
         ]);
         expect(where[Op.and]).toEqual([{ delivery_status: { [Op.in]: ['booked'] } }]);
         // The customer lookup is server-side tenant-scoped, never caller-shaped.

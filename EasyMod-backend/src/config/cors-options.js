@@ -29,6 +29,12 @@ function buildCorsOptions(req, config) {
             return callback(new AppError('Not allowed by CORS', 403, 'CORS_ORIGIN_DENIED'));
         },
         credentials: !isPublicSurface,
+        // M08 review M-6: the export's truncation flag and download filename
+        // ride custom headers. Cross-origin with credentials:true, browsers
+        // hide non-simple response headers unless exposed — without this the
+        // merchant sees "Export downloaded" even when the 5000-row cap cut the
+        // data short, silently defeating ORD-16's honest-scope requirement.
+        exposedHeaders: ['X-Export-Truncated', 'Content-Disposition'],
     };
 }
 

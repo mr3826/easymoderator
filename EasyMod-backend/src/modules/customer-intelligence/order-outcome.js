@@ -12,7 +12,10 @@
  *   delivery_consignment_id / delivery_tracking_code / delivery_dispatched_at.
  */
 
-const { normalizePhone, validatePhone } = require('../../utils/validators/phone.validator');
+// M08 ORD-09: the BD phone identity helpers moved to utils/phone-identity.util
+// so the order search authority consumes the same spellings as CI (re-exported
+// below unchanged for every existing caller).
+const { normalizeBdMobile, phoneVariants } = require('../../utils/phone-identity.util');
 
 const OUTCOMES = Object.freeze({
     DELIVERED: 'DELIVERED',
@@ -54,29 +57,6 @@ function classifyOrderOutcome(order) {
     }
     // failed_delivery is an attempt, not an outcome: the courier retries.
     return OUTCOMES.IN_PROGRESS;
-}
-
-/** Normalized BD mobile (01XXXXXXXXX) or null when not a valid BD mobile. */
-function normalizeBdMobile(phone) {
-    if (phone === null || phone === undefined) return null;
-    const normalized = normalizePhone(String(phone).replace(/[\s-]/g, ''));
-    return normalized && validatePhone(normalized, 'BD_MOBILE_STRICT') ? normalized : null;
-}
-
-/**
- * The stored spellings of one normalized BD mobile. Orders keep the phone as
- * entered, so an exact-match lookup must cover each spelling the checkout and
- * dashboard forms produce. Empty for anything that is not a valid BD mobile —
- * an invalid number never associates two records.
- */
-function phoneVariants(phone) {
-    const normalized = normalizeBdMobile(phone);
-    if (!normalized) return [];
-    // The zero-stripped form joins the canonical spellings: phones are stored
-    // verbatim (checkout/webhook paths), and phoneSearchConditions already
-    // treats `1XXXXXXXXX` as the same number. Keeping phoneVariants aligned
-    // with the search path is what makes the CI-01 owner reads complete.
-    return [normalized, `+88${normalized}`, `88${normalized}`, normalized.slice(1)];
 }
 
 const numeric = (value) => {

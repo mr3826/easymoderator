@@ -9,7 +9,12 @@ const Invoice = sequelize.define('Invoice', {
     },
     subscription_id: {
         type: DataTypes.UUID,
-        allowNull: false,
+        // M08 ORD-04: order-based invoices (manual order confirm) belong to a
+        // SHOP, not to a subscription. This column was allowNull:false while
+        // the confirm path passed null — and because that failure was caught
+        // and logged into the void, NO ORDER INVOICE was ever actually created
+        // in production. The constraint is the bug, not the data.
+        allowNull: true,
         references: {
             model: 'subscriptions',
             key: 'id'

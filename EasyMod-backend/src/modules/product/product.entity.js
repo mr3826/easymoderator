@@ -60,6 +60,13 @@ const Product = sequelize.define('Product', {
         type: DataTypes.BOOLEAN,
         defaultValue: false
     },
+    // M08 ORD-01 (S-4): the validator has accepted this since introduction;
+    // the column makes it real. Default false — no silent backorder behavior
+    // change for any existing product (order.service gates reads fail-closed).
+    allow_backorder: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: false
+    },
     weight: {
         type: DataTypes.DECIMAL(10, 2),
         allowNull: true

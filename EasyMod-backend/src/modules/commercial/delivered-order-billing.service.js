@@ -454,7 +454,11 @@ const catchUpLines = async ({
         const metadata = parseMetadata(order.metadata);
         let outcome;
         if (order.order_status === 'delivered') {
-            outcome = ['approved', 'refunded'].includes(metadata.returnStatus)
+            // M08 review M-9: 'received' is the new terminal return mirror
+            // value (approval != receipt). A returned order whose goods came
+            // back must bill as RETURNED (zero), never DELIVERED — otherwise
+            // the catch-up bills the Partner for a returned order.
+            outcome = ['approved', 'refunded', 'received'].includes(metadata.returnStatus)
                 ? OUTCOME.RETURNED
                 : OUTCOME.DELIVERED;
         } else {
