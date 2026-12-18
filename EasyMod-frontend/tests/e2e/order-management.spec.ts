@@ -153,8 +153,9 @@ function countOrders(orders: MockOrder[]) {
 let unexpectedApiRequests: string[] = [];
 let listQueries: ListQuery[] = [];
 let actionRequests: string[] = [];
-let createPayloads: Array<Record<string, unknown>> = [];
-let courierPayloads: Array<Record<string, unknown>> = [];
+  let createPayloads: Array<Record<string, unknown>> = [];
+  let courierPayloads: Array<Record<string, unknown>> = [];
+  let exportRequests: string[] = [];
 let eligibilityChecks: string[] = [];
 
 const fulfillJson = (route: Route, data: unknown, status = 200) => route.fulfill({
@@ -268,6 +269,17 @@ async function setupRoutes(page: Page, options: { failFirstOrderList?: boolean; 
           && (!query.fulfillmentStatus || order.fulfillment_status === query.fulfillmentStatus);
       });
       return fulfillJson(route, { success: true, data: matchingOrders });
+    }
+    // M08 ORD-16: export moved server-side — the CSV is authored by the API,
+    // the browser only receives it.
+    if (path === '/api/order/export' && method === 'GET') {
+      exportRequests.push(url.search);
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/csv; charset=utf-8',
+        headers: { 'x-export-truncated': 'false' },
+        body: 'Order,Date,Customer\r\nORD-001,2026-11-01,Rahim\r\n',
+      });
     }
     if (path === '/api/order' && method === 'POST') {
       actionRequests.push(`${method} ${path}`);
@@ -429,6 +441,10 @@ async function setupRoutes(page: Page, options: { failFirstOrderList?: boolean; 
     // no overview follow-up.
     if (path === '/api/customer-intelligence/status') {
         return fulfillJson(route, { customer_intelligence: false, order_confidence_mode: 'off' });
+    }
+    // M08 ORD-19: the detail view reads durable activity history.
+    if (/^\/api\/order\/[^/]+\/activity$/.test(path) && method === 'GET') {
+      return fulfillJson(route, { order_id: path.split('/')[3], events: [] });
     }
     unexpectedApiRequests.push(`${method} ${path}`);
     return fulfillJson(route, { success: false, error: `Unmocked Orders E2E API request: ${method} ${path}` }, 501);
@@ -680,7 +696,7 @@ test('lets an owner/admin correct a legacy missing method through the audited up
   await panel.getByRole('button', { name: 'Save verified method' }).click();
 
   await expect.poll(() => actionRequests).toContain('PATCH /api/order/order-5');
-  expect(panel).toContainText('cod');
+  expect(panel).toContainText(/cash on delivery \(cod\)/i);
   await expect(panel.getByRole('button', { name: 'Book Courier' })).toBeEnabled();
 });
 
@@ -729,13 +745,14 @@ test('mobile uses a list-to-detail flow and returns to the same worklist', async
   await expect(page.getByText(/#ORD-001/)).toBeVisible();
 });
 
-test('exports the current worklist as CSV', async ({ page }) => {
+test('exports the current worklist as CSV through the server (M08 ORD-16)', async ({ page }) => {
   await setupRoutes(page);
   await loginAndGo(page);
   const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export' }).click();
-  await page.getByRole('button', { name: 'CSV' }).click();
+  await page.getByTestId('orders-export').click();
   const download = await downloadPromise;
 
-  expect(download.suggestedFilename()).toBe('orders.csv');
+  expect(download.suggestedFilename()).toMatch(/^orders-\d{4}-\d{2}-\d{2}(-truncated)?\.csv$/);
+  // The request carries the applied filters — export equals what the list shows.
+  expect(exportRequests.length).toBe(1);
 });

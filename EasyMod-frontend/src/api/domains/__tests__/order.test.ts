@@ -315,7 +315,7 @@ describe('Order Domain API', () => {
   });
 
   describe('getOrderCounts', () => {
-    it('reads the shop-wide worklist counts and zero-fills missing buckets', async () => {
+    it('reads the shop-wide worklist counts and keeps omitted buckets undefined (M08 review M-5)', async () => {
       (httpClient.get as any).mockResolvedValue({
         data: { success: true, data: { total: 9, to_confirm: 4, booked: 5 } },
       });
@@ -326,10 +326,11 @@ describe('Order Domain API', () => {
       expect(counts.total).toBe(9);
       expect(counts.to_confirm).toBe(4);
       expect(counts.booked).toBe(5);
-      // An omitted bucket must read as zero, never undefined — the chip would
-      // otherwise render a blank where the server meant "none".
-      expect(counts.in_transit).toBe(0);
-      expect(counts.needs_action).toBe(0);
+      // A bucket the server OMITTED is an unknown, not a zero — the panel
+      // renders '—'. Fabricating 0 would advertise "no rows" the server never
+      // claimed (the honesty doctrine behind ORD-18).
+      expect(counts.in_transit).toBeUndefined();
+      expect(counts.needs_action).toBeUndefined();
     });
 
     it('survives an empty payload without producing NaN', async () => {
@@ -337,7 +338,7 @@ describe('Order Domain API', () => {
 
       const counts = await order.getOrderCounts();
 
-      expect(Object.values(counts).every((value) => value === 0)).toBe(true);
+      expect(Object.values(counts).every((value) => value === undefined)).toBe(true);
     });
   });
 

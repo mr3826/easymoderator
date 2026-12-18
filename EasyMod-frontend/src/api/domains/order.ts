@@ -61,6 +61,14 @@ function normalizeOrderItem(raw: any): OrderItem {
     productName: raw?.productName ?? raw?.product_name ?? raw?.name ?? raw?.product?.name ?? '',
     quantity: Number(raw?.quantity ?? 1),
     price: Number(raw?.price ?? raw?.product?.price ?? 0),
+    // M08 ORD-18/19: the purchase-time variant snapshot (variant id, combined
+    // label, structured option pair) — what the customer actually bought, not
+    // what the catalog says today. The order.items JSON stores variant_name as
+    // "option_name: option_value"; keep it plus the structured pair.
+    variantId: raw?.variant_id ?? raw?.variantId ?? null,
+    variantName: raw?.variant_name ?? raw?.variantName ?? null,
+    optionName: raw?.option_name ?? null,
+    optionValue: raw?.option_value ?? null,
   };
 }
 
@@ -119,21 +127,29 @@ export async function getOrders(params?: Record<string, unknown>): Promise<Order
  *
  * The counts come from the same server-side bucket definitions the list
  * filter uses, so a chip can never advertise rows the filtered list cannot
- * return. Zero-fills every bucket if the server omits one.
+ * return. M08 review M-5: a bucket the server OMITTED stays undefined (the
+ * workspace renders '—') — zero-filling a missing fact is exactly the fake
+ * zero the honesty doctrine forbids; only the whole-call failure is already
+ * handled by the caller (null counts).
  */
 export async function getOrderCounts(): Promise<OrderWorklistCounts> {
   const response: AxiosResponse<ApiResponse<Partial<OrderWorklistCounts>>> = await httpClient.get('/api/order/counts');
   const data = response.data?.data ?? {};
-  return {
-    total: Number(data.total ?? 0),
-    to_confirm: Number(data.to_confirm ?? 0),
-    to_pack: Number(data.to_pack ?? 0),
-    booked: Number(data.booked ?? 0),
-    in_transit: Number(data.in_transit ?? 0),
-    needs_action: Number(data.needs_action ?? 0),
-    returned: Number(data.returned ?? 0),
-    delivered: Number(data.delivered ?? 0),
+  const honest = (value: unknown): number | undefined => {
+    if (value === undefined || value === null) return undefined;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : undefined;
   };
+  return {
+    total: honest(data.total),
+    to_confirm: honest(data.to_confirm),
+    to_pack: honest(data.to_pack),
+    booked: honest(data.booked),
+    in_transit: honest(data.in_transit),
+    needs_action: honest(data.needs_action),
+    returned: honest(data.returned),
+    delivered: honest(data.delivered),
+  } as OrderWorklistCounts;
 }
 
 /**
@@ -246,6 +262,166 @@ export async function cancelOrder(orderId: string, reason?: string): Promise<Ord
   // back in raw snake_case, leaving the status pill blank and the courier check
   // broken until a manual refresh.
   return normalizeOrder(response.data.data ?? response.data);
+}
+
+export interface OrderPageMeta {
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+}
+
+/**
+ * M08 ORD-18: paged list with the HONEST server total (data stays the row
+ * array on the wire; meta rides alongside). The un-paged getOrders remains for
+ * callers that genuinely want one page only.
+ */
+export async function getOrdersPage(
+  params?: Record<string, unknown>,
+): Promise<{ rows: Order[]; meta: OrderPageMeta | null }> {
+  const response: AxiosResponse<{ data?: unknown[]; meta?: Record<string, unknown> }> =
+    await httpClient.get('/api/order', { params });
+  const body = response.data ?? {};
+  const rawRows = Array.isArray(body.data) ? body.data : [];
+  const rows: Order[] = rawRows.map(normalizeOrder);
+  // M08 review M-4: no meta from the server means NO fabricated envelope —
+  // the workspace hides the footer rather than claiming "page 1 of 1".
+  const meta = body.meta;
+  if (!meta || !Number.isFinite(Number(meta.total))) return { rows, meta: null };
+  const pages = Math.max(1, Number(meta.pages) || 1);
+  return {
+    rows,
+    meta: {
+      total: Number(meta.total),
+      page: Number(meta.page) || 1,
+      limit: Number(meta.limit) || rows.length,
+      pages,
+    },
+  };
+}
+
+/**
+ * M08 ORD-16: server-authoritative CSV export — full filter parity with the
+ * list, 5000-row cap, formula-injection escaped server-side. Triggers a
+ * browser download and reports truncation honestly.
+ */
+export async function downloadOrdersCsv(params?: Record<string, unknown>): Promise<{ truncated: boolean }> {
+  const response: AxiosResponse<Blob> = await httpClient.get('/api/order/export', {
+    params,
+    responseType: 'blob',
+  });
+  const truncated = String(response.headers?.['x-export-truncated']) === 'true';
+  const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `orders-${new Date().toISOString().slice(0, 10)}${truncated ? '-truncated' : ''}.csv`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+  return { truncated };
+}
+
+/**
+ * M08 ORD-17: controlled amendment — items/qty/variant, amounts, address,
+ * payment method (owner). The server reconciles stock through deduction
+ * provenance and refuses after courier claim or payment.
+ */
+export interface OrderAmendment {
+  items?: Array<{ product_id: string; variant_id?: string | null; quantity: number }>;
+  discount?: number;
+  tax?: number;
+  delivery_fee?: number;
+  payment_method?: string;
+  delivery_address?: string | Record<string, unknown>;
+  delivery_area?: string;
+  customer_phone?: string;
+  customer_name?: string;
+  note?: string;
+}
+
+export async function amendOrder(orderId: string, changes: OrderAmendment): Promise<Order> {
+  const response: AxiosResponse<ApiResponse<Order>> = await httpClient.patch(
+    `/api/order/${orderId}/amend`,
+    changes,
+  );
+  return normalizeOrder(response.data.data ?? response.data);
+}
+
+/**
+ * M08 ORD-19: durable activity history for the order detail view.
+ */
+export interface OrderActivityEvent {
+  at: string | null;
+  actor: string | null;
+  kind: string;
+  changes: Record<string, unknown> | null;
+}
+
+export async function getOrderActivity(orderId: string): Promise<{ order_id: string; events: OrderActivityEvent[] }> {
+  const response: AxiosResponse<ApiResponse<{ order_id: string; events: OrderActivityEvent[] }>> =
+    await httpClient.get(`/api/order/${orderId}/activity`);
+  const data = response.data?.data ?? { order_id: orderId, events: [] };
+  return { order_id: data.order_id, events: Array.isArray(data.events) ? data.events : [] };
+}
+
+/**
+ * M08 ORD-14: returns workspace — single authoritative lifecycle rows.
+ */
+export interface ReturnRequestRow {
+  orderId: string;
+  orderNumber: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  orderStatus: string | null;
+  total: number | null;
+  returnRef: string | null;
+  returnReason: string | null;
+  returnStatus: string;
+  returnRequestedAt: string;
+  returnDecidedAt: string | null;
+  returnReceivedAt: string | null;
+}
+
+/** Merchant records a return request on a delivered order (starts pending_approval). */
+export async function initiateReturn(orderId: string, reason?: string): Promise<{ returnRef: string; orderId: string }> {
+  const response: AxiosResponse<ApiResponse<{ returnRef: string; orderId: string }>> = await httpClient.post(
+    `/api/order/${orderId}/return`,
+    { reason },
+  );
+  return response.data?.data ?? { returnRef: '', orderId };
+}
+
+export async function getReturnRequests(
+  params?: Record<string, unknown>,
+): Promise<{ rows: ReturnRequestRow[]; meta: OrderPageMeta | null }> {
+  const response: AxiosResponse<{ data?: unknown[]; meta?: Record<string, unknown> }> = await httpClient.get(
+    '/api/order/returns',
+    { params },
+  );
+  const body = response.data ?? {};
+  const rows: ReturnRequestRow[] = Array.isArray(body.data) ? (body.data as ReturnRequestRow[]) : [];
+  const meta = body.meta;
+  if (!meta || !Number.isFinite(Number(meta.total))) return { rows, meta: null };
+  return {
+    rows,
+    meta: {
+      total: Number(meta.total),
+      page: Number(meta.page) || 1,
+      limit: Number(meta.limit) || rows.length,
+      pages: Math.max(1, Number(meta.pages) || 1),
+    },
+  };
+}
+
+export async function setReturnStatus(
+  orderId: string,
+  status: 'approved' | 'rejected' | 'received' | 'refunded',
+): Promise<{ orderId: string; returnRef: string | null; returnStatus: string }> {
+  const response: AxiosResponse<ApiResponse<{ orderId: string; returnRef: string | null; returnStatus: string }>> =
+    await httpClient.patch(`/api/order/${orderId}/return/status`, { status });
+  return response.data?.data ?? { orderId, returnRef: null, returnStatus: status };
 }
 
 /**

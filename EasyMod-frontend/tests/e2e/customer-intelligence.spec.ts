@@ -256,6 +256,10 @@ async function setup(page: Page, { role = 'owner', pilot = true }: { role?: Role
       return route.fulfill(json({ data: assignedCustomerTags }));
     }
 
+    if (/^\/api\/order\/[^/]+\/activity$/.test(path) && method === 'GET') {
+      return route.fulfill(json({ order_id: path.split('/')[3], events: [] }));
+    }
+
     const confidenceMatch = path.match(/^\/api\/order-confidence\/orders\/([^/]+)(\/verify|\/approve)?$/);
     if (confidenceMatch) {
       const [, orderId, action] = confidenceMatch;

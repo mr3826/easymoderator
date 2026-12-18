@@ -228,7 +228,28 @@
         "submit": "Create Order",
         "creating": "Creating Order...",
         "success": "Order created successfully",
-        "error": "Failed to create order. Please check required fields."
+        "error": "Failed to create order. Please check required fields.",
+        "picker": {
+          "searchPlaceholder": "Search catalog products",
+          "noMatch": "No catalog product matches “{term}”.",
+          "emptyCatalog": "Your catalog is empty — add products first.",
+          "loadFailed": "Products could not be loaded. Check your connection.",
+          "retry": "Retry",
+          "back": "Back to products",
+          "inStock": "{count} in stock",
+          "outOfStock": "Out of stock",
+          "chooseVariant": "Choose variant"
+        },
+        "phoneRequired": "Customer phone is required",
+        "productRequired": "Select a product from the catalog",
+        "priceRequired": "Price must be greater than 0",
+        "pricingTitle": "Pricing & Delivery",
+        "saveDraft": "Save as Draft",
+        "createAnother": "+ Create Another Order",
+        "areaDhaka": "Dhaka",
+        "areaOutside": "Outside Dhaka",
+        "areaFree": "Free",
+        "hitlBanner": "You confirm this order yourself — the assistant never places it for you."
       },
       "courier": {
         "problemCenter": {

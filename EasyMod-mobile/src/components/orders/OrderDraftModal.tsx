@@ -12,6 +12,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { useCreateManualOrder } from '@/hooks/useOrders';
+import { ProductVariantPicker, type PickedLine } from './ProductVariantPicker';
 import { brandColors, fontFamily, neutral, radius, spacing } from '@/theme/tokens';
 
 export interface OrderDraftModalProps {
@@ -36,7 +37,8 @@ export function OrderDraftModal({
   const [customerName, setCustomerName] = useState(initialCustomerName);
   const [customerPhone, setCustomerPhone] = useState(initialCustomerPhone);
   const [deliveryAddress, setDeliveryAddress] = useState(initialAddress);
-  const [productName, setProductName] = useState('');
+  // M08 ORD-11: catalog-backed line (product + variant), never free text.
+  const [picked, setPicked] = useState<PickedLine | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState('');
   const [deliveryFee, setDeliveryFee] = useState(60);
@@ -57,7 +59,7 @@ export function OrderDraftModal({
       setErrorMsg(t('mobile.orders.manualOrder.customerPhone') + ' is required');
       return;
     }
-    if (!productName.trim()) {
+    if (!picked) {
       setErrorMsg(t('mobile.orders.manualOrder.selectProduct') + ' is required');
       return;
     }
@@ -73,7 +75,9 @@ export function OrderDraftModal({
         delivery_address: deliveryAddress.trim() || undefined,
         items: [
           {
-            name: productName.trim(),
+            product_id: picked.product_id,
+            ...(picked.variant_id ? { variant_id: picked.variant_id } : {}),
+            name: picked.variant_label ? `${picked.product_name} · ${picked.variant_label}` : picked.product_name,
             quantity,
             price: unitPrice,
           },
@@ -163,13 +167,13 @@ export function OrderDraftModal({
 
             {/* Product Inputs */}
             <Text style={styles.label}>{t('mobile.orders.manualOrder.selectProduct')} *</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Product Name"
-              placeholderTextColor={neutral.muted}
-              value={productName}
-              onChangeText={setProductName}
-              testID="mobile-draft-product-input"
+            {/* M08 ORD-11: catalog picker (product + variant), not free text. */}
+            <ProductVariantPicker
+              selected={picked}
+              onSelect={(line) => {
+                setPicked(line);
+                setPrice(String(line.price));
+              }}
             />
 
             <View style={styles.row}>

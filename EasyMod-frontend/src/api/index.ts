@@ -113,6 +113,14 @@ export const apiClient = {
 
   // Order methods
   getOrders: orderDomain.getOrders,
+  // M08 ORD-16/17/18/19/14
+  getOrdersPage: orderDomain.getOrdersPage,
+  downloadOrdersCsv: orderDomain.downloadOrdersCsv,
+  amendOrder: orderDomain.amendOrder,
+  getOrderActivity: orderDomain.getOrderActivity,
+  getReturnRequests: orderDomain.getReturnRequests,
+  initiateReturn: orderDomain.initiateReturn,
+  setReturnStatus: orderDomain.setReturnStatus,
   getOrderCounts: orderDomain.getOrderCounts,
   getOrder: orderDomain.getOrder,
   createOrder: orderDomain.createOrder,

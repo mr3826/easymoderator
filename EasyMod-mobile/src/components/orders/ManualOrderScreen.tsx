@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { useCreateManualOrder } from '@/hooks/useOrders';
+import { ProductVariantPicker, type PickedLine } from './ProductVariantPicker';
 import { brandColors, fontFamily, neutral, radius, spacing } from '@/theme/tokens';
 
 export function ManualOrderScreen() {
@@ -24,7 +25,8 @@ export function ManualOrderScreen() {
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
-  const [productName, setProductName] = useState('');
+  // M08 ORD-11: the line is a CATALOG pick (product + variant), not free text.
+  const [picked, setPicked] = useState<PickedLine | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState('');
   const [deliveryFee, setDeliveryFee] = useState(60);
@@ -47,7 +49,7 @@ export function ManualOrderScreen() {
       setErrorMsg(t('mobile.orders.manualOrder.customerPhone') + ' is required');
       return;
     }
-    if (!productName.trim()) {
+    if (!picked) {
       setErrorMsg(t('mobile.orders.manualOrder.selectProduct') + ' is required');
       return;
     }
@@ -63,7 +65,11 @@ export function ManualOrderScreen() {
         delivery_address: deliveryAddress.trim() || undefined,
         items: [
           {
-            name: productName.trim(),
+            // M08 ORD-11: the catalog identity — product_id always, variant_id
+            // when the product carries concrete variants (picker-enforced).
+            product_id: picked.product_id,
+            ...(picked.variant_id ? { variant_id: picked.variant_id } : {}),
+            name: picked.variant_label ? `${picked.product_name} · ${picked.variant_label}` : picked.product_name,
             quantity,
             price: unitPrice,
           },
@@ -89,7 +95,7 @@ export function ManualOrderScreen() {
     setCustomerPhone('');
     setCustomerName('');
     setDeliveryAddress('');
-    setProductName('');
+    setPicked(null);
     setQuantity(1);
     setPrice('');
     setDeliveryFee(60);
@@ -170,13 +176,14 @@ export function ManualOrderScreen() {
                 <Text style={styles.cardTitle}>{t('mobile.orders.detail.items')}</Text>
 
                 <Text style={styles.label}>{t('mobile.orders.manualOrder.selectProduct')} *</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Product Name / Model"
-                  placeholderTextColor={neutral.muted}
-                  value={productName}
-                  onChangeText={setProductName}
-                  testID="mobile-manual-product-input"
+                {/* M08 ORD-11: catalog picker replaces free text — what is
+                    selected is what the order stores (id + variant). */}
+                <ProductVariantPicker
+                  selected={picked}
+                  onSelect={(line) => {
+                    setPicked(line);
+                    setPrice(String(line.price));
+                  }}
                 />
 
                 <View style={styles.row}>

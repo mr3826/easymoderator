@@ -1164,18 +1164,18 @@
       "NO_INBOUND_MESSAGE": "কাস্টমার কখনো মেসেজ করেননি",
       "NOT_A_MESSAGING_CHANNEL": "মেসেজিং চ্যানেল নয়"
     },
-      "resolutionReasons": {
-        "NOT_INTERESTED": "আগ্রহী নন",
-        "ALREADY_HANDLED": "আগেই সম্পন্ন",
-        "NOT_A_REAL_REQUEST": "আসল অনুরোধ নয়",
-        "OTHER": "অন্যান্য",
-        "OPTED_OUT": "কাস্টমার মেসেজ বন্ধ করেছেন",
-        "CUSTOMER_DECLINED": "কাস্টমার অস্বীকার করেছেন",
-        "ORDER_CREATED": "অর্ডার হয়েছে",
-        "NO_ACTIVITY": "চুপ হয়ে গেছে",
-        "NO_ORDER_AFTER_FOLLOW_UP": "ফলো-আপের পর অর্ডার হয়নি",
-        "UNKNOWN": "কারণ রেকর্ড নেই"
-      },
+    "resolutionReasons": {
+      "NOT_INTERESTED": "আগ্রহী নন",
+      "ALREADY_HANDLED": "আগেই সম্পন্ন",
+      "NOT_A_REAL_REQUEST": "আসল অনুরোধ নয়",
+      "OTHER": "অন্যান্য",
+      "OPTED_OUT": "কাস্টমার মেসেজ বন্ধ করেছেন",
+      "CUSTOMER_DECLINED": "কাস্টমার অস্বীকার করেছেন",
+      "ORDER_CREATED": "অর্ডার হয়েছে",
+      "NO_ACTIVITY": "চুপ হয়ে গেছে",
+      "NO_ORDER_AFTER_FOLLOW_UP": "ফলো-আপের পর অর্ডার হয়নি",
+      "UNKNOWN": "কারণ রেকর্ড নেই"
+    },
     "summary": {
       "title": "লিডের ফলাফল — গত {{days}} দিন",
       "window": "সময়সীমা",
@@ -3968,10 +3968,11 @@
       "noExportData": "রপ্তানির জন্য কোনো অর্ডার নেই।",
       "paymentMethodRequired": "যাচাইকৃত পেমেন্ট পদ্ধতি বেছে নিন",
       "phoneRequired": "কাস্টমারের ফোন নম্বর আবশ্যিক",
-      "updateStatus": "অর্ডারের অবস্থা আপডেট করতে ব্যর্থ"
+      "updateStatus": "অর্ডারের অবস্থা আপডেট করতে ব্যর্থ",
+      "exportFailed": "এক্সপোর্ট ব্যর্থ হয়েছে"
     },
     "expectedCollectionUnknown": "অজানা",
-    "export": "রপ্তানি",
+    "export": "এক্সপোর্ট",
     "exportCSV": "CSV রপ্তানি",
     "exportExcel": "Excel রপ্তানি",
     "filterDate": "তৈরির তারিখ",
@@ -4003,7 +4004,7 @@
     "labels": {
       "sku": "এসকেইউ"
     },
-    "listScope": "সর্বশেষ সর্বোচ্চ ১০০টি মিলে যাওয়া অর্ডার দেখানো হচ্ছে; API মোট সংখ্যা দেয় না।",
+    "listScope": "মিলে যাওয়া অর্ডার, নতুন আগে",
     "loadError": "অর্ডার লোড করা যায়নি। আগের ফলাফল দেখানো হচ্ছে না।",
     "loading": "অর্ডার লোড হচ্ছে…",
     "noMatches": "এই ফিল্টারের সঙ্গে কোনো অর্ডার মেলেনি।",
@@ -4098,7 +4099,68 @@
     "subtitle": "কাস্টমারের অর্ডার ও ডেলিভারি পরিচালনা করুন",
     "title": "অর্ডার",
     "toolbarLabel": "অর্ডার ওয়ার্কলিস্ট ফিল্টার",
-    "channelStorefront": "কেনার লিংক"
+    "channelStorefront": "কেনার লিংক",
+    "pagination": {
+      "aria": "অর্ডার পেজিনেশন",
+      "summary": "পৃষ্ঠা {{page}} / {{pages}} · মোট {{total}}টি ফলাফল",
+      "prev": "পূর্ববর্তী",
+      "next": "পরবর্তী"
+    },
+    "returns": {
+      "title": "রিটার্ন",
+      "empty": "কোনো রিটার্ন অনুরোধ নেই",
+      "noReason": "কারণ দেওয়া হয়নি",
+      "unavailable": "রিটার্ন লোড করা যায়নি",
+      "approve": "অনুমোদন",
+      "reject": "প্রত্যাখ্যান",
+      "receive": "পণ্য ফেরত পেয়েছি",
+      "decided": {
+        "approved": "রিটার্ন অনুমোদিত — পণ্য ফিরে এলে “পণ্য ফেরত পেয়েছি” চাপুন",
+        "rejected": "রিটার্ন প্রত্যাখ্যাত",
+        "received": "পণ্য ফেরত পাওয়া গেছে — স্টক সংশ্লিষ্ট লাইনে ফিরেছে"
+      },
+      "decideFailed": "রিটার্ন হালনাগাদ করা যায়নি",
+      "record": "রিটার্ন নথিভুক্ত করুন",
+      "recorded": "রিটার্ন অনুরোধ নথিভুক্ত হয়েছে",
+      "status": {
+        "pending_approval": "অনুমোদনের অপেক্ষায়",
+        "approved": "অনুমোদিত",
+        "rejected": "প্রত্যাখ্যাত",
+        "received": "ফেরত পাওয়া",
+        "refunded": "টাকা ফেরত দেওয়া হয়েছে"
+      },
+      "recordFailed": "রিটার্ন নথিভুক্ত করা যায়নি"
+    },
+    "amend": {
+      "title": "অর্ডার সংশোধন",
+      "edit": "সংশোধন",
+      "save": "সংশোধন সংরক্ষণ",
+      "discount": "ছাড় (টাকা)",
+      "saved": "সংশোধন সংরক্ষিত",
+      "failed": "সংশোধন প্রত্যাখ্যাত"
+    },
+    "activity": {
+      "title": "কার্যক্রম",
+      "empty": "এখনও কোনো কার্যক্রম নেই",
+      "kind": {
+        "created": "তৈরি",
+        "update": "হালনাগাদ",
+        "amendment": "সংশোধন",
+        "order_created": "তৈরি",
+        "order_updated": "হালনাগাদ",
+        "order_confirmed": "নিশ্চিত",
+        "order_cancelled": "বাতিল",
+        "order_amended": "সংশোধন",
+        "order_confirm_effect_failed": "নিশ্চিতকরণের একটি ধাপ ব্যর্থ"
+      },
+      "unavailable": "কার্যক্রম লোড করা যায়নি"
+    },
+    "exportStatus": {
+      "working": "এক্সপোর্ট তৈরি হচ্ছে…",
+      "done": "এক্সপোর্ট ডাউনলোড হয়েছে",
+      "truncated": "এক্সপোর্ট ৫,০০০ সারির সীমায় পৌঁছেছে — বাকিগুলো পেতে ফিল্টার সরু করুন",
+      "ownerOnly": "শুধু মালিক বা অ্যাডমিন পুরো অর্ডার তালিকা এক্সপোর্ট করতে পারেন"
+    }
   },
   "payment": {
     "provider": {
