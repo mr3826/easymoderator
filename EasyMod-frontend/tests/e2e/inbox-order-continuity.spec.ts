@@ -183,6 +183,9 @@ async function setupRoutes(page: Page): Promise<FixtureState> {
         if (path === '/api/order/counts') {
             return route.fulfill({ json: json({ total: dataset.orders.length, to_confirm: 1, to_pack: 0, booked: 0, in_transit: 0, needs_action: 0, returned: 0, delivered: 0 }) });
         }
+        if (/^\/api\/order\/[^/]+\/activity$/.test(path) && method === 'GET') {
+            return route.fulfill({ json: json({ order_id: path.split('/')[3], events: [] }) });
+        }
         if (/^\/api\/order\/[^/]+$/.test(path) && method === 'GET') {
             const found = dataset.orders.find((o) => o.id === path.split('/').pop());
             return found
@@ -228,6 +231,7 @@ const KNOWN_PATTERNS = [
     /^\/api\/conversation\/[\w-]+\/messages$/,
     /^\/api\/conversation\/[\w-]+\/read$/,
     /^\/api\/order\/[^/]+$/,
+    /^\/api\/order\/[^/]+\/activity$/,
     /^\/api\/order-confidence\/orders\/[^/]+$/,
     /^\/api\/customer\/[\w-]+\/notes$/,
     /^\/api\/customer\/[\w-]+\/tags$/,
