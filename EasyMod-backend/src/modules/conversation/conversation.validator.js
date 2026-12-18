@@ -11,7 +11,12 @@ class ConversationValidator {
             // and Order→Inbox link. Service applies it INSIDE the JWT shop scope
             // (whereClause { shop_id, customer_id }); typed here because the
             // module-level helpers validator rejects unknown query keys.
-            customer_id: Joi.string().uuid()
+            customer_id: Joi.string().uuid(),
+            // M05 INB-07: cross-Page filter, server-backed needs-reply filter, and
+            // tenant-scoped search (customer name, BD phone / Bengali digits, transcript).
+            meta_channel_id: Joi.string().uuid(),
+            needs_reply: Joi.boolean(),
+            search: Joi.string().trim().max(120).allow('')
         })
     };
 
@@ -39,6 +44,15 @@ class ConversationValidator {
         }),
         body: Joi.object({
             content: Joi.string().trim().max(4000).optional(),
+        }),
+    };
+
+    regenerateAiDraft = {
+        params: Joi.object({
+            conversationId: Joi.string().uuid().required(),
+        }),
+        body: Joi.object({
+            dismiss_message_id: Joi.string().uuid().optional().allow(null),
         }),
     };
 
@@ -127,6 +141,7 @@ class ConversationValidator {
         }),
         body: Joi.object({
             product_id: Joi.string().uuid().required(),
+            variant_id: Joi.string().uuid().optional().allow(null),
             quick_replies: Joi.array()
                 .items(Joi.string().trim().min(1).max(20))
                 .max(3)

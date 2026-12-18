@@ -75,8 +75,8 @@ const CANCEL_PATTERNS = Object.freeze([
     /\bcancel\s+(?:my\s+)?(?:order|session|checkout|korbo|koren|korun|koro|kor|kore\s+din|chai)\b/i,
     /\b(?:i\s+want\s+to|please|i'?d\s+like\s+to)\s+cancel\s+(?:(?:my|this|the)\s+)?(?:order|session|checkout)\b/i,
     /\b(?:don't|dont|do\s+not)\s+(?:want\s+)?(?:this\s+)?order\b/i,
-    /অর্ডার\s*(?:টা|টি)?\s+বাতিল(?:\s+(?:করুন|করেন|করে দিন))?/i,
-    /^বাতিল(?:\s+(?:করুন|করেন|করে দিন|করবো))?$/i,
+    /অর্ডার\s*(?:টা|টি)?\s+(?:বাতিল|ক্যান(?:স|্স)েল)(?:\s+(?:করুন|করেন|করো|করে দিন|করবো))?/i,
+    /^(?:বাতিল|ক্যান(?:স|্স)েল)(?:\s+(?:করুন|করেন|করো|করে দিন|করবো))?$/i,
 ]);
 
 const PRODUCT_INTENT_KEYWORDS = Object.freeze([
@@ -114,6 +114,7 @@ const PENDING_BANGLA_LANGUAGE_QA_LITERALS = Object.freeze([
 const STOP_OPT_OUT_PHRASES = Object.freeze([
     'stop', 'unsubscribe', 'opt out', 'do not message me', 'dont message me',
     'no more messages',
+    'message bondho', 'msg bondho', 'ar message diben na', 'ar msg diben na',
     ...PENDING_BANGLA_LANGUAGE_QA_LITERALS.slice(0, 3),
 ]);
 const HUMAN_HANDOFF_PHRASES = Object.freeze([
@@ -123,6 +124,7 @@ const HUMAN_HANDOFF_PHRASES = Object.freeze([
     // D-P2-06: phrasings actually observed from BD customers (word-boundary matched).
     'human agent', 'speak to a human', 'want to speak to someone', 'i want to talk to someone',
     'ekjon manus', 'manus er sathe', 'manusher sathe', 'manus kotha',
+    'agent er sathe', 'agent chai', 'agent lagbe', 'admin er sathe',
     // W3 FIX 1 (A8 merchant pass 2026-11-24): "I want to talk to a real human,
     // not a bot" fell through to a product-catalog apology because the list
     // had 'real person'/'talk to a human' but not the 'real human' class.

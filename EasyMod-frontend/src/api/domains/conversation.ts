@@ -6,6 +6,7 @@ import { httpClient } from '@/shared/lib/http/client';
 import type { ApiResponse, PaginatedResponse } from '../types/common';
 import type { NeedsReplyCount } from '../types/dashboard';
 import type {
+  ActiveCheckoutSessionSummary,
   AiReplyMode,
   Conversation,
   ManualHandoffReason,
@@ -123,10 +124,20 @@ export async function sendMessage(
 export async function getMessages(
   conversationId: string,
   params?: { page?: number; limit?: number; signal?: AbortSignal }
-): Promise<{ messages: Message[]; suggestions?: Message[]; pagination: { page: number; totalPages: number } }> {
+): Promise<{
+  messages: Message[];
+  suggestions?: Message[];
+  active_checkout_session?: ActiveCheckoutSessionSummary | null;
+  pagination: { page: number; totalPages: number };
+}> {
   const { signal, ...queryParams } = params || {};
   const requestConfig = signal ? { params: queryParams, signal } : { params: queryParams };
-  const response: AxiosResponse<ApiResponse<{ messages: Message[]; suggestions?: Message[]; pagination: { page: number; totalPages: number } }>> =
+  const response: AxiosResponse<ApiResponse<{
+    messages: Message[];
+    suggestions?: Message[];
+    active_checkout_session?: ActiveCheckoutSessionSummary | null;
+    pagination: { page: number; totalPages: number };
+  }>> =
     await httpClient.get(`/api/conversation/${conversationId}/messages`, requestConfig);
   return response.data.data;
 }
@@ -153,7 +164,7 @@ export async function createMessage(
 
 export async function sendProductCard(
   conversationId: string,
-  payload: { product_id: string; quick_replies?: string[] },
+  payload: { product_id: string; variant_id?: string; quick_replies?: string[] },
   options?: { idempotencyKey?: string },
 ): Promise<Message> {
   const response: AxiosResponse<ApiResponse<Message>> = options?.idempotencyKey
@@ -164,6 +175,17 @@ export async function sendProductCard(
     )
     : await httpClient.post(`/api/conversation/${conversationId}/product-card`, payload, { __skipGlobalErrorToast: true });
   return response.data.data;
+}
+
+export async function regenerateAiDraft(
+  conversationId: string,
+  dismissMessageId?: string | null,
+): Promise<Message> {
+  const response: AxiosResponse<ApiResponse<{ message: Message }>> = await httpClient.post(
+    `/api/conversation/${conversationId}/drafts/regenerate`,
+    dismissMessageId ? { dismiss_message_id: dismissMessageId } : {},
+  );
+  return response.data.data.message;
 }
 
 export async function approveAiDraft(

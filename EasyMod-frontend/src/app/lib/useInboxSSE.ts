@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { authService } from './auth';
 import { buildApiUrl } from './config';
 import { normalizeAiReplyMode, type AiReplyMode, type Message } from '@/api/types/conversation';
@@ -35,7 +35,16 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
     const callbacksRef = useRef<SSECallbacks>({ onNewMessage, onHitlChanged, onAiPaused, onAiReplyModeChanged, onMessageDeliveryUpdated, onConversationRead, onCustomerUpdated, onConversationUpdated, onDeliveryFailed, onChannelError, onChannelSettingsChanged, onEmergencyStopChanged, onSSEOffline, onSSEOnline });
     callbacksRef.current = { onNewMessage, onHitlChanged, onAiPaused, onAiReplyModeChanged, onMessageDeliveryUpdated, onConversationRead, onCustomerUpdated, onConversationUpdated, onDeliveryFailed, onChannelError, onChannelSettingsChanged, onEmergencyStopChanged, onSSEOffline, onSSEOnline };
 
-    const shopId = authService.getCurrentShopId();
+    const [shopId, setShopId] = useState<string | null>(() => authService.getCurrentShopId());
+
+    useEffect(() => {
+        const current = authService.getCurrentShopId();
+        if (current !== shopId) setShopId(current);
+        if (typeof authService.subscribe !== 'function') return undefined;
+        return authService.subscribe((state) => {
+            setShopId(state.currentShop?.id ?? null);
+        });
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         if (!shopId) return;
@@ -43,16 +52,30 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
         let retryTimeout: ReturnType<typeof setTimeout> | null = null;
         let retryDelay = 1000;
         let destroyed = false;
+        let lastEventId = 0;
+
+        const recordEventId = (e: MessageEvent) => {
+            if (!e.lastEventId) return;
+            const parsed = parseInt(e.lastEventId, 10);
+            if (Number.isSafeInteger(parsed) && parsed > lastEventId) {
+                lastEventId = parsed;
+            }
+        };
 
         function connect() {
             if (destroyed) return;
 
             // The backend binds the tenant exclusively from the authenticated
-            // session. A query selector is intentionally forbidden.
-            const url = buildApiUrl('/api/conversation/events');
+            // session. A shop selector query param is forbidden; only the
+            // monotonic replay cursor is appended on reconnects after es.close().
+            const baseUrl = buildApiUrl('/api/conversation/events');
+            const url = lastEventId > 0
+                ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}last_event_id=${encodeURIComponent(String(lastEventId))}`
+                : baseUrl;
             es = new EventSource(url, { withCredentials: true });
 
             es.addEventListener('new_message', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onNewMessage(JSON.parse(e.data));
                 } catch (e) {
@@ -61,6 +84,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('hitl_changed', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onHitlChanged(JSON.parse(e.data));
                 } catch (e) {
@@ -69,6 +93,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('ai_paused', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onAiPaused?.(JSON.parse(e.data));
                 } catch (e) {
@@ -77,6 +102,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('ai_reply_mode_changed', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     const payload = JSON.parse(e.data) as { mode?: unknown };
                     callbacksRef.current.onAiReplyModeChanged?.({
@@ -88,6 +114,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('delivery_failed', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onDeliveryFailed?.(JSON.parse(e.data));
                 } catch (e) {
@@ -96,6 +123,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('message_delivery_updated', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onMessageDeliveryUpdated?.(JSON.parse(e.data));
                 } catch (e) {
@@ -104,6 +132,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('conversation_read', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onConversationRead?.(JSON.parse(e.data));
                 } catch (e) {
@@ -112,6 +141,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('customer_updated', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onCustomerUpdated?.(JSON.parse(e.data));
                 } catch (e) {
@@ -120,6 +150,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('conversation_updated', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onConversationUpdated?.(JSON.parse(e.data));
                 } catch (e) {
@@ -128,6 +159,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('channel_error', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     callbacksRef.current.onChannelError?.(JSON.parse(e.data));
                 } catch (e) {
@@ -136,6 +168,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('channel_settings_changed', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     const payload = JSON.parse(e.data) as { channel_id?: string; effective_mode?: unknown; mode_source?: string; override_keys?: string[] };
                     callbacksRef.current.onChannelSettingsChanged?.({
@@ -151,6 +184,7 @@ export function useInboxSSE({ onNewMessage, onHitlChanged, onAiPaused, onAiReply
             });
 
             es.addEventListener('emergency_stop_changed', (e: MessageEvent) => {
+                recordEventId(e);
                 try {
                     const payload = JSON.parse(e.data) as { active?: unknown; at?: string | null; by?: string | null; source?: string | null; prior_mode?: unknown };
                     callbacksRef.current.onEmergencyStopChanged?.({

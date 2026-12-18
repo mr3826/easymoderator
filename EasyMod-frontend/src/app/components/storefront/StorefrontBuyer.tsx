@@ -223,7 +223,7 @@ export default function StorefrontBuyer() {
       })
       .finally(() => { if (active) setLoading(false); });
 
-    getStorefrontMessagingHandoff(slug)
+    getStorefrontMessagingHandoff(slug, ctxCode)
       .then((value) => { if (active) setHandoff(value); })
       .catch(() => { if (active) setHandoff({ available: false }); });
 

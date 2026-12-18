@@ -246,8 +246,13 @@ function emit(shopId, event, data) {
  * @param {string} userId authenticated user identity
  */
 async function attachToRequest(req, res, shopId, userId) {
-    const lastEventIdHeader = req.headers['last-event-id'];
-    const lastEventId = lastEventIdHeader ? parseInt(lastEventIdHeader, 10) : 0;
+    const rawLastEventId = req.headers['last-event-id'] ?? req.query?.last_event_id;
+    const parsedLastEventId = rawLastEventId !== undefined && rawLastEventId !== null
+        ? parseInt(String(rawLastEventId), 10)
+        : 0;
+    const lastEventId = Number.isSafeInteger(parsedLastEventId) && parsedLastEventId > 0
+        ? parsedLastEventId
+        : 0;
 
     // Register first so the connection is in the registry before replay starts.
     // This ensures no events are missed during the gap between replay and live delivery.

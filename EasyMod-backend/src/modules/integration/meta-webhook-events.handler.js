@@ -1237,10 +1237,24 @@ async function storeIncomingMessage(event) {
                     mime_type: attachment?.payload?.mime_type || null,
                 }));
                 const first = attachments[0];
-                if (first.type === 'image') {
-                    msgMeta = { ...msgMeta, message_type: 'image', image_url: first.payload?.url || null };
+                const mediaKind = String(first?.type || 'file').toLowerCase();
+                if (mediaKind === 'image') {
+                    msgMeta = {
+                        ...msgMeta,
+                        message_type: 'image',
+                        media_kind: 'image',
+                        image_url: first.payload?.url || null,
+                    };
                 } else {
-                    msgMeta = { ...msgMeta, message_type: 'file', file_url: first.payload?.url || null, file_name: first.payload?.name || null };
+                    msgMeta = {
+                        ...msgMeta,
+                        message_type: 'file',
+                        media_kind: mediaKind,
+                        file_url: first.payload?.url || null,
+                        file_name: first.payload?.name || null,
+                        ...(mediaKind === 'audio' ? { audio_url: first.payload?.url || null } : {}),
+                        ...(first.payload?.mime_type ? { mime_type: first.payload.mime_type } : {}),
+                    };
                 }
             }
             const replyTo = event.raw_event?.message?.reply_to || event.reply_to || null;
@@ -1347,9 +1361,16 @@ async function storeIncomingMessage(event) {
                     persistedUnreadCount = Math.max(0, Number(currentConversationMetadata.unreadCount) || 0);
                 }
             }
+            const currentLastInboundAt = currentConversationMetadata.last_inbound_at
+                ? new Date(currentConversationMetadata.last_inbound_at)
+                : null;
+            const eventIsAtOrAfterInbound = !currentLastInboundAt
+                || !Number.isFinite(currentLastInboundAt.getTime())
+                || eventTime.getTime() >= currentLastInboundAt.getTime();
             const nextConversationMetadata = {
                 ...currentConversationMetadata,
                 unreadCount: persistedUnreadCount,
+                ...(eventIsAtOrAfterInbound ? { last_inbound_at: eventTime.toISOString() } : {}),
                 ...(eventIsAtOrAfterCurrent ? {
                     last_actual_message: msgContent,
                     last_message_at: eventTime.toISOString(),

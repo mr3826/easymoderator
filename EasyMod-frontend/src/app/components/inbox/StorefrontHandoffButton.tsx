@@ -22,7 +22,13 @@ import { useStorefrontEntitlement } from "../shell/useStorefrontEntitlement";
 const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
 
-export function StorefrontHandoffButton({ conversationId }: { conversationId: string }) {
+export function StorefrontHandoffButton({
+  conversationId,
+  onInsertLink,
+}: {
+  conversationId: string;
+  onInsertLink?: (url: string) => void;
+}) {
   const { t } = useTranslation();
   const enabled = useStorefrontEntitlement();
   const [issuing, setIssuing] = useState(false);
@@ -109,6 +115,16 @@ export function StorefrontHandoffButton({ conversationId }: { conversationId: st
           >
             {copied ? <Check className="w-4 h-4" aria-hidden="true" /> : <Link2 className="w-4 h-4" aria-hidden="true" />}
           </button>
+          {onInsertLink && (
+            <button
+              type="button"
+              data-testid="storefront-handoff-insert"
+              onClick={() => onInsertLink(link)}
+              className={`min-h-9 shrink-0 rounded-md border border-em-border-strong bg-em-bg-muted px-2 text-xs font-medium text-em-text-primary hover:bg-em-border/60 ${FOCUS_RING}`}
+            >
+              {t("inbox.handoff.insertInReply")}
+            </button>
+          )}
         </div>
       )}
       {link && expiresAt && (

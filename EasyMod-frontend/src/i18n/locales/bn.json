@@ -1987,7 +1987,28 @@
       "quickReplyMessage": "দ্রুত উত্তরের বার্তা",
       "quickReplyName": "দ্রুত উত্তরের নাম",
       "searchQuickReplies": "দ্রুত উত্তর খুঁজুন",
-      "sendProductCard": "প্রোডাক্ট কার্ড পাঠান"
+      "sendProductCard": "প্রোডাক্ট কার্ড পাঠান",
+      "selectVariant": "ভ্যারিয়েন্ট",
+      "insertProductDetails": "উত্তরে পণ্যের তথ্য যুক্ত করুন",
+      "insertShort": "যুক্ত করুন",
+      "noActiveVariants": "কোনো সক্রিয় ভ্যারিয়েন্ট নেই।",
+      "unsupportedFileType": "মেসেঞ্জারে এই ধরনের ফাইল পাঠানো যায় না। ছবি, পিডিএফ, ডকুমেন্ট, সিএসভি বা টেক্সট ফাইল দিন।",
+      "fileTooLarge": "মেসেঞ্জারের জন্য ফাইলটি ২৫ এমবি বা তার কম হতে হবে।",
+      "uploading": "আপলোড হচ্ছে",
+      "removeAttachment": "সংযুক্তি সরান",
+      "noQuickRepliesHint": "এখনও কোনো দ্রুত উত্তর নেই। ডেলিভারি, পেমেন্ট ও অর্ডারের সাধারণ উত্তর এখানে সেভ করুন।",
+      "closeProductPicker": "পণ্য নির্বাচন বন্ধ করুন",
+      "closeQuickReplyManager": "দ্রুত উত্তর ব্যবস্থাপনা বন্ধ করুন",
+      "categoryPlaceholder": "বিভাগ",
+      "createTemplate": "তৈরি করুন",
+      "defaultCategory": "দ্রুত উত্তর",
+      "templateRequiredFields": "সেভ করার আগে দ্রুত উত্তরের নাম ও বার্তা লিখুন।",
+      "templateSaved": "দ্রুত উত্তর সেভ হয়েছে।",
+      "templateSaveFailed": "দ্রুত উত্তর সেভ করা যায়নি।",
+      "templateDeleted": "দ্রুত উত্তর মুছে ফেলা হয়েছে।",
+      "templateDeleteFailed": "দ্রুত উত্তর মুছে ফেলা যায়নি।",
+      "editTemplateAria": "{{name}} সম্পাদনা করুন",
+      "deleteTemplateAria": "{{name}} মুছুন"
     },
     "confidence": "নির্ভরযোগ্যতা: {{percent}}%",
     "confidenceSignal": {
@@ -2054,7 +2075,13 @@
       "tagsNoVocabulary": "এখনো কোনো ট্যাগ নেই — মালিক/অ্যাডমিনকে তৈরি করতে বলুন।",
       "title": "কাস্টমার প্রসঙ্গ",
       "unavailable": "কিছু তথ্য এখন লোড করা যায়নি।",
-      "viewProfile": "কাস্টমার প্রোফাইল দেখুন"
+      "viewProfile": "কাস্টমার প্রোফাইল দেখুন",
+      "returnedOrders": "আগের রিটার্ন",
+      "contactWindowOpen": "২৪ ঘণ্টার মেসেঞ্জার উইন্ডো খোলা",
+      "phoneMatchBadge": "ফোন ম্যাচ",
+      "phoneMatchUnverified": "কিছু অর্ডার শুধু ফোন নম্বরে মিলেছে — নিশ্চিত না হয়ে ব্যবহার করবেন না।",
+      "phoneMatchAmbiguous": "একই ফোন নম্বর একাধিক ক্রেতার সাথে মিলেছে — ফোন-ম্যাচ অর্ডার যাচাইকৃত নয়।",
+      "opportunityHistory": "বিক্রয় সুযোগের ইতিহাস"
     },
     "conversationKeptOpen": "নতুন কাস্টমারের বার্তার কারণে কথোপকথনটি খোলা রাখা হয়েছে",
     "conversationResolved": "কথোপকথন সমাধান হিসেবে চিহ্নিত হয়েছে",
@@ -2092,7 +2119,11 @@
       "rateLimited": "অনেক বেশি অনুরোধ — একটু অপেক্ষা করে আবার চেষ্টা করুন।",
       "resolveFailed": "কথোপকথন সমাধান করতে ব্যর্থ",
       "sendMessage": "বার্তা পাঠাতে ব্যর্থ। আবার চেষ্টা করুন।",
-      "updateMode": "কথোপকথনের মোড আপডেট করতে ব্যর্থ"
+      "updateMode": "কথোপকথনের মোড আপডেট করতে ব্যর্থ",
+      "optedOutDisabled": "এই ক্রেতা মেসেঞ্জার মেসেজ বন্ধ করেছেন।",
+      "sendSuggestionFailed": "এআই পরামর্শ পাঠানো যায়নি।",
+      "retryFailed": "আবার পাঠানো যায়নি।",
+      "regenerateDraft": "নতুন এআই খসড়া তৈরি করা যায়নি।"
     },
     "evidence": {
       "conversation": "কথোপকথন",
@@ -2177,7 +2208,7 @@
       "humanReviewRequired": "মানবিক পর্যালোচনা দরকার",
       "lowConfidence": "AI আত্মবিশ্বাস কম ছিল",
       "manualTakeover": "কথোপকথন ম্যানুয়ালি নেওয়া হয়েছে",
-      "needsReply": "Merchant reply দরকার",
+      "needsReply": "মার্চেন্টের উত্তর দরকার",
       "noReplyNeeded": "এখন কোনো উত্তর দেওয়ার কাজ দেখানো হয়নি",
       "providerSendFailed": "প্রোভাইডার ডেলিভারি ব্যর্থ",
       "sendFailed": "বার্তা পাঠানো নিশ্চিত হয়নি",
@@ -2280,7 +2311,74 @@
     },
     "windowClosingSoon": "এই কাস্টমারকে সরাসরি উত্তর দেওয়ার সময় প্রায় শেষ — এখনই উত্তর দিন।",
     "windowExpired": "এই কাস্টমার ২৪ ঘণ্টার বেশি আগে মেসেজ করেছেন। কাস্টমার আবার মেসেজ না করা পর্যন্ত সরাসরি Messenger reply বন্ধ থাকবে।",
-    "windowWarning": "Messenger reply window প্রায় শেষ। শুধু active customer conversation হলে উত্তর দিন।"
+    "windowWarning": "Messenger reply window প্রায় শেষ। শুধু active customer conversation হলে উত্তর দিন।",
+    "tabArchived": "আর্কাইভড",
+    "pageFilterLabel": "ফেসবুক পেজ দিয়ে ফিল্টার করুন",
+    "allPages": "সব সংযুক্ত পেজ",
+    "backToConversations": "কথোপকথনে ফিরে যান",
+    "defaultFacebookCustomer": "ফেসবুক ক্রেতা",
+    "replyingTo": "উত্তর দেওয়া হচ্ছে",
+    "optedOutBanner": "এই ক্রেতা মেসেঞ্জার মেসেজ বন্ধ করেছেন। তাঁর পছন্দকে সম্মান করুন এবং মেসেজ পাঠাবেন না।",
+    "optedOutPlaceholder": "ক্রেতা মেসেঞ্জার মেসেজ বন্ধ করেছেন",
+    "draftSuperseded": "এই এআই খসড়ার পরে ক্রেতার নতুন মেসেজ এসেছে। নতুন খসড়া তৈরি করুন অথবা নিজে উত্তর দিন।",
+    "regenerateDraft": "নতুন খসড়া তৈরি",
+    "draftWithAi": "এআই খসড়া লিখুন",
+    "draftRegenerated": "পর্যালোচনার জন্য নতুন এআই খসড়া তৈরি হয়েছে।",
+    "sender": {
+      "aiAssistant": "এআই সহকারী",
+      "you": "আপনি"
+    },
+    "media": {
+      "imageTag": "[ছবি]",
+      "fileTag": "[ফাইল]",
+      "fileTagWithName": "[ফাইল: {{name}}]",
+      "previousMessage": "আগের মেসেঞ্জার মেসেজ",
+      "inlineImage": "ছবি",
+      "video": "ভিডিও",
+      "voiceMessage": "ভয়েস মেসেজ",
+      "voiceUnavailable": "ভয়েস মেসেজটি পাওয়া যাচ্ছে না বা মেয়াদ শেষ হয়েছে",
+      "sticker": "স্টিকার",
+      "attachment": "সংযুক্তি",
+      "open": "খুলুন",
+      "downloadFile": "ফাইল ডাউনলোড করুন"
+    },
+    "handoff": {
+      "insertInReply": "উত্তরে যুক্ত করুন"
+    },
+    "opportunity": {
+      "variantDetail": "তথ্য: {{detail}}",
+      "checkoutStep": "চেকআউট ধাপ: {{step}}"
+    },
+    "checkout": {
+      "inProgress": "এআই চেকআউট চলছে",
+      "suspended": "মানুষের সহায়তার জন্য চেকআউট স্থগিত",
+      "pausedForQuestion": "প্রশ্নের উত্তর দেওয়ার জন্য চেকআউট বিরতিতে",
+      "converted": "চ্যাট কার্ট থেকে অর্ডার তৈরি হয়েছে।",
+      "convertFailed": "চ্যাট কার্ট থেকে অর্ডার তৈরি করা যায়নি। আবার চেষ্টা করুন।"
+    },
+    "assistedOrder": {
+      "title": "চ্যাটে দ্রুত অর্ডার",
+      "quickOrder": "দ্রুত অর্ডার",
+      "productsLabel": "পণ্য ও ভ্যারিয়েন্ট",
+      "addItem": "যোগ করুন",
+      "addBaseProduct": "পণ্য যোগ করুন",
+      "decreaseQty": "পরিমাণ কমান",
+      "increaseQty": "পরিমাণ বাড়ান",
+      "removeItem": "আইটেম সরান",
+      "customerName": "ক্রেতার নাম",
+      "customerPhone": "মোবাইল নম্বর",
+      "deliveryAddress": "ডেলিভারি ঠিকানা",
+      "deliveryFee": "ডেলিভারি চার্জ (৳)",
+      "paymentMethod": "পেমেন্ট পদ্ধতি",
+      "paymentCod": "ক্যাশ অন ডেলিভারি (COD)",
+      "note": "অর্ডার নোট (ঐচ্ছিক)",
+      "subtotal": "পণ্যের মোট",
+      "grandTotal": "নিশ্চিত সর্বমোট",
+      "confirmOrder": "অর্ডার তৈরি করুন",
+      "missingFields": "কমপক্ষে একটি পণ্য এবং ক্রেতার নাম, মোবাইল নম্বর ও ঠিকানা দিন।",
+      "created": "অর্ডার {{orderNumber}} তৈরি হয়েছে।",
+      "failed": "অর্ডার তৈরি করা যায়নি। স্টক ও ক্রেতার তথ্য যাচাই করুন।"
+    }
   },
   "landing": {
     "cta": {

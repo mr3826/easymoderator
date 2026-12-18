@@ -754,13 +754,36 @@ const getOrIssueReceiptToken = async (order, storefrontId, shopId, payloadHash) 
     }
 };
 
-const getMessagingHandoff = async (storefront) => {
+const getMessagingHandoff = async (storefront, ctxCode = null) => {
     try {
-        const channel = await MetaChannel.findOne({
-            where: { shop_id: storefront.shop_id, platform: 'facebook', status: 'CONNECTED' },
-            attributes: ['meta_asset_id', 'display_name'],
-            order: [['created_at', 'ASC']],
-        });
+        let channel = null;
+        if (ctxCode) {
+            const ref = await findUsableHandoffRef(storefront, ctxCode).catch(() => null);
+            if (ref?.conversation_id && typeof Conversation?.findOne === 'function') {
+                const originConversation = await Conversation.findOne({
+                    where: { id: ref.conversation_id, shop_id: storefront.shop_id },
+                    attributes: ['id', 'meta_channel_id'],
+                }).catch(() => null);
+                if (originConversation?.meta_channel_id) {
+                    channel = await MetaChannel.findOne({
+                        where: {
+                            id: originConversation.meta_channel_id,
+                            shop_id: storefront.shop_id,
+                            platform: 'facebook',
+                            status: 'CONNECTED',
+                        },
+                        attributes: ['meta_asset_id', 'display_name'],
+                    }).catch(() => null);
+                }
+            }
+        }
+        if (!channel) {
+            channel = await MetaChannel.findOne({
+                where: { shop_id: storefront.shop_id, platform: 'facebook', status: 'CONNECTED' },
+                attributes: ['meta_asset_id', 'display_name'],
+                order: [['created_at', 'ASC']],
+            });
+        }
         if (!channel || !channel.meta_asset_id) return { available: false };
         return {
             available: true,

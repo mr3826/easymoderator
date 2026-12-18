@@ -98,18 +98,36 @@ export default function OpportunityCard({ opportunity, showCustomer = true, onCh
       </div>
 
       <ul className="mt-3 flex flex-wrap gap-2" aria-label="reasons">
-        {opportunity.reasons.map((code) => (
+        {(opportunity.reasons ?? []).map((code) => (
           <li key={code} className="px-2.5 py-1 rounded-lg bg-em-bg-muted border border-em-border text-xs text-em-text-primary">
             {t(`customer360.reasons.${code}`, { defaultValue: code })}
           </li>
         ))}
       </ul>
 
-      {opportunity.product_refs.length > 0 && (
+      {(opportunity.product_refs ?? []).length > 0 && (
         <p className="mt-3 text-sm text-em-text-primary">
           <span className="font-medium">{t("customer360.products")}:</span>{" "}
-          {opportunity.product_refs.map((p) => `${p.name ?? "—"}${p.quantity && p.quantity > 1 ? ` × ${p.quantity}` : ""}`).join(", ")}
+          {(opportunity.product_refs ?? []).map((p) => `${p.name ?? "—"}${p.quantity && p.quantity > 1 ? ` × ${p.quantity}` : ""}`).join(", ")}
         </p>
+      )}
+
+      {Array.isArray(opportunity.signals) && opportunity.signals.some((s) => s.attribute || s.checkout_step) && (
+        <div className="mt-2 flex flex-wrap gap-1.5 text-xs" data-testid={`opportunity-signals-${opportunity.id}`}>
+          {opportunity.signals
+            .filter((s) => s.attribute || s.checkout_step)
+            .slice(0, 3)
+            .map((signal, idx) => (
+              <span
+                key={`${signal.code}-${idx}`}
+                className="rounded-md border border-em-border bg-em-bg-muted px-2 py-0.5 text-em-text-secondary"
+              >
+                {signal.attribute
+                  ? t("inbox.opportunity.variantDetail", { detail: signal.attribute })
+                  : t("inbox.opportunity.checkoutStep", { step: signal.checkout_step })}
+              </span>
+            ))}
+        </div>
       )}
 
       {live && (
@@ -127,7 +145,7 @@ export default function OpportunityCard({ opportunity, showCustomer = true, onCh
             <span
               data-testid={`opportunity-contactability-${opportunity.id}`}
               title={t(`customer360.contactability.${opportunity.contactability.reason}`, { defaultValue: opportunity.contactability.reason })}
-              className={`px-2 py-0.5 rounded-full font-medium ${
+              className={`max-w-full break-words px-2 py-0.5 rounded-full font-medium ${
                 opportunity.contactability.window_open
                   ? "bg-em-success-100 text-em-success-700"
                   : "bg-em-bg-muted text-em-text-secondary"

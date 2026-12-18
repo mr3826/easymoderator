@@ -7,15 +7,18 @@
  *
  * This file: state management, SSE wiring, data loading only (~250 lines).
  */
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "@/api";
+import { regenerateAiDraft } from "@/api/domains/conversation";
+import { authService } from "../lib/auth";
 import {
   DEFAULT_AI_REPLY_MODE,
   normalizeAiReplyMode,
+  type ActiveCheckoutSessionSummary,
   type AiReplyMode,
   type Conversation,
   type ManualHandoffReason,
@@ -28,6 +31,7 @@ import { useInboxSSE } from "../lib/useInboxSSE";
 import { InboxThreadList } from "./inbox/InboxThreadList";
 import { InboxThreadDetail } from "./inbox/InboxThreadDetail";
 import CustomerContextPanel from "./inbox/CustomerContextPanel";
+import { AssistedOrderDrawer } from "./inbox/AssistedOrderDrawer";
 import { ActionQueuePanel } from "./inbox/ActionQueuePanel";
 import { BADGE_LABEL_KEYS } from "./channels/channelAutomation";
 import { MotionConfig } from "motion/react";
@@ -253,7 +257,17 @@ export const buildFallbackTemplates = (t: TFunc): ResponseTemplate[] => [
 const META_CHANNELS = ["facebook", "messenger"];
 const INBOX_CONVERSATION_PAGE_SIZE = 50;
 
-type InboxFilterTab = "all" | "needs_review" | "closed";
+type InboxFilterTab = "all" | "needs_review" | "closed" | "archived";
+
+const resolveEffectiveConversationMode = (
+  conversation: Conversation | null | undefined,
+  fallbackMode: AiReplyMode,
+  emergencyStopActive: boolean,
+): AiReplyMode => {
+  if (emergencyStopActive || conversation?.emergency_stop?.active === true) return "MANUAL";
+  if (conversation?.billing_ai_active === false) return "MANUAL";
+  return conversation?.effective_ai_reply_mode ?? fallbackMode;
+};
 
 const parseInboxPage = (value: string | null): number => {
   const page = Number(value);
@@ -261,7 +275,7 @@ const parseInboxPage = (value: string | null): number => {
 };
 
 const parseInboxFilter = (value: string | null): InboxFilterTab => (
-  value === "needs_review" || value === "closed" ? value : "all"
+  value === "needs_review" || value === "closed" || value === "archived" ? value : "all"
 );
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -285,8 +299,14 @@ export default function UnifiedInbox() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [channelFilter, setChannelFilter] = useState("");
   const [filterTab, setFilterTab] = useState<InboxFilterTab>(initialFilter);
   const [customerIdFilter, setCustomerIdFilter] = useState<string | null>(initialCustomerId);
+  const [activeShopId, setActiveShopId] = useState<string | null>(() => authService.getCurrentShopId());
+  const [activeCheckoutSession, setActiveCheckoutSession] = useState<ActiveCheckoutSessionSummary | null>(null);
+  const [assistedOrderOpen, setAssistedOrderOpen] = useState(false);
+  const [regeneratingDraft, setRegeneratingDraft] = useState(false);
   const [togglingHITL, setTogglingHITL] = useState(false);
   const [dismissedSuggestionId, setDismissedSuggestionId] = useState<string | null>(null);
   const [messagesPage, setMessagesPage] = useState(1);
@@ -392,6 +412,53 @@ export default function UnifiedInbox() {
     tRef.current = t;
   }, [t]);
 
+  // M05 INB-07: debounce search query before hitting server-side search
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch("");
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  // M05 INB-03: live shop-switch isolation — clear all shop-scoped state & refs
+  useEffect(() => {
+    if (typeof authService.subscribe !== "function") return undefined;
+    return authService.subscribe((state) => {
+      const nextShopId = state.currentShop?.id ?? null;
+      setActiveShopId((prev) => {
+        if (prev && nextShopId && prev !== nextShopId) {
+          loadMessagesAbortRef.current?.abort();
+          conversationRequestRef.current += 1;
+          messageRequestRef.current += 1;
+          conversationProjectionRevisionRef.current = {};
+          liveMessageIdsRef.current.clear();
+          seenMessageIdsRef.current.clear();
+          readWatermarkRef.current = {};
+          readRequestRef.current = {};
+          latestInboundAtRef.current = {};
+          pendingManualMessageIdsRef.current.clear();
+          providerConfirmedMessageIdsRef.current.clear();
+          shownManualDeliveryToastIdsRef.current.clear();
+          setConversations([]);
+          setSelectedConversation(null);
+          setMessages([]);
+          setActiveCheckoutSession(null);
+          setAssistedOrderOpen(false);
+          setSearchQuery("");
+          setDebouncedSearch("");
+          setChannelFilter("");
+          setCustomerIdFilter(null);
+          setCurrentPage(1);
+          currentPageRef.current = 1;
+        }
+        return nextShopId;
+      });
+    });
+  }, []);
+
   // ─── Data loading ──────────────────────────────────────────────────────────
 
   const loadConversations = useCallback(async (requestedPage = currentPageRef.current) => {
@@ -402,11 +469,15 @@ export default function UnifiedInbox() {
     try {
       setLoadingConversations(true);
       setError(null);
-      const result = await apiClient.getConversations({
+      const queryParams: Record<string, unknown> = {
         page,
         limit: INBOX_CONVERSATION_PAGE_SIZE,
-        ...(customerIdFilter ? { customer_id: customerIdFilter } : {}),
-      });
+      };
+      if (customerIdFilter) queryParams.customer_id = customerIdFilter;
+      if (channelFilter) queryParams.meta_channel_id = channelFilter;
+      if (debouncedSearch) queryParams.search = debouncedSearch;
+      if (filterTabRef.current === "archived") queryParams.status = "archived";
+      const result = await apiClient.getConversations(queryParams);
       if (requestId !== conversationRequestRef.current) return;
 
       const pageInfo = result as typeof result & {
@@ -464,11 +535,16 @@ export default function UnifiedInbox() {
           Object.entries(previous).filter(([conversationId]) => visibleIds.has(conversationId)),
         );
         mergedConversations.forEach((conversation) => {
-          if (conversation.ai_is_replying === true && conversation.status !== "closed") {
+          const effMode = resolveEffectiveConversationMode(
+            conversation,
+            aiReplyModeRef.current,
+            emergencyStopActive,
+          );
+          if (conversation.ai_is_replying === true && conversation.status !== "closed" && effMode === "AUTO") {
             next[conversation.id] = "processing";
           } else {
             const status = selectedConversationRef.current?.id === conversation.id
-              ? getAiReplyStatus(messagesRef.current, aiReplyModeRef.current, conversation)
+              ? getAiReplyStatus(messagesRef.current, effMode, conversation)
               : null;
             if (status) next[conversation.id] = status;
             else delete next[conversation.id];
@@ -503,7 +579,7 @@ export default function UnifiedInbox() {
     } finally {
       if (requestId === conversationRequestRef.current) setLoadingConversations(false);
     }
-  }, [customerIdFilter, i18n?.language, updateSearchParams]);
+  }, [activeShopId, channelFilter, customerIdFilter, debouncedSearch, emergencyStopActive, i18n?.language, updateSearchParams]);
 
   const loadConversationsRef = useRef(loadConversations);
   useEffect(() => { loadConversationsRef.current = loadConversations; });
@@ -553,10 +629,20 @@ export default function UnifiedInbox() {
           return [...mergedProjectedMessages, ...preservedLiveMessages]
             .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
         });
+        const effMode = resolveEffectiveConversationMode(
+          selectedConversationRef.current,
+          aiReplyModeRef.current,
+          emergencyStopActive,
+        );
         const status = getAiReplyStatus(
           projectedMessages,
-          aiReplyModeRef.current,
+          effMode,
           selectedConversationRef.current,
+        );
+        setActiveCheckoutSession(
+          result.active_checkout_session
+            ?? selectedConversationRef.current?.active_checkout_session
+            ?? null,
         );
         setAiReplyStatuses((prev) => {
           const next = { ...prev };
@@ -768,16 +854,22 @@ export default function UnifiedInbox() {
         ? selectedConversationRef.current
         : knownConversation;
       const hitlActive = selectedForEvent?.hitl === true;
-      const needsMerchantReplyForInbound = hitlActive || aiReplyMode !== "AUTO";
+      const effectiveModeForConv = resolveEffectiveConversationMode(
+        selectedForEvent,
+        aiReplyMode,
+        emergencyStopActive,
+      );
+      const needsMerchantReplyForInbound = hitlActive || effectiveModeForConv !== "AUTO";
       const providerConfirmed = message.sender === "customer" || isProviderConfirmed(message);
       const inboundWorkflow = isCustomerMessage
         ? {
             status: "active" as const,
+            last_inbound_at: message.created_at,
             needs_merchant_reply: needsMerchantReplyForInbound,
             needs_merchant_reply_reason: needsMerchantReplyForInbound
               ? (hitlActive ? "HITL_REQUIRED" : "CUSTOMER_UNANSWERED")
               : null,
-            ai_is_replying: aiReplyMode === "AUTO" && !hitlActive,
+            ai_is_replying: effectiveModeForConv === "AUTO" && !hitlActive,
           }
         : {};
       setMessages((prev) => {
@@ -790,14 +882,14 @@ export default function UnifiedInbox() {
       });
       setAiReplyStatuses((prev) => {
         const next = { ...prev };
-        if (isCustomerMessage && aiReplyMode === "AUTO" && !hitlActive) {
+        if (isCustomerMessage && effectiveModeForConv === "AUTO" && !hitlActive) {
           next[conversation_id] = "processing";
         } else if (message.sender === "agent") {
           delete next[conversation_id];
         } else if (message.sender === "ai") {
           const status = getDeliveryState(message) === "FAILED" || message.metadata?.delivery_status === "failed"
             ? "failed"
-            : getAiReplyStatus([message], aiReplyMode, selectedForEvent);
+            : getAiReplyStatus([message], effectiveModeForConv, selectedForEvent);
           if (status) next[conversation_id] = status;
           else delete next[conversation_id];
         }
@@ -1309,7 +1401,7 @@ export default function UnifiedInbox() {
     const confirmed = message.sender === "customer" || providerConfirmed;
     const clearsSuggestionProjection = confirmedAgentReply
       || (message.sender === "ai" && isProviderConfirmed(message));
-    if (message.sender === "agent" && conversationId) {
+      if (message.sender === "agent" && conversationId) {
       if (providerConfirmed) {
         pendingManualMessageIdsRef.current.delete(message.id);
         providerConfirmedMessageIdsRef.current.add(message.id);
@@ -1318,7 +1410,13 @@ export default function UnifiedInbox() {
           conversationId,
           messageState === "DELIVERED" ? "DELIVERED" : "SENT",
         );
-      } else if (messageState !== "FAILED" && message.metadata?.delivery_status !== "failed") {
+      } else if (messageState === "FAILED" || message.metadata?.delivery_status === "failed") {
+        pendingManualMessageIdsRef.current.delete(message.id);
+        const providerAttempted = message.metadata?.provider_send_attempted === true
+          && !message.provider_message_id
+          && !message.metadata?.provider_message_id;
+        toast.error(t(providerAttempted ? "inbox.deliveryStatus.unknown" : "inbox.taskOutcome.replyFailed"));
+      } else {
         pendingManualMessageIdsRef.current.set(message.id, conversationId);
         if (pendingManualMessageIdsRef.current.size > 100) {
           const oldest = pendingManualMessageIdsRef.current.keys().next().value;
@@ -1432,6 +1530,27 @@ export default function UnifiedInbox() {
     }
   };
 
+  const handleRegenerateDraft = async (dismissMessageId?: string | null) => {
+    if (!selectedConversation || regeneratingDraft) return;
+    setRegeneratingDraft(true);
+    try {
+      const freshDraft = await regenerateAiDraft(selectedConversation.id, dismissMessageId);
+      setDismissedSuggestionId(null);
+      seenMessageIdsRef.current.add(freshDraft.id);
+      setMessages((prev) => {
+        const filtered = prev.filter((m) => m.id !== dismissMessageId && m.id !== freshDraft.id);
+        return [...filtered, freshDraft].sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+        );
+      });
+      toast.success(t("inbox.draftRegenerated"));
+    } catch (err: unknown) {
+      toast.error((err as { message?: string })?.message || t("inbox.errors.regenerateDraft"));
+    } finally {
+      setRegeneratingDraft(false);
+    }
+  };
+
   // ─── Derived values ────────────────────────────────────────────────────────
 
   const totalPages = Math.max(1, Math.ceil(totalConversations / conversationPageSize));
@@ -1445,10 +1564,11 @@ export default function UnifiedInbox() {
   };
 
   const handleFilterChange = (tab: InboxFilterTab) => {
+    const previousTab = filterTabRef.current;
     filterTabRef.current = tab;
     setFilterTab(tab);
     updateSearchParams({ tab: tab === "all" ? null : tab, conversation: null });
-    if (currentPageRef.current > 1) {
+    if (currentPageRef.current > 1 || tab === "archived" || previousTab === "archived") {
       currentPageRef.current = 1;
       failedPageRef.current = null;
       syncPageSelectionRef.current = true;
@@ -1490,15 +1610,33 @@ export default function UnifiedInbox() {
     setMobilePanelOpen(true);
   }, [updateSearchParams]);
 
+  const availableChannels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const conv of conversations) {
+      const id = conv.metaChannel?.id || conv.meta_channel_id;
+      const name = conv.metaChannel?.displayName;
+      if (id && name && !map.has(id)) map.set(id, name);
+    }
+    return [...map.entries()].map(([id, name]) => ({ id, name }));
+  }, [conversations]);
+
   const filteredConversations = conversations.filter((conv) => {
+    if (channelFilter && (conv.metaChannel?.id || conv.meta_channel_id) !== channelFilter) {
+      return false;
+    }
+    // When server-side search matched on phone or message evidence, keep server rows.
     const matchesSearch =
       !searchQuery ||
+      Boolean(conv.matchSnippet) ||
       conv.customer?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      conv.title?.toLowerCase().includes(searchQuery.toLowerCase());
+      conv.customer?.phone?.includes(searchQuery.trim()) ||
+      conv.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (debouncedSearch.length > 0 && searchQuery.trim() === debouncedSearch);
     if (!matchesSearch) return false;
     if (filterTab === "needs_review") return needsMerchantReply(conv);
     if (filterTab === "closed") return conv.status === "closed";
-    return conv.status !== "closed";
+    if (filterTab === "archived") return conv.status === "archived";
+    return conv.status !== "closed" && conv.status !== "archived";
   });
 
   const needsReviewCount = conversations.filter(needsMerchantReply).length;
@@ -1527,9 +1665,10 @@ export default function UnifiedInbox() {
   const inboxNarrative = deriveInboxNarrative(deriveInput, t, { lastSyncLabel });
 
 
-  const latestInboundAt = messages.length
-    ? [...messages].reverse().find((message) => message.sender === "customer")?.created_at
-    : undefined;
+  const latestInboundAt = selectedConversation?.last_inbound_at
+    || (messages.length
+      ? [...messages].reverse().find((message) => message.sender === "customer")?.created_at
+      : undefined);
   const hoursElapsed = selectedConversation
     ? (Date.now() - new Date(latestInboundAt || selectedConversation.updated_at).getTime()) / 3600000
     : 0;
@@ -1538,6 +1677,11 @@ export default function UnifiedInbox() {
     : false;
   const is24hExpired = is24hChannel && hoursElapsed >= 24;
   const is24hWarning = is24hChannel && hoursElapsed >= 23 && !is24hExpired;
+  const selectedEffectiveMode = resolveEffectiveConversationMode(
+    selectedConversation,
+    aiReplyMode,
+    emergencyStopActive,
+  );
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
@@ -1634,6 +1778,8 @@ export default function UnifiedInbox() {
           loading={loadingConversations}
           searchQuery={searchQuery}
           filterTab={filterTab}
+          channelFilter={channelFilter}
+          availableChannels={availableChannels}
           needsReviewCount={needsReviewCount}
           closedCount={closedCount}
           loadError={error}
@@ -1644,6 +1790,11 @@ export default function UnifiedInbox() {
           mobilePanelOpen={mobilePanelOpen}
           onSearchChange={handleSearchChange}
           onFilterChange={handleFilterChange}
+          onChannelFilterChange={(id) => {
+            setChannelFilter(id);
+            currentPageRef.current = 1;
+            setCurrentPage(1);
+          }}
           onPageChange={handlePageChange}
           onRetry={handleRetryConversations}
           onSelectConversation={selectConversation}
@@ -1653,7 +1804,7 @@ export default function UnifiedInbox() {
           <>
           <InboxThreadDetail
             selectedConversation={selectedConversation}
-            aiReplyMode={aiReplyMode}
+            aiReplyMode={selectedEffectiveMode}
             aiReplyStatus={aiReplyStatuses[selectedConversation.id] ?? null}
             messages={messages}
             loadingMessages={loadingMessages}
@@ -1671,7 +1822,16 @@ export default function UnifiedInbox() {
             messagesEndRef={messagesEndRef}
             is24hExpired={is24hExpired}
             is24hWarning={is24hWarning}
+            customerOptedOut={selectedConversation.customer_opted_out === true}
             interactionChoicesEnabled={interactionChoicesEnabled}
+            activeCheckoutSession={activeCheckoutSession}
+            regeneratingDraft={regeneratingDraft}
+            onRegenerateDraft={handleRegenerateDraft}
+            onCheckoutConverted={() => {
+              setActiveCheckoutSession(null);
+              refreshActionQueue();
+              void loadMessagesRef.current(selectedConversation.id, 1);
+            }}
             mobilePanelOpen={mobilePanelOpen}
             onMobileBack={() => setMobilePanelOpen(false)}
             onToggleHITL={handleToggleHITL}
@@ -1681,7 +1841,10 @@ export default function UnifiedInbox() {
             onOpportunityChanged={handleOpportunityChanged}
             onSetShowResolveDialog={setShowResolveDialog}
             onSetResolveNote={setResolveNote}
-            onToggleContext={() => setContextOpen((o) => !o)}
+            onToggleContext={() => {
+              setAssistedOrderOpen(false);
+              setContextOpen((o) => !o);
+            }}
             contextOpen={contextOpen}
             narrative={inboxNarrative}
             lastSyncAt={lastSyncAt}
@@ -1691,9 +1854,27 @@ export default function UnifiedInbox() {
             onTemplatesChanged={loadTemplates}
           />
           {/* MW-V1: customer context — inline column on xl+, bottom sheet below. */}
-          {contextOpen && (
+          {contextOpen && !assistedOrderOpen && (
             <div className="fixed inset-x-0 bottom-0 top-14 z-40 max-h-[72vh] overflow-y-auto bg-white shadow-2xl xl:static xl:z-auto xl:max-h-none xl:w-80 xl:shrink-0 xl:shadow-none">
-              <CustomerContextPanel conversation={selectedConversation} onClose={() => setContextOpen(false)} onConversationChanged={applyOwnershipUpdate} />
+              <CustomerContextPanel
+                conversation={selectedConversation}
+                onClose={() => setContextOpen(false)}
+                onConversationChanged={applyOwnershipUpdate}
+                onOpenAssistedOrder={() => setAssistedOrderOpen(true)}
+              />
+            </div>
+          )}
+          {/* M05 INB-12: inline assisted order preparation keeping chat visible */}
+          {assistedOrderOpen && (
+            <div className="fixed inset-x-0 bottom-0 top-14 z-40 max-h-[78vh] overflow-y-auto bg-white shadow-2xl xl:static xl:z-auto xl:max-h-none xl:w-96 xl:shrink-0 xl:shadow-none">
+              <AssistedOrderDrawer
+                conversation={selectedConversation}
+                onClose={() => setAssistedOrderOpen(false)}
+                onOrderCreated={() => {
+                  refreshActionQueue();
+                  void loadConversationsRef.current();
+                }}
+              />
             </div>
           )}
           </>

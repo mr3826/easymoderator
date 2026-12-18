@@ -13,6 +13,7 @@ const {
     Customer: CustomerModel,
     Message: MessageModel,
     Product: ProductModel,
+    ProductVariant: ProductVariantModel,
     AuditLog,
 } = require('../entities');
 const metaChannelService = require('../channel-providers/meta-channel.service');
@@ -1263,9 +1264,45 @@ class ConversationController {
                 // Keep the conversation delivery lock through the provider call
                 // so a worker cannot cross the send boundary between takeover
                 // cancellation and the manual send.
-                await deliverViaMetaIfApplicable(conversationId, shopId, message, 'agent', {
+                const delivery = await deliverViaMetaIfApplicable(conversationId, shopId, message, 'agent', {
                     deliveryLock,
                 });
+                const refreshed = await loadProjectedMessage(message.id, conversationId, shopId).catch(() => null);
+                if (refreshed) {
+                    return res.status(201).json({
+                        success: true,
+                        data: refreshed,
+                    });
+                }
+                if (delivery && typeof delivery === 'object') {
+                    const deliveryFallback = {
+                        ...message,
+                        metadata: { ...(message.metadata || {}) },
+                    };
+                    if (delivery.sent === true && delivery.providerMessageId) {
+                        deliveryFallback.delivery_state = MESSAGE_DELIVERY_STATES.SENT;
+                        deliveryFallback.provider_message_id = delivery.providerMessageId;
+                        deliveryFallback.metadata.delivery_state = MESSAGE_DELIVERY_STATES.SENT;
+                        deliveryFallback.metadata.delivery_status = 'sent';
+                        deliveryFallback.metadata.delivered = true;
+                        deliveryFallback.metadata.provider_message_id = delivery.providerMessageId;
+                    } else if (delivery.sent === false) {
+                        deliveryFallback.delivery_state = MESSAGE_DELIVERY_STATES.FAILED;
+                        deliveryFallback.metadata.delivery_state = MESSAGE_DELIVERY_STATES.FAILED;
+                        deliveryFallback.metadata.delivery_status = 'failed';
+                        deliveryFallback.metadata.delivered = false;
+                        if (delivery.reason) {
+                            deliveryFallback.metadata.delivery_error = delivery.reason;
+                        }
+                        if (delivery.policyBlocked === true) {
+                            deliveryFallback.metadata.provider_send_attempted = false;
+                        }
+                    }
+                    return res.status(201).json({
+                        success: true,
+                        data: deliveryFallback,
+                    });
+                }
             }
 
             res.status(201).json({
@@ -1447,6 +1484,28 @@ class ConversationController {
                 });
             }
             res.json({ success: true, data: { message: conversationService.mapMessage(result.message, shopId) } });
+        } catch (error) {
+            next(error);
+        }
+    }
+
+    async regenerateAiDraft(req, res, next) {
+        try {
+            const { conversationId } = req.params;
+            const shopId = req.user?.shopId;
+            if (!shopId) throw makeHttpError(400, 'Shop ID is required');
+
+            const message = await conversationService.regenerateAiDraft(conversationId, shopId, {
+                actorId: req.user?.userId || null,
+                dismissMessageId: req.body?.dismiss_message_id || null,
+            });
+            lifecycleLogger.info('ai_draft_regenerated', {
+                shopId,
+                conversationId,
+                messageId: message?.id || null,
+                actorId: req.user?.userId || null,
+            });
+            res.status(201).json({ success: true, data: { message } });
         } catch (error) {
             next(error);
         }
@@ -1834,6 +1893,29 @@ class ConversationController {
                     error: { code: 'PRODUCT_NOT_FOUND', message: 'Product not found' },
                 });
             }
+            let selectedVariant = null;
+            if (req.body.variant_id) {
+                if (!ProductVariantModel || typeof ProductVariantModel.findOne !== 'function') {
+                    return res.status(404).json({
+                        success: false,
+                        error: { code: 'VARIANT_NOT_FOUND', message: 'Selected variant not found' },
+                    });
+                }
+                selectedVariant = await ProductVariantModel.findOne({
+                    where: {
+                        id: req.body.variant_id,
+                        product_id: product.id,
+                        is_active: true,
+                    },
+                });
+                if (!selectedVariant) {
+                    return res.status(404).json({
+                        success: false,
+                        error: { code: 'VARIANT_NOT_FOUND', message: 'Selected variant not found' },
+                    });
+                }
+            }
+
             // Availability is decided by the authoritative stock-status guard —
             // the same policy the chatbot uses. An explicit in_stock=false is
             // unavailable even when quantity tracking is disabled or the stored
@@ -1843,25 +1925,55 @@ class ConversationController {
             // a merchant stock update; the guard then re-reads the live row.
             await stockStatusGuard.invalidate(shopId, product.id);
             const stock = await stockStatusGuard.getStock(product.id, shopId);
-            if (stock.in_stock !== true) {
+            const allowBackorder = product.allow_backorder === true;
+            if (selectedVariant) {
+                const variantQty = Number(selectedVariant.quantity ?? 0);
+                const variantOutOfStock = product.track_quantity !== false && !allowBackorder && variantQty <= 0;
+                if (stock.in_stock !== true && !allowBackorder) {
+                    return res.status(409).json({
+                        success: false,
+                        error: { code: 'OUT_OF_STOCK', message: 'Product is out of stock' },
+                    });
+                }
+                if (variantOutOfStock) {
+                    return res.status(409).json({
+                        success: false,
+                        error: { code: 'OUT_OF_STOCK', message: 'Selected variant is out of stock' },
+                    });
+                }
+            } else if (stock.in_stock !== true && !allowBackorder) {
                 return res.status(409).json({
                     success: false,
                     error: { code: 'OUT_OF_STOCK', message: 'Product is out of stock' },
                 });
             }
 
-            const rawPrice = Number(product.price);
+            const rawPrice = selectedVariant && selectedVariant.price !== null && selectedVariant.price !== undefined
+                ? Number(selectedVariant.price)
+                : Number(product.price);
             const priceLabel = Number.isFinite(rawPrice) ? `৳${rawPrice}` : '';
-            // Guard contract: quantity is null when tracking is disabled,
-            // a positive number otherwise (non-positive was rejected above).
-            const stockLabel = stock.quantity === null
+            const variantLabel = selectedVariant
+                ? [selectedVariant.option_name, selectedVariant.option_value].filter(Boolean).join(': ').trim()
+                : '';
+            const effectiveQuantity = selectedVariant
+                ? (product.track_quantity === false ? null : Number(selectedVariant.quantity ?? 0))
+                : stock.quantity;
+            const stockLabel = effectiveQuantity === null
                 ? 'Available'
-                : `In stock (${Number(stock.quantity)})`;
-            const subtitle = [priceLabel, stockLabel].filter(Boolean).join(' · ').slice(0, 80);
+                : effectiveQuantity > 0
+                    ? `In stock (${Number(effectiveQuantity)})`
+                    : allowBackorder
+                        ? 'Pre-order / Backorder'
+                        : 'Out of stock';
+            const subtitle = [variantLabel, priceLabel, stockLabel].filter(Boolean).join(' · ').slice(0, 80);
+            const variantImage = selectedVariant?.attributes?.image_url;
             const candidateImages = Array.isArray(product.images) ? product.images : [];
-            const imageCandidate = candidateImages.find((img) => isHttpsUrl(img))
+            const imageCandidate = (isHttpsUrl(variantImage) ? variantImage : null)
+                || candidateImages.find((img) => isHttpsUrl(img))
                 || (isHttpsUrl(product.image_url) ? product.image_url : null);
             const productCard = {
+                product_id: product.id,
+                ...(selectedVariant ? { variant_id: selectedVariant.id, variant_label: variantLabel } : {}),
                 title: String(product.name || '').trim().slice(0, 80),
                 ...(subtitle ? { subtitle } : {}),
                 ...(imageCandidate ? { image_url: imageCandidate } : {}),

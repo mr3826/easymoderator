@@ -34,7 +34,9 @@ interface InboxThreadListProps {
   filteredConversations: Conversation[];
   loading: boolean;
   searchQuery: string;
-  filterTab: "all" | "needs_review" | "closed";
+  filterTab: "all" | "needs_review" | "closed" | "archived";
+  channelFilter?: string;
+  availableChannels?: Array<{ id: string; name: string }>;
   needsReviewCount: number;
   closedCount: number;
   loadError: string | null;
@@ -44,7 +46,8 @@ interface InboxThreadListProps {
   totalPages: number;
   mobilePanelOpen: boolean;
   onSearchChange: (q: string) => void;
-  onFilterChange: (tab: "all" | "needs_review" | "closed") => void;
+  onFilterChange: (tab: "all" | "needs_review" | "closed" | "archived") => void;
+  onChannelFilterChange?: (channelId: string) => void;
   onPageChange: (page: number) => void;
   onRetry: () => void;
   onSelectConversation: (conv: Conversation) => void;
@@ -129,6 +132,8 @@ export function InboxThreadList({
   loading,
   searchQuery,
   filterTab,
+  channelFilter = "",
+  availableChannels = [],
   needsReviewCount,
   closedCount,
   loadError,
@@ -139,6 +144,7 @@ export function InboxThreadList({
   mobilePanelOpen,
   onSearchChange,
   onFilterChange,
+  onChannelFilterChange,
   onPageChange,
   onRetry,
   onSelectConversation,
@@ -175,7 +181,7 @@ export function InboxThreadList({
           />
         </div>
         <div className="flex gap-1">
-          {(["all", "needs_review", "closed"] as const).map((tab) => (
+          {(["all", "needs_review", "closed", "archived"] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => onFilterChange(tab)}
@@ -184,7 +190,7 @@ export function InboxThreadList({
                 filterTab === tab
                   ? tab === "needs_review"
                     ? "bg-em-sunlight-100 text-em-sunlight-700"
-                    : tab === "closed"
+                    : tab === "closed" || tab === "archived"
                     ? "bg-em-midnight-100 text-em-midnight-700"
                     : "bg-em-violet-100 text-em-violet-700"
                   : "text-em-text-secondary hover:bg-em-bg-muted"
@@ -211,9 +217,24 @@ export function InboxThreadList({
                   )}
                 </>
               )}
+              {tab === "archived" && t("inbox.tabArchived")}
             </button>
           ))}
         </div>
+        {availableChannels.length > 1 && onChannelFilterChange && (
+          <select
+            data-testid="inbox-page-filter"
+            aria-label={t("inbox.pageFilterLabel")}
+            value={channelFilter}
+            onChange={(e) => onChannelFilterChange(e.target.value)}
+            className={`w-full min-h-11 rounded-lg border border-em-border-input bg-em-bg-surface px-3 py-1.5 text-xs font-medium text-em-text-primary ${ROW_FOCUS}`}
+          >
+            <option value="">{t("inbox.allPages")}</option>
+            {availableChannels.map((ch) => (
+              <option key={ch.id} value={ch.id}>{ch.name}</option>
+            ))}
+          </select>
+        )}
       </div>
 
       {loadError && (
@@ -362,6 +383,14 @@ export function InboxThreadList({
                 </p>
                 {conversation.lastMessage && (
                   <p className="text-xs text-em-text-secondary truncate mt-0.5">{conversation.lastMessage}</p>
+                )}
+                {conversation.matchSnippet && (
+                  <p
+                    data-testid="inbox-search-snippet"
+                    className="mt-0.5 truncate rounded bg-em-violet-50 px-1.5 py-0.5 text-xs text-em-violet-700"
+                  >
+                    {conversation.matchSnippet}
+                  </p>
                 )}
                 {needsReply && conversation.needs_merchant_reply_reason && (
                   <p

@@ -7,12 +7,14 @@
 import { memo, useRef, useState } from "react";
 import {
   Bot, User, CheckCircle2, Edit3, Loader2, UserCheck, AlertTriangle,
-  Clock, ArrowLeft, ArrowUp, FileText, RotateCcw, PanelRight,
+  Clock, ArrowLeft, ArrowUp, FileText, RotateCcw, PanelRight, RefreshCw, ShoppingBag, Volume2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { apiClient } from "@/api";
+import { convertCheckoutSession } from "@/api/domains/inbox";
 import type {
+  ActiveCheckoutSessionSummary,
   AiReplyMode,
   Conversation,
   Message,
@@ -52,21 +54,88 @@ function AttachmentImage({
   alt,
   className,
   fallbackLabel,
+  retryLabel,
 }: {
   url: string;
   alt: string;
   className: string;
   fallbackLabel: string;
+  retryLabel?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <span className="text-sm italic text-em-text-secondary">{fallbackLabel}</span>;
+  const [attempt, setAttempt] = useState(0);
+  if (failed) {
+    return (
+      <div role="status" className="inline-flex items-center gap-2 text-xs italic text-em-text-secondary">
+        <span>{fallbackLabel}</span>
+        {retryLabel && (
+          <button
+            type="button"
+            onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}
+            className="not-italic font-medium text-em-violet-700 underline"
+          >
+            {retryLabel}
+          </button>
+        )}
+      </div>
+    );
+  }
   return (
     <img
+      key={attempt}
       src={url}
       alt={alt}
       className={className}
       onError={() => setFailed(true)}
     />
+  );
+}
+
+function AttachmentAudio({
+  url,
+  label,
+  fallbackLabel,
+  openLabel,
+  isAgent,
+}: {
+  url: string;
+  label: string;
+  fallbackLabel: string;
+  openLabel: string;
+  isAgent: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div role="status" className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${isAgent ? "bg-em-midnight-700 text-white" : "bg-em-bg-muted text-em-text-secondary"}`}>
+        <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>{fallbackLabel}</span>
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className={`underline ${isAgent ? "text-em-sunlight-300" : "text-em-violet-700"}`}
+        >
+          {openLabel}
+        </a>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-1.5 text-xs opacity-80">
+        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>{label}</span>
+      </div>
+      <audio
+        controls
+        preload="none"
+        src={url}
+        aria-label={label}
+        className="max-w-full"
+        onError={() => setFailed(true)}
+      />
+    </div>
   );
 }
 
@@ -137,7 +206,7 @@ function formatDate(dateString: string, t: TFunc): string {
   return date.toLocaleDateString();
 }
 
-function displayCustomerName(conversation: Conversation): string {
+function displayCustomerName(conversation: Conversation, fallback: string): string {
   const title = conversation.title?.trim();
   const customerName = conversation.customer?.name?.trim();
   if (customerName
@@ -146,7 +215,7 @@ function displayCustomerName(conversation: Conversation): string {
     return customerName;
   }
   if (title && !/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(title) && title.toLowerCase() !== "no title") return title;
-  return "Facebook customer";
+  return fallback;
 }
 
 // ─── MessageItem ──────────────────────────────────────────────────────────────
@@ -162,11 +231,11 @@ const MessageItem = memo(function MessageItem({
   onRetry: (message: Message) => void;
   retrying?: boolean;
 }) {
-  const { t } = useTranslation();
-  const ts = new Date(message.created_at).toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const { t, i18n } = useTranslation();
+  const ts = new Date(message.created_at).toLocaleTimeString(
+    i18n.language === "bn" ? "bn-BD" : "en-US",
+    { hour: "2-digit", minute: "2-digit" },
+  );
   const rawDeliveryStatus = String(message.metadata?.delivery_status || "").toLowerCase();
   const deliveryState = getDeliveryState(message);
   const showDeliveryStatus = message.sender === "agent" || message.sender === "ai";
@@ -202,23 +271,50 @@ const MessageItem = memo(function MessageItem({
             {message.sender === "customer"
               ? customerName
               : message.sender === "ai"
-              ? "AI Assistant"
-              : "You"}
+              ? t("inbox.sender.aiAssistant")
+              : t("inbox.sender.you")}
           </span>
         </div>
         {replyTo && (
           <div className="mb-2 rounded-lg border-l-2 border-em-border-strong bg-black/5 px-3 py-2 text-xs opacity-80">
-            <span className="font-semibold">Replying to: </span>
+            <span className="font-semibold">{t("inbox.replyingTo")}: </span>
             {replyTo.status === "resolved"
               ? replyTo.message_type === "image"
-                ? "[Image]"
+                ? t("inbox.media.imageTag")
                 : replyTo.message_type === "file"
-                ? `[File${replyTo.file_name ? `: ${replyTo.file_name}` : ""}]`
-                : replyTo.content || "a previous Messenger message"
-              : "a previous Messenger message"}
+                ? replyTo.file_name
+                  ? t("inbox.media.fileTagWithName", { name: replyTo.file_name })
+                  : t("inbox.media.fileTag")
+                : replyTo.content || t("inbox.media.previousMessage")
+              : t("inbox.media.previousMessage")}
           </div>
         )}
-        {message.metadata?.attachment_available === false ? (
+        {message.metadata?.product_card ? (
+          <div
+            data-testid="message-product-card"
+            className={`rounded-xl border p-2.5 space-y-1.5 ${
+              message.sender === "agent"
+                ? "border-white/20 bg-em-midnight-700 text-white"
+                : "border-em-border bg-em-bg-muted text-em-text-primary"
+            }`}
+          >
+            {isValidMediaUrl(message.metadata.product_card.image_url) && (
+              <AttachmentImage
+                url={message.metadata.product_card.image_url}
+                alt={message.metadata.product_card.title || t("inbox.media.attachment")}
+                className="max-h-40 w-full rounded-lg object-cover"
+                fallbackLabel={t("inbox.attachmentUnavailable")}
+                retryLabel={t("inbox.retry")}
+              />
+            )}
+            <p className="text-sm font-semibold">{message.metadata.product_card.title || message.content}</p>
+            {message.metadata.product_card.subtitle && (
+              <p className={`text-xs ${message.sender === "agent" ? "text-em-midnight-200" : "text-em-text-secondary"}`}>
+                {message.metadata.product_card.subtitle}
+              </p>
+            )}
+          </div>
+        ) : message.metadata?.attachment_available === false ? (
           <span role="status" className="text-sm italic text-em-text-secondary">
             {t("inbox.attachmentUnavailable")}
           </span>
@@ -228,16 +324,16 @@ const MessageItem = memo(function MessageItem({
               const type = String(attachment?.type || "").toLowerCase();
               const url = attachment?.url;
               const label = type === "image"
-                ? "Inline image"
+                ? t("inbox.media.inlineImage")
                 : type === "video"
-                ? "Video"
+                ? t("inbox.media.video")
                 : type === "audio"
-                ? "Voice message"
+                ? t("inbox.media.voiceMessage")
                 : type === "sticker"
-                ? "Sticker"
+                ? t("inbox.media.sticker")
                 : type === "file"
-                ? attachment?.name || "Attachment"
-                : "Attachment";
+                ? attachment?.name || t("inbox.media.attachment")
+                : t("inbox.media.attachment");
 
               if (type === "image") {
                 return (
@@ -245,14 +341,28 @@ const MessageItem = memo(function MessageItem({
                     {isValidMediaUrl(url) ? (
                       <AttachmentImage
                         url={url}
-                        alt={attachment?.name || "Inline image"}
+                        alt={attachment?.name || t("inbox.media.inlineImage")}
                         className="max-w-xs rounded-xl border border-black/5"
                         fallbackLabel={t("inbox.attachmentUnavailable")}
+                        retryLabel={t("inbox.retry")}
                       />
                     ) : (
-                      <span className="text-sm italic text-em-text-secondary">Inline image</span>
+                      <span className="text-sm italic text-em-text-secondary">{t("inbox.media.inlineImage")}</span>
                     )}
                   </div>
+                );
+              }
+
+              if (type === "audio" && isValidMediaUrl(url)) {
+                return (
+                  <AttachmentAudio
+                    key={`${type}-${index}`}
+                    url={url}
+                    label={label}
+                    fallbackLabel={t("inbox.media.voiceUnavailable")}
+                    openLabel={t("inbox.media.open")}
+                    isAgent={message.sender === "agent"}
+                  />
                 );
               }
 
@@ -277,7 +387,7 @@ const MessageItem = memo(function MessageItem({
                       rel="noreferrer"
                       className={`text-xs underline ${message.sender === "agent" ? "text-em-sunlight-300" : "text-em-violet-700"}`}
                     >
-                      Open
+                      {t("inbox.media.open")}
                     </a>
                   )}
                 </div>
@@ -289,15 +399,25 @@ const MessageItem = memo(function MessageItem({
             {isValidMediaUrl(message.metadata?.image_url) ? (
               <AttachmentImage
                 url={message.metadata.image_url}
-                alt="Attachment"
+                alt={t("inbox.media.attachment")}
                 className="max-w-xs rounded-xl border border-black/5"
                 fallbackLabel={t("inbox.attachmentUnavailable")}
+                retryLabel={t("inbox.retry")}
               />
             ) : (
-              <span className="text-sm italic text-em-text-secondary">[Image]</span>
+              <span className="text-sm italic text-em-text-secondary">{t("inbox.media.imageTag")}</span>
             )}
           </div>
         ) : message.message_type === "file" ? (
+          message.metadata?.media_kind === "audio" && isValidMediaUrl(message.metadata?.audio_url || message.metadata?.file_url) ? (
+            <AttachmentAudio
+              url={(message.metadata.audio_url || message.metadata.file_url)!}
+              label={t("inbox.media.voiceMessage")}
+              fallbackLabel={t("inbox.media.voiceUnavailable")}
+              openLabel={t("inbox.media.open")}
+              isAgent={message.sender === "agent"}
+            />
+          ) : (
           <div className="space-y-2">
             <div
               className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg ${
@@ -311,7 +431,7 @@ const MessageItem = memo(function MessageItem({
               <span
                 className={`text-sm ${message.sender === "agent" ? "text-white" : "text-em-text-primary"}`}
               >
-                {message.metadata?.file_name || message.content || "Attachment"}
+                {message.metadata?.file_name || message.content || t("inbox.media.attachment")}
               </span>
             </div>
             {isValidMediaUrl(message.metadata?.file_url) && (
@@ -322,10 +442,11 @@ const MessageItem = memo(function MessageItem({
                   message.sender === "agent" ? "text-em-sunlight-300" : "text-em-violet-700"
                 }`}
               >
-                Download file
+                {t("inbox.media.downloadFile")}
               </a>
             )}
           </div>
+          )
         ) : (
           <p className={message.sender === "agent" ? "text-white" : "text-em-text-primary"}>
             {message.content}
@@ -473,7 +594,12 @@ interface InboxThreadDetailProps {
   messagesEndRef: React.RefObject<HTMLDivElement>;
   is24hExpired: boolean;
   is24hWarning: boolean;
+  customerOptedOut?: boolean;
   interactionChoicesEnabled?: boolean;
+  activeCheckoutSession?: ActiveCheckoutSessionSummary | null;
+  regeneratingDraft?: boolean;
+  onRegenerateDraft?: (dismissMessageId?: string | null) => void | Promise<void>;
+  onCheckoutConverted?: () => void;
   mobilePanelOpen: boolean;
   onMobileBack: () => void;
   onToggleHITL: () => void;
@@ -516,7 +642,12 @@ export function InboxThreadDetail({
   messagesEndRef,
   is24hExpired,
   is24hWarning,
+  customerOptedOut = false,
   interactionChoicesEnabled = false,
+  activeCheckoutSession = null,
+  regeneratingDraft = false,
+  onRegenerateDraft,
+  onCheckoutConverted,
   mobilePanelOpen,
   onMobileBack,
   onToggleHITL,
@@ -538,6 +669,8 @@ export function InboxThreadDetail({
   const [editingSuggestion, setEditingSuggestion] = useState(false);
   const [editedSuggestion, setEditedSuggestion] = useState("");
   const [sendingSuggestion, setSendingSuggestion] = useState(false);
+  const [convertingCheckout, setConvertingCheckout] = useState(false);
+  const [externalInsertText, setExternalInsertText] = useState<string | null>(null);
   // D-A3-5: per-failed-message retry bookkeeping. `retryingMessageId` disables
   // the bubble's Retry affordance while its request is in flight; the two refs
   // below enforce the request-level contract even if clicks land before the
@@ -559,16 +692,32 @@ export function InboxThreadDetail({
   const aiSuggestion = heldAiMsg?.ai_suggestion || heldAiMsg?.content || "";
   const lastCustomerMsg = [...messages].reverse().find((m) => m.sender === "customer") ?? null;
   const lastAgentMsg = [...messages].reverse().find((m) => m.sender === "agent") ?? null;
+  const lastConfirmedAiMsg = [...messages].reverse().find(
+    (m) => m.sender === "ai" && isProviderConfirmed(m),
+  ) ?? null;
   const customerSentAfterAgent =
     lastCustomerMsg &&
     (!lastAgentMsg ||
-      new Date(lastCustomerMsg.created_at) > new Date(lastAgentMsg.created_at));
+      new Date(lastCustomerMsg.created_at) > new Date(lastAgentMsg.created_at)) &&
+    (!lastConfirmedAiMsg ||
+      new Date(lastCustomerMsg.created_at) > new Date(lastConfirmedAiMsg.created_at));
+  // M05 INB-04: a draft created BEFORE the latest customer message (e.g. a new
+  // customer message arrived over SSE while the merchant was reading) is
+  // SUPERSEDED and must never be accidentally approved.
+  const isDraftSuperseded = Boolean(
+    heldAiMsg
+    && lastCustomerMsg
+    && new Date(lastCustomerMsg.created_at).getTime() > new Date(heldAiMsg.created_at).getTime()
+    && heldAiMsg.id !== dismissedSuggestionId
+    && customerSentAfterAgent,
+  );
   // No !hitl guard: a low-confidence handoff sets hitl=true, yet we WANT the held
   // draft visible to the human who just took over.
   const hasAiSuggestion =
     !!aiSuggestion &&
     heldAiMsg?.id !== dismissedSuggestionId &&
-    !!customerSentAfterAgent;
+    !!customerSentAfterAgent &&
+    !isDraftSuperseded;
   const isLowConfidence = hasAiSuggestion && heldMeta?.held_reason === "low_confidence";
   const isAiActive =
     aiReplyMode === "AUTO" &&
@@ -655,9 +804,23 @@ export function InboxThreadDetail({
       }
     } catch (err: unknown) {
       onSendFailed();
-      toast.error((err as { message?: string })?.message || "Failed to send AI suggestion");
+      toast.error((err as { message?: string })?.message || t("inbox.errors.sendSuggestionFailed"));
     } finally {
       setSendingSuggestion(false);
+    }
+  };
+
+  const handleConvertActiveCheckout = async () => {
+    if (!activeCheckoutSession?.id || convertingCheckout) return;
+    setConvertingCheckout(true);
+    try {
+      await convertCheckoutSession(activeCheckoutSession.id);
+      toast.success(t("inbox.checkout.converted"));
+      onCheckoutConverted?.();
+    } catch (err: unknown) {
+      toast.error((err as { message?: string })?.message || t("inbox.checkout.convertFailed"));
+    } finally {
+      setConvertingCheckout(false);
     }
   };
 
@@ -724,7 +887,7 @@ export function InboxThreadDetail({
       if (!isProviderConfirmed(message)) toast.warning(t("inbox.taskOutcome.replyPending"));
     } catch (err: unknown) {
       onSendFailed();
-      toast.error((err as { message?: string })?.message || "Retry failed");
+      toast.error((err as { message?: string })?.message || t("inbox.errors.retryFailed"));
     } finally {
       retryInFlightRef.current.delete(messageId);
       setRetryingMessageId(null);
@@ -733,7 +896,7 @@ export function InboxThreadDetail({
 
   return (
     <div
-      className={`flex-1 flex flex-col bg-em-bg-app ${mobilePanelOpen ? "flex" : "hidden"} lg:flex`}
+      className={`flex-1 min-w-0 flex flex-col bg-em-bg-app ${mobilePanelOpen ? "flex" : "hidden"} lg:flex`}
     >
       {/* Conversation Header */}
       <div className="bg-em-bg-surface border-b border-em-border px-4 md:px-6 py-3 shrink-0">
@@ -742,14 +905,14 @@ export function InboxThreadDetail({
             <button
               className={`lg:hidden min-h-11 min-w-11 p-1 -ml-1 text-em-text-secondary hover:text-em-text-primary ${FOCUS_RING}`}
               onClick={onMobileBack}
-              aria-label="Back to conversations"
+              aria-label={t("inbox.backToConversations")}
             >
               <ArrowLeft className="w-5 h-5" aria-hidden="true" />
             </button>
             <div className="min-w-0">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <h2 className="text-lg font-semibold text-em-text-primary truncate">
-                  {displayCustomerName(selectedConversation)}
+                  {displayCustomerName(selectedConversation, t("inbox.defaultFacebookCustomer"))}
                 </h2>
                 {(selectedConversation.assignee?.name || selectedConversation.assignee_id) && (
                   <span
@@ -786,7 +949,10 @@ export function InboxThreadDetail({
           <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
             {/* M12 D9 (SF-16): issue a Journey-C storefront handoff link for this
                 conversation (entitlement-gated; renders nothing when unavailable). */}
-            <StorefrontHandoffButton conversationId={selectedConversation.id} />
+            <StorefrontHandoffButton
+              conversationId={selectedConversation.id}
+              onInsertLink={(url) => setExternalInsertText(url)}
+            />
             {onToggleContext && (
               <button
                 type="button"
@@ -879,6 +1045,56 @@ export function InboxThreadDetail({
           <span>{t("inbox.windowExpired")}</span>
         </div>
       )}
+      {customerOptedOut && (
+        <div
+          role="alert"
+          data-testid="inbox-opted-out-banner"
+          className="bg-em-danger-100 border-b border-em-danger-700/20 px-6 py-2 flex items-center gap-2 text-sm text-em-danger-700"
+        >
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+          <span>{t("inbox.optedOutBanner")}</span>
+        </div>
+      )}
+      {activeCheckoutSession && (
+        <div
+          data-testid="inbox-active-checkout"
+          className="border-b border-em-border bg-em-violet-50/70 px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="min-w-0 flex items-center gap-2">
+            <ShoppingBag className="h-4 w-4 shrink-0 text-em-violet-700" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="font-semibold text-em-text-primary truncate">
+                {activeCheckoutSession.status === "SUSPENDED"
+                  ? t("inbox.checkout.suspended")
+                  : activeCheckoutSession.awaiting_resume
+                    ? t("inbox.checkout.pausedForQuestion")
+                    : t("inbox.checkout.inProgress")}
+                {Array.isArray(activeCheckoutSession.lines) && activeCheckoutSession.lines.length > 0 && (
+                  <span className="ml-1.5 font-normal text-em-text-secondary">
+                    · {activeCheckoutSession.lines.map((l) => `${l.name || ""}${l.variant_label ? ` (${l.variant_label})` : ""} ×${l.quantity}`).join(", ")}
+                  </span>
+                )}
+              </p>
+              <p className="em-tabular text-em-text-secondary">
+                {t("inbox.actions.checkoutTotal", { total: activeCheckoutSession.grand_total })}
+                {activeCheckoutSession.customer_phone ? ` · ${activeCheckoutSession.customer_phone}` : ""}
+              </p>
+            </div>
+          </div>
+          {activeCheckoutSession.convertible && (
+            <EmButton
+              variant="primary"
+              data-testid="inbox-thread-convert-checkout"
+              disabled={convertingCheckout}
+              loading={convertingCheckout}
+              onClick={() => void handleConvertActiveCheckout()}
+              className="shrink-0"
+            >
+              {t("inbox.actions.next.convert_checkout")}
+            </EmButton>
+          )}
+        </div>
+      )}
 
       {/* P+01 Inbox Lead Intelligence — the same authoritative opportunity the
           Customers page shows; reasons are recorded facts, never a score. */}
@@ -928,7 +1144,7 @@ export function InboxThreadDetail({
               <MessageItem
                 key={message.id}
                 message={message}
-                customerName={displayCustomerName(selectedConversation)}
+                customerName={displayCustomerName(selectedConversation, t("inbox.defaultFacebookCustomer"))}
                 onRetry={handleRetryMessage}
                 retrying={retryingMessageId === message.id}
               />
@@ -937,6 +1153,33 @@ export function InboxThreadDetail({
           </>
         )}
       </div>
+
+      {/* Superseded AI Draft Warning (INB-04): blocks accidental stale approval */}
+      {planFeaturesAdvancedAI && isDraftSuperseded && (
+        <div
+          role="status"
+          data-testid="superseded-draft-banner"
+          className="mx-4 rounded-t-lg border border-em-sunlight-600/30 bg-em-sunlight-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-em-sunlight-700"
+        >
+          <span className="flex items-center gap-1.5 font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {t("inbox.draftSuperseded")}
+          </span>
+          {onRegenerateDraft && (
+            <EmButton
+              variant="secondary"
+              data-testid="regenerate-superseded-draft"
+              disabled={regeneratingDraft}
+              loading={regeneratingDraft}
+              onClick={() => void onRegenerateDraft(heldAiMsg?.id ?? null)}
+              className="gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              {t("inbox.regenerateDraft")}
+            </EmButton>
+          )}
+        </div>
+      )}
 
       {/* AI Suggestion Panel */}
       {planFeaturesAdvancedAI && hasAiSuggestion && (
@@ -1012,8 +1255,43 @@ export function InboxThreadDetail({
             >
               {t("inbox.ignore")}
             </EmButton>
+            {onRegenerateDraft && (
+              <EmButton
+                variant="secondary"
+                data-testid="regenerate-draft-button"
+                onClick={() => void onRegenerateDraft(heldAiMsg?.id ?? null)}
+                disabled={sendingSuggestion || regeneratingDraft}
+                loading={regeneratingDraft}
+                className="justify-center gap-1.5"
+              >
+                <RefreshCw className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
+                {t("inbox.regenerateDraft")}
+              </EmButton>
+            )}
           </div>
         </div>
+      )}
+
+      {planFeaturesAdvancedAI
+        && !hasAiSuggestion
+        && !isDraftSuperseded
+        && !!customerSentAfterAgent
+        && selectedConversation.status !== "closed"
+        && onRegenerateDraft && (
+          <div className="mx-4 mb-1 flex justify-end">
+            <button
+              type="button"
+              data-testid="request-ai-draft-button"
+              disabled={regeneratingDraft}
+              onClick={() => void onRegenerateDraft(null)}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-em-border bg-em-bg-surface px-3 py-1 text-xs font-medium text-em-violet-700 hover:bg-em-violet-50 disabled:opacity-50 ${FOCUS_RING}`}
+            >
+              {regeneratingDraft
+                ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                : <Bot className="h-3.5 w-3.5" aria-hidden="true" />}
+              {t("inbox.draftWithAi")}
+            </button>
+          </div>
       )}
 
       {/* Composer — keyed per conversation (D-A3-6): switching threads remounts
@@ -1024,7 +1302,10 @@ export function InboxThreadDetail({
         selectedConversation={selectedConversation}
         is24hExpired={is24hExpired}
         is24hWarning={is24hWarning}
+        customerOptedOut={customerOptedOut}
         interactionChoicesEnabled={interactionChoicesEnabled}
+        externalInsertText={externalInsertText}
+        onExternalInsertConsumed={() => setExternalInsertText(null)}
         templates={templates}
         quickReplyTemplates={quickReplyTemplates}
         loadingTemplates={loadingTemplates}

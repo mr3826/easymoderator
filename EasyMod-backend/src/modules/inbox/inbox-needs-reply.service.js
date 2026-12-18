@@ -86,9 +86,60 @@ async function getNeedsReplyCount({
         }
     }
 
+    let resolveEffectiveModeForChannel = null;
     if (aiReplyMode === undefined) {
         const { getEffectiveAiReplyMode } = require('../shop/ai-reply-mode');
         aiReplyMode = await getEffectiveAiReplyMode(shopId);
+
+        // M05 INB-05: enrich with ADR-0013 per-Page overrides & emergency-stop
+        // when the shop automation resolver is available in runtime (gracefully
+        // falls back to shop-level aiReplyMode in isolated unit mocks).
+        try {
+            const { MetaChannelSettings, ShopAiSettings, Shop } = require('../entities');
+            const { resolveEffectiveAutomation } = require('../channel/effective-automation-mode');
+            if (typeof MetaChannelSettings?.findAll === 'function'
+                && typeof resolveEffectiveAutomation === 'function') {
+                const [shopAiSettings, shopRow] = await Promise.all([
+                    typeof ShopAiSettings?.findOne === 'function'
+                        ? ShopAiSettings.findOne({ where: { shop_id: shopId } }).catch(() => null)
+                        : null,
+                    typeof Shop?.findByPk === 'function'
+                        ? Shop.findByPk(shopId, { attributes: ['id', 'ai_emergency_stop_at', 'ai_emergency_stop_reason'] }).catch(() => null)
+                        : null,
+                ]);
+                let billingAiActive = true;
+                try {
+                    const { getBillingAiState } = require('../subscription/subscription.service');
+                    if (typeof getBillingAiState === 'function') {
+                        const billingState = await getBillingAiState(shopId);
+                        billingAiActive = billingState?.aiActive !== false;
+                    }
+                } catch {
+                    billingAiActive = true;
+                }
+                const effectiveShopSettings = shopAiSettings || { automation_mode: aiReplyMode };
+                resolveEffectiveModeForChannel = async (rows) => {
+                    const channelIds = [...new Set(rows.map((row) => row?.meta_channel_id).filter(Boolean).map(String))];
+                    const settingsRows = channelIds.length > 0
+                        ? await MetaChannelSettings.findAll({
+                            where: { channel_id: { [Op.in]: channelIds } },
+                        }).catch(() => [])
+                        : [];
+                    const settingsMap = new Map(settingsRows.map((row) => [String(row.channel_id), row]));
+                    return (channelId) => {
+                        if (billingAiActive === false) return 'MANUAL';
+                        const resolved = resolveEffectiveAutomation({
+                            shop: shopRow,
+                            shopAiSettings: effectiveShopSettings,
+                            channelSettings: channelId ? (settingsMap.get(String(channelId)) || null) : null,
+                        });
+                        return resolved?.mode || aiReplyMode;
+                    };
+                };
+            }
+        } catch {
+            resolveEffectiveModeForChannel = null;
+        }
     }
 
     // Open = not closed and not archived — the same terminal statuses the
@@ -110,6 +161,9 @@ async function getNeedsReplyCount({
 
     const rows = Array.isArray(conversations) ? conversations : [];
     const scanned = rows.length;
+    const modeForChannel = resolveEffectiveModeForChannel
+        ? await resolveEffectiveModeForChannel(rows)
+        : () => aiReplyMode;
 
     // ONE batched message read for the whole scanned set (no N+1).
     const messagesByConversation = new Map();
@@ -133,7 +187,7 @@ async function getNeedsReplyCount({
         const projection = deriveWorkflowProjection(
             conversation,
             messagesByConversation.get(conversation?.id) || [],
-            aiReplyMode,
+            modeForChannel(conversation?.meta_channel_id),
         );
         if (projection?.needs_merchant_reply === true) count += 1;
     }
