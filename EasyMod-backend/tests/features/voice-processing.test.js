@@ -79,12 +79,26 @@ jest.mock('../../src/middleware/auth.middleware', () => ({
   }),
   checkSubscriptionStatus: jest.fn((req, res, next) => next())
 }));
+jest.mock('../../src/middleware/shop-access.middleware', () => ({
+  verifyShopAccess: jest.fn((req, res, next) => next()),
+}));
+jest.mock('../../src/modules/entities', () => ({
+  Message: {
+    findOne: jest.fn(async ({ where }) => ({
+      id: where?.id || 'msg-123',
+      conversation_id: 'conv-123',
+    })),
+  },
+  Conversation: {},
+}));
 jest.mock('axios');
 
 // NOW require modules - they will get mocked versions
 const request = require('supertest');
 const express = require('express');
 const axios = require('axios');
+const claimGate = require('../../src/modules/commercial/claim-gate.service');
+const { Message } = require('../../src/modules/entities');
 
 // Import service for unit test mocking setup
 const voiceProcessingService = require('../../src/modules/ai/voice-processing.service');
@@ -191,9 +205,19 @@ function mockGeminiResponse(text, language = 'bengali') {
 // ============================================================================
 
 describe('Voice Processing - POST /transcribe [Unit Tests]', () => {
+  let claimSpy;
   beforeEach(() => {
     app = createTestApp();
     jest.clearAllMocks();
+    claimSpy = jest.spyOn(claimGate, 'renderClaim').mockReturnValue({
+      available: true,
+      render: 'ENABLED',
+      textKey: 'voice.transcription',
+    });
+    Message.findOne.mockImplementation(async ({ where }) => ({
+      id: where?.id || 'msg-123',
+      conversation_id: 'conv-123',
+    }));
     
     // CRITICAL: Set up mock implementations for all service functions
     // This fixes the issue where mocks weren't intercepting service calls
@@ -218,10 +242,33 @@ describe('Voice Processing - POST /transcribe [Unit Tests]', () => {
   });
 
   afterEach(() => {
+    if (claimSpy) claimSpy.mockRestore();
     jest.clearAllMocks();
   });
 
-  // ========== MOCK VERIFICATION TEST ==========
+  it('rejects transcription with 409 FEATURE_DISABLED when claim gate is closed', async () => {
+    claimSpy.mockReturnValueOnce({ available: false, render: 'HIDDEN', textKey: 'voice.transcription' });
+    const response = await request(app)
+      .post('/api/voice/transcribe')
+      .set('Authorization', mockToken)
+      .send({ messageId: 'msg-123', audioBase64: encodeAudioBase64('audio') });
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('FEATURE_DISABLED');
+    expect(voiceProcessingService.transcribeWithGemini).not.toHaveBeenCalled();
+  });
+
+  it('rejects transcription with 404 MESSAGE_NOT_FOUND for cross-tenant messageId', async () => {
+    Message.findOne.mockResolvedValueOnce(null);
+    const response = await request(app)
+      .post('/api/voice/transcribe')
+      .set('Authorization', mockToken)
+      .send({ messageId: 'msg-other-shop', audioBase64: encodeAudioBase64('audio') });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('MESSAGE_NOT_FOUND');
+    expect(voiceProcessingService.transcribeWithGemini).not.toHaveBeenCalled();
+  });
   it('[MOCK-VERIFICATION] should verify that service mock is properly intercepting calls', async () => {
     // This test verifies the mock is working before running real tests
     const testBuffer = Buffer.from('test-audio');
@@ -729,7 +776,7 @@ describe('Voice Processing - GET /config [Unit Tests]', () => {
     expect(response.body.data.supportedLanguages).toContain('english');
     expect(response.body.data.supportedLanguages).toContain('banglish');
     expect(response.body.data.supportedLanguages).toContain('auto');
-    expect(response.body.data.model).toBe('gemini-1.5-flash');
+    expect(response.body.data.model).toBe('gemini-2.5-flash');
     // ADR-0011: no per-minute charge exists under the delivered-order contract;
     // transcription is a gated claim, not a priced feature.
     expect(response.body.data.transcriptionChargePerMinute).toBeUndefined();
@@ -779,9 +826,19 @@ describe('Voice Processing - GET /config [Unit Tests]', () => {
 // ============================================================================
 
 describe('Voice Processing - E2E Tests [Minimal Mocking]', () => {
+  let claimSpy;
   beforeEach(() => {
     app = createTestApp();
     jest.clearAllMocks();
+    claimSpy = jest.spyOn(claimGate, 'renderClaim').mockReturnValue({
+      available: true,
+      render: 'ENABLED',
+      textKey: 'voice.transcription',
+    });
+    Message.findOne.mockImplementation(async ({ where }) => ({
+      id: where?.id || 'msg-123',
+      conversation_id: 'conv-123',
+    }));
     
     // E2E: Set up all mock implementations from the start
     voiceProcessingService.transcribeWithGemini = jest.fn(
@@ -812,6 +869,7 @@ describe('Voice Processing - E2E Tests [Minimal Mocking]', () => {
   });
 
   afterEach(() => {
+    if (claimSpy) claimSpy.mockRestore();
     jest.clearAllMocks();
   });
 

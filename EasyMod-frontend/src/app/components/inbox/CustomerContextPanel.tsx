@@ -47,9 +47,16 @@ interface Props {
   onClose?: () => void;
   /** Canonical PATCH result bubbled so the thread/list converge instantly. */
   onConversationChanged?: (updated: Conversation) => void;
+  /** M05 INB-12: open inline assisted order drawer without leaving chat. */
+  onOpenAssistedOrder?: () => void;
 }
 
-export default function CustomerContextPanel({ conversation, onClose, onConversationChanged }: Props) {
+export default function CustomerContextPanel({
+  conversation,
+  onClose,
+  onConversationChanged,
+  onOpenAssistedOrder,
+}: Props) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const customerId = conversation.customer_id ?? conversation.customer?.id ?? null;
@@ -229,12 +236,17 @@ export default function CustomerContextPanel({ conversation, onClose, onConversa
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-em-text-primary">{name}</p>
+            {(relationship.data?.customer?.phone || conversation.customer?.phone) && (
+              <p className="em-tabular truncate text-xs text-em-text-secondary" data-testid="context-customer-phone">
+                {relationship.data?.customer?.phone || conversation.customer?.phone}
+              </p>
+            )}
             <p className="text-xs text-em-text-secondary">
               {conversation.channel}
               {conversation.metaChannel?.displayName ? ` · ${conversation.metaChannel.displayName}` : ""}
               {conversation.updated_at ? ` · ${formatRelative(conversation.updated_at, i18n.language)}` : ""}
             </p>
-            <div className="mt-1 flex flex-wrap items-center gap-3">
+            <div className="mt-1 flex flex-wrap items-center gap-2">
               {customerId && (
                 <a
                   href={`/customers?customerId=${encodeURIComponent(customerId)}`}
@@ -247,6 +259,17 @@ export default function CustomerContextPanel({ conversation, onClose, onConversa
                   {t("inbox.context.viewProfile")}
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </a>
+              )}
+              {onOpenAssistedOrder && (
+                <button
+                  type="button"
+                  data-testid="inbox-assisted-order-open"
+                  onClick={onOpenAssistedOrder}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-em-violet-600 px-2.5 text-xs font-semibold text-white hover:bg-em-violet-700 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t("inbox.assistedOrder.quickOrder")}
+                </button>
               )}
               <button
                 type="button"
@@ -303,7 +326,59 @@ export default function CustomerContextPanel({ conversation, onClose, onConversa
                 <dd className="text-right tabular-nums">{d.summary.delivered_orders ?? d.summary.total_orders ?? 0}</dd>
                 <dt className="font-bn">{t("inbox.context.deliveredValue")}</dt>
                 <dd className="text-right tabular-nums">{formatMoney(d.summary.delivered_value ?? 0, i18n.language)}</dd>
+                <dt className="font-bn">{t("inbox.context.returnedOrders")}</dt>
+                <dd className="text-right tabular-nums" data-testid="context-returned-orders">
+                  {d.summary.returned_orders ?? 0}
+                </dd>
               </dl>
+              {d.contactability && (
+                <p className="text-xs text-em-text-secondary" data-testid="context-contactability">
+                  {d.contactability.window_open
+                    ? t("inbox.context.contactWindowOpen")
+                    : t(`customer360.contactability.${d.contactability.reason}`, {
+                        defaultValue: d.contactability.reason,
+                      })}
+                </p>
+              )}
+              {Array.isArray(d.orders) && d.orders.some((o) => o.link === "PHONE_MATCH" || o.phone_match_ambiguous) && (
+                <p
+                  role="status"
+                  data-testid="context-phone-match-warning"
+                  className="rounded-lg border border-em-sunlight-600/30 bg-em-sunlight-100 px-2.5 py-1.5 text-xs text-em-sunlight-700"
+                >
+                  {d.orders.some((o) => o.phone_match_ambiguous)
+                    ? t("inbox.context.phoneMatchAmbiguous")
+                    : t("inbox.context.phoneMatchUnverified")}
+                </p>
+              )}
+              {Array.isArray(d.opportunities) && d.opportunities.length > 0 && (
+                <div className="border-t border-em-border pt-2 space-y-1" data-testid="context-opportunity-history">
+                  <p className="text-xs font-semibold text-em-text-secondary">
+                    {t("inbox.context.opportunityHistory")}
+                  </p>
+                  <ul className="space-y-1">
+                    {d.opportunities.slice(0, 3).map((opp) => (
+                      <li key={opp.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate text-em-text-primary">
+                          {t(`customer360.opportunityStatus.${opp.status}`, { defaultValue: opp.status })}
+                          {opp.resolution_reason
+                            ? ` · ${t(`customer360.resolutionReasons.${opp.resolution_reason}`, { defaultValue: opp.resolution_reason })}`
+                            : ""}
+                        </span>
+                        {opp.converted_order_id && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/orders?orderId=${encodeURIComponent(opp.converted_order_id!)}`)}
+                            className="shrink-0 font-medium text-em-violet-700 hover:underline"
+                          >
+                            {t("inbox.context.openOrder")}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </PanelSection>
@@ -313,27 +388,36 @@ export default function CustomerContextPanel({ conversation, onClose, onConversa
         <PanelSection label={t("inbox.context.operations")} section={orders} empty={t("inbox.context.noOrders")}>
           {(rows) => (
             <ul className="space-y-1.5">
-              {rows.map((o) => (
-                <li key={o.id} className="flex items-center gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/orders?orderId=${encodeURIComponent(o.id)}`)}
-                    className="min-w-0 flex-1 truncate text-left font-medium text-em-text-primary hover:underline"
-                    data-testid="context-order-row"
-                  >
-                    {o.orderNumber} <span className="text-em-text-secondary">· {o.status}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`${t("inbox.context.openOrder")} ${o.orderNumber}`}
-                    onClick={() => navigate(`/orders?orderId=${encodeURIComponent(o.id)}`)}
-                    className="inline-flex min-h-11 min-w-11 items-center justify-center text-em-violet-700 hover:underline"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="sr-only">{t("inbox.context.openOrder")}</span>
-                  </button>
-                </li>
-              ))}
+              {rows.map((o) => {
+                const c360Order = relationship.data?.orders?.find((item) => item.id === o.id);
+                const isPhoneMatch = c360Order?.link === "PHONE_MATCH";
+                return (
+                  <li key={o.id} className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/orders?orderId=${encodeURIComponent(o.id)}`)}
+                      className="min-w-0 flex-1 truncate text-left font-medium text-em-text-primary hover:underline"
+                      data-testid="context-order-row"
+                    >
+                      {o.orderNumber} <span className="text-em-text-secondary">· {o.status}</span>
+                      {isPhoneMatch && (
+                        <span className="ml-1 rounded bg-em-sunlight-100 px-1 py-0.5 text-[11px] text-em-sunlight-700">
+                          {t("inbox.context.phoneMatchBadge")}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`${t("inbox.context.openOrder")} ${o.orderNumber}`}
+                      onClick={() => navigate(`/orders?orderId=${encodeURIComponent(o.id)}`)}
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center text-em-violet-700 hover:underline"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="sr-only">{t("inbox.context.openOrder")}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </PanelSection>

@@ -36,6 +36,7 @@ const mockController = {
     sendProductCard: jest.fn((_req, res) => res.status(201).json({ success: true })),
     approveAiDraft: jest.fn((_req, res) => res.status(200).json({ success: true })),
     dismissAiDraft: jest.fn((_req, res) => res.status(200).json({ success: true })),
+    regenerateAiDraft: jest.fn((_req, res) => res.status(201).json({ success: true })),
     markConversationRead: jest.fn((_req, res) => res.status(200).json({ success: true })),
 };
 
@@ -65,6 +66,7 @@ jest.mock('../conversation.validator', () => ({
     createMessage: {},
     sendProductCard: {},
     approveAiDraft: {},
+    regenerateAiDraft: {},
     conversationMessageAction: {},
     markConversationRead: {},
 }));

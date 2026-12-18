@@ -190,6 +190,245 @@ function buildAutomationByChannel(context, settingsRows) {
     return resolveFor;
 }
 
+const workflowEffectiveMode = (automation, automationContext) => (
+    automationContext?.billingAiActive === false
+        ? 'MANUAL'
+        : normalizeAiReplyMode(automation?.mode)
+);
+
+const BENGALI_DIGITS = Object.freeze({
+    '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+    '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+});
+
+const normalizeSearchDigits = (raw) => String(raw || '').replace(/[০-৯]/g, (ch) => BENGALI_DIGITS[ch] || ch);
+
+const buildSearchPhonePatterns = (rawQuery) => {
+    const normalized = normalizeSearchDigits(rawQuery).trim();
+    const digits = normalized.replace(/\D/g, '');
+    if (digits.length < 4) return [];
+    const variants = new Set([digits]);
+    if (digits.startsWith('8801') && digits.length >= 10) {
+        const local = `0${digits.slice(3)}`;
+        variants.add(local);
+        variants.add(`+${digits}`);
+        variants.add(digits.slice(3));
+    } else if (digits.startsWith('01') && digits.length >= 6) {
+        variants.add(`88${digits}`);
+        variants.add(`+88${digits}`);
+        variants.add(digits.slice(1));
+    } else if (digits.startsWith('1') && digits.length === 10) {
+        variants.add(`0${digits}`);
+        variants.add(`+880${digits}`);
+        variants.add(`880${digits}`);
+    }
+    return [...variants].map((v) => `%${v}%`);
+};
+
+const isCustomerOptedOut = (customer, channel) => {
+    if (!customer) return false;
+    const platformKey = channel === 'messenger' ? 'facebook' : channel;
+    const consent = customer.messaging_consent?.[platformKey];
+    return Boolean(consent && typeof consent === 'object' && consent.opted_out_at);
+};
+
+const latestCustomerInboundAt = (conversation, messages = []) => {
+    const meta = normalizeObject(conversation?.metadata);
+    const candidates = [];
+    if (meta.last_inbound_at) {
+        const ts = new Date(meta.last_inbound_at).getTime();
+        if (Number.isFinite(ts)) candidates.push(ts);
+    }
+    for (const msg of Array.isArray(messages) ? messages : []) {
+        if (msg?.sender !== 'customer') continue;
+        const ts = workflowTimestamp(msg);
+        if (Number.isFinite(ts)) candidates.push(ts);
+    }
+    if (!candidates.length) return null;
+    return new Date(Math.max(...candidates)).toISOString();
+};
+
+const projectActiveCheckoutSession = async (shopId, conversation) => {
+    if (!shopId || !conversation?.id) return null;
+    try {
+        const OrderSession = require('../order/order-session.entity');
+        if (!OrderSession || typeof OrderSession.findOne !== 'function') return null;
+        const orClauses = [{ conversation_id: conversation.id }];
+        if (conversation.customer_id) orClauses.push({ customer_id: conversation.customer_id });
+        const session = await OrderSession.findOne({
+            where: {
+                shop_id: shopId,
+                status: { [Op.in]: ['ACTIVE', 'SUSPENDED'] },
+                [Op.or]: orClauses,
+            },
+            order: [['last_activity_at', 'DESC']],
+        });
+        if (!session) return null;
+        if (session.expires_at && new Date(session.expires_at).getTime() <= Date.now()) return null;
+        const stepData = normalizeObject(session.step_data);
+        const cartLines = (Array.isArray(stepData.cart) && stepData.cart.length > 0)
+            ? stepData.cart
+            : (session.product_info && session.product_info.id
+                ? [{
+                    product_id: session.product_info.id,
+                    variant_id: session.product_info.variant_id || null,
+                    name: session.product_info.name || null,
+                    variant_label: session.product_info.variant_label || null,
+                    quantity: Number(session.product_info.quantity) || 1,
+                    price: Number(session.product_info.price) || 0,
+                }]
+                : []);
+        const itemsTotal = cartLines.reduce(
+            (sum, line) => sum + (Number(line.price) || 0) * (Number(line.quantity) || 1),
+            0,
+        );
+        const deliveryCharge = Number(stepData.delivery_charge || 0);
+        return {
+            id: session.id,
+            status: session.status,
+            current_step: session.current_step,
+            awaiting_resume: stepData.awaiting_resume || null,
+            suspended_reason: stepData.suspended_reason || null,
+            convertible: session.status === 'ACTIVE' && session.current_step === 'ORDER_SUMMARY',
+            lines: cartLines.map((line) => ({
+                product_id: line.product_id || line.id || null,
+                variant_id: line.variant_id || null,
+                name: line.name || null,
+                variant_label: line.variant_label || null,
+                quantity: Number(line.quantity) || 1,
+                unit_price: Number(line.price) || 0,
+            })),
+            items_total: itemsTotal,
+            delivery_charge: deliveryCharge,
+            grand_total: itemsTotal + deliveryCharge,
+            customer_name: stepData.name || null,
+            customer_phone: stepData.phone || null,
+            delivery_address: stepData.address || null,
+            expires_at: session.expires_at ? new Date(session.expires_at).toISOString() : null,
+            last_activity_at: session.last_activity_at ? new Date(session.last_activity_at).toISOString() : null,
+        };
+    } catch (_) {
+        return null;
+    }
+};
+
+const SEARCH_MATCH_CAP = 200;
+const NEEDS_REPLY_LIST_SCAN_CAP = 200;
+
+const findSearchMatchedConversations = async (shopId, rawQuery, { status, channel, meta_channel_id, customer_id } = {}) => {
+    const trimmed = String(rawQuery || '').trim();
+    if (!trimmed) return { ids: null, snippets: new Map(), matchTypes: new Map() };
+    const likeOp = sequelize?.getDialect?.() === 'postgres' ? Op.iLike : Op.like;
+    const normalized = normalizeSearchDigits(trimmed);
+    const textPatterns = [...new Set([`%${trimmed}%`, ...(normalized !== trimmed ? [`%${normalized}%`] : [])])];
+    const phonePatterns = buildSearchPhonePatterns(trimmed);
+
+    const baseConvWhere = { shop_id: shopId };
+    if (channel) baseConvWhere.channel = channel;
+    if (customer_id) baseConvWhere.customer_id = customer_id;
+    if (meta_channel_id) baseConvWhere.meta_channel_id = meta_channel_id;
+    if (status) baseConvWhere.status = status;
+
+    const customerOr = [
+        ...textPatterns.map((pattern) => ({ name: { [likeOp]: pattern } })),
+        ...textPatterns.map((pattern) => ({ phone: { [likeOp]: pattern } })),
+        ...phonePatterns.map((pattern) => ({ phone: { [likeOp]: pattern } })),
+    ];
+
+    const matchedIds = new Set();
+    const matchTypes = new Map();
+    const snippets = new Map();
+
+    const [titleMatches, customerMatches] = await Promise.all([
+        Conversation.findAll({
+            where: {
+                ...baseConvWhere,
+                [Op.or]: textPatterns.map((pattern) => ({ title: { [likeOp]: pattern } })),
+            },
+            attributes: ['id'],
+            order: [['updated_at', 'DESC']],
+            limit: SEARCH_MATCH_CAP,
+        }),
+        typeof Customer?.findAll === 'function'
+            ? Customer.findAll({
+                where: {
+                    shop_id: shopId,
+                    [Op.or]: customerOr,
+                },
+                attributes: ['id'],
+                limit: SEARCH_MATCH_CAP,
+            })
+            : [],
+    ]);
+
+    for (const row of titleMatches || []) {
+        matchedIds.add(row.id);
+        if (!matchTypes.has(row.id)) matchTypes.set(row.id, 'conversation');
+    }
+
+    const matchedCustomerIds = (customerMatches || []).map((c) => c.id).filter(Boolean);
+    if (matchedCustomerIds.length > 0) {
+        const byCustomer = await Conversation.findAll({
+            where: {
+                ...baseConvWhere,
+                customer_id: { [Op.in]: matchedCustomerIds },
+            },
+            attributes: ['id'],
+            order: [['updated_at', 'DESC']],
+            limit: SEARCH_MATCH_CAP,
+        });
+        for (const row of byCustomer || []) {
+            matchedIds.add(row.id);
+            if (!matchTypes.has(row.id)) matchTypes.set(row.id, 'customer');
+        }
+    }
+
+    // Bounded transcript-only message search (excludes unsent/dismissed AI drafts).
+    if (typeof Message?.findAll === 'function' && trimmed.length >= 2) {
+        const messageOr = [
+            ...textPatterns.map((pattern) => ({ content: { [likeOp]: pattern } })),
+            ...phonePatterns.map((pattern) => ({ content: { [likeOp]: pattern } })),
+        ];
+        const msgMatches = await Message.findAll({
+            where: {
+                [Op.and]: [
+                    { [Op.or]: messageOr },
+                    {
+                        [Op.or]: [
+                            { sender: { [Op.in]: ['customer', 'business'] } },
+                            {
+                                sender: 'ai',
+                                delivery_state: { [Op.in]: [MESSAGE_DELIVERY_STATES.SENT, MESSAGE_DELIVERY_STATES.DELIVERED] },
+                                provider_message_id: { [Op.ne]: null },
+                            },
+                        ],
+                    },
+                ],
+            },
+            include: [{
+                model: Conversation,
+                as: 'conversation',
+                required: true,
+                where: baseConvWhere,
+                attributes: ['id'],
+            }],
+            attributes: ['id', 'conversation_id', 'content', 'created_at'],
+            order: [['created_at', 'DESC']],
+            limit: SEARCH_MATCH_CAP,
+        });
+        for (const msg of msgMatches || []) {
+            if (!msg?.conversation_id) continue;
+            matchedIds.add(msg.conversation_id);
+            if (!matchTypes.has(msg.conversation_id)) matchTypes.set(msg.conversation_id, 'message');
+            if (!snippets.has(msg.conversation_id) && typeof msg.content === 'string') {
+                snippets.set(msg.conversation_id, msg.content.slice(0, 120));
+            }
+        }
+    }
+
+    return { ids: [...matchedIds], snippets, matchTypes };
+};
+
 const workflowTimestamp = (message) => {
     const value = message?.created_at ?? message?.createdAt;
     const timestamp = new Date(value).getTime();
@@ -727,15 +966,27 @@ class ConversationService {
 
     async getConversations(shopId, options = {}) {
         try {
-            const { page = 1, limit = 20, channel, customer_id, status } = options;
-            const offset = (page - 1) * limit;
+            const {
+                page = 1,
+                limit = 20,
+                channel,
+                customer_id,
+                status,
+                meta_channel_id,
+                needs_reply,
+                search,
+            } = options;
+            const parsedPage = Math.max(1, Number(page) || 1);
+            const parsedLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+            const offset = (parsedPage - 1) * parsedLimit;
+            const needsReplyOnly = needs_reply === true || needs_reply === 'true';
 
             const whereClause = { shop_id: shopId };
             if (channel) whereClause.channel = channel;
             if (customer_id) whereClause.customer_id = customer_id;
-            
+            if (meta_channel_id) whereClause.meta_channel_id = meta_channel_id;
+
             // Add status filter for conversation management
-            // Valid statuses: 'active', 'unanswered', 'pending_order', 'completed', 'followed_up'
             if (status) {
                 const validStatuses = [
                     'active',
@@ -749,19 +1000,56 @@ class ConversationService {
                 if (validStatuses.includes(status)) {
                     whereClause.status = status;
                 }
+            } else if (needsReplyOnly) {
+                whereClause.status = { [Op.notIn]: ['closed', 'archived'] };
+            }
+
+            let searchMeta = null;
+            if (typeof search === 'string' && search.trim().length > 0) {
+                searchMeta = await findSearchMatchedConversations(shopId, search, {
+                    status: typeof whereClause.status === 'string' ? whereClause.status : undefined,
+                    channel,
+                    meta_channel_id,
+                    customer_id,
+                });
+                if (!searchMeta.ids || searchMeta.ids.length === 0) {
+                    const automationContext = await loadShopAutomationContext(shopId);
+                    const aiReplyMode = normalizeAiReplyMode(automationContext.shopAiSettings.automation_mode);
+                    let interactionChoicesEnabled = false;
+                    try {
+                        const { isInteractionChoicesEnabled } = require('../pilot-features/pilot-features.service');
+                        if (typeof isInteractionChoicesEnabled === 'function') {
+                            interactionChoicesEnabled = (await isInteractionChoicesEnabled(shopId)) === true;
+                        }
+                    } catch (_) {
+                        interactionChoicesEnabled = false;
+                    }
+                    return {
+                        conversations: [],
+                        ai_reply_mode: aiReplyMode,
+                        interaction_choices: interactionChoicesEnabled,
+                        pagination: {
+                            total: 0,
+                            page: parsedPage,
+                            limit: parsedLimit,
+                            totalPages: 0,
+                        },
+                    };
+                }
+                whereClause.id = { [Op.in]: searchMeta.ids };
             }
 
             const [conversations, automationContext] = await Promise.all([
                 Conversation.findAndCountAll({
                     where: whereClause,
                     order: [['updated_at', 'DESC']],
-                    limit,
-                    offset,
+                    limit: needsReplyOnly ? NEEDS_REPLY_LIST_SCAN_CAP : parsedLimit,
+                    offset: needsReplyOnly ? 0 : offset,
                     include: [
                         {
                             model: Customer,
                             as: 'customer',
-                            attributes: ['id', 'name', 'phone', 'channel_user_id']
+                            attributes: ['id', 'name', 'phone', 'channel_user_id', 'messaging_consent']
                         },
                         {
                             model: MetaChannel,
@@ -839,8 +1127,10 @@ class ConversationService {
                 conversations.rows.map((row) => row.customer_id),
             );
 
-            const mappedConversations = conversations.rows.map((row) => {
+            let mappedConversations = conversations.rows.map((row) => {
                 const automation = resolveAutomation(row.meta_channel_id);
+                const rowMessages = messagesByConversation.get(row.id) || [];
+                const effectiveModeForWorkflow = workflowEffectiveMode(automation, automationContext);
                 return {
                     ...this.mapConversation(row),
                     suggestionCount: suggestionCounts.get(row.id) || 0,
@@ -852,13 +1142,24 @@ class ConversationService {
                     mode_source: automation.modeSource,
                     emergency_stop: { ...automationContext.emergencyStop },
                     billing_ai_active: automationContext.billingAiActive,
+                    last_inbound_at: latestCustomerInboundAt(row, rowMessages),
+                    customer_opted_out: isCustomerOptedOut(row.customer, row.channel),
+                    ...(searchMeta?.snippets?.has(row.id) ? { matchSnippet: searchMeta.snippets.get(row.id) } : {}),
                     ...deriveWorkflowProjection(
                         row,
-                        messagesByConversation.get(row.id) || [],
-                        aiReplyMode,
+                        rowMessages,
+                        effectiveModeForWorkflow,
                     ),
                 };
             });
+
+            let effectiveTotal = conversations.count;
+            if (needsReplyOnly) {
+                mappedConversations = mappedConversations.filter((item) => item.needs_merchant_reply === true);
+                effectiveTotal = mappedConversations.length;
+                mappedConversations = mappedConversations.slice(offset, offset + parsedLimit);
+            }
+
             const assigneeNames = await this.loadAssigneeNames(mappedConversations.map((m) => m.assignee_id));
             for (const m of mappedConversations) m.assignee = assigneeNames.get(String(m.assignee_id)) || null;
 
@@ -877,10 +1178,10 @@ class ConversationService {
                 ai_reply_mode: aiReplyMode,
                 interaction_choices: interactionChoicesEnabled,
                 pagination: {
-                    total: conversations.count,
-                    page,
-                    limit,
-                    totalPages: Math.ceil(conversations.count / limit)
+                    total: effectiveTotal,
+                    page: parsedPage,
+                    limit: parsedLimit,
+                    totalPages: Math.ceil(effectiveTotal / parsedLimit)
                 }
             };
         } catch (error) {
@@ -946,15 +1247,25 @@ class ConversationService {
                 automationContext,
                 detailSettingsRow ? [detailSettingsRow] : [],
             )(detailChannelId);
-            const opportunitiesByCustomer = await liveOpportunityMap(shopId, [conversation.customer_id]);
+            const [opportunitiesByCustomer, activeCheckoutSession] = await Promise.all([
+                liveOpportunityMap(shopId, [conversation.customer_id]),
+                projectActiveCheckoutSession(shopId, conversation),
+            ]);
             const detail = {
                 ...this.mapConversation(conversation),
-                ...deriveWorkflowProjection(conversation, messages || [], aiReplyMode),
+                ...deriveWorkflowProjection(
+                    conversation,
+                    messages || [],
+                    workflowEffectiveMode(detailAutomation, automationContext),
+                ),
                 open_opportunity: opportunitiesByCustomer.get(conversation.customer_id) || null,
                 effective_ai_reply_mode: detailAutomation.mode,
                 mode_source: detailAutomation.modeSource,
                 emergency_stop: { ...automationContext.emergencyStop },
                 billing_ai_active: automationContext.billingAiActive,
+                last_inbound_at: latestCustomerInboundAt(conversation, messages || []),
+                customer_opted_out: isCustomerOptedOut(conversation.customer, conversation.channel),
+                active_checkout_session: activeCheckoutSession,
             };
             if (detail.assignee_id) {
                 const names = await this.loadAssigneeNames([detail.assignee_id]);
@@ -1024,14 +1335,16 @@ class ConversationService {
                 .filter(isReviewableSuggestion)
                 .filter((message) => isCurrentTurnSuggestion(message, projectionRows))
                 .map((message) => mapMessage(message, shopId));
-            const [messages, suggestions] = await Promise.all([
+            const [messages, suggestions, activeCheckoutSession] = await Promise.all([
                 markMissingAttachments(transcriptMessages),
                 markMissingAttachments(projectedSuggestions),
+                projectActiveCheckoutSession(shopId, conversation),
             ]);
 
             return {
                 messages,
                 suggestions,
+                active_checkout_session: activeCheckoutSession,
                 pagination: {
                     total: results.count,
                     page,
@@ -1259,6 +1572,65 @@ class ConversationService {
                 error.statusCode = 409;
                 error.code = 'DRAFT_NOT_APPROVABLE';
                 throw error;
+            }
+
+            // M05 INB-04: prevent accidental approval of drafts superseded by a
+            // newer customer message or a newer confirmed outbound answer.
+            if (typeof Message.findAll === 'function') {
+                const turnRows = await Message.findAll({
+                    where: { conversation_id: conversationId },
+                    attributes: [
+                        'id',
+                        'conversation_id',
+                        'sender',
+                        'created_at',
+                        'delivery_state',
+                        'delivery_source',
+                        'provider_message_id',
+                        'metadata',
+                    ],
+                    order: [['created_at', 'DESC'], ['id', 'DESC']],
+                    limit: CURRENT_TURN_PROJECTION_LIMIT,
+                    transaction,
+                }) || [];
+                const candidateAt = workflowTimestamp(candidate);
+                const hasNewerCustomerMessage = Number.isFinite(candidateAt) && turnRows.some((row) => (
+                    row.sender === 'customer'
+                    && Number.isFinite(workflowTimestamp(row))
+                    && workflowTimestamp(row) > candidateAt
+                ));
+                if (turnRows.length > 0 && (hasNewerCustomerMessage || !isCurrentTurnSuggestion(candidate, turnRows))) {
+                    const supersededAt = new Date().toISOString();
+                    const supersededMeta = {
+                        ...normalizeObject(candidate.metadata),
+                        delivered: false,
+                        delivery_status: 'dismissed',
+                        delivery_state: MESSAGE_DELIVERY_STATES.DISMISSED,
+                        suggestion_visibility: SUGGESTION_VISIBILITY.HIDDEN_DISMISSED,
+                        held_reason: 'newer_customer_message',
+                        dismissed_at: supersededAt,
+                        dismissed_by_newer_customer_message: true,
+                    };
+                    await candidate.update({
+                        metadata: supersededMeta,
+                        delivery_state: MESSAGE_DELIVERY_STATES.DISMISSED,
+                    }, { transaction });
+                    await transaction.commit();
+                    sseManager.emit(shopId, 'message_delivery_updated', {
+                        conversation_id: conversationId,
+                        message_id: candidate.id,
+                        metadata: mapMessage(candidate, shopId).metadata,
+                        delivery_state: MESSAGE_DELIVERY_STATES.DISMISSED,
+                        delivery_source: candidate.delivery_source || supersededMeta.delivery_source || 'AI_DRAFT',
+                        content: candidate.content || null,
+                        sender: 'ai',
+                        created_at: candidate.created_at || null,
+                    });
+                    const error = new Error('This AI draft was superseded by newer conversation activity. Regenerate a fresh draft or send a manual reply.');
+                    error.statusCode = 409;
+                    error.code = 'DRAFT_SUPERSEDED';
+                    throw error;
+                }
             }
 
             const approvedContent = content === undefined || content === null
@@ -1511,6 +1883,7 @@ class ConversationService {
                 && state !== MESSAGE_DELIVERY_STATES.FAILED
                 && metadata.provider_send_attempted !== true;
         });
+        let totalUpdated = 0;
         await Promise.all(pending.map(async (message) => {
             const metadata = {
                 ...normalizeObject(message.metadata),
@@ -1532,7 +1905,13 @@ class ConversationService {
                         id: message.id,
                         conversation_id: conversationId,
                         sender: 'ai',
-                        delivery_state: MESSAGE_DELIVERY_STATES.SEND_PENDING,
+                        delivery_state: {
+                            [Op.in]: [
+                                MESSAGE_DELIVERY_STATES.SEND_PENDING,
+                                MESSAGE_DELIVERY_STATES.DRAFT_READY,
+                                MESSAGE_DELIVERY_STATES.GENERATING,
+                            ],
+                        },
                         provider_message_id: null,
                         [Op.and]: [
                             literal(`(metadata->>'provider_send_attempted') IS DISTINCT FROM 'true'`),
@@ -1548,6 +1927,7 @@ class ConversationService {
                 updatedCount = 1;
             }
             if (updatedCount !== 1) return;
+            totalUpdated += 1;
             message.delivery_state = MESSAGE_DELIVERY_STATES.HELD;
             message.metadata = metadata;
             sseManager.emit(shopId, 'message_delivery_updated', {
@@ -1561,7 +1941,146 @@ class ConversationService {
                 created_at: message.created_at || null,
             });
         }));
-        return pending.length;
+        return totalUpdated;
+    }
+
+    async regenerateAiDraft(conversationId, shopId, { actorId = null, dismissMessageId = null } = {}) {
+        const conversation = await Conversation.findOne({
+            where: { id: conversationId, shop_id: shopId },
+            include: [{ model: Customer, as: 'customer' }],
+        });
+        if (!conversation) {
+            throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+        }
+        if (['closed', 'archived'].includes(conversation.status)) {
+            throw new AppError('Cannot regenerate an AI draft on a closed conversation', 409, 'CONVERSATION_CLOSED');
+        }
+
+        const { loadPendingCustomerTurn } = require('../../jobs/burst-coalescer');
+        const pendingTurn = await loadPendingCustomerTurn(conversationId);
+        if (!pendingTurn || !pendingTurn.messages?.length) {
+            throw new AppError(
+                'No unanswered customer message to draft a reply for',
+                409,
+                'NO_UNANSWERED_CUSTOMER_TURN',
+            );
+        }
+
+        // Dismiss any prior reviewable suggestion on this conversation so only
+        // the freshly regenerated draft remains active for the turn.
+        if (dismissMessageId) {
+            await this.dismissAiDraft(conversationId, shopId, dismissMessageId, actorId).catch(() => {});
+        }
+        const existingRows = typeof Message.findAll === 'function'
+            ? (await Message.findAll({
+                where: { conversation_id: conversationId, sender: 'ai' },
+                order: [['created_at', 'DESC']],
+                limit: 30,
+            }) || [])
+            : [];
+        for (const row of existingRows) {
+            if (!isReviewableSuggestion(row)) continue;
+            await this.dismissAiDraft(conversationId, shopId, row.id, actorId).catch(() => {});
+        }
+
+        const ConversationStateService = require('./conversation-state-standalone.service');
+        const AIChatbotController = require('./ai-chatbot.controller');
+        const grounding = require('../ai/grounding');
+        const shopService = require('../shop/shop.service');
+
+        const combinedText = pendingTurn.combinedText || (pendingTurn.imageUrls?.length ? '[image]' : '');
+        const recentHistoryRows = await Message.findAll({
+            where: { conversation_id: conversationId },
+            order: [['created_at', 'DESC']],
+            limit: 12,
+        });
+        const conversationHistory = (recentHistoryRows || [])
+            .reverse()
+            .filter((m) => m.sender === 'customer' || m.sender === 'business' || isProviderConfirmed(m))
+            .map((m) => ({
+                role: m.sender === 'customer' ? 'user' : 'assistant',
+                content: m.content || '',
+                sender: m.sender,
+                created_at: m.created_at,
+            }));
+
+        const detectedLanguage = ConversationStateService.detectLanguage(combinedText || 'hello');
+        const entities = ConversationStateService.extractEntities(combinedText || '');
+        const shopAiSettings = await shopService.getShopAiSettings(shopId).catch(() => ({ ...DEFAULT_AI_SETTINGS }));
+        const draftSettings = {
+            ...DEFAULT_AI_SETTINGS,
+            ...(shopAiSettings || {}),
+            // Draft regeneration NEVER auto-sends or auto-mutates.
+            automation_mode: 'DRAFT',
+            draft_orders_only: true,
+        };
+
+        const intentResult = await AIChatbotController.processNewIntent(
+            combinedText || '[image]',
+            conversationHistory,
+            entities,
+            detectedLanguage,
+            draftSettings,
+            {
+                shop_id: shopId,
+                conversation_id: conversation.id,
+                customer_id: conversation.customer_id,
+                customer_channel_id: conversation.customer?.channel_user_id || null,
+                platform: conversation.channel === 'messenger' ? 'facebook' : (conversation.channel || 'facebook'),
+                meta_channel_id: conversation.meta_channel_id || null,
+                conversation_history: conversationHistory,
+                active_order_session: null,
+            },
+            pendingTurn.imageUrls || [],
+            null,
+        );
+
+        const verdict = grounding.evaluateCandidate({
+            candidate: intentResult?.response,
+            intent: intentResult?.intent || intentResult?.intentId || null,
+            language: detectedLanguage,
+            sourceReferences: intentResult?.sourceReferences || null,
+            evidence: intentResult?.groundingEvidence || intentResult?.evidence || null,
+            deterministic: intentResult?.deterministic === true,
+        });
+
+        const draftText = String(verdict?.finalResponse || intentResult?.response || '').trim();
+        if (!draftText) {
+            throw new AppError('AI could not generate a grounded draft for this turn', 503, 'DRAFT_GENERATION_UNAVAILABLE');
+        }
+
+        const draftMetadata = {
+            delivered: false,
+            delivery_status: 'held',
+            delivery_state: MESSAGE_DELIVERY_STATES.DRAFT_READY,
+            delivery_source: 'AI_DRAFT',
+            held_reason: 'draft_mode',
+            suggestion_visibility: SUGGESTION_VISIBILITY.VISIBLE_MERCHANT_REQUESTED,
+            logical_turn_id: pendingTurn.logicalTurnId,
+            regenerated_by_user_id: actorId || null,
+            regenerated_at: new Date().toISOString(),
+            ...(verdict?.replyEvidence ? { reply_evidence: verdict.replyEvidence } : {}),
+        };
+
+        const created = await Message.create({
+            conversation_id: conversationId,
+            content: draftText,
+            sender: 'ai',
+            ai_suggestion: draftText,
+            ai_confidence: typeof intentResult?.confidence === 'number' ? intentResult.confidence : null,
+            source_references: intentResult?.sourceReferences || null,
+            delivery_state: MESSAGE_DELIVERY_STATES.DRAFT_READY,
+            delivery_source: 'AI_DRAFT',
+            provider_message_id: null,
+            metadata: draftMetadata,
+        });
+
+        const projected = mapMessage(created, shopId);
+        sseManager.emit(shopId, 'new_message', {
+            conversation_id: conversationId,
+            message: projected,
+        });
+        return projected;
     }
 
     async updateConversation(conversationId, shopId, updates, opts = {}) {
@@ -1841,26 +2360,56 @@ class ConversationService {
                     created_at: message.created_at || null,
                 });
             }
-            const aiReplyMode = await getEffectiveAiReplyMode(shopId);
-            const messages = typeof Message.findAll === 'function'
-                ? await Message.findAll({
-                    where: { conversation_id: conversationId },
-                    attributes: [
-                        'id',
-                        'conversation_id',
-                        'sender',
-                        'created_at',
-                        'delivery_state',
-                        'delivery_source',
-                        'provider_message_id',
-                        'metadata',
-                    ],
-                })
-                : [];
+            if (updates.hitl === true) {
+                try {
+                    const { cancelBurstFlush } = require('../../jobs/burst-coalescer');
+                    if (typeof cancelBurstFlush === 'function') {
+                        await cancelBurstFlush(conversationId).catch(() => {});
+                    }
+                } catch (_) { /* best-effort queue cancellation on takeover */ }
+            }
+            const [automationContext, messages] = await Promise.all([
+                loadShopAutomationContext(shopId),
+                typeof Message.findAll === 'function'
+                    ? Message.findAll({
+                        where: { conversation_id: conversationId },
+                        attributes: [
+                            'id',
+                            'conversation_id',
+                            'sender',
+                            'created_at',
+                            'delivery_state',
+                            'delivery_source',
+                            'provider_message_id',
+                            'metadata',
+                        ],
+                    })
+                    : [],
+            ]);
+            let channelSettingsRow = null;
+            const channelIdForUpdate = result.conversation.meta_channel_id || null;
+            if (channelIdForUpdate && typeof MetaChannelSettings?.findOne === 'function') {
+                channelSettingsRow = await MetaChannelSettings.findOne({
+                    where: { channel_id: channelIdForUpdate },
+                }).catch(() => null);
+            }
+            const updateAutomation = buildAutomationByChannel(
+                automationContext,
+                channelSettingsRow ? [channelSettingsRow] : [],
+            )(channelIdForUpdate);
             const finalShape = {
                 ...this.mapConversation(result.conversation),
                 hitl: result.conversation.hitl,
-                ...deriveWorkflowProjection(result.conversation, messages || [], aiReplyMode),
+                effective_ai_reply_mode: updateAutomation.mode,
+                mode_source: updateAutomation.modeSource,
+                emergency_stop: { ...automationContext.emergencyStop },
+                billing_ai_active: automationContext.billingAiActive,
+                last_inbound_at: latestCustomerInboundAt(result.conversation, messages || []),
+                ...deriveWorkflowProjection(
+                    result.conversation,
+                    messages || [],
+                    workflowEffectiveMode(updateAutomation, automationContext),
+                ),
                 ...(result.resolutionOutcome ? { resolution_outcome: result.resolutionOutcome } : {}),
             };
             if (finalShape.assignee_id) {
@@ -2008,78 +2557,51 @@ class ConversationService {
      * - Uses indexed columns for performance
      */
     async searchConversations(shopId, query, options = {}) {
-        const { limit = 20, page = 1 } = options;
-        const offset = (page - 1) * limit;
+        const parsedLimit = Math.min(100, Math.max(1, Number(options.limit) || 20));
+        const parsedPage = Math.max(1, Number(options.page) || 1);
+        const offset = (parsedPage - 1) * parsedLimit;
 
-        if (!query || query.trim().length < 2) {
+        if (!query || String(query).trim().length < 2) {
             throw new Error('Search query must be at least 2 characters');
         }
 
-        const like = `%${query.trim()}%`;
-
-        // Search conversations by customer name/phone/title
-        const conversationMatches = await Conversation.findAll({
-            where: {
-                shop_id: shopId,
-                [Op.or]: [
-                    { title: { [Op.like]: like } }
-                ]
-            },
-            include: [{ model: Customer, as: 'customer' }],
-            order: [['created_at', 'DESC']]
-            // Note: Don't apply limit/offset here — merge first, paginate after
-        });
-
-        // Search message content across ALL messages in this shop's conversations
-        const messageMatches = await Message.findAll({
-            where: { content: { [Op.like]: like } },
-            include: [{
-                model: Conversation,
-                as: 'conversation',
-                where: { shop_id: shopId },
-                include: [{ model: Customer, as: 'customer' }]
-            }],
-            order: [['created_at', 'DESC']]
-            // Note: Don't apply limit/offset here — merge first, paginate after
-        });
-
-        // Merge results, deduplicate by conversation_id
-        const seen = new Set();
-        const results = [];
-
-        for (const conv of conversationMatches) {
-            if (!seen.has(conv.id)) {
-                seen.add(conv.id);
-                results.push({ ...this.mapConversation(conv), matchType: 'conversation' });
-            }
+        const matched = await findSearchMatchedConversations(shopId, query);
+        if (!matched.ids || matched.ids.length === 0) {
+            return {
+                results: [],
+                pagination: {
+                    total: 0,
+                    page: parsedPage,
+                    limit: parsedLimit,
+                    totalPages: 0,
+                    hasMore: false,
+                },
+                query,
+            };
         }
 
-        for (const msg of messageMatches) {
-            const conv = msg.conversation;
-            if (conv && !seen.has(conv.id)) {
-                seen.add(conv.id);
-                results.push({
-                    ...this.mapConversation(conv),
-                    matchType: 'message',
-                    matchSnippet: msg.content?.slice(0, 120)
-                });
-            }
-        }
-
-        // FIX BUG #2: Apply pagination AFTER merging to ensure proper page navigation
-        const totalResults = results.length;
-        const paginatedResults = results.slice(offset, offset + limit);
+        const listed = await this.getConversations(shopId, {
+            page: parsedPage,
+            limit: parsedLimit,
+            search: query,
+        });
+        const enriched = (listed.conversations || []).map((conv) => ({
+            ...conv,
+            matchType: matched.matchTypes.get(conv.id) || 'conversation',
+            ...(matched.snippets.has(conv.id) ? { matchSnippet: matched.snippets.get(conv.id) } : {}),
+        }));
+        const totalResults = listed.pagination?.total ?? enriched.length;
 
         return {
-            results: paginatedResults,
+            results: enriched,
             pagination: {
                 total: totalResults,
-                page,
-                limit,
-                totalPages: Math.ceil(totalResults / limit),
-                hasMore: offset + limit < totalResults
+                page: parsedPage,
+                limit: parsedLimit,
+                totalPages: Math.ceil(totalResults / parsedLimit),
+                hasMore: offset + parsedLimit < totalResults,
             },
-            query
+            query,
         };
     }
 
@@ -2244,3 +2766,7 @@ module.exports = new ConversationService();
 // Inbox verdict instead of re-deriving it. No restructuring, no behavior
 // change for the class instance contract.
 module.exports.deriveWorkflowProjection = deriveWorkflowProjection;
+module.exports.loadShopAutomationContext = loadShopAutomationContext;
+module.exports.buildAutomationByChannel = buildAutomationByChannel;
+module.exports.normalizeSearchDigits = normalizeSearchDigits;
+module.exports.buildSearchPhonePatterns = buildSearchPhonePatterns;

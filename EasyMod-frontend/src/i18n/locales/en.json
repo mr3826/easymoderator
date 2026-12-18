@@ -1987,7 +1987,28 @@
       "quickReplyMessage": "Quick reply message",
       "quickReplyName": "Quick reply name",
       "searchQuickReplies": "Search quick replies",
-      "sendProductCard": "Send product card"
+      "sendProductCard": "Send product card",
+      "selectVariant": "Variants",
+      "insertProductDetails": "Insert product details into reply",
+      "insertShort": "Insert",
+      "noActiveVariants": "No active variants available.",
+      "unsupportedFileType": "Messenger cannot send this file type. Use an image, PDF, document, CSV, or text file.",
+      "fileTooLarge": "Attachment must be 25MB or smaller for Messenger.",
+      "uploading": "Uploading",
+      "removeAttachment": "Remove attachment",
+      "noQuickRepliesHint": "No quick replies yet. Save common delivery, payment, and order answers here.",
+      "closeProductPicker": "Close product picker",
+      "closeQuickReplyManager": "Close quick reply manager",
+      "categoryPlaceholder": "Category",
+      "createTemplate": "Create",
+      "defaultCategory": "Quick Reply",
+      "templateRequiredFields": "Add a quick reply name and message before saving.",
+      "templateSaved": "Quick reply saved.",
+      "templateSaveFailed": "Quick reply could not be saved.",
+      "templateDeleted": "Quick reply deleted.",
+      "templateDeleteFailed": "Quick reply could not be deleted.",
+      "editTemplateAria": "Edit {{name}}",
+      "deleteTemplateAria": "Delete {{name}}"
     },
     "confidence": "Confidence: {{percent}}%",
     "confidenceSignal": {
@@ -2054,7 +2075,13 @@
       "tagsNoVocabulary": "No tags defined yet — ask an owner/admin to create some.",
       "title": "Customer context",
       "unavailable": "Some details couldn't load just now.",
-      "viewProfile": "View customer profile"
+      "viewProfile": "View customer profile",
+      "returnedOrders": "Previous returns",
+      "contactWindowOpen": "24h Messenger window open",
+      "phoneMatchBadge": "Phone match",
+      "phoneMatchUnverified": "Some orders matched by phone number only — confirm identity before relying on them.",
+      "phoneMatchAmbiguous": "Shared phone number detected across multiple customers — phone-matched orders are unverified.",
+      "opportunityHistory": "Sales opportunity history"
     },
     "conversationKeptOpen": "A newer customer message kept this conversation open",
     "conversationResolved": "Conversation marked as resolved",
@@ -2092,7 +2119,11 @@
       "rateLimited": "Too many requests — please wait a moment and try again.",
       "resolveFailed": "Failed to resolve conversation",
       "sendMessage": "Failed to send message. Please try again.",
-      "updateMode": "Failed to update conversation mode"
+      "updateMode": "Failed to update conversation mode",
+      "optedOutDisabled": "This customer has opted out of Messenger messages.",
+      "sendSuggestionFailed": "Failed to send AI suggestion.",
+      "retryFailed": "Retry failed.",
+      "regenerateDraft": "Could not regenerate AI draft."
     },
     "evidence": {
       "conversation": "Conversation",
@@ -2280,7 +2311,74 @@
     },
     "windowClosingSoon": "Time to reply directly to this customer is almost up — reply now.",
     "windowExpired": "This customer messaged over 24h ago. Direct Messenger replies are blocked until the customer messages again.",
-    "windowWarning": "The Messenger reply window is closing soon. Reply only if this is part of the active customer conversation."
+    "windowWarning": "The Messenger reply window is closing soon. Reply only if this is part of the active customer conversation.",
+    "tabArchived": "Archived",
+    "pageFilterLabel": "Filter by Facebook Page",
+    "allPages": "All connected Pages",
+    "backToConversations": "Back to conversations",
+    "defaultFacebookCustomer": "Facebook customer",
+    "replyingTo": "Replying to",
+    "optedOutBanner": "This customer opted out of Messenger replies. Respect their preference and do not send messages.",
+    "optedOutPlaceholder": "Customer opted out of Messenger messages",
+    "draftSuperseded": "A newer customer message arrived after this AI draft. Regenerate a fresh draft or reply manually.",
+    "regenerateDraft": "Regenerate draft",
+    "draftWithAi": "Draft with AI",
+    "draftRegenerated": "Fresh AI draft ready for review.",
+    "sender": {
+      "aiAssistant": "AI Assistant",
+      "you": "You"
+    },
+    "media": {
+      "imageTag": "[Image]",
+      "fileTag": "[File]",
+      "fileTagWithName": "[File: {{name}}]",
+      "previousMessage": "a previous Messenger message",
+      "inlineImage": "Inline image",
+      "video": "Video",
+      "voiceMessage": "Voice message",
+      "voiceUnavailable": "Voice message unavailable or expired",
+      "sticker": "Sticker",
+      "attachment": "Attachment",
+      "open": "Open",
+      "downloadFile": "Download file"
+    },
+    "handoff": {
+      "insertInReply": "Insert in reply"
+    },
+    "opportunity": {
+      "variantDetail": "Detail: {{detail}}",
+      "checkoutStep": "Checkout step: {{step}}"
+    },
+    "checkout": {
+      "inProgress": "AI checkout in progress",
+      "suspended": "Checkout paused for human follow-up",
+      "pausedForQuestion": "Checkout paused while answering question",
+      "converted": "Order created from chat cart.",
+      "convertFailed": "Could not convert chat cart to an order. Try again."
+    },
+    "assistedOrder": {
+      "title": "Quick Order in Chat",
+      "quickOrder": "Quick Order",
+      "productsLabel": "Products & Variants",
+      "addItem": "Add",
+      "addBaseProduct": "Add product",
+      "decreaseQty": "Decrease quantity",
+      "increaseQty": "Increase quantity",
+      "removeItem": "Remove item",
+      "customerName": "Customer name",
+      "customerPhone": "Phone number",
+      "deliveryAddress": "Delivery address",
+      "deliveryFee": "Delivery charge (৳)",
+      "paymentMethod": "Payment method",
+      "paymentCod": "Cash on Delivery (COD)",
+      "note": "Order note (optional)",
+      "subtotal": "Items subtotal",
+      "grandTotal": "Confirmed total",
+      "confirmOrder": "Create order",
+      "missingFields": "Add at least one item plus customer name, phone, and delivery address.",
+      "created": "Order {{orderNumber}} created.",
+      "failed": "Could not create order. Check stock and customer details."
+    }
   },
   "landing": {
     "cta": {

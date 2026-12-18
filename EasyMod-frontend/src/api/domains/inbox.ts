@@ -39,6 +39,51 @@ export async function convertCheckoutSession(sessionId: string): Promise<void> {
   await httpClient.post(`/api/order-session/${encodeURIComponent(sessionId)}/merchant-convert`, {});
 }
 
+export interface InboxAssistedOrderPayload {
+  customer_id?: string;
+  conversation_id: string;
+  meta_channel_id?: string | null;
+  channel: string;
+  customer_name: string;
+  customer_phone: string;
+  delivery_address: string;
+  delivery_fee: number;
+  payment_method: 'COD' | 'bkash' | 'nagad';
+  note?: string;
+  items: Array<{
+    product_id: string;
+    variant_id?: string;
+    quantity: number;
+    price: number;
+  }>;
+}
+
+export interface InboxAssistedOrderResult {
+  id: string;
+  order_number?: string;
+  orderNumber?: string;
+  total?: number;
+}
+
+/**
+ * M05 INB-12: submit an assisted order from inside Inbox directly to the
+ * authoritative M08 order engine (`POST /api/order`) with idempotency.
+ */
+export async function createInboxAssistedOrder(
+  payload: InboxAssistedOrderPayload,
+  idempotencyKey: string,
+): Promise<InboxAssistedOrderResult> {
+  const response: AxiosResponse<ApiResponse<InboxAssistedOrderResult>> = await httpClient.post(
+    '/api/order',
+    payload,
+    {
+      headers: { 'Idempotency-Key': idempotencyKey },
+      __noRetry: true,
+    },
+  );
+  return response.data.data;
+}
+
 export async function getInboxActions(view: InboxActionView = 'attention'): Promise<InboxActionsResult> {
   try {
     const response: AxiosResponse<ApiResponse<InboxActionsResponse>> = await httpClient.get(

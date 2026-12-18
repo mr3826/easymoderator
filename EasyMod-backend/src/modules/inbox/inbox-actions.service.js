@@ -42,6 +42,14 @@ async function getInboxActions(shopId, { now = Date.now(), view = 'attention', a
     ).catch(() => { partial = true; return []; });
 
     const convIds = shopConversations.map((c) => c.id);
+    const activeConvIds = shopConversations
+        .filter((c) => !['closed', 'archived'].includes(c.status))
+        .map((c) => c.id);
+    const hitlConvIds = new Set(
+        shopConversations
+            .filter((c) => c.hitl === true && c.status === 'active')
+            .map((c) => String(c.id)),
+    );
     const convMeta = new Map(shopConversations.map((c) => [String(c.id), c]));
 
     // Bucket 1 — customer explicitly needs a human (HITL open, incl. P+04
@@ -77,30 +85,47 @@ async function getInboxActions(shopId, { now = Date.now(), view = 'attention', a
 
     // Bucket 2 — a committed business action whose customer acknowledgment
     // failed / awaits reconciliation (FAILED sends w/ executed-mutation meta,
-    // plus outbox rows needing reconciliation).
+    // failed manual sends on open threads, plus outbox rows needing reconciliation).
+    const bucket2MessageIds = new Set();
     if (convIds.length) {
         const failedSends = await Promise.resolve(E.Message.findAll({
             where: {
                 conversation_id: { [Op.in]: convIds },
-                sender: 'ai',
+                sender: { [Op.in]: ['ai', 'business'] },
                 delivery_state: { [Op.in]: RECONCILIATION_DELIVERY_STATES },
             },
-            attributes: ['id', 'conversation_id', 'metadata', 'created_at', 'delivery_state'],
+            attributes: ['id', 'conversation_id', 'sender', 'metadata', 'created_at', 'delivery_state'],
             order: [['created_at', 'DESC']],
             limit: QUEUE_CAP,
         })).catch(() => { partial = true; return []; });
         for (const m of failedSends) {
             const meta = m.metadata || {};
+            const conv = convMeta.get(String(m.conversation_id));
             if (meta.executed_mutation_without_outbound_send) {
+                bucket2MessageIds.add(String(m.id));
                 items.push({
                     bucket: ACTION_BUCKETS.COMMITTED_WITHOUT_ACK,
                     item_key: `send:${m.id}`,
                     reason_code: ACTION_REASONS.SEND_FAILED_AFTER_MUTATION,
                     source: { type: 'message', id: m.id },
                     conversation_id: m.conversation_id,
-                    customer_id: convMeta.get(String(m.conversation_id))?.customer_id || null,
+                    customer_id: conv?.customer_id || null,
                     status: 'needs_reconciliation',
                     owner: null,
+                    next_action: { type: NEXT_ACTION.RECONCILE_SEND },
+                    since: m.created_at,
+                });
+            } else if (m.sender === 'business' && conv && !['closed', 'archived'].includes(conv.status)) {
+                bucket2MessageIds.add(String(m.id));
+                items.push({
+                    bucket: ACTION_BUCKETS.COMMITTED_WITHOUT_ACK,
+                    item_key: `send:${m.id}`,
+                    reason_code: ACTION_REASONS.SEND_NEEDS_RECONCILIATION,
+                    source: { type: 'message', id: m.id },
+                    conversation_id: m.conversation_id,
+                    customer_id: conv.customer_id || null,
+                    status: 'delivery_failed',
+                    owner: conv.assignee_id || null,
                     next_action: { type: NEXT_ACTION.RECONCILE_SEND },
                     since: m.created_at,
                 });
@@ -113,6 +138,7 @@ async function getInboxActions(shopId, { now = Date.now(), view = 'attention', a
         limit: QUEUE_CAP,
     })).catch(() => { partial = true; return []; });
     for (const o of outboxRows) {
+        if (o.message_id && bucket2MessageIds.has(String(o.message_id))) continue;
         items.push({
             bucket: ACTION_BUCKETS.COMMITTED_WITHOUT_ACK,
             item_key: `outbox:${o.id}`,
@@ -205,28 +231,48 @@ async function getInboxActions(shopId, { now = Date.now(), view = 'attention', a
         });
     }
 
-    // Bucket 4 — drafts/held messages awaiting review or recovery.
-    if (convIds.length) {
+    // Bucket 4 — drafts/held messages awaiting review or recovery on active
+    // threads only (never closed/archived, never superseded/dismissed holds,
+    // and never duplicating a HITL takeover already surfaced in Bucket 1).
+    if (activeConvIds.length) {
         const recoverable = await Promise.resolve(E.Message.findAll({
             where: {
-                conversation_id: { [Op.in]: convIds },
+                conversation_id: { [Op.in]: activeConvIds },
                 sender: 'ai',
                 delivery_state: { [Op.in]: RECOVERY_DELIVERY_STATES },
             },
-            attributes: ['id', 'conversation_id', 'metadata', 'created_at', 'delivery_state'],
+            attributes: ['id', 'conversation_id', 'metadata', 'created_at', 'delivery_state', 'provider_message_id'],
             order: [['created_at', 'DESC']],
             limit: QUEUE_CAP,
         })).catch(() => { partial = true; return []; });
+        const SUPPRESSED_HOLD_REASONS = new Set([
+            'newer_customer_message',
+            'resume_obsolete',
+            'conversation_closed',
+            'dismissed',
+        ]);
+        const seenDraftConversations = new Set();
         for (const m of recoverable) {
-            if (m.metadata?.executed_mutation_without_outbound_send) continue; // bucket 2 wins
+            const meta = m.metadata || {};
+            if (meta.executed_mutation_without_outbound_send) continue; // bucket 2 wins
+            if (m.provider_message_id || meta.provider_message_id || meta.delivered === true) continue;
+            if (meta.suggestion_visibility === 'HIDDEN_DISMISSED'
+                || meta.suggestion_visibility === 'HIDDEN_SENT') continue;
+            if (SUPPRESSED_HOLD_REASONS.has(String(meta.held_reason || ''))) continue;
+            const convKey = String(m.conversation_id);
             const held = m.delivery_state === 'HELD';
+            // A human takeover already owns a Bucket 1 NEEDS_HUMAN item; avoid
+            // emitting a duplicate Bucket 4 HELD_MESSAGE row for the same thread.
+            if (held && hitlConvIds.has(convKey)) continue;
+            if (seenDraftConversations.has(convKey)) continue;
+            seenDraftConversations.add(convKey);
             items.push({
                 bucket: ACTION_BUCKETS.DRAFT_RECOVERY,
                 item_key: `draft:${m.id}`,
                 reason_code: held ? ACTION_REASONS.HELD_MESSAGE : ACTION_REASONS.DRAFT_AWAITING_REVIEW,
                 source: { type: 'message', id: m.id },
                 conversation_id: m.conversation_id,
-                customer_id: convMeta.get(String(m.conversation_id))?.customer_id || null,
+                customer_id: convMeta.get(convKey)?.customer_id || null,
                 status: m.delivery_state,
                 owner: null,
                 next_action: { type: NEXT_ACTION.REVIEW_DRAFT },

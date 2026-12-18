@@ -134,12 +134,22 @@ export interface MessageMetadata {
     provenance: 'model' | 'deterministic' | 'fallback' | null;
   } | null;
   message_type?: MessageType;
+  media_kind?: 'image' | 'audio' | 'video' | 'file' | 'sticker' | string;
   attachments?: MessageAttachment[];
   image_url?: string;
+  audio_url?: string;
   file_url?: string;
   file_name?: string;
   mime_type?: string;
   file_size?: number;
+  product_card?: {
+    product_id?: string;
+    variant_id?: string;
+    variant_label?: string;
+    title?: string;
+    subtitle?: string;
+    image_url?: string;
+  };
   attachment_source?: string | null;
   attachment_storage_key?: string | null;
   attachment_available?: boolean;
@@ -188,6 +198,31 @@ export interface ConversationMetaChannel {
   purposeLabel: string | null;
 }
 
+export interface ActiveCheckoutSessionSummary {
+  id: string;
+  status: 'ACTIVE' | 'SUSPENDED' | string;
+  current_step: string;
+  awaiting_resume?: string | null;
+  suspended_reason?: string | null;
+  convertible: boolean;
+  lines: Array<{
+    product_id?: string | null;
+    variant_id?: string | null;
+    name: string | null;
+    variant_label?: string | null;
+    quantity: number;
+    unit_price: number;
+  }>;
+  items_total: number;
+  delivery_charge: number;
+  grand_total: number;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  delivery_address?: string | null;
+  expires_at?: string | null;
+  last_activity_at?: string | null;
+}
+
 export interface Conversation {
   id: string;
   customer_id: string;
@@ -210,6 +245,10 @@ export interface Conversation {
   mode_source?: AiReplyModeSource | null;
   emergency_stop?: EmergencyStopState | null;
   billing_ai_active?: boolean;
+  last_inbound_at?: string | null;
+  customer_opted_out?: boolean;
+  matchSnippet?: string | null;
+  active_checkout_session?: ActiveCheckoutSessionSummary | null;
   title?: string;
   status: 'active' | 'closed' | 'archived';
   hitl?: boolean;

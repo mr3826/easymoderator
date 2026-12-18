@@ -1,0 +1,52 @@
+[
+  {
+    "name": "01-desktop-en-inbox-workbench",
+    "scrollWidth": 1440,
+    "clientWidth": 1440,
+    "overflowPx": 0,
+    "headerHeight": 56,
+    "workbenchTop": 56,
+    "axeTotalViolations": 1,
+    "axeCriticalOrSerious": []
+  },
+  {
+    "name": "02-desktop-en-quick-order-drawer",
+    "scrollWidth": 1440,
+    "clientWidth": 1440,
+    "overflowPx": 0,
+    "headerHeight": 56,
+    "workbenchTop": 56,
+    "axeTotalViolations": 0,
+    "axeCriticalOrSerious": []
+  },
+  {
+    "name": "03-desktop-bn-inbox-workbench",
+    "scrollWidth": 1440,
+    "clientWidth": 1440,
+    "overflowPx": 0,
+    "headerHeight": 56,
+    "workbenchTop": 56,
+    "axeTotalViolations": 0,
+    "axeCriticalOrSerious": []
+  },
+  {
+    "name": "04-mobile-en-inbox-list",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "overflowPx": 0,
+    "headerHeight": 56,
+    "workbenchTop": 56,
+    "axeTotalViolations": 1,
+    "axeCriticalOrSerious": []
+  },
+  {
+    "name": "05-mobile-bn-thread-detail",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "overflowPx": 0,
+    "headerHeight": 56,
+    "workbenchTop": 56,
+    "axeTotalViolations": 0,
+    "axeCriticalOrSerious": []
+  }
+]

@@ -62,7 +62,8 @@ module.exports = {
     getMessagingHandoff: wrap(async (req, res) => {
         const storefront = req.storefront;
         await req.assertStorefrontEnabled(storefront.shop_id);
-        res.json({ success: true, data: await storefrontService.getMessagingHandoff(storefront) });
+        const ctxCode = typeof req.query?.ctx === 'string' ? req.query.ctx.trim() : null;
+        res.json({ success: true, data: await storefrontService.getMessagingHandoff(storefront, ctxCode) });
     }),
     getHandoffContext: wrap(async (req, res) => {
         const storefront = req.storefront;

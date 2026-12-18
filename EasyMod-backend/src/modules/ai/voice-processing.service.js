@@ -30,7 +30,7 @@ const safeErrorCode = (error) => {
 
 // Gemini API
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_MODEL = 'gemini-1.5-flash'; // or gemini-1.5-pro for better quality
+const GEMINI_MODEL = process.env.GEMINI_VOICE_MODEL || 'gemini-2.5-flash';
 
 /**
  * Process voice message from Meta

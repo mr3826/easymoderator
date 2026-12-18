@@ -9,6 +9,9 @@
 const voiceProcessingService = require('./voice-processing.service');
 const { decodeAudioBase64 } = require('./voice-processing.limits');
 const claimGate = require('../commercial/claim-gate.service');
+const { Message, Conversation } = require('../entities');
+
+const VOICE_MODEL = process.env.GEMINI_VOICE_MODEL || 'gemini-2.5-flash';
 
 class VoiceProcessingController {
   /**
@@ -21,12 +24,55 @@ class VoiceProcessingController {
    */
   static async transcribe(req, res, next) {
     try {
+      const shopId = req.user?.shopId;
       const { messageId, audioBase64, language } = req.body;
+
+      if (!shopId) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Shop ID is required' }
+        });
+      }
 
       if (!messageId || !audioBase64) {
         return res.status(400).json({
           success: false,
           error: 'messageId and audioBase64 required'
+        });
+      }
+
+      const transcription = claimGate.renderClaim('voice.transcription', {
+        surface: 'subscription',
+        locale: 'en',
+        shopId,
+      });
+      if (transcription.available !== true) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'FEATURE_DISABLED',
+            message: 'Voice transcription is not enabled for this shop'
+          }
+        });
+      }
+
+      // Tenant isolation: verify the referenced message belongs to a conversation
+      // owned by the authenticated shop before decoding or calling the provider.
+      const ownedMessage = await Message.findOne({
+        where: { id: messageId },
+        include: [{
+          model: Conversation,
+          as: 'conversation',
+          required: true,
+          where: { shop_id: shopId },
+          attributes: ['id', 'shop_id'],
+        }],
+        attributes: ['id', 'conversation_id'],
+      });
+      if (!ownedMessage) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'MESSAGE_NOT_FOUND', message: 'Message not found' }
         });
       }
 
@@ -76,7 +122,7 @@ class VoiceProcessingController {
           voiceProcessingEnabled: transcription.available === true
             && Boolean(process.env.GEMINI_API_KEY),
           supportedLanguages: ['bengali', 'english', 'banglish', 'auto'],
-          model: 'gemini-1.5-flash',
+          model: VOICE_MODEL,
           claims: {
             transcription: {
               available: transcription.available,

@@ -12,13 +12,15 @@
 const express = require('express');
 const voiceProcessingController = require('./voice-processing.controller');
 const { authenticate } = require('../../middleware/auth.middleware');
+const { verifyShopAccess } = require('../../middleware/shop-access.middleware');
 
 const router = express.Router();
 
 /**
- * All voice processing routes require authentication
+ * All voice processing routes require authentication and active shop membership.
  */
 router.use(authenticate);
+router.use(verifyShopAccess);
 
 /**
  * POST /api/voice/transcribe

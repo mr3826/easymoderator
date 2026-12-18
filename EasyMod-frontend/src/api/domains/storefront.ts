@@ -265,9 +265,13 @@ export async function createStorefrontQuote(
   return unwrap(response.data);
 }
 
-export async function getStorefrontMessagingHandoff(slug: string): Promise<StorefrontMessagingHandoff> {
+export async function getStorefrontMessagingHandoff(
+  slug: string,
+  ctxCode?: string | null,
+): Promise<StorefrontMessagingHandoff> {
+  const query = ctxCode ? `?ctx=${encodeURIComponent(ctxCode)}` : "";
   const response = await httpClient.get<ApiResponse<StorefrontMessagingHandoff> | StorefrontMessagingHandoff>(
-    `/api/storefront/public/${encodeURIComponent(slug)}/handoff`,
+    `/api/storefront/public/${encodeURIComponent(slug)}/handoff${query}`,
     httpClient.skipShopIdConfig({ __skipGlobalErrorToast: true }),
   );
   return unwrap(response.data);

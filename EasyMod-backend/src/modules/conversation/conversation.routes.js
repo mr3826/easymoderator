@@ -90,6 +90,13 @@ router.post(
 );
 
 router.post(
+    '/:conversationId/drafts/regenerate',
+    verifyShopAccess,
+    validate(conversationValidator.regenerateAiDraft),
+    conversationController.regenerateAiDraft
+);
+
+router.post(
     '/:conversationId/read',
     verifyShopAccess,
     validate(conversationValidator.markConversationRead),
