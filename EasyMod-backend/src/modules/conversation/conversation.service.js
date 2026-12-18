@@ -2035,16 +2035,35 @@ class ConversationService {
             null,
         );
 
+        const groundingEvidence = intentResult?.grounding
+            || intentResult?.groundingEvidence
+            || intentResult?.evidence
+            || grounding.emptyEvidence(shopId);
         const verdict = grounding.evaluateCandidate({
             candidate: intentResult?.response,
-            intent: intentResult?.intent || intentResult?.intentId || null,
+            evidence: groundingEvidence,
             language: detectedLanguage,
-            sourceReferences: intentResult?.sourceReferences || null,
-            evidence: intentResult?.groundingEvidence || intentResult?.evidence || null,
-            deterministic: intentResult?.deterministic === true,
+            modelGenerated: typeof grounding.isModelGenerated === 'function'
+                ? grounding.isModelGenerated(intentResult?.source)
+                : intentResult?.deterministic !== true,
         });
+        if (typeof grounding.logGroundingDecision === 'function') {
+            grounding.logGroundingDecision({
+                shopId,
+                conversationId,
+                messageId: pendingTurn.messages?.[pendingTurn.messages.length - 1]?.id || null,
+                provider: intentResult?.provider || null,
+                decision: verdict?.decision,
+                reasonCode: verdict?.reasonCode,
+                evidence: groundingEvidence,
+                violations: verdict?.violations || [],
+            });
+        }
+        if (verdict?.decision === grounding.GroundingDecision?.SUPPRESS) {
+            throw new AppError('AI could not generate a grounded draft for this turn', 503, 'DRAFT_GENERATION_UNAVAILABLE');
+        }
 
-        const draftText = String(verdict?.finalResponse || intentResult?.response || '').trim();
+        const draftText = String(verdict?.text ?? verdict?.finalResponse ?? '').trim();
         if (!draftText) {
             throw new AppError('AI could not generate a grounded draft for this turn', 503, 'DRAFT_GENERATION_UNAVAILABLE');
         }
@@ -2055,7 +2074,7 @@ class ConversationService {
             delivery_state: MESSAGE_DELIVERY_STATES.DRAFT_READY,
             delivery_source: 'AI_DRAFT',
             held_reason: 'draft_mode',
-            suggestion_visibility: SUGGESTION_VISIBILITY.VISIBLE_MERCHANT_REQUESTED,
+            suggestion_visibility: SUGGESTION_VISIBILITY.VISIBLE_DRAFT_REVIEW,
             logical_turn_id: pendingTurn.logicalTurnId,
             regenerated_by_user_id: actorId || null,
             regenerated_at: new Date().toISOString(),
