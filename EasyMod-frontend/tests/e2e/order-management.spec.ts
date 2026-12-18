@@ -696,7 +696,7 @@ test('lets an owner/admin correct a legacy missing method through the audited up
   await panel.getByRole('button', { name: 'Save verified method' }).click();
 
   await expect.poll(() => actionRequests).toContain('PATCH /api/order/order-5');
-  expect(panel).toContainText(/cash on delivery \\(cod\\)/i);
+  expect(panel).toContainText(/cash on delivery \(cod\)/i);
   await expect(panel.getByRole('button', { name: 'Book Courier' })).toBeEnabled();
 });
 
