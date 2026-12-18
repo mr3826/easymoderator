@@ -192,3 +192,109 @@ describe('M05 INB-04 — Superseded draft approval fence & DRAFT_READY hold', ()
         );
     });
 });
+
+describe('M05 INB-04 — regenerateAiDraft grounding contract (real grounding gate)', () => {
+    beforeEach(() => {
+        jest.resetModules();
+    });
+
+    function setupRegenerateMocks(intentResult) {
+        const createdRows = [];
+        const sseEmit = jest.fn();
+
+        jest.doMock('../../../utils/sse-manager', () => ({ emit: sseEmit }));
+        jest.doMock('../../../jobs/burst-coalescer', () => ({
+            loadPendingCustomerTurn: jest.fn().mockResolvedValue({
+                logicalTurnId: 'burst:msg-c1',
+                combinedText: 'Hello, price koto?',
+                imageUrls: [],
+                messages: [{ id: 'msg-c1', content: 'Hello, price koto?' }],
+            }),
+        }));
+        jest.doMock('../conversation-state-standalone.service', () => ({
+            detectLanguage: jest.fn().mockReturnValue('english'),
+            extractEntities: jest.fn().mockReturnValue({}),
+        }));
+        jest.doMock('../ai-chatbot.controller', () => ({
+            processNewIntent: jest.fn().mockResolvedValue(intentResult),
+        }));
+        jest.doMock('../../shop/shop.service', () => ({
+            getShopAiSettings: jest.fn().mockResolvedValue({ automation_mode: 'DRAFT' }),
+        }));
+        jest.doMock('../../entities', () => ({
+            Conversation: {
+                findOne: jest.fn().mockResolvedValue({
+                    id: 'conv-1',
+                    shop_id: 'shop-1',
+                    customer_id: 'cust-1',
+                    channel: 'webchat',
+                    status: 'active',
+                    customer: { channel_user_id: 'user-1' },
+                }),
+            },
+            Message: {
+                findAll: jest.fn().mockResolvedValue([
+                    { id: 'msg-c1', sender: 'customer', content: 'Hello, price koto?', created_at: new Date('2026-12-18T10:00:00Z'), metadata: {} },
+                ]),
+                create: jest.fn().mockImplementation(async (data) => {
+                    const row = { id: 'msg-regen-1', ...data, created_at: new Date('2026-12-18T10:01:00Z'), updated_at: new Date('2026-12-18T10:01:00Z') };
+                    createdRows.push(row);
+                    return { ...row, toJSON: () => row };
+                }),
+            },
+            Customer: {},
+            MetaChannel: {},
+            MetaChannelSettings: {},
+            InboxDeliveryOutbox: {},
+            User: {},
+            UserShop: {},
+            AuditLog: {},
+        }));
+
+        const service = require('../conversation.service');
+        return { service, createdRows, sseEmit };
+    }
+
+    test('handles missing intentResult.grounding via emptyEvidence and sets VISIBLE_DRAFT_REVIEW', async () => {
+        const { service, createdRows, sseEmit } = setupRegenerateMocks({
+            response: 'Hello! How can I help you today?',
+            source: 'llm',
+            confidence: 0.9,
+        });
+
+        const msg = await service.regenerateAiDraft('conv-1', 'shop-1', { actorId: 'user-1' });
+        expect(msg.delivery_state).toBe('DRAFT_READY');
+        expect(msg.content).toBe('Hello! How can I help you today?');
+        expect(createdRows[0].metadata.suggestion_visibility).toBe('VISIBLE_DRAFT_REVIEW');
+        expect(sseEmit).toHaveBeenCalledWith(
+            'shop-1',
+            'new_message',
+            expect.objectContaining({ conversation_id: 'conv-1' }),
+        );
+    });
+
+    test('uses verdict.text safe fallback instead of raw ungrounded price claims', async () => {
+        const { service, createdRows } = setupRegenerateMocks({
+            response: 'It costs ৳999 right now!',
+            source: 'llm',
+            confidence: 0.85,
+        });
+
+        const msg = await service.regenerateAiDraft('conv-1', 'shop-1', { actorId: 'user-1' });
+        expect(msg.delivery_state).toBe('DRAFT_READY');
+        expect(msg.content).not.toContain('999');
+        expect(createdRows[0].content).not.toContain('999');
+    });
+
+    test('throws 503 DRAFT_GENERATION_UNAVAILABLE when candidate is empty or suppressed', async () => {
+        const { service, createdRows } = setupRegenerateMocks({
+            response: '   ',
+            source: 'llm',
+            confidence: 0.1,
+        });
+
+        await expect(service.regenerateAiDraft('conv-1', 'shop-1', { actorId: 'user-1' }))
+            .rejects.toMatchObject({ status: 503, code: 'DRAFT_GENERATION_UNAVAILABLE' });
+        expect(createdRows).toHaveLength(0);
+    });
+});
