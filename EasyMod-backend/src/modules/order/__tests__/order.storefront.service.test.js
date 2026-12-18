@@ -19,6 +19,8 @@ jest.mock('../../entities', () => ({
     ProductVariant: mockProductVariant,
     Customer: mockCustomer,
     UserShop: mockUserShop,
+    // M08 ORD-15: the core checks the usage ledger exists before reserving.
+    Subscription: { findOne: jest.fn().mockResolvedValue({ id: 'sub-1' }) },
     OrderReturn: {},
     CourierDispatch: {},
     AuditLog: {},

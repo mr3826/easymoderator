@@ -273,7 +273,10 @@ describe('mobile Quick Manual Order creation contract', () => {
             expect.objectContaining({
                 customer_name: 'Karim Ahmed',
                 customer_phone: '01911000000',
-                shipping_address: 'Dhanmondi, Dhaka',
+                // M08 ORD-11 (D2): the core reads `delivery_address`; the old
+                // `shipping_address` key silently dropped the merchant's typed
+                // address. The contract is now delivery_address, both spellings.
+                delivery_address: 'Dhanmondi, Dhaka',
                 channel: 'mobile_manual',
                 order_status: 'confirmed',
                 payment_status: 'pending',

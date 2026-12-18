@@ -141,7 +141,7 @@ describe('Order Controller', () => {
                 payment_method_id: 'cod-config-1',
                 payment_status: 'paid',
             };
-            mockReq.body = { orders: [row] };
+            mockReq.body = { batch_id: 'import-batch-1', orders: [row] };
             orderService.createOrder.mockRejectedValue(new AppError(
                 'Payment method ID aliases must refer to the same configured payment method.',
                 400,
@@ -150,7 +150,7 @@ describe('Order Controller', () => {
 
             await orderController.bulkCreateOrders(mockReq, mockRes, mockNext);
 
-            expect(orderService.createOrder).toHaveBeenCalledWith('user-1', 'shop-1', row);
+            expect(orderService.createOrder).toHaveBeenCalledWith('user-1', 'shop-1', row, 'bulk:import-batch-1:1', expect.objectContaining({ payloadHash: expect.stringMatching(/^[a-f0-9]{64}$/) }));
             expect(mockRes.status).toHaveBeenCalledWith(207);
             expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({
                 summary: { total: 1, succeeded: 0, failed: 1 },
@@ -170,7 +170,7 @@ describe('Order Controller', () => {
                 items: [{ product_id: 'prod-1', quantity: 1 }],
                 order_status: 'completed',
             };
-            mockReq.body = { orders: [terminalRow] };
+            mockReq.body = { batch_id: 'import-batch-1', orders: [terminalRow] };
             orderService.createOrder.mockRejectedValue(new AppError(
                 'Terminal order statuses cannot be set during order creation.',
                 400,
@@ -179,7 +179,7 @@ describe('Order Controller', () => {
 
             await orderController.bulkCreateOrders(mockReq, mockRes, mockNext);
 
-            expect(orderService.createOrder).toHaveBeenCalledWith('user-1', 'shop-1', terminalRow);
+            expect(orderService.createOrder).toHaveBeenCalledWith('user-1', 'shop-1', terminalRow, 'bulk:import-batch-1:1', expect.objectContaining({ payloadHash: expect.stringMatching(/^[a-f0-9]{64}$/) }));
             expect(mockRes.status).toHaveBeenCalledWith(207);
             expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({
                 summary: { total: 1, succeeded: 0, failed: 1 },
@@ -309,32 +309,34 @@ describe('Order Controller', () => {
         });
     });
 
+    // M08 ORD-18 (F-27): the list endpoint rides the paged authority — `data`
+    // stays the row array for existing clients and `meta` carries the honest
+    // server total (no more silent 100-row truncation on the workspace).
     describe('listOrders', () => {
-        it('should return paginated orders', async () => {
+        it('returns rows with a meta pagination envelope', async () => {
             mockReq.query = { page: '1', limit: '10' };
-            
+
             const result = {
-                orders: [{ id: 'order-1' }, { id: 'order-2' }],
+                rows: [{ id: 'order-1' }, { id: 'order-2' }],
                 total: 2,
                 page: 1,
-                totalPages: 1
+                limit: 10,
+                pages: 1,
             };
-            
-            orderService.listOrders.mockResolvedValue(result);
+
+            orderService.listOrdersPage.mockResolvedValue(result);
 
             await orderController.listOrders(mockReq, mockRes, mockNext);
 
-            // req.query is forwarded verbatim; the controller no longer
-            // destructures known filters into an object with undefined holes.
-            expect(orderService.listOrders).toHaveBeenCalledWith(
+            // req.query is forwarded verbatim; coercion/defaults live in the service.
+            expect(orderService.listOrdersPage).toHaveBeenCalledWith(
                 'user-1', 'shop-1', { page: '1', limit: '10' }
             );
             expect(mockRes.status).toHaveBeenCalledWith(200);
-            // The controller hands the service result through as `data`; it
-            // builds no pagination envelope of its own.
             expect(mockRes.json).toHaveBeenCalledWith({
                 success: true,
-                data: result
+                data: result.rows,
+                meta: { total: 2, page: 1, limit: 10, pages: 1 },
             });
         });
 
@@ -347,15 +349,12 @@ describe('Order Controller', () => {
                 start_date: '2024-01-01',
                 end_date: '2024-12-31'
             };
-            
-            orderService.listOrders.mockResolvedValue({ orders: [], total: 0, page: 2 });
+
+            orderService.listOrdersPage.mockResolvedValue({ rows: [], total: 0, page: 2, limit: 20, pages: 1 });
 
             await orderController.listOrders(mockReq, mockRes, mockNext);
 
-            // The controller forwards req.query verbatim ("Already validated");
-            // coercion and defaults live in the service. Express hands query
-            // values over as STRINGS, so page/limit arrive as '2'/'20'.
-            expect(orderService.listOrders).toHaveBeenCalledWith(
+            expect(orderService.listOrdersPage).toHaveBeenCalledWith(
                 'user-1',
                 'shop-1',
                 expect.objectContaining({
@@ -370,15 +369,12 @@ describe('Order Controller', () => {
         });
 
         it('passes an empty filter set straight through when no query is given', async () => {
-            // Pagination defaults are the service's job now — the controller
-            // used to inject page/limit here and no longer does, so asserting
-            // them at this boundary tested the test's own expectation.
             mockReq.query = {};
-            orderService.listOrders.mockResolvedValue({ orders: [], total: 0 });
+            orderService.listOrdersPage.mockResolvedValue({ rows: [], total: 0, page: 1, limit: 20, pages: 1 });
 
             await orderController.listOrders(mockReq, mockRes, mockNext);
 
-            expect(orderService.listOrders).toHaveBeenCalledWith('user-1', 'shop-1', {});
+            expect(orderService.listOrdersPage).toHaveBeenCalledWith('user-1', 'shop-1', {});
         });
     });
 

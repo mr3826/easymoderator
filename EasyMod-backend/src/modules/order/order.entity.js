@@ -32,6 +32,13 @@ const Order = sequelize.define('Order', {
         type: DataTypes.STRING,
         allowNull: true
     },
+    // M08 ORD-19/22 (PE-16): first-class conversation provenance for
+    // chat-originated orders; NULL for manual/mobile/storefront/bulk/external.
+    // No FK — conversations are Meta-erasable while the provenance stays.
+    conversation_id: {
+        type: DataTypes.UUID,
+        allowNull: true
+    },
     channel: {
         type: DataTypes.STRING,
         allowNull: true,
@@ -187,6 +194,7 @@ const Order = sequelize.define('Order', {
         { fields: ['shop_id', 'created_at'] },
         { fields: ['order_number'], unique: true },
         { fields: ['customer_id'] },
+        { fields: ['conversation_id'] },
         {
             // IC-V1 review F4, reconciled by the production-shaped migration
             // dry-run: the canonical DB-level backstop for create-order

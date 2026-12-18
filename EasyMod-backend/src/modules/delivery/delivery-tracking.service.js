@@ -178,6 +178,9 @@ class DeliveryTrackingService {
             let terminalStatusPreserved = false;
             let previousStatus = tracking.current_status;
             let terminalOutcome = null;
+            // M08 ORD-02/08: stock-cache invalidations collected during the
+            // terminal-status transaction, fired only after it commits.
+            const stockInvalidations = [];
 const applyStatus = async (transaction = null) => {
                 if (transaction) {
                     // Serialize concurrent callbacks on the delivery_tracking row
@@ -195,6 +198,26 @@ const applyStatus = async (transaction = null) => {
                         throw new AppError('Delivery tracking record disappeared before the status update', 409, 'DELIVERY_TRACKING_NOT_FOUND');
                     }
                     tracking.set(locked.get({ plain: true }));
+                }
+                // M08 review C-1: the tracking-row lock serializes THIS
+                // consignment's callbacks only. The order row is written
+                // below (status, RTO facts, and — on `returned` — the
+                // restore-once marker), so it must be re-acquired under its
+                // own lock: a concurrent returns-receive (or another
+                // tracking row of the same order) could otherwise interleave
+                // and double-restore against the stale eager-loaded copy.
+                // (Production rows always carry the id; a keyless instance —
+                // test doubles — keeps the pre-lock behavior.)
+                if (tracking.order?.id && transaction?.LOCK?.UPDATE && typeof Order.findOne === 'function') {
+                    const lockedOrder = await Order.findOne({
+                        where: { id: tracking.order.id, shop_id: tracking.order.shop_id },
+                        transaction,
+                        lock: transaction.LOCK.UPDATE,
+                    });
+                    if (!lockedOrder) {
+                        throw new AppError('Order vanished before the delivery status update', 409, 'ORDER_NOT_FOUND');
+                    }
+                    tracking.order = lockedOrder;
                 }
                 previousStatus = tracking.current_status;
                 if (normalizedStatus === previousStatus) {
@@ -298,7 +321,33 @@ const applyStatus = async (transaction = null) => {
                     }, transaction);
                 }
 
+                // M08 ORD-02/21 (F-08/D7): a RETURNED parcel came physically
+                // back — the stock it consumed must return, replayed from the
+                // recorded deduction facts, exactly once (the marker), inside
+                // the same locked transaction as the status that describes it.
+                // `partial_returned` deliberately restores NOTHING: which
+                // units are back is unproven item-level evidence — the
+                // merchant returns workflow (ORD-14 receive step) owns it.
+                if (normalizedStatus === 'returned') {
+                    const orderService = require('../order/order.service');
+                    await orderService.restoreOrderInventory(
+                        tracking.order.id,
+                        tracking.order.shop_id,
+                        transaction,
+                        { order: tracking.order, deferInto: stockInvalidations },
+                    );
+                }
+
                 statusChanged = true;
+            };
+            // M08 ORD-08: cache invalidations collected inside the transaction
+            // fire only after it commits — never while a reader could still
+            // re-cache the pre-restore stock.
+            const fireInvalidations = () => {
+                for (const fire of stockInvalidations) {
+                    try { fire(); } catch (_) { /* retry helper logs */ }
+                }
+                stockInvalidations.length = 0;
             };
 
             // A row lock serializes different terminal callbacks. Only the
@@ -309,6 +358,7 @@ const applyStatus = async (transaction = null) => {
             } else {
                 await applyStatus();
             }
+            fireInvalidations();
 
             if (!statusChanged) {
                 if (terminalStatusPreserved) {

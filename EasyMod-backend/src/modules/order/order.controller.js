@@ -1,5 +1,6 @@
 const orderService = require('./order.service');
 const returnService = require('./return.service');
+const crypto = require('crypto');
 const { validationResult } = require('express-validator');
 const { AppError } = require('../../utils/AppError');
 const {
@@ -167,9 +168,11 @@ const listOrders = async (req, res, next) => {
             });
         }
 
-        // Extract filters
+        // M08 ORD-18 (F-27): the paged authority — `data` stays the array for
+        // existing clients, and the new `meta` carries the HONEST total so the
+        // workspace can paginate instead of silently truncating at 100.
         const filters = req.query; // Already validated
-        const orders = await orderService.listOrders(
+        const page = await orderService.listOrdersPage(
             req.user.userId,
             shopId,
             filters
@@ -177,8 +180,131 @@ const listOrders = async (req, res, next) => {
 
         res.status(200).json({
             success: true,
-            data: orders
+            data: page.rows,
+            meta: { total: page.total, page: page.page, limit: page.limit, pages: page.pages },
         });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * M08 ORD-16 (F-26/D13): authoritative filtered CSV export.
+ * GET /orders/export — same filter authority as the list, 5000-row cap,
+ * spreadsheet-formula injection escaped, scope echoed in header comment.
+ */
+const EXPORT_COLUMNS = [
+    ['order_number', 'Order'],
+    ['created_at', 'Date'],
+    ['order_status', 'Order Status'],
+    ['payment_status', 'Payment'],
+    ['payment_method', 'Payment Method'],
+    ['fulfillment_status', 'Fulfillment'],
+    ['delivery_status', 'Delivery'],
+    ['channel', 'Channel'],
+    ['customer_name', 'Customer'],
+    ['customer_phone', 'Phone'],
+    ['items_summary', 'Items'],
+    ['subtotal', 'Subtotal'],
+    ['discount', 'Discount'],
+    ['tax', 'Tax'],
+    ['delivery_fee', 'Delivery Fee'],
+    ['total', 'Total'],
+];
+
+const escapeCsvCell = (value) => {
+    let text = value === null || value === undefined ? '' : String(value);
+    // Formula injection: a leading =,+,-,@,tab,CR or LF turns the cell into an
+    // executable formula in Excel/Sheets. Prefix neutralizes it.
+    if (/^[=+\-@\t\r\n]/.test(text)) text = `'${text}`;
+    return `"${text.replace(/"/g, '""')}"`;
+};
+
+const exportOrders = async (req, res, next) => {
+    try {
+        const { shopId } = req.user;
+        if (!shopId) {
+            return res.status(400).json({
+                success: false,
+                error: { code: 'VALIDATION_ERROR', message: 'No shop selected. Please login again.' }
+            });
+        }
+
+        const { rows, truncated } = await orderService.getOrdersForExport(
+            req.user.userId,
+            shopId,
+            req.query,
+        );
+
+        const lines = [EXPORT_COLUMNS.map(([, label]) => escapeCsvCell(label)).join(',')];
+        for (const row of rows) {
+            const plain = typeof row.toJSON === 'function' ? row.toJSON() : row;
+            const items = Array.isArray(plain.order_items) && plain.order_items.length
+                ? plain.order_items
+                    .map((item) => `${item.quantity}x${item.price}`)
+                    .join(' + ')
+                : (Array.isArray(plain.items)
+                    ? plain.items.map((item) => `${item.quantity}x${item.price ?? item.total ?? ''}`).join(' + ')
+                    : '');
+            const values = { ...plain, items_summary: items };
+            lines.push(EXPORT_COLUMNS.map(([key]) => {
+                const value = values[key];
+                return escapeCsvCell(value instanceof Date ? value.toISOString() : value);
+            }).join(','));
+        }
+
+        res.status(200);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="orders-${new Date().toISOString().slice(0, 10)}${truncated ? '-truncated' : ''}.csv"`);
+        res.setHeader('X-Export-Truncated', truncated ? 'true' : 'false');
+        res.send(lines.join('\r\n'));
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * M08 ORD-19: order activity history. GET /orders/:id/activity
+ */
+const getOrderActivity = async (req, res, next) => {
+    try {
+        const { shopId } = req.user;
+        if (!shopId) {
+            return res.status(400).json({
+                success: false,
+                error: { code: 'VALIDATION_ERROR', message: 'No shop selected. Please login again.' }
+            });
+        }
+        const activity = await orderService.getOrderActivity(
+            req.params.id,
+            req.user.userId,
+            shopId,
+        );
+        res.status(200).json({ success: true, data: activity });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * M08 ORD-17: controlled amendment. PATCH /orders/:id/amend
+ */
+const amendOrder = async (req, res, next) => {
+    try {
+        const { shopId } = req.user;
+        if (!shopId) {
+            return res.status(400).json({
+                success: false,
+                error: { code: 'VALIDATION_ERROR', message: 'No shop selected. Please login again.' }
+            });
+        }
+        const order = await orderService.amendOrder(
+            req.params.id,
+            req.user.userId,
+            shopId,
+            req.body,
+        );
+        res.status(200).json({ success: true, data: order });
     } catch (error) {
         next(error);
     }
@@ -310,11 +436,15 @@ const getOrders = async (req, res, next) => {
         }
 
         const options = req.query; // Already validated
-        const result = await orderService.listOrders(req.user.userId, shopId, options);
+        // M08 ORD-18 (F-27): paged authority — `data` stays the array for
+        // existing clients; `meta` carries the honest server total so the
+        // workspace can paginate instead of silently truncating at 100.
+        const result = await orderService.listOrdersPage(req.user.userId, shopId, options);
 
         res.status(200).json({
             success: true,
-            data: result
+            data: result.rows,
+            meta: { total: result.total, page: result.page, limit: result.limit, pages: result.pages },
         });
     } catch (error) {
         next(error);
@@ -624,7 +754,12 @@ const bulkCreateOrders = async (req, res, next) => {
             });
         }
 
-        const { orders } = req.body;
+        // M08 ORD-12 (F-12): shape validation now lives on the route
+        // (orderValidator.bulkCreateOrders). Execution is bounded (5 concurrent
+        // creates, not 500 stampeded) and every row carries a deterministic
+        // idempotency identity — re-running a failed import replays rows
+        // instead of duplicating orders.
+        const { orders, batch_id: batchId } = req.body;
         if (!Array.isArray(orders) || orders.length === 0) {
             return res.status(400).json({
                 success: false,
@@ -639,15 +774,46 @@ const bulkCreateOrders = async (req, res, next) => {
             });
         }
 
-        const results = await Promise.allSettled(
-            orders.map((orderData, index) =>
-                orderService.createOrder(req.user.userId, shopId, orderData)
-                    .then(order => ({ index: index + 1, success: true, order_id: order.id, order_number: order.order_number }))
-                    .catch(err => ({ index: index + 1, success: false, error: err.message }))
-            )
-        );
+        const settled = [];
+        const workerCount = Math.min(5, orders.length);
+        let cursor = 0;
+        // M08 review M-4: a canonical hash of the row binds the per-row
+        // idempotency identity to its CONTENT. Re-running a corrected row under
+        // the same batch identity yields an honest 409, never a silent replay
+        // of the old wrong order. Keys sorted so field order can't change it.
+        const canonicalRowHash = (row) => {
+            const normalize = (value) => {
+                if (Array.isArray(value)) return value.map(normalize);
+                if (value && typeof value === 'object') {
+                    return Object.keys(value).sort().reduce((acc, key) => {
+                        acc[key] = normalize(value[key]);
+                        return acc;
+                    }, {});
+                }
+                return value;
+            };
+            return crypto.createHash('sha256').update(JSON.stringify(normalize(row))).digest('hex');
+        };
+        const workers = Array.from({ length: workerCount }, async () => {
+            while (cursor < orders.length) {
+                const index = cursor++;
+                const orderData = orders[index];
+                try {
+                    const order = await orderService.createOrder(
+                        req.user.userId,
+                        shopId,
+                        orderData,
+                        `bulk:${String(batchId).slice(0, 48)}:${index + 1}`,
+                        { payloadHash: canonicalRowHash(orderData) },
+                    );
+                    settled[index] = { index: index + 1, success: true, order_id: order.id, order_number: order.order_number };
+                } catch (err) {
+                    settled[index] = { index: index + 1, success: false, error: err.message, code: err.code || null };
+                }
+            }
+        });
+        await Promise.all(workers);
 
-        const settled = results.map(r => r.value);
         const succeeded = settled.filter(r => r.success).length;
         const failed    = settled.filter(r => !r.success).length;
 
@@ -711,7 +877,11 @@ const updateReturnStatus = async (req, res, next) => {
             });
         }
 
-        const result = await returnService.updateReturnStatus(shopId, orderId, status);
+        // M08 ORD-14: the decision is attributed to the authenticated member;
+        // owner/admin authority is verified by the service against UserShop.
+        const result = await returnService.updateReturnStatus(shopId, orderId, status, {
+            userId: req.user.userId || req.user.id,
+        });
         res.status(200).json({ success: true, data: result });
     } catch (error) {
         next(error);
@@ -733,8 +903,11 @@ const getReturnRequests = async (req, res, next) => {
         }
 
         const filters = req.query;
-        const returns = await returnService.getReturnRequests(shopId, filters);
-        res.status(200).json({ success: true, data: returns });
+        const result = await returnService.getReturnRequests(shopId, filters, {
+            page: req.query.page,
+            limit: req.query.limit,
+        });
+        res.status(200).json({ success: true, data: result.rows, meta: result.meta });
     } catch (error) {
         next(error);
     }
@@ -966,6 +1139,10 @@ module.exports = {
     updateOrderById,
     deleteOrderById,
     bulkCreateOrders,
+    // M08 ORD-16/17/19
+    exportOrders,
+    amendOrder,
+    getOrderActivity,
     // Return automation (D3)
     initiateReturn,
     updateReturnStatus,

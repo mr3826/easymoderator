@@ -22,6 +22,8 @@ jest.mock('../../entities', () => ({
     UserShop: {},
     OrderReturn: {},
     CourierDispatch: {},
+    // M08 ORD-01: every creation path now consults the variant catalog.
+    ProductVariant: { findAll: jest.fn().mockResolvedValue([]) },
 }));
 jest.mock('../../../utils/database/database-setup', () => ({
     sequelize: {
@@ -104,7 +106,7 @@ describe('_createOrderCore customer_id tenant integrity (Tech Debt #7)', () => {
     test('accepts a customer_id that belongs to the order\'s shop', async () => {
         mockCustomer.findOne.mockResolvedValue({ id: 'cust-1', shop_id: SHOP_ID });
 
-        const order = await orderService.createOrderInternal(SHOP_ID, makeOrderData({ customer_id: 'cust-1' }));
+        const order = await orderService.createOrderInternal(SHOP_ID, makeOrderData({ customer_id: 'cust-1' }), null, { testAuthority: true });
 
         expect(mockCustomer.findOne).toHaveBeenCalledWith({
             where: { id: 'cust-1', shop_id: SHOP_ID },
@@ -124,7 +126,7 @@ describe('_createOrderCore customer_id tenant integrity (Tech Debt #7)', () => {
         mockCustomer.findOne.mockResolvedValue(null);
 
         await expect(
-            orderService.createOrderInternal(SHOP_ID, makeOrderData({ customer_id: 'cust-other-shop' })),
+            orderService.createOrderInternal(SHOP_ID, makeOrderData({ customer_id: 'cust-other-shop' }), null, { testAuthority: true }),
         ).rejects.toMatchObject({
             name: 'AppError',
             status: 400,
@@ -145,7 +147,7 @@ describe('_createOrderCore customer_id tenant integrity (Tech Debt #7)', () => {
         mockCustomer.findOne.mockResolvedValue(null);
 
         await expect(
-            orderService.createOrderInternal(SHOP_ID, makeOrderData({ customer_id: 'cust-missing' })),
+            orderService.createOrderInternal(SHOP_ID, makeOrderData({ customer_id: 'cust-missing' }), null, { testAuthority: true }),
         ).rejects.toMatchObject({
             name: 'AppError',
             status: 400,
@@ -157,7 +159,7 @@ describe('_createOrderCore customer_id tenant integrity (Tech Debt #7)', () => {
     });
 
     test('creates the order without a customer_id (regression guard)', async () => {
-        const order = await orderService.createOrderInternal(SHOP_ID, makeOrderData());
+        const order = await orderService.createOrderInternal(SHOP_ID, makeOrderData(), null, { testAuthority: true });
 
         expect(mockCustomer.findOne).not.toHaveBeenCalled();
         expect(mockOrder.create).toHaveBeenCalledWith(

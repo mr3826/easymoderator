@@ -278,92 +278,126 @@ describe('Order Cancel → Inventory Sync', () => {
     });
 });
 
-describe('Return Approval → Inventory Sync', () => {
+
+describe('Return Lifecycle → Authority Sync (M08 ORD-14/02)', () => {
+    const OWNER = { userId: 'user-1', role: 'owner' };
     let mockReturn;
 
     beforeEach(() => {
         jest.clearAllMocks();
         mockReturn = makeReturn();
+        mockReturn.update = jest.fn(async (data) => Object.assign(mockReturn, data));
         OrderReturn.findOne.mockResolvedValue(mockReturn);
-        order = makeOrder({ metadata: { returnRequested: true, returnRef: 'RET-001' } });
-        Order.findOne.mockResolvedValue(order);
-        OrderItem.findAll.mockResolvedValue(mockOrderItems);
-        UserShop.findOne.mockResolvedValue({ id: 'us-1', is_active: true });
-        // Keyed by id: a blanket mockResolvedValue(mockProduct) hands the
-        // TRACKED product back for prod-2 as well, so the "skips untracked
-        // items" case can never fail. Keyed off `where.id` because
-        // return.service.js:96 also looks up shop-scoped, via findOne.
-        Product.findOne.mockImplementation(({ where } = {}) => (
-            where?.id === 'prod-1'
-                ? Promise.resolve(mockProduct)
-                : Promise.resolve({ ...mockProduct, id: where?.id, track_quantity: false })
-        ));
-    });
-
-    // updateReturnStatus(shopId, orderId, status) — three args, in that order.
-    // The suite called it as (returnId, status, userId, shopId), so `status`
-    // received 'user-1' and every case died on "Invalid return status" before
-    // reaching the inventory logic it was written to cover.
-    //
-    // A return also lives on order.metadata.returnRequested; there is no
-    // OrderReturn row in this path.
-
-    it('restores stock for returned items when status is approved', async () => {
-        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved');
-        expect(mockProduct.increment).toHaveBeenCalledWith(
-            'quantity',
-            expect.objectContaining({ by: 2 })
-        );
-    });
-
-    it('does NOT restore stock when status is rejected', async () => {
-        await returnService.updateReturnStatus('shop-1', 'order-1', 'rejected');
-        expect(mockProduct.increment).not.toHaveBeenCalled();
-    });
-
-    it('records the approved return status on the order', async () => {
-        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved');
-        expect(order.update).toHaveBeenCalledWith(
-            expect.objectContaining({
-                metadata: expect.objectContaining({ returnStatus: 'approved' })
-            }),
-            expect.anything()
-        );
-    });
-
-    it('rejects a status outside the allowed set', async () => {
-        await expect(
-            returnService.updateReturnStatus('shop-1', 'order-1', 'whatever')
-        ).rejects.toMatchObject({ status: 400 });
-    });
-
-    it('throws 404 when the order is not found', async () => {
-        Order.findOne.mockResolvedValue(null);
-        await expect(
-            returnService.updateReturnStatus('shop-1', 'nonexistent', 'approved')
-        ).rejects.toMatchObject({ status: 404 });
-    });
-
-    it('throws 404 when the order has no return request', async () => {
-        Order.findOne.mockResolvedValue(makeOrder({ metadata: {} }));
-        await expect(
-            returnService.updateReturnStatus('shop-1', 'order-1', 'approved')
-        ).rejects.toMatchObject({ status: 404 });
-    });
-
-    it('does not restore stock for items the order does not track', async () => {
-        // prod-2 has track_quantity: false and must be skipped.
-        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved');
-        expect(mockProduct.increment).toHaveBeenCalledTimes(1);
-    });
-
-    it('records a Partner billing credit instead of rewriting a settled invoice', async () => {
         order = makeOrder({
             order_status: 'delivered',
             delivered_at: new Date('2026-08-12T10:00:00.000Z'),
             metadata: { returnRequested: true, returnRef: 'RET-001' },
         });
         Order.findOne.mockResolvedValue(order);
+        Order.findAll.mockResolvedValue([]); // legacy backfill candidates
+        OrderItem.findAll.mockResolvedValue(mockOrderItems);
+        UserShop.findOne.mockResolvedValue({ id: 'us-1', is_active: true, role: 'owner' });
+        Product.findAll.mockResolvedValue([
+            mockProduct,
+            { ...mockProduct, id: 'prod-2', track_quantity: false, increment: jest.fn().mockResolvedValue(true) },
+        ]);
+        Invoice.findOne.mockResolvedValue(null);
+        PartnerBillingAdjustment.findOne.mockResolvedValue(null);
+    });
+
+    it('approval is a decision, not receipt — approve never moves stock', async () => {
+        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved', OWNER);
+        expect(mockReturn.update).toHaveBeenCalledWith(
+            expect.objectContaining({ status: 'approved', processed_by: 'user-1' }),
+            expect.anything(),
+        );
+        expect(mockProduct.increment).not.toHaveBeenCalled();
+        expect(order.update).toHaveBeenCalledWith(
+            expect.objectContaining({
+                metadata: expect.objectContaining({ returnStatus: 'approved' }),
+            }),
+            expect.anything(),
+        );
+    });
+
+    it('rejected never moves stock', async () => {
+        await returnService.updateReturnStatus('shop-1', 'order-1', 'rejected', OWNER);
+        expect(mockProduct.increment).not.toHaveBeenCalled();
+    });
+
+    it('receipt restores the recorded deductions once, through the order authority', async () => {
+        mockReturn.status = 'approved';
+        order.metadata = {
+            returnRequested: true,
+            returnStatus: 'approved',
+            inventory_deductions: [
+                { product_id: 'prod-1', variant_id: null, quantity: 2, tracked: true },
+                { product_id: 'prod-2', variant_id: null, quantity: 1, tracked: false },
+            ],
+        };
+
+        await returnService.updateReturnStatus('shop-1', 'order-1', 'received', OWNER);
+
+        expect(mockProduct.increment).toHaveBeenCalledTimes(1);
+        expect(mockProduct.increment).toHaveBeenCalledWith(
+            'quantity',
+            expect.objectContaining({ by: 2, transaction: mockTransaction }),
+        );
+        expect(mockReturn.update).toHaveBeenCalledWith(
+            expect.objectContaining({ status: 'received', received_at: expect.any(Date) }),
+            expect.anything(),
+        );
+        // restore-once marker survives the metadata mirror write
+        expect(order.metadata.inventory_restored).toBeTruthy();
+    });
+
+    it('cannot receive before approval', async () => {
+        await expect(
+            returnService.updateReturnStatus('shop-1', 'order-1', 'received', OWNER)
+        ).rejects.toMatchObject({ status: 409, code: 'RETURN_NOT_APPROVED' });
+    });
+
+    it('a second receive never double-restores', async () => {
+        mockReturn.status = 'received';
+        mockReturn.received_at = new Date('2026-08-13T10:00:00.000Z');
+        await returnService.updateReturnStatus('shop-1', 'order-1', 'received', OWNER);
+        expect(mockProduct.increment).not.toHaveBeenCalled();
+    });
+
+    it('non-owner decisions are refused', async () => {
+        await expect(
+            returnService.updateReturnStatus('shop-1', 'order-1', 'approved', { userId: 'u-2', role: 'member' })
+        ).rejects.toMatchObject({ status: 403, code: 'RETURN_DECISION_OWNER_ONLY' });
+    });
+
+    it('an anonymous decision is refused', async () => {
+        await expect(
+            returnService.updateReturnStatus('shop-1', 'order-1', 'approved')
+        ).rejects.toMatchObject({ status: 403, code: 'RETURN_ACTOR_REQUIRED' });
+    });
+
+    it('rejects a status outside the allowed set', async () => {
+        await expect(
+            returnService.updateReturnStatus('shop-1', 'order-1', 'whatever', OWNER)
+        ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('throws 404 when the order is not found', async () => {
+        Order.findOne.mockResolvedValue(null);
+        await expect(
+            returnService.updateReturnStatus('shop-1', 'nonexistent', 'approved', OWNER)
+        ).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('throws 404 when neither a row nor a metadata request exists', async () => {
+        OrderReturn.findOne.mockResolvedValue(null);
+        Order.findOne.mockResolvedValue(makeOrder({ order_status: 'delivered', metadata: {} }));
+        await expect(
+            returnService.updateReturnStatus('shop-1', 'order-1', 'approved', OWNER)
+        ).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('records a Partner billing credit instead of rewriting a settled invoice', async () => {
         Invoice.findOne.mockResolvedValue({
             id: 'invoice-1',
             invoice_type: 'partner_per_order',
@@ -373,7 +407,7 @@ describe('Return Approval → Inventory Sync', () => {
         Subscription.findOne.mockResolvedValue({ billing_model: 'per_order' });
         PartnerBillingAdjustment.create.mockResolvedValue({ id: 'adjustment-1' });
 
-        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved');
+        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved', OWNER);
 
         expect(PartnerBillingAdjustment.create).toHaveBeenCalledWith(expect.objectContaining({
             shop_id: 'shop-1',
@@ -390,12 +424,6 @@ describe('Return Approval → Inventory Sync', () => {
     });
 
     it('uses the historical aggregate rate for a legacy progressive Partner invoice', async () => {
-        order = makeOrder({
-            order_status: 'delivered',
-            delivered_at: new Date('2026-08-12T10:00:00.000Z'),
-            metadata: { returnRequested: true, returnRef: 'RET-002' },
-        });
-        Order.findOne.mockResolvedValue(order);
         Invoice.findOne.mockResolvedValue({
             id: 'invoice-legacy',
             invoice_type: 'partner_per_order',
@@ -403,9 +431,10 @@ describe('Return Approval → Inventory Sync', () => {
             amount: 8700,
             metadata: { delivered_orders: 600, partnerCharge: 8700 },
         });
+        Subscription.findOne.mockResolvedValue({ billing_model: 'per_order' });
         PartnerBillingAdjustment.create.mockResolvedValue({ id: 'adjustment-legacy' });
 
-        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved');
+        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved', OWNER);
 
         expect(PartnerBillingAdjustment.create).toHaveBeenCalledWith(expect.objectContaining({
             amount_bdt: 14.5,
@@ -413,12 +442,6 @@ describe('Return Approval → Inventory Sync', () => {
     });
 
     it('cancels a pending Partner invoice when a return reduces it to zero', async () => {
-        order = makeOrder({
-            order_status: 'delivered',
-            delivered_at: new Date('2026-08-12T10:00:00.000Z'),
-            metadata: { returnRequested: true, returnRef: 'RET-003' },
-        });
-        Order.findOne.mockResolvedValue(order);
         const invoice = {
             id: 'invoice-zero',
             invoice_type: 'partner_per_order',
@@ -428,12 +451,13 @@ describe('Return Approval → Inventory Sync', () => {
             metadata: { delivered_orders: 300, rate_bdt: 15 },
             update: jest.fn().mockResolvedValue(undefined),
         };
+        Subscription.findOne.mockResolvedValue({ billing_model: 'per_order' });
         Invoice.findOne.mockResolvedValue(invoice);
         PartnerBillingAdjustment.create.mockResolvedValue({
             id: 'adjustment-zero', update: jest.fn().mockResolvedValue(undefined),
         });
 
-        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved');
+        await returnService.updateReturnStatus('shop-1', 'order-1', 'approved', OWNER);
 
         expect(invoice.update).toHaveBeenCalledWith(expect.objectContaining({
             amount: 0,

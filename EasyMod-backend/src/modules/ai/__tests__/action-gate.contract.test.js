@@ -93,7 +93,7 @@ describe('A2 contract primitives', () => {
 });
 
 describe('Action Gate', () => {
-    test('runs all 17 checks, audits, and mints a verifiable authorization', async () => {
+    test('runs all 18 checks, audits, and mints a verifiable authorization', async () => {
         const evidence = withEvidenceSnapshot({ shopId: 'shop-1', sourceText: 'live order summary' });
         const summaryHash = confirmedSummaryHash(SUMMARY);
         const action = createProposedAction({
@@ -112,7 +112,7 @@ describe('Action Gate', () => {
         const result = await authorize(action, validContext(evidence, action));
 
         expect(result.authorized).toBe(true);
-        expect(ACTION_GATE_CHECK_NAMES).toHaveLength(17);
+        expect(ACTION_GATE_CHECK_NAMES).toHaveLength(18);
         expect(Object.keys(result.checkResults)).toEqual(expect.arrayContaining(ACTION_GATE_CHECK_NAMES));
         expect(verifyAuthorization(result.authorization, {
             actionType: 'CREATE_ORDER', shopId: 'shop-1', idempotencyKey: action.idempotencyKey,

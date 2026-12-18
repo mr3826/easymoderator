@@ -8,11 +8,13 @@ const { Op } = require('sequelize');
 let AuditLog = null;
 let Product = null;
 let Category = null;
+let ProductVariant = null;
 try {
     const entities = require('../entities');
     AuditLog = entities.AuditLog;
     Product = entities.Product;
     Category = entities.Category;
+    ProductVariant = entities.ProductVariant;
 } catch (_) {}
 
 const MAX_PAGE_SIZE = 50;
@@ -42,7 +44,7 @@ function computeStockStatus(product) {
     return 'in_stock';
 }
 
-function formatProduct(product) {
+function formatProduct(product, variants = []) {
     const raw = product.toJSON ? product.toJSON() : product;
     return {
         id: raw.id,
@@ -61,6 +63,9 @@ function formatProduct(product) {
         images: Array.isArray(raw.images) ? raw.images : [],
         description: raw.description || null,
         is_active: Boolean(raw.is_active),
+        // M08 ORD-11: variant truth for the manual-order picker (empty =
+        // product-level order is legal for this product).
+        variants: Array.isArray(variants) ? variants : [],
         created_at: raw.createdAt || raw.created_at || null,
         updated_at: raw.updatedAt || raw.updated_at || null,
     };
@@ -131,7 +136,28 @@ const getProducts = asyncHandler(async (req, res) => {
         order: [['updated_at', 'DESC'], ['created_at', 'DESC']],
     });
 
-    const products = rows.map(formatProduct);
+    // M08 ORD-11: the manual-order picker needs the variant truth (id, option,
+    // price, stock) — the order API requires variant_id whenever concrete
+    // variants exist, so a catalog payload without them cannot complete an order.
+    const variantsByProduct = new Map();
+    if (ProductVariant && typeof ProductVariant.findAll === 'function' && rows.length) {
+        const variants = await ProductVariant.findAll({
+            where: { product_id: { [Op.in]: rows.map((row) => row.id) }, is_active: true },
+            order: [['product_id', 'ASC'], ['id', 'ASC']],
+        }).catch(() => []);
+        for (const variant of variants) {
+            if (!variantsByProduct.has(String(variant.product_id))) variantsByProduct.set(String(variant.product_id), []);
+            variantsByProduct.get(String(variant.product_id)).push({
+                id: variant.id,
+                option_name: variant.option_name || null,
+                option_value: variant.option_value || null,
+                price: Number(variant.price),
+                quantity: Number(variant.quantity ?? 0),
+            });
+        }
+    }
+
+    const products = rows.map((row) => formatProduct(row, variantsByProduct.get(String(row.id)) || []));
 
     sendSuccess(res, {
         products,

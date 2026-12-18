@@ -3,7 +3,7 @@
 const mockDeliveryTracking = {
     findOne: jest.fn(),
 };
-const mockOrder = {};
+const mockOrder = { findOne: jest.fn() };
 const mockShop = {};
 const mockRtoShield = { trackDeliveryOutcome: jest.fn().mockResolvedValue(undefined) };
 const mockOrderConfidence = { recordOutcome: jest.fn().mockResolvedValue({ recorded: true }) };
@@ -22,11 +22,18 @@ jest.mock('../../order-confidence/order-confidence.service', () => ({ ...mockOrd
 jest.mock('../../commercial/delivered-order-billing.service', () => ({
     recordOutcomeLine: jest.fn().mockResolvedValue({ line: {}, created: true }),
 }));
+// M08 ORD-02: a returned terminal webhook replays the deduction provenance
+// through the order service; this suite isolates the tenant/replay guards, so
+// the restore seam is mocked and asserted, not executed.
+jest.mock('../../order/order.service', () => ({
+    restoreOrderInventory: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../../../utils/structured-logger', () => ({
     createLogger: () => mockLogger,
 }));
 
 const service = require('../delivery-tracking.service');
+const mockOrderService = require('../../order/order.service');
 const { OUTCOMES, classifyOrderOutcome, summarizeOrders } = require('../../customer-intelligence/order-outcome');
 
 describe('delivery tracking tenant and replay safeguards', () => {
@@ -203,6 +210,17 @@ describe('delivery tracking tenant and replay safeguards', () => {
         expect(mockOrderConfidence.recordOutcome).toHaveBeenCalledTimes(1);
         expect(mockRtoShield.trackDeliveryOutcome).toHaveBeenCalledTimes(1);
         expect(mockRtoShield.trackDeliveryOutcome).toHaveBeenCalledWith('01700000000', 'shop-1', true);
+        // M08 ORD-02 (F-08): the full return restores the recorded deductions —
+        // once; the duplicate final callback changes nothing, so nothing re-fires.
+        expect(mockOrderService.restoreOrderInventory).toHaveBeenCalledTimes(1);
+        // Third arg: null in this suite's no-database branch; the locked
+        // transaction is proven by the docker integration lane (ORD-23).
+        expect(mockOrderService.restoreOrderInventory).toHaveBeenCalledWith(
+            undefined, // tracking.order.id — absent in this mock, present in prod
+            'shop-1',
+            null,
+            expect.objectContaining({ order: tracking.order, deferInto: expect.any(Array) }),
+        );
     });
 
     test('courier cancellation remains a cancellation without finalizing outcome or RTO evidence', async () => {
@@ -288,6 +306,9 @@ describe('delivery tracking tenant and replay safeguards', () => {
         expect(mockOrderConfidence.recordOutcome).toHaveBeenCalledTimes(1);
         expect(mockRtoShield.trackDeliveryOutcome).toHaveBeenCalledWith('01700000000', 'shop-1', true);
         expect(tracking.order.payment_status).toBe('pending');
+        // M08 ORD-02/14: a PARTIAL return restores NOTHING — which units came
+        // back is unproven; the returns receive step (ORD-14) owns it.
+        expect(mockOrderService.restoreOrderInventory).not.toHaveBeenCalled();
     });
 
     test('partial delivery stays in progress and a later partial return becomes the sole RTO outcome', async () => {
@@ -497,6 +518,62 @@ describe('delivery tracking tenant and replay safeguards', () => {
             persistedStatus === 'returned',
         ]);
         expect(outcomeCall[3]).toEqual({ transaction: expect.any(Object) });
+    });
+
+    // M08 review C-1: a returned webhook must restore against the ORDER ROW
+    // re-acquired FOR UPDATE inside the transaction, never the stale eager
+    // copy loaded before it — otherwise a concurrent returns-receive can
+    // interleave and double-restore.
+    test('a returned webhook re-reads the order under lock and restores against that row', async () => {
+        const eagerOrder = {
+            id: 'order-locked',
+            shop_id: 'shop-1',
+            customer_phone: '01700000000',
+            current_status: 'in_transit',
+            metadata: {},
+            update: jest.fn(async () => {}),
+        };
+        const lockedOrder = {
+            id: 'order-locked',
+            shop_id: 'shop-1',
+            customer_phone: '01700000000',
+            metadata: { inventory_restored: { at: '2026-12-15T00:00:00.000Z' } },
+            update: jest.fn(async () => {}),
+        };
+        const tracking = {
+            id: 'tracking-locked',
+            current_status: 'in_transit',
+            status_history: [],
+            order: eagerOrder,
+            set(values) { Object.assign(this, values); },
+            reload: jest.fn(async () => this),
+            update: jest.fn(async () => {}),
+        };
+        mockDeliveryTracking.sequelize = {
+            transaction: async (cb) => cb({ LOCK: { UPDATE: 'UPDATE' } }),
+        };
+        mockDeliveryTracking.findOne.mockImplementation(async (opts = {}) => (
+            opts.transaction
+                ? { get: () => ({ current_status: 'in_transit', status_history: [] }) }
+                : tracking
+        ));
+        mockOrder.findOne.mockResolvedValue(lockedOrder);
+
+        await service.handleDeliveryWebhook('pathao', 'CN-LOCKED', { status: 'RETURNED' });
+
+        expect(mockOrder.findOne).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'order-locked', shop_id: 'shop-1' },
+            lock: 'UPDATE',
+            transaction: expect.any(Object),
+        }));
+        // The restore seam receives the LOCKED row (which already carries the
+        // restore-once marker), not the stale eager copy.
+        expect(mockOrderService.restoreOrderInventory).toHaveBeenCalledWith(
+            'order-locked',
+            'shop-1',
+            expect.anything(),
+            expect.objectContaining({ order: lockedOrder }),
+        );
     });
 
     test('order tracking lookup binds the tenant through the real Order foreign key', async () => {

@@ -20,6 +20,10 @@ const finiteNumberOrNull = (value) => (
         ? Number(value)
         : null
 );
+// M08 ORD-03 (F-30): one session window definition; every activity-bearing
+// write rolls it forward instead of leaving a hard 24h cliff from creation.
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
 const safeErrorCode = (error, fallback = 'ORDER_SESSION_ERROR') => {
     const code = typeof error?.code === 'string' ? error.code.toUpperCase() : '';
     if (/^[A-Z][A-Z0-9_:-]{0,63}$/.test(code)) return code;
@@ -603,7 +607,7 @@ class OrderSessionService {
                 product_info: null,
                 automation_mode: 'DRAFT',
                 confidence_threshold: 60,
-                expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000)
+                expires_at: new Date(Date.now() + SESSION_TTL_MS)
             });
             return {
                 session_id: session.id,
@@ -660,7 +664,7 @@ class OrderSessionService {
             product_info,
             automation_mode: defaultAiSettings.automation_mode,
             confidence_threshold: defaultAiSettings.confidence_threshold,
-            expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000) // 24 hours
+            expires_at: new Date(Date.now() + SESSION_TTL_MS) // 24 hours
         });
 
         let startPrompt = this.generateStepPrompt(session.current_step, session.step_data, language);
@@ -707,9 +711,11 @@ class OrderSessionService {
             throw new Error('Order session not found or inactive');
         }
 
-        // Update last activity
+        // Update last activity — ORD-03: the resume window follows the
+        // conversation, it does not expire underneath it.
         await session.update({
-            last_activity_at: new Date()
+            last_activity_at: new Date(),
+            expires_at: new Date(Date.now() + SESSION_TTL_MS),
         });
 
         // Process current step
@@ -1411,6 +1417,24 @@ class OrderSessionService {
                         : null;
                     const existingOrder = await findOrderByIdempotencyKey(session.shop_id, orderIdempotencyKey);
                     const budgetState = getMutationBudgetState({ estimatedCostUsd: 0 });
+                    // M08 ORD-13 (PE-09/14): the AI-created order value against
+                    // the shop's stored cap — the gate denies above it and the
+                    // order falls into the existing merchant-review flow.
+                    const aiOrderValue = cart.reduce((sum, line) => sum
+                        + Number(line.price || 0) * Number(line.quantity || 1), 0)
+                        + Number(step_data.delivery_charge || 0)
+                        + Number(step_data.tax || 0);
+                    let aiOrderValueCap = 0;
+                    try {
+                        const { DEFAULT_AI_SETTINGS } = require('../shop/shop-defaults');
+                        aiOrderValueCap = DEFAULT_AI_SETTINGS.max_auto_order_value;
+                        const ShopEntity = require('../shop/shop.entity');
+                        const shopRow = await ShopEntity.findByPk(session.shop_id, { attributes: ['settings'] });
+                        aiOrderValueCap = Number(
+                            shopRow?.settings?.ai?.max_auto_order_value
+                            ?? DEFAULT_AI_SETTINGS.max_auto_order_value,
+                        );
+                    } catch { /* keep the seeded default */ }
                     const tenantRecordsMatch = Boolean(
                         matchingConversation
                             && matchingConversation.shop_id === session.shop_id
@@ -1458,6 +1482,8 @@ class OrderSessionService {
                         customerConfirmationValid,
                         merchantModeAllowsMutation: mutationsAllowed,
                         costBudgetAvailable: budgetState.available,
+                        orderValue: aiOrderValue,
+                        maxAutoOrderValue: aiOrderValueCap,
                     });
                     if (!gateResult.authorized) {
                         const confirmationInvalidated = priceChanged || stockChanged
@@ -1932,7 +1958,7 @@ class OrderSessionService {
         // Conditional re-check inside the UPDATE closes the read->write race
         // with a concurrent cancel/resume (same fence as the interaction claim).
         const [updated] = await OrderSession.update(
-            { status: 'SUSPENDED', step_data, last_activity_at: new Date() },
+            { status: 'SUSPENDED', step_data, last_activity_at: new Date(), expires_at: new Date(Date.now() + SESSION_TTL_MS) },
             { where: { id: sessionId, shop_id: shopId, status: 'ACTIVE' } },
         );
         if (!updated) return { suspended: false };
@@ -1953,7 +1979,7 @@ class OrderSessionService {
         delete step_data.suspended_at;
         delete step_data.awaiting_resume;
         const [updated] = await OrderSession.update(
-            { status: 'ACTIVE', step_data, last_activity_at: new Date() },
+            { status: 'ACTIVE', step_data, last_activity_at: new Date(), expires_at: new Date(Date.now() + SESSION_TTL_MS) },
             { where: { id: sessionId, shop_id: shopId, status: 'SUSPENDED' } },
         );
         if (!updated) return { resumed: false };
@@ -1979,7 +2005,7 @@ class OrderSessionService {
         const step_data = { ...session.step_data };
         delete step_data.awaiting_resume;
         const [updated] = await OrderSession.update(
-            { step_data, last_activity_at: new Date() },
+            { step_data, last_activity_at: new Date(), expires_at: new Date(Date.now() + SESSION_TTL_MS) },
             { where: { id: sessionId, shop_id: shopId, status: 'ACTIVE' } },
         );
         if (!updated) return { resumed: false };
@@ -2400,8 +2426,17 @@ class OrderSessionService {
             throw new Error('Valid CREATE_ORDER authorization is required');
         }
 
+        // M08 ORD-01 (F-15): concrete variants must be bound BEFORE commit —
+        // a cart line on a variant-bearing product is legal only with an
+        // explicit (or unambiguous single) variant. The order core now rejects
+        // product-level lines there too (defense in depth); failing here
+        // keeps the session honest instead of leaking a 400 from checkout.
+        const boundCart = await OrderSessionService.bindCartVariants(cart, session.shop_id);
+
         const orderData = {
             customer_id: scopedCustomer?.id || null,
+            // M08 ORD-19/22 (PE-16): first-class conversation provenance.
+            conversation_id: conversationId,
             customer_name: stepData.name,
             customer_phone: stepData.phone,
             delivery_address: stepData.address,
@@ -2421,7 +2456,7 @@ class OrderSessionService {
             // the per-variant server-side stock/price validation actually runs and an
             // out-of-stock size can never be silently committed as a product-level
             // order (D-P2-02). Null keeps the existing product-level path.
-            items: cart.map(c => ({
+            items: boundCart.map(c => ({
                 product_id: c.product_id,
                 quantity: c.quantity || 1,
                 ...(c.variant_id ? { variant_id: c.variant_id } : {}),
@@ -3106,6 +3141,52 @@ class OrderSessionService {
      * for sessions created before multi-product (or any single-item flow) we fall
      * back to a one-item cart built from the last-configured product_info.
      */
+    /**
+     * M08 ORD-01 (F-15) — pre-commit variant binding.
+     * A cart line on a product carrying concrete active variants must be
+     * variant-bound: a single active variant binds unambiguously (the offer the
+     * customer confirmed was that one variant); several require the explicit
+     * choice the picker collects. Variant-free products stay product-level —
+     * legal by design. Deliberate semantics change from the Dec-3 amendment
+     * (product-level chat lines were legal with variants present); recorded in
+     * the mission register, mission-authorized under ORD-01.
+     */
+    static async bindCartVariants(cart, shopId) {
+        const unboundProductIds = [...new Set(
+            cart.filter((line) => line.product_id && !line.variant_id)
+                .map((line) => String(line.product_id)),
+        )];
+        if (!unboundProductIds.length) return cart;
+
+        let ProductVariant = null;
+        try {
+            ProductVariant = require('../product/product-variant.entity');
+        } catch (_) { ProductVariant = null; }
+        // Best-effort convenience binding; the ORDER CORE enforces the same
+        // invariant transactionally (PRODUCT_VARIANT_REQUIRED), so an
+        // unavailable model here never means an unenforced catalog lie.
+        if (!ProductVariant || typeof ProductVariant.findAll !== 'function') return cart;
+        const variants = await ProductVariant.findAll({
+            where: { product_id: { [require('sequelize').Op.in]: unboundProductIds }, is_active: true },
+            attributes: ['id', 'product_id'],
+            order: [['product_id', 'ASC'], ['id', 'ASC']],
+        });
+        const byProduct = new Map();
+        for (const variant of variants) {
+            if (!byProduct.has(String(variant.product_id))) byProduct.set(String(variant.product_id), []);
+            byProduct.get(String(variant.product_id)).push(variant);
+        }
+
+        return cart.map((line) => {
+            const options = byProduct.get(String(line.product_id)) || [];
+            if (!options.length || line.variant_id) return line;
+            if (options.length === 1) return { ...line, variant_id: options[0].id };
+            const err = new Error('Select a product variant before confirming the order');
+            err.code = 'CART_VARIANT_SELECTION_REQUIRED';
+            throw err;
+        });
+    }
+
     static getCartItems(session, stepData) {
         const cart = stepData?.cart;
         if (Array.isArray(cart) && cart.length) return cart;
@@ -3747,7 +3828,7 @@ class OrderSessionService {
                 return line;
             });
             OrderSessionService.invalidateSummaryApproval(stepData);
-            await session.update({ step_data: stepData, last_activity_at: new Date() });
+            await session.update({ step_data: stepData, last_activity_at: new Date(), expires_at: new Date(Date.now() + SESSION_TTL_MS) });
             session.step_data = stepData;
             return {
                 bound: true, target: 'cart', line_index: idx,
@@ -3760,7 +3841,7 @@ class OrderSessionService {
             const nextPi = { ...pi, variant_id: String(variantId) };
             if (label) nextPi.variant_label = label; else delete nextPi.variant_label;
             if (price !== null) nextPi.price = price;
-            const patch = { product_info: nextPi, last_activity_at: new Date() };
+            const patch = { product_info: nextPi, last_activity_at: new Date(), expires_at: new Date(Date.now() + SESSION_TTL_MS) };
             const hadHash = Boolean(stepData.confirmed_summary_hash);
             OrderSessionService.invalidateSummaryApproval(stepData);
             if (stepData.product_info || hadHash) {

@@ -1,6 +1,7 @@
 const { Order, OrderItem, Product, ProductVariant, Customer, UserShop, OrderReturn, CourierDispatch, AuditLog, PaymentConfig } = require('../entities');
 const courierDispatchClaims = require('../delivery/courier-dispatch-claim.service');
 const { AppError, sanitizeErrorMessage } = require('../../utils/AppError');
+const { v4: uuidv4 } = require('uuid');
 const { sequelize } = require('../../utils/database/database-setup');
 const { Op, literal } = require('sequelize');
 const deliveryService = require('../delivery/delivery.service');
@@ -12,6 +13,9 @@ const { isRuntimeFlagEnabled } = require('../../config/ai-runtime-flags');
 const { normalizeCourierProvider, normalizeTrackingId, trackingUnavailableMessage } = require('../delivery/tracking-identity');
 const { BUCKET_KEYS, buildBucketWhere, buildBucketSql } = require('./order-worklist.buckets');
 const { assertBookingAllowed } = require('../commercial/billing-standing.service');
+// M08 ORD-03/05: one vocabulary authority and the poisha money core.
+const { ALL_ORDER_STATES, PAYMENT_STATES: VOCAB_PAYMENT_STATES } = require('./order-vocab');
+const { toPisha, fromPisha, orderMoney } = require('../../utils/money.util');
 
 /**
  * Constants for order processing
@@ -22,11 +26,12 @@ const ORDER_NUMBER_PAD_LENGTH = 6;
 const SHOP_PREFIX_LENGTH = 8;
 const RTO_RISK_THRESHOLD = 70;
 
-// State values recognized by post-create consistency handling. Pending remains
-// a supported create state; terminal client-supplied values are rejected before
-// persistence but stay recognized for server-authoritative lifecycle writes.
-const ORDER_STATES = ['draft', 'pending', 'confirmed', 'processing', 'completed', 'placed', 'paid', 'fulfilled', 'cancelled', 'refunded'];
-const PAYMENT_STATES = ['pending', 'paid', 'unpaid', 'refunded', 'partially_paid'];
+// M08 ORD-03 (F-17): the vocabulary lives in order-vocab. ORDER_STATES stays the
+// client-settable create list; consistency handling recognizes ALL_ORDER_STATES
+// so a webhook-written `delivered` is never rewritten back to draft (the old
+// private list omitted the server-lifecycle states and silently corrupted them).
+const ORDER_STATES = ALL_ORDER_STATES;
+const PAYMENT_STATES = VOCAB_PAYMENT_STATES;
 const COD_PAYMENT_METHODS = new Set(['cod', 'cash', 'cash_on_delivery']);
 const NON_BOOKABLE_ORDER_STATES = new Set([
     'completed', 'delivered', 'shipped', 'cancelled', 'fulfilled', 'returned', 'refunded', 'partial_returned',
@@ -196,7 +201,14 @@ const validateItemsAndCalculateTotals = async (
     if (transaction?.LOCK?.UPDATE) productQuery.lock = transaction.LOCK.UPDATE;
     const products = await Product.findAll(productQuery);
     const productMap = new Map(products.map((p) => [p.id, p]));
-    const shouldLoadVariants = requireVariantSelection || items.some((item) => item.variant_id);
+    // M08 ORD-01 (F-14/F-15): variants are loaded on EVERY creation path —
+    // a product carrying concrete active variants can no longer be sold at
+    // product level anywhere (chat/manual/mobile included). This is the
+    // invariant that makes the variant-save stock-coherence
+    // (products.quantity := SUM(variants)) safe: product-level stock on a
+    // variant-bearing product is pure aggregate, never an independent
+    // deduction that a later variant save would resurrect.
+    const shouldLoadVariants = true;
     let activeVariantsById = new Map();
     const activeVariantsByProduct = new Map();
     if (shouldLoadVariants) {
@@ -224,7 +236,9 @@ const validateItemsAndCalculateTotals = async (
             (requestedQuantityByInventoryItem.get(inventoryId) || 0) + Number(item.quantity));
     }
 
-    let subtotal = 0;
+    // M08 ORD-05: integer poisha accumulation — float sums drift (0.1+0.2) and
+    // the drift lands on customer invoices. Converted once at the end.
+    let subtotalPisha = 0;
     const validItems = [];
 
     for (const item of items) {
@@ -246,10 +260,12 @@ const validateItemsAndCalculateTotals = async (
             if (!variant || variant.product_id !== product.id) {
                 throw new AppError('Selected product variant is not available', 400, 'INVALID_PRODUCT_VARIANT');
             }
-        } else if (requireVariantSelection && activeVariants.length > 0) {
+        } else if (activeVariants.length > 0) {
+            // ORD-01: concrete variants exist — a product-level line is a
+            // catalog-truth violation, not a checkout preference.
             throw new AppError('Select a product variant before checkout', 400, 'PRODUCT_VARIANT_REQUIRED');
         }
-        if (requireVariantSelection && activeVariants.length === 0 && item.variant_id) {
+        if (activeVariants.length === 0 && item.variant_id) {
             throw new AppError('Selected product variant is not available', 400, 'INVALID_PRODUCT_VARIANT');
         }
 
@@ -270,8 +286,8 @@ const validateItemsAndCalculateTotals = async (
         if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
             throw new AppError(`Catalog price is invalid for product: ${product.name}`, 409, 'CATALOG_PRICE_INVALID');
         }
-        const itemTotal = unitPrice * item.quantity;
-        subtotal += itemTotal;
+        const itemTotal = fromPisha(toPisha(unitPrice) * item.quantity);
+        subtotalPisha += toPisha(unitPrice) * item.quantity;
 
         validItems.push({
             product_id: product.id,
@@ -281,22 +297,48 @@ const validateItemsAndCalculateTotals = async (
             total: itemTotal,
             productInstance: product,
             variantInstance: variant,
+            // ORD-01/02: the exact inventory row the deduction will hit —
+            // provenance for restore-once semantics (F-10).
+            inventory_type: variant ? 'variant' : 'product',
+            inventory_id: variant?.id || product.id,
+            track_quantity: Boolean(product.track_quantity),
         });
     }
 
-    return { validItems, subtotal };
+    return { validItems, subtotal: fromPisha(subtotalPisha) };
 };
 
 /**
- * Calculate order totals from subtotal and adjustments
+ * Calculate order totals from subtotal and adjustments — M08 ORD-05: exact
+ * poisha arithmetic (money.util is shared with the storefront's roundMoney
+ * contract) with honest guards: negative or non-finite components and a
+ * discount larger than the whole order are rejected, never silently clamped.
  */
-const calculateOrderTotals = (subtotal, discount = 0, tax = 0, deliveryFee = 0) => ({
-    subtotal,
-    discount: parseFloat(discount || 0),
-    tax: parseFloat(tax || 0),
-    deliveryFee: parseFloat(deliveryFee || 0),
-    total: subtotal - parseFloat(discount || 0) + parseFloat(tax || 0) + parseFloat(deliveryFee || 0)
-});
+const calculateOrderTotals = (subtotal, discount = 0, tax = 0, deliveryFee = 0) => {
+    try {
+        const money = orderMoney({
+            subtotal: subtotal ?? 0,
+            discount: discount ?? 0,
+            tax: tax ?? 0,
+            deliveryFee: deliveryFee ?? 0,
+        });
+        return {
+            subtotal: money.subtotal,
+            discount: money.discount,
+            tax: money.tax,
+            deliveryFee: money.deliveryFee,
+            total: money.total,
+        };
+    } catch (err) {
+        if (err instanceof TypeError) {
+            throw new AppError('Order amounts must be finite numbers', 400, 'INVALID_ORDER_AMOUNTS');
+        }
+        if (err instanceof RangeError && err.message === 'M08_NEGATIVE') {
+            throw new AppError('Order amounts must not be negative', 400, 'INVALID_ORDER_AMOUNTS');
+        }
+        throw new AppError('Discount cannot exceed the order amount', 400, 'DISCOUNT_EXCEEDS_TOTAL');
+    }
+};
 
 /**
  * Validate COD order doesn't exceed max amount
@@ -313,9 +355,19 @@ const validateCodOrderAmount = (total, currency = DEFAULT_CURRENCY) => {
 };
 
 /**
- * Create order items and deduct stock atomically
+ * Create order items and deduct stock atomically.
+ *
+ * M08 ORD-02/07: returns the deduction FACTS (which inventory row, how much,
+ * whether tracked) so the caller can persist provenance in order metadata —
+ * every restore path (cancel, return, RTO) replays exactly these facts once.
+ * M08 ORD-08 (F-07): when `deferInto` is provided, stock-cache invalidation is
+ * collected for firing AFTER the transaction commits instead of inside it; a
+ * reader between invalidation and commit would otherwise re-cache the
+ * pre-deduction stock (the last-unit oversell window). Without the sink the
+ * historical in-call behavior stands for legacy callers.
  */
-const createOrderItemsAndDeductStock = async (orderId, validItems, shopId, transaction) => {
+const createOrderItemsAndDeductStock = async (orderId, validItems, shopId, transaction, deferInto = null) => {
+    const deductions = [];
     for (const item of validItems) {
         await OrderItem.create({
             order_id: orderId,
@@ -333,10 +385,18 @@ const createOrderItemsAndDeductStock = async (orderId, validItems, shopId, trans
                 by: item.quantity,
                 transaction
             });
-            // Invalidate Redis stock cache after commit (fire-and-forget with retry)
-            invalidateStockWithRetry(shopId, item.product_id);
+            const invalidation = () => invalidateStockWithRetry(shopId, item.product_id);
+            if (deferInto) deferInto.push(invalidation);
+            else invalidation();
         }
+        deductions.push({
+            product_id: item.product_id,
+            variant_id: item.variant_id || null,
+            quantity: item.quantity,
+            tracked: Boolean(item.productInstance.track_quantity),
+        });
     }
+    return deductions;
 };
 
 /**
@@ -380,30 +440,38 @@ const enforceStateConsistency = async (order) => {
 };
 
 /**
- * Track order usage after successful creation
+ * M08 ORD-02 — restore inventory from RECORDED deduction facts, exactly once.
+ *
+ * Orders created on this branch carry metadata.inventory_deductions (the
+ * product/variant rows, quantities and tracked flags the creation actually
+ * moved). When facts exist, restore replays them — never re-derive from
+ * order_items, because the catalog may have changed shape since (variant
+ * deactivated, tracking toggled), and re-derivation restores the wrong row.
+ * Legacy orders (facts absent) keep the historical order_items derivation.
+ * Idempotence: `metadata.inventory_restored` records when the restore ran; a
+ * second call with the locked order is a no-op. Callers must hold the order
+ * row lock for the marker to be race-safe (cancel does; new paths must too).
+ * ORD-08: pass `deferInto` to collect invalidations for post-commit firing.
  */
-const trackOrderUsage = async (order, shopId, requestId, logger) => {
-    try {
-        const usageResult = await subscriptionService.trackUsage(
-            shopId,
-            'orders',
-            1,
-            requestId
-        );
-        order.usage_transaction_id = usageResult.transactionId;
-        await order.save();
-    } catch (usageErr) {
-        logger.error('Failed to track usage', usageErr);
+const restoreOrderInventory = async (orderId, shopId, transaction, { order = null, deferInto = null } = {}) => {
+    let meta = order?.metadata || {};
+    if (typeof meta === 'string') {
+        try { meta = JSON.parse(meta); } catch (_) { meta = {}; }
     }
-};
+    if (order && meta.inventory_restored) return; // restore-once marker
 
-const restoreOrderInventory = async (orderId, shopId, transaction) => {
-    const items = await OrderItem.findAll({ where: { order_id: orderId }, transaction });
+    const recordedFacts = Array.isArray(meta.inventory_deductions) ? meta.inventory_deductions : null;
+    const items = recordedFacts
+        ? recordedFacts
+        : await OrderItem.findAll({ where: { order_id: orderId }, transaction });
     const quantityByProduct = new Map();
     const quantityByVariant = new Map();
     for (const item of items) {
         const quantity = Number(item.quantity);
         if (!item.product_id || !Number.isFinite(quantity) || quantity <= 0) continue;
+        // Recorded facts restore only what was actually deducted: untracked
+        // deduction rows (tracked === false) moved no stock and must return none.
+        if (recordedFacts && item.tracked === false) continue;
         if (item.variant_id) {
             quantityByVariant.set(item.variant_id, (quantityByVariant.get(item.variant_id) || 0) + quantity);
         } else {
@@ -439,7 +507,9 @@ const restoreOrderInventory = async (orderId, shopId, transaction) => {
             const product = variant && productsById.get(variant.product_id);
             if (!product?.track_quantity) continue;
             await variant.increment('quantity', { by: quantity, transaction });
-            invalidateStockWithRetry(shopId, product.id);
+            const invalidation = () => invalidateStockWithRetry(shopId, product.id);
+            if (deferInto) deferInto.push(invalidation);
+            else invalidation();
         }
     }
 
@@ -451,7 +521,21 @@ const restoreOrderInventory = async (orderId, shopId, transaction) => {
             by: quantity,
             transaction,
         });
-        invalidateStockWithRetry(shopId, productId);
+        const invalidation = () => invalidateStockWithRetry(shopId, productId);
+        if (deferInto) deferInto.push(invalidation);
+        else invalidation();
+    }
+
+    if (order && typeof order.update === 'function') {
+        await order.update({
+            metadata: {
+                ...meta,
+                inventory_restored: {
+                    at: new Date().toISOString(),
+                    from_facts: Boolean(recordedFacts),
+                },
+            },
+        }, { transaction });
     }
 };
 
@@ -480,8 +564,14 @@ const returnIdempotentReplay = (order, payloadHash) => {
     if (typeof metadata === 'string') {
         try { metadata = JSON.parse(metadata); } catch (_) { metadata = {}; }
     }
-    if (metadata?.storefront?.idempotency_payload_hash !== payloadHash) {
-        throw new AppError('Idempotency key was already used with a different checkout payload', 409, 'IDEMPOTENCY_KEY_REUSED');
+    // M08 review M-4: a generic top-level hash (bulk/manual lanes) OR the
+    // storefront nested one. A replay under the same key with a DIFFERENT
+    // payload is a conflict, never a silent return of the old order.
+    const stored = metadata?.idempotency_payload_hash
+        || metadata?.storefront?.idempotency_payload_hash
+        || null;
+    if (stored !== payloadHash) {
+        throw new AppError('Idempotency key was already used with a different payload', 409, 'IDEMPOTENCY_KEY_REUSED');
     }
     return order;
 };
@@ -560,6 +650,71 @@ const normalizeDeliveryLocation = (value) => {
 };
 
 /**
+ * M08 review M-7: strip courier-directory identity fields from a structured
+ * delivery_address before it is written outside the courier-confirmation path.
+ * The booking flow trusts provider_destination/area_id on the address row, so
+ * an unvalidated write of them (via amend, historically) lets a merchant form
+ * inject a destination the courier then books. Returns { value, removed }.
+ * Shared by updateOrder and amendOrder so the guard has ONE implementation.
+ */
+const COURIER_ADDRESS_FIELDS = ['area_id', 'areaId', 'zone_id', 'zoneId', 'city_id', 'cityId', 'provider_destination'];
+const stripCourierDestinationFields = (value) => {
+    let candidate = value;
+    if (typeof candidate === 'string') {
+        try {
+            const parsed = JSON.parse(candidate);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) candidate = parsed;
+            else return { value, removed: [] };
+        } catch {
+            return { value, removed: [] };
+        }
+    }
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return { value, removed: [] };
+    const sanitized = { ...candidate };
+    const removed = [];
+    for (const field of COURIER_ADDRESS_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(sanitized, field)) {
+            delete sanitized[field];
+            removed.push(field);
+        }
+    }
+    return { value: sanitized, removed };
+};
+
+/**
+ * Denormalized line-item snapshot for the order's JSON `items` column.
+ * The order-detail dialog, the order invoice, and the auto-courier dispatch
+ * all read order.items — NOT the order_items association — so without this
+ * snapshot they show an empty item list even though the order_items rows and
+ * the computed total are correct. (This was the "manual order created but
+ * items/info missing" bug: items=[] on the order row.) Both the manual and
+ * the chatbot/automated paths flow through here, so one place fixes both.
+ * Key aliases: `productName` (FE dialog), `product_name`/`name` (courier +
+ * invoice). M12 SF-17: additive purchase-time Bangla name + structured
+ * variant labels so the customer receipt renders them without re-reading
+ * (possibly renamed) live catalog rows.
+ */
+const buildItemsSnapshot = (validItems) => validItems.map((vi) => {
+    const productName = vi.productInstance?.name || null;
+    return {
+        product_id: vi.product_id,
+        variant_id: vi.variant_id,
+        variant_name: vi.variantInstance
+            ? `${vi.variantInstance.option_name}: ${vi.variantInstance.option_value}`
+            : null,
+        productName,
+        product_name: productName,
+        name: productName,
+        name_bn: vi.productInstance?.name_bn || null,
+        option_name: vi.variantInstance?.option_name || null,
+        option_value: vi.variantInstance?.option_value || null,
+        quantity: vi.quantity,
+        price: vi.price,
+        total: vi.total,
+    };
+});
+
+/**
  * Core order creation logic — shared by createOrder (user-auth) and createOrderInternal (chatbot/automated).
  * Refactored for clarity, testability, and maintainability.
  */
@@ -574,6 +729,10 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
     // confirmed-total drift against the commit truth. Null for every other
     // caller — no behavior change outside the storefront seam.
     assertCommercialTerms = null,
+    // M08 ORD-13 (F-18): who is authorized to open an already-PAID non-COD
+    // order. { role, evidence } from the human create path; internal/chat
+    // paths leave payment state to callbacks (they must not self-mark paid).
+    paymentAuthority = null,
 } = {}) => {
     const initialLocation = parseDeliveryLocation(orderData?.delivery_location);
     if (Object.keys(initialLocation.provider_destination || {}).length > 0) {
@@ -639,6 +798,24 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
             409,
             'COD_SETTLEMENT_PATH_REQUIRED',
         );
+    }
+    // M08 ORD-13 (F-18): an initial non-COD `paid` on the HUMAN create path is
+    // a financial claim, not a checkout side effect — same owner/admin bar as
+    // the later payment correction path, plus the evidence reference the
+    // correction requires. createOrder passes paymentAuthority; the internal
+    // path's authority is the Action Gate authorization itself (already
+    // verified), and payment callbacks mark paid through their own verified
+    // handlers, not through creation.
+    if (creatingPaidOrder && paymentAuthority) {
+        const role = String(paymentAuthority?.role || '').trim().toLowerCase();
+        const evidence = String(paymentAuthority?.evidence ?? orderData?.payment_evidence ?? '').trim();
+        if (!['owner', 'admin'].includes(role) || !evidence) {
+            throw new AppError(
+                'Opening an order as paid requires an owner/admin who records a payment evidence reference.',
+                403,
+                'PAYMENT_AUTHORITY_REQUIRED',
+            );
+        }
     }
 
     const findExistingOrder = (transaction = null) => strictIdempotencyRead
@@ -720,36 +897,7 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
         // 4. Generate Order Number
         const orderNumber = await generateOrderNumber(shopId, transaction);
 
-        // Denormalized line-item snapshot for the order's JSON `items` column.
-        // The order-detail dialog, the order invoice, and the auto-courier dispatch
-        // all read order.items — NOT the order_items association — so without this
-        // snapshot they show an empty item list even though the order_items rows and
-        // the computed total are correct. (This was the "manual order created but
-        // items/info missing" bug: items=[] on the order row.) Both the manual and
-        // the chatbot/automated paths flow through here, so one place fixes both.
-        // Key aliases: `productName` (FE dialog), `product_name`/`name` (courier + invoice).
-        const itemsSnapshot = validItems.map((vi) => {
-            const productName = vi.productInstance?.name || null;
-            return {
-                product_id: vi.product_id,
-                variant_id: vi.variant_id,
-                variant_name: vi.variantInstance
-                    ? `${vi.variantInstance.option_name}: ${vi.variantInstance.option_value}`
-                    : null,
-                productName,
-                product_name: productName,
-                name: productName,
-                // M12 SF-17: additive purchase-time Bangla name + structured
-                // variant labels so the customer receipt renders them without
-                // re-reading (possibly renamed) live catalog rows.
-                name_bn: vi.productInstance?.name_bn || null,
-                option_name: vi.variantInstance?.option_name || null,
-                option_value: vi.variantInstance?.option_value || null,
-                quantity: vi.quantity,
-                price: vi.price,
-                total: vi.total,
-            };
-        });
+        const itemsSnapshot = buildItemsSnapshot(validItems);
 
         // 5. Verify customer_id belongs to this shop if provided (Tech Debt #7)
         if (orderData.customer_id) {
@@ -773,6 +921,9 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
             customer_name: orderData.customer_name,
             customer_phone: orderData.customer_phone || null,
             order_number: orderNumber,
+            // M08 ORD-19 (PE-16): conversation provenance (chat intake writes
+            // it; every other channel leaves NULL — never invented).
+            conversation_id: orderData.conversation_id || null,
             channel: orderData.channel || 'manual',
             order_status: orderData.order_status || 'draft',
             payment_status: orderData.payment_status || 'pending',
@@ -796,34 +947,69 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
             ...(orderData.metadata !== undefined ? { metadata: orderData.metadata } : {}),
         }, { transaction });
 
-        // 6. Create Order Items and update stock atomically
-        await createOrderItemsAndDeductStock(order.id, validItems, shopId, transaction);
+        // 6b. Create Order Items and update stock atomically. M08 ORD-02/07:
+        // capture the deduction facts and persist them on the order — every
+        // future restore (cancel/return/RTO) replays exactly these, once.
+        // M08 ORD-08: cache invalidations are DEFERRED to post-commit so a
+        // concurrent reader can never re-cache pre-deduction stock.
+        const stockInvalidations = [];
+        const deductions = await createOrderItemsAndDeductStock(order.id, validItems, shopId, transaction, stockInvalidations);
+        let baseMeta = order.metadata || {};
+        if (typeof baseMeta === 'string') {
+            try { baseMeta = JSON.parse(baseMeta); } catch (_) { baseMeta = {}; }
+        }
+        // Defensive: the repo's unit suites frequently return bare mock rows;
+        // production Sequelize instances always carry update().
+        if (typeof order.update === 'function') {
+            await order.update({
+                metadata: {
+                    ...baseMeta,
+                    inventory_deductions: deductions,
+                    // M08 review M-4: bind the idempotency replay to THIS
+                    // payload for non-storefront lanes that pass a hash (bulk).
+                    ...(payloadHash ? { idempotency_payload_hash: payloadHash } : {}),
+                },
+            }, { transaction });
+        }
 
-        // 7. Storefront usage is reserved in the same transaction as the order.
-        // The subscription row lock in trackUsage serializes concurrent orders;
-        // a rejected reservation rolls back the order and stock together.
-        const usageTrackedInTransaction = Boolean(createStorefrontCustomer && requestId);
-        if (usageTrackedInTransaction) {
+        // 7. M08 ORD-15 (F-20): usage is reserved INSIDE the order transaction
+        // on EVERY path (mirrors the M12 storefront reservation). The
+        // subscription row lock in trackUsage serializes concurrent orders; a
+        // rejected reservation rolls order + stock back together, so the
+        // post-commit best-effort track (lost update on order.save, uncounted
+        // orders under limit) is gone. Key: the request id where present, else
+        // a deterministic per-order identity.
+        // Parity with the old path: a shop with NO subscription record has no
+        // usage ledger to reserve against (the legacy best-effort tracker
+        // logged and moved on) — checked BEFORE calling trackUsage because a
+        // Postgres error would abort the transaction anyway. Limit rejections
+        // (the actual ORD-15 enforcement) DO roll the order back.
+        const { Subscription } = require('../entities');
+        const usageLedger = typeof Subscription?.findOne === 'function'
+            ? await Subscription.findOne({ where: { shop_id: shopId }, attributes: ['id'], transaction })
+            : null;
+        if (usageLedger) {
             const usageResult = await subscriptionService.trackUsage(
                 shopId,
                 'orders',
                 1,
-                requestId,
+                requestId || `order:${order.id}`,
                 { resourceId: order.id },
                 { transaction },
             );
-            order.usage_transaction_id = usageResult.transactionId;
-            await order.save({ transaction });
+            order.usage_transaction_id = (usageResult && usageResult.transactionId) || order.usage_transaction_id || null;
+            if (typeof order.save === 'function') await order.save({ transaction });
         } else {
-            // Preserve the existing manual-order limit path. Storefront orders
-            // use the atomic reservation above instead.
-            await subscriptionService.checkOrderLimit(shopId);
+            logger?.warn?.({
+                message: 'Order usage not tracked (no subscription record)',
+                orderId: order.id,
+            });
         }
 
         await transaction.commit();
-
-        // 8. Track usage after successful commit
-        if (!usageTrackedInTransaction) await trackOrderUsage(order, shopId, requestId, logger);
+        for (const fireInvalidation of stockInvalidations) {
+            try { fireInvalidation(); } catch (_) { /* retry helper logs; commit already durable */ }
+        }
         try {
             require('../analytics/funnel-events.service')
                 .recordInternalFunnelEvent({
@@ -884,10 +1070,18 @@ const _createOrderCore = async (shopId, orderData, logger, requestId = null, {
 /**
  * Create order — requires authenticated user (verifies shop access).
  */
-const createOrder = async (userId, shopId, orderData, requestId = null) => {
+const createOrder = async (userId, shopId, orderData, requestId = null, options = {}) => {
     const logger = createLogger(requestId, shopId, userId);
-    await verifyShopAccess(userId, shopId);
-    return _createOrderCore(shopId, orderData, logger, requestId);
+    const userShop = await verifyShopAccess(userId, shopId);
+    // M08 ORD-13: the caller's shop role gates an initial paid state (F-18);
+    // the payment-evidence reference arrives on orderData.payment_evidence.
+    // M08 review M-4: `options.payloadHash` (bulk lane) binds the replay to
+    // the row content — a corrected retry of a failed row under the same
+    // batch identity gets an honest 409, never a silent old-order replay.
+    return _createOrderCore(shopId, orderData, logger, requestId, {
+        ...options,
+        paymentAuthority: { role: userShop?.role || null },
+    });
 };
 
 /**
@@ -904,7 +1098,14 @@ const createOrderInternal = async (shopId, orderData, requestId = null, authoriz
             evidenceSnapshotHash: authorizationContext.evidenceSnapshotHash,
         });
         if (!authorized) throw new AppError('Valid CREATE_ORDER authorization is required', 403, 'CREATE_ORDER_UNAUTHORIZED');
-    } else if (process.env.NODE_ENV !== 'test') {
+    } else if (authorizationContext?.testAuthority === true && process.env.NODE_ENV === 'test') {
+        // M08 ORD-13 (E-4/F-21): the implicit NODE_ENV escape is gone. Tests
+        // declare the test lane EXPLICITLY ({ testAuthority: true }) — an
+        // unset authorization can never pass, and a leaked NODE_ENV=test can
+        // no longer open an unauthenticated order-creation path because the
+        // caller still has to opt in deliberately (mirrors the courier
+        // mutationAuthority kind:'test' resolver).
+    } else {
         throw new AppError('Internal order creation requires a verified CREATE_ORDER authorization', 403, 'CREATE_ORDER_UNAUTHORIZED');
     }
 
@@ -1158,11 +1359,23 @@ const updateOrder = async (orderId, userId, shopId, updateData) => {
                 'COURIER_DESTINATION_CONFIRM_REQUIRED',
             );
         }
+        // M08 ORD-17 (D17): `quantity` removed from the plain-update allowlist.
+        // The orders table has no quantity column — the field silently no-oped
+        // while looking like a stock-affecting edit. Quantity/line changes go
+        // through amendOrder, which reconciles inventory through the recorded
+        // deduction provenance and recomputes totals.
         const allowedUpdates = [
             'order_status', 'payment_status', 'fulfillment_status', 'note',
-            'quantity', 'notes', 'delivery_address',
+            'notes', 'delivery_address',
             'delivery_area', 'customer_phone', 'customer_name', 'payment_method'
         ];
+        if (updateData.quantity !== undefined) {
+            throw new AppError(
+                'Quantity changes are amendments: use the order amendment path so stock and totals are reconciled.',
+                409,
+                'ORDER_QUANTITY_REQUIRES_AMENDMENT',
+            );
+        }
         const updates = {};
         const auditChanges = {};
         for (const key of allowedUpdates) {
@@ -1353,46 +1566,31 @@ const getOrderById = async (orderId, userId, shopId) => {
 };
 
 /**
- * List orders with filters
+ * Search/date/bucket/status filter builder shared by the list, the paged
+ * list and the export (M08 ORD-09/16/18 — one authority, one set of semantics).
+ *
+ * A8 F-5 note preserved: with `limit` plus the hasMany order_items include,
+ * Sequelize emits a page subquery carrying the whole top-level WHERE while the
+ * optional customer join survives only in the outer query, so '$customer…'
+ * path references would 500 every search. Customers are resolved FIRST,
+ * scoped to this shop, and orders constrained by customer_id (semijoin via
+ * Op.in). M08 additionally matches the order row's snapshot name/phone and the
+ * shared BD-mobile spellings; the search never links anything.
  */
-const listOrders = async (userId, shopId, filters = {}) => {
-    await verifyShopAccess(userId, shopId);
+const buildOrderListWhere = async (shopId, filters = {}) => {
     const dialect = sequelize.getDialect();
     const likeOp = dialect === 'postgres' ? Op.iLike : Op.like;
+    const whereClause = { shop_id: shopId };
 
-    const whereClause = {
-        shop_id: shopId
-    };
-
-    // MW-V1: authoritative customer association filter (id, never name); always
-    // intersected with the shop scope above.
-    if (filters.customer_id) {
-        whereClause.customer_id = filters.customer_id;
-    }
-
-    // Date Range Filter
+    if (filters.customer_id) whereClause.customer_id = filters.customer_id;
     if (filters.start_date || filters.end_date) {
         whereClause.created_at = {};
-        if (filters.start_date) {
-            whereClause.created_at[Op.gte] = filters.start_date;
-        }
-        if (filters.end_date) {
-            whereClause.created_at[Op.lte] = filters.end_date;
-        }
+        if (filters.start_date) whereClause.created_at[Op.gte] = filters.start_date;
+        if (filters.end_date) whereClause.created_at[Op.lte] = filters.end_date;
     }
-
-    // Status Filters
-    if (filters.payment_status) {
-        whereClause.payment_status = filters.payment_status;
-    }
-    if (filters.fulfillment_status) {
-        whereClause.fulfillment_status = filters.fulfillment_status;
-    }
-    if (filters.order_status) {
-        whereClause.order_status = filters.order_status;
-    }
-    // Worklist bucket. AND-ed rather than merged so it can never overwrite the
-    // search filter's Op.or below, and so the shop scope always survives.
+    if (filters.payment_status) whereClause.payment_status = filters.payment_status;
+    if (filters.fulfillment_status) whereClause.fulfillment_status = filters.fulfillment_status;
+    if (filters.order_status) whereClause.order_status = filters.order_status;
     if (filters.delivery_bucket) {
         whereClause[Op.and] = [
             ...(whereClause[Op.and] || []),
@@ -1400,37 +1598,8 @@ const listOrders = async (userId, shopId, filters = {}) => {
         ];
     }
 
-    // Search Filter (Order Number OR Customer Name OR Customer Phone)
-    const includeOptions = [
-        {
-            model: Customer,
-            as: 'customer',
-            attributes: ['id', 'name', 'phone'],
-            where: { shop_id: shopId },
-            required: false,
-        },
-        {
-            model: OrderItem,
-            as: 'order_items',
-            attributes: ['id', 'quantity', 'total'] // Light include for list
-        }
-    ];
-
     if (filters.search) {
         const search = String(filters.search).trim();
-        // A8 F-5 (deterministic HTTP 500 on any Orders search): with `limit`
-        // plus the hasMany order_items include, Sequelize emits a page
-        // subquery carrying the whole top-level WHERE, while the optional
-        // (`required: false`) customer join survives only in the outer query.
-        // The '$customer.name$' / '$customer.phone$' path references
-        // therefore hit an alias missing from the subquery's FROM — Postgres
-        // fails every search, order-number matches included
-        // ("missing FROM-clause entry for table \"customer\"").
-        // Resolve the matching customers first, scoped to THIS shop, and
-        // constrain orders by customer_id — the semijoin idiom this service
-        // already uses elsewhere (Op.in) — preserving order_number OR
-        // customer name OR customer phone semantics with server-side tenant
-        // scoping intact.
         const matchedCustomers = await Customer.findAll({
             where: {
                 shop_id: shopId,
@@ -1443,13 +1612,44 @@ const listOrders = async (userId, shopId, filters = {}) => {
             raw: true,
         });
         const customerIds = matchedCustomers.map((row) => row.id);
-        whereClause[Op.or] = customerIds.length
-            ? [
-                { order_number: { [likeOp]: `%${search}%` } },
-                { customer_id: { [Op.in]: customerIds } },
-            ]
-            : [{ order_number: { [likeOp]: `%${search}%` } }];
+        const snapshotOr = [
+            { customer_name: { [likeOp]: `%${search}%` } },
+            { customer_phone: { [likeOp]: `%${search}%` } },
+        ];
+        const { phoneVariants } = require('../../utils/phone-identity.util');
+        const variants = phoneVariants(search).filter((variant) => variant !== search);
+        if (variants.length) snapshotOr.push({ customer_phone: { [Op.in]: variants } });
+        whereClause[Op.or] = [
+            { order_number: { [likeOp]: `%${search}%` } },
+            ...(customerIds.length ? [{ customer_id: { [Op.in]: customerIds } }] : []),
+            ...snapshotOr,
+        ];
     }
+
+    return whereClause;
+};
+
+const orderListIncludes = (shopId) => [
+    {
+        model: Customer,
+        as: 'customer',
+        attributes: ['id', 'name', 'phone'],
+        where: { shop_id: shopId },
+        required: false,
+    },
+    {
+        model: OrderItem,
+        as: 'order_items',
+        attributes: ['id', 'quantity', 'total'] // Light include for list
+    },
+];
+
+/**
+ * List orders with filters
+ */
+const listOrders = async (userId, shopId, filters = {}) => {
+    await verifyShopAccess(userId, shopId);
+    const whereClause = await buildOrderListWhere(shopId, filters);
 
     const page = Math.max(1, Number(filters.page || 1));
     const limit = Math.min(100, Math.max(1, Number(filters.limit || 20)));
@@ -1457,7 +1657,7 @@ const listOrders = async (userId, shopId, filters = {}) => {
 
     const orders = await Order.findAll({
         where: whereClause,
-        include: includeOptions,
+        include: orderListIncludes(shopId),
         order: [['created_at', 'DESC']],
         limit,
         offset,
@@ -1465,6 +1665,40 @@ const listOrders = async (userId, shopId, filters = {}) => {
     });
 
     return orders;
+};
+
+/**
+ * M08 ORD-18 (F-27): paged list WITH an honest server total, so the Orders
+ * workspace can stop pretending 100 rows is everything. Same where-authority,
+ * same includes; the count is over ORDERS (distinct), not joined rows.
+ */
+const listOrdersPage = async (userId, shopId, filters = {}) => {
+    await verifyShopAccess(userId, shopId);
+    const whereClause = await buildOrderListWhere(shopId, filters);
+    const page = Math.max(1, Number(filters.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(filters.limit || 20)));
+    const offset = (page - 1) * limit;
+
+    const { rows, count } = await Order.findAndCountAll({
+        where: whereClause,
+        include: orderListIncludes(shopId),
+        // Unqualified: Sequelize embeds this into the DISTINCT count over the
+        // page subquery, whose table alias is not "orders" (the A8 F-5
+        // missing-FROM-clause class — see listOrders above).
+        col: 'id',
+        distinct: true,
+        order: [['created_at', 'DESC']],
+        limit,
+        offset,
+    });
+
+    return {
+        rows,
+        total: count,
+        page,
+        limit,
+        pages: Math.max(1, Math.ceil(count / limit)),
+    };
 };
 
 /**
@@ -1511,40 +1745,74 @@ const deleteOrder = async (orderId, userId, shopId) => {
 };
 
 /**
- * Confirm a draft order (draft -> confirmed)
+ * Confirm an order (draft|pending -> confirmed).
+ *
+ * M08 ORD-03/04 (F-04/F-05). The old path was a bare read-modify-write with no
+ * transaction, no row lock, and a `draft`-only check that rejected `pending`
+ * even though pending→confirmed is a legal transition (the primary create
+ * state) — concurrent confirm/cancel could interleave, and a retried confirm
+ * raced its own duplicate invoice. Now:
+ *   • one transaction holding the order FOR UPDATE,
+ *   • idempotent replay: an already-confirmed order returns success WITHOUT
+ *     re-firing invoice/email/courier,
+ *   • invoice written INSIDE the transaction (a confirmed order without its
+ *     invoice is a billing hole; an invoice-failure rolls the confirm back),
+ *   • email and courier dispatch are post-commit operational effects — they
+ *     must never undo the confirmation, and their failures are recorded
+ *     durably (AuditLog) instead of swallowed into console.error.
  */
+const recordConfirmEffectFailure = async (shopId, userId, orderId, effect, err) => {
+    try {
+        await AuditLog.create({
+            user_id: userId,
+            shop_id: shopId,
+            action: 'ORDER_CONFIRM_EFFECT_FAILED',
+            resource_type: 'order',
+            resource_id: orderId,
+            metadata: {
+                effect,
+                code: safeErrorCode(err, `${String(effect).toUpperCase()}_FAILED`),
+                recorded_at: new Date().toISOString(),
+            },
+        });
+    } catch (auditErr) {
+        console.error('Order confirm failure audit failed', {
+            orderId,
+            effect,
+            errorCode: safeErrorCode(auditErr, 'CONFIRM_EFFECT_AUDIT_FAILED'),
+        });
+    }
+};
+
 const confirmOrder = async (orderId, userId, shopId) => {
     await verifyShopAccess(userId, shopId);
 
-    const order = await Order.findOne({
-        where: { id: orderId, shop_id: shopId }
-    });
-
-    if (!order) {
-        throw new AppError('Order not found', 404);
-    }
-
-    if (order.order_status !== 'draft') {
-        throw new AppError(`Cannot confirm order with status: ${order.order_status}`, 400);
-    }
-
-
-    // Update status to confirmed
-    await order.update({ order_status: 'confirmed' });
-
-    // --- INVOICE CREATION LOGIC ---
-    // Create invoice for this order (simple, not subscription-based)
     const { Invoice } = require('../entities');
-    const { sendEmail } = require('../../utils/email.service');
-    let invoice = null;
-    try {
-        // Generate invoice number: INV-YYYYMM-ORDERID
+    const confirmResult = await sequelize.transaction(async (transaction) => {
+        const query = { where: { id: orderId, shop_id: shopId }, transaction };
+        if (transaction?.LOCK?.UPDATE) query.lock = transaction.LOCK.UPDATE;
+        const order = await Order.findOne(query);
+        if (!order) throw new AppError('Order not found', 404);
+
+        const currentStatus = String(order.order_status || '').trim().toLowerCase();
+        // ORD-06: replay of a completed confirmation is a success, not a 400,
+        // and re-fires nothing.
+        if (currentStatus === 'confirmed') return { order, replayed: true };
+        if (!['draft', 'pending'].includes(currentStatus)) {
+            throw new AppError(
+                `Cannot confirm order with status: ${order.order_status}`,
+                409,
+                'ORDER_CONFIRM_TRANSITION_INVALID',
+            );
+        }
+
+        await order.update({ order_status: 'confirmed' }, { transaction });
+
         const now = new Date();
         const yearMonth = now.toISOString().substring(0, 7).replace('-', '');
-        const invoiceNumber = `INV-${yearMonth}-${order.order_number}`;
-        invoice = await Invoice.create({
+        await Invoice.create({
             shop_id: shopId,
-            invoice_number: invoiceNumber,
+            invoice_number: `INV-${yearMonth}-${order.order_number}`,
             amount: order.total,
             status: 'pending',
             billing_period: yearMonth,
@@ -1560,18 +1828,22 @@ const confirmOrder = async (orderId, userId, shopId) => {
                 subtotal: order.subtotal,
                 tax: order.tax,
                 delivery_fee: order.delivery_fee,
-                total: order.total
-            }
-        });
-    } catch (err) {
-        console.error('Invoice creation failed', {
-            orderId: order.id,
-            errorCode: safeErrorCode(err, 'INVOICE_CREATION_FAILED'),
-        });
+                total: order.total,
+            },
+        }, { transaction });
+
+        return { order, replayed: false };
+    });
+
+    if (confirmResult.replayed) {
+        return await getOrderById(orderId, userId, shopId);
     }
 
-    // --- EMAIL LOGIC ---
+    const order = confirmResult.order;
+
+    // --- POST-COMMIT EFFECTS: never undo the confirmation, never swallow ---
     try {
+        const { sendEmail } = require('../../utils/email.service');
         const { orderConfirmationEmail } = require('../../utils/email-templates/order-confirmation');
         let customerEmail = null;
         let customerObj = null;
@@ -1586,12 +1858,8 @@ const confirmOrder = async (orderId, userId, shopId) => {
             await sendEmail({ to: customerEmail, subject, html, text });
         }
     } catch (err) {
-        console.error('Order confirmation email failed', {
-            orderId: order.id,
-            errorCode: safeErrorCode(err, 'ORDER_CONFIRMATION_EMAIL_FAILED'),
-        });
+        await recordConfirmEffectFailure(shopId, userId, orderId, 'email', err);
     }
-    // Return order (with invoice info if needed)
 
     // Dispatch through the same canonical path used by manual and AI flows.
     // Courier setup is operational state: it must never undo a confirmed order.
@@ -1610,41 +1878,18 @@ const confirmOrder = async (orderId, userId, shopId) => {
             },
         });
     } catch (deliveryError) {
-        // Log error but don't fail order confirmation
-        console.error('Delivery dispatch failed', {
-            orderId: order.id,
-            errorCode: safeErrorCode(deliveryError, 'DELIVERY_DISPATCH_FAILED'),
-        });
+        await recordConfirmEffectFailure(shopId, userId, orderId, 'courier_dispatch', deliveryError);
         // Order is still confirmed, just without delivery tracking
     }
 
     return await getOrderById(order.id, userId, shopId);
 };
 
-/**
- * Finalize a confirmed order (confirmed -> finalized)
- * This would be called after payment is processed
- */
-const finalizeOrder = async (orderId, userId, shopId) => {
-    await verifyShopAccess(userId, shopId);
-
-    const order = await Order.findOne({
-        where: { id: orderId, shop_id: shopId }
-    });
-
-    if (!order) {
-        throw new AppError('Order not found', 404);
-    }
-
-    if (order.order_status !== 'confirmed') {
-        throw new AppError(`Cannot finalize order with status: ${order.order_status}`, 400);
-    }
-
-    // Update status to finalized
-    await order.update({ order_status: 'finalized' });
-
-    return await getOrderById(order.id, userId, shopId);
-};
+// M08 ORD-03 (F-06/D5): finalizeOrder removed. It wrote 'finalized', a state
+// outside the lifecycle vocabulary, with no route and no production caller
+// (order.controller.test documents the dead export); payment finalization is
+// the verified callback/settlement path. The mobile client's 'finalized'
+// status value is removed with the vocab alignment (ORD-11).
 
 /**
  * V2: Get orders by customer
@@ -1675,7 +1920,7 @@ const getOrdersByCustomer = async (userId, shopId, customerId, options = {}) => 
 /**
  * V2: Cancel order
  */
-const cancelOrderInTransaction = async (userId, shopId, orderId, reason, transaction, customerId) => {
+const cancelOrderInTransaction = async (userId, shopId, orderId, reason, transaction, customerId, options = {}) => {
     if (!transaction) {
         throw new AppError('Order cancellation requires an active transaction.', 500, 'ORDER_CANCELLATION_TRANSACTION_REQUIRED');
     }
@@ -1726,18 +1971,40 @@ const cancelOrderInTransaction = async (userId, shopId, orderId, reason, transac
         source: 'ui_cancel',
     }, transaction);
 
-    await restoreOrderInventory(orderId, shopId, transaction);
+    // M08 ORD-02/08: restore replays the recorded deduction facts once (the
+    // row is FOR UPDATE-locked here, so the marker is race-safe); invalidations
+    // go to the caller's post-commit sink when one is provided.
+    await restoreOrderInventory(orderId, shopId, transaction, {
+        order,
+        deferInto: Array.isArray(options.deferInto) ? options.deferInto : null,
+    });
     return order;
 };
 
 const cancelOrder = async (userId, shopId, orderId, reason, customerId) => {
-    return sequelize.transaction((transaction) => cancelOrderInTransaction(
+    const stockInvalidations = [];
+    const order = await sequelize.transaction((transaction) => cancelOrderInTransaction(
         userId, shopId, orderId, reason, transaction, customerId,
+        { deferInto: stockInvalidations },
     ));
+    for (const fireInvalidation of stockInvalidations) {
+        try { fireInvalidation(); } catch (_) { /* retry helper logs */ }
+    }
+    return order;
 };
 
 /**
  * V2: Create return request
+ */
+/**
+ * M08 ORD-14 — return request on the authoritative OrderReturn row.
+ *
+ * The old version created the row WITHOUT shop_id (invisible to every
+ * tenant-scoped read), accepted an UNVALIDATED customer_id from the body
+ * (cross-tenant reference injection), and never linked back to the order's
+ * own customer. Now: tenant-validated customer (or the order's), shop stamped,
+ * a merchant-visible reference, and the lifecycle starts at pending_approval.
+ * Status transitions belong to return.service (approve/reject/receive).
  */
 const createReturnRequest = async (userId, shopId, orderId, payload) => {
     await verifyShopAccess(userId, shopId);
@@ -1750,9 +2017,22 @@ const createReturnRequest = async (userId, shopId, orderId, payload) => {
         throw new AppError('Order not found', 404);
     }
 
+    let customerId = payload.customer_id || order.customer_id || null;
+    if (payload.customer_id) {
+        const customer = await Customer.findOne({
+            where: { id: payload.customer_id, shop_id: shopId },
+            attributes: ['id'],
+        });
+        if (!customer) {
+            throw new AppError('Customer does not belong to this shop', 400);
+        }
+    }
+
     const request = await OrderReturn.create({
+        shop_id: shopId,
         order_id: orderId,
-        customer_id: payload.customer_id,
+        customer_id: customerId,
+        reference: `RET-${uuidv4()}`,
         reason: payload.reason || null,
         items: payload.items || [],
         description: payload.description || null,
@@ -2892,7 +3172,9 @@ const synthesizeCommittedCourierResult = (order, record) => {
         provider,
         consignment_id: consignmentId,
         tracking_code: trackingCode,
-        status: order?.delivery_status || 'booked',
+        // M08 ORD-03/04 (F-24): an order past booking with no recorded courier
+        // status is UNKNOWN, never a fabricated 'booked' the provider never said.
+        status: order?.delivery_status || 'unknown',
         invoice: order?.order_number || null,
     };
 };
@@ -2906,7 +3188,7 @@ const persistDeliveryResult = async (order, deliveryResult) => {
         provider: deliveryResult.provider || order?.delivery_provider,
         consignment_id: deliveryResult.consignment_id || trackingNumber,
         tracking_code: trackingNumber,
-        status: deliveryResult.status || 'booked',
+        status: deliveryResult.status || 'unknown',
     };
     if (!normalizedResult.provider) throw new Error('Courier returned no provider');
 
@@ -3515,6 +3797,374 @@ const bookForOrder = async (orderOrShopId, orderOrOptions, maybeOptions) => {
     }
 };
 
+/**
+ * M08 ORD-17 — controlled pre-dispatch amendment (F-25).
+ *
+ * One locked transaction that changes items (product/variant/qty), discount,
+ * delivery fields and — owner/admin only — payment method, with:
+ *  • state gate: draft|pending|confirmed|processing only; a `paid` order is
+ *    financially final for this path (settlement/refund owns it),
+ *  • courier gate: any dispatch claim PENDING/INDETERMINATE/COMMITTED blocks
+ *    the edit (an accepted carrier claim outranks a merchant form),
+ *  • stock reconciliation through the RECORDED deduction provenance: old
+ *    deductions are restored exactly once, then the new line set re-validates
+ *    (variant contract + last-unit) and re-deducts, storing fresh facts,
+ *  • totals recomputed by the poisha core,
+ *  • a durable audit trail (order.metadata.audit_log + AuditLog row).
+ * Plain PATCH keeps status/note/contact edits; quantity/item changes MUST
+ * come here (ORDER_QUANTITY_REQUIRES_AMENDMENT).
+ */
+const AMENDABLE_ORDER_STATES = new Set(['draft', 'pending', 'confirmed', 'processing']);
+const BLOCKING_CLAIM_STATES = new Set(['PENDING', 'INDETERMINATE', 'COMMITTED']);
+const AMENDMENT_ITEM_FIELDS = new Set(['product_id', 'variant_id', 'quantity']);
+const AMENDABLE_FIELDS = new Set([
+    'items', 'discount', 'tax', 'delivery_fee', 'payment_method',
+    'delivery_address', 'delivery_area', 'customer_phone', 'customer_name', 'note',
+]);
+
+const amendOrder = async (orderId, userId, shopId, changes = {}) => {
+    const userShop = await verifyShopAccess(userId, shopId);
+    const actorRole = String(userShop?.role || '').trim().toLowerCase();
+
+    const patch = {};
+    if (changes.items !== undefined) {
+        if (!Array.isArray(changes.items) || changes.items.length === 0) {
+            throw new AppError('An amendment must provide a non-empty items array', 400, 'AMENDMENT_ITEMS_REQUIRED');
+        }
+        for (const line of changes.items) {
+            const unknown = Object.keys(line || {}).filter((key) => !AMENDMENT_ITEM_FIELDS.has(key));
+            if (unknown.length) {
+                throw new AppError(`Unknown amendment item fields: ${unknown.join(', ')}`, 400, 'AMENDMENT_FIELDS_INVALID');
+            }
+            if (!Number.isInteger(Number(line?.quantity)) || Number(line.quantity) < 1) {
+                throw new AppError('Amendment item quantity must be a positive integer', 400, 'INVALID_ORDER_QUANTITY');
+            }
+        }
+    }
+    for (const moneyField of ['discount', 'tax', 'delivery_fee']) {
+        if (changes[moneyField] !== undefined
+            && (!Number.isFinite(Number(changes[moneyField])) || Number(changes[moneyField]) < 0)) {
+            throw new AppError(`${moneyField} must be a non-negative number`, 400, 'INVALID_ORDER_AMOUNTS');
+        }
+    }
+    if (changes.payment_method !== undefined) {
+        if (!['owner', 'admin'].includes(actorRole)) {
+            throw new AppError(
+                'Only the shop owner or an admin can change an order\'s payment method.',
+                403,
+                'PAYMENT_METHOD_CORRECTION_OWNER_ONLY',
+            );
+        }
+        if (typeof changes.payment_method !== 'string' || !changes.payment_method.trim()) {
+            throw new AppError('A verified payment method is required', 400, 'PAYMENT_METHOD_REQUIRED');
+        }
+    }
+
+    const stockInvalidations = [];
+    const amendment = await sequelize.transaction(async (transaction) => {
+        const query = { where: { id: orderId, shop_id: shopId }, transaction };
+        if (transaction?.LOCK?.UPDATE) query.lock = transaction.LOCK.UPDATE;
+        const order = await Order.findOne(query);
+        if (!order) throw new AppError('Order not found', 404);
+
+        const status = normalizeOrderStatus(order.order_status);
+        if (!AMENDABLE_ORDER_STATES.has(status)) {
+            throw new AppError(
+                `Order '${order.order_status}' is past the amendment window.`,
+                409,
+                'ORDER_AMENDMENT_STATE_LOCKED',
+            );
+        }
+        if (String(order.payment_status || '').trim().toLowerCase() === 'paid') {
+            throw new AppError(
+                'A paid order is financially final; reverse the payment before amending it.',
+                409,
+                'ORDER_AMENDMENT_PAYMENT_FINAL',
+            );
+        }
+
+        const providedFields = Object.keys(changes).filter((key) => changes[key] !== undefined);
+        if (providedFields.length === 0) {
+            throw new AppError('Nothing to amend was provided', 400, 'AMENDMENT_EMPTY');
+        }
+        const unknownFields = providedFields.filter(
+            (key) => !AMENDABLE_FIELDS.has(key),
+        );
+        if (unknownFields.length) {
+            throw new AppError(
+                `Unknown amendment fields: ${unknownFields.join(', ')}`,
+                400,
+                'AMENDMENT_FIELDS_INVALID',
+            );
+        }
+
+        if (typeof CourierDispatch?.findAll === 'function') {
+            const claims = await CourierDispatch.findAll({ where: { order_id: orderId }, transaction });
+            const blocking = claims.filter((claim) => BLOCKING_CLAIM_STATES.has(
+                String(claim.status || '').trim().toUpperCase(),
+            ));
+            if (blocking.length) {
+                throw new AppError(
+                    'The courier already holds a dispatch claim for this order; amend after the dispatch resolves or is withdrawn.',
+                    409,
+                    'ORDER_AMENDMENT_COURIER_CLAIMED',
+                );
+            }
+        }
+
+        let meta = order.metadata || {};
+        if (typeof meta === 'string') {
+            try { meta = JSON.parse(meta); } catch (_) { meta = {}; }
+        }
+
+        const auditChanges = {};
+
+        // ── item/stock reconciliation ─────────────────────────────────────────
+        let nextItems = null;
+        let nextTotals = null;
+        let newDeductions = null;
+        if (changes.items !== undefined) {
+            // 1. restore exactly the recorded deductions (once)
+            await restoreOrderInventory(orderId, shopId, transaction, {
+                order,
+                deferInto: stockInvalidations,
+            });
+            meta = order.metadata || {};
+            if (typeof meta === 'string') {
+                try { meta = JSON.parse(meta); } catch (_) { meta = {}; }
+            }
+            // 2. validate + re-deduct the new line set against live catalog
+            const { validItems, subtotal } = await validateItemsAndCalculateTotals(
+                changes.items,
+                shopId,
+                transaction,
+                { requireVariantSelection: true, requireActiveProducts: true, allowBackorder: true },
+            );
+            nextItems = buildItemsSnapshot(validItems);
+            await OrderItem.destroy({ where: { order_id: orderId }, transaction });
+            newDeductions = await createOrderItemsAndDeductStock(orderId, validItems, shopId, transaction, stockInvalidations);
+            patch.items = nextItems;
+            auditChanges.items = {
+                from: (order.items || []).map((line) => ({
+                    product_id: line.product_id, variant_id: line.variant_id ?? null, quantity: line.quantity,
+                })),
+                to: changes.items.map((line) => ({
+                    product_id: line.product_id, variant_id: line.variant_id ?? null, quantity: Number(line.quantity),
+                })),
+            };
+            nextTotals = calculateOrderTotals(
+                subtotal,
+                changes.discount ?? order.discount,
+                changes.tax ?? order.tax,
+                changes.delivery_fee ?? order.delivery_fee,
+            );
+        } else if (changes.discount !== undefined || changes.tax !== undefined || changes.delivery_fee !== undefined) {
+            nextTotals = calculateOrderTotals(
+                order.subtotal,
+                changes.discount ?? order.discount,
+                changes.tax ?? order.tax,
+                changes.delivery_fee ?? order.delivery_fee,
+            );
+            for (const field of ['discount', 'tax', 'delivery_fee']) {
+                if (changes[field] !== undefined && Number(changes[field]) !== Number(order[field])) {
+                    auditChanges[field] = { from: order[field], to: changes[field] };
+                }
+            }
+        }
+        if (nextTotals) {
+            patch.subtotal = nextTotals.subtotal;
+            patch.discount = nextTotals.discount;
+            patch.tax = nextTotals.tax;
+            patch.delivery_fee = nextTotals.deliveryFee;
+            patch.total = nextTotals.total;
+        }
+
+        // ── non-stock deltas ───────────────────────────────────────────────────
+        for (const field of ['payment_method', 'delivery_address', 'delivery_area', 'customer_phone', 'customer_name', 'note']) {
+            if (changes[field] === undefined) continue;
+            let newValue = changes[field];
+            // M08 review M-7: same courier-destination guard updateOrder applies —
+            // an amendment must not inject provider ids the booking flow trusts.
+            if (field === 'delivery_address') {
+                const stripped = stripCourierDestinationFields(newValue);
+                newValue = stripped.value;
+                if (stripped.removed.length) {
+                    auditChanges.delivery_address_stripped = stripped.removed;
+                }
+            }
+            const oldValue = order[field];
+            if (!valuesEqual(oldValue, newValue)) auditChanges[field] = { from: oldValue, to: newValue };
+            patch[field] = newValue;
+        }
+
+        // ── provenance refresh + durable audit ────────────────────────────────
+        if (newDeductions) {
+            delete meta.inventory_restored; // new facts, new restore budget
+            meta.inventory_deductions = newDeductions;
+            patch.metadata = meta;
+        }
+        if (Object.keys(auditChanges).length > 0) {
+            const auditLog = Array.isArray(meta.audit_log) ? meta.audit_log : [];
+            const entry = {
+                amended_by: userId,
+                amended_at: new Date().toISOString(),
+                kind: 'amendment',
+                changes: auditChanges,
+            };
+            patch.metadata = { ...(patch.metadata || meta), audit_log: [...auditLog, entry] };
+        }
+
+        await order.update(patch, { transaction });
+
+        // M08 review M-10: an amendment to a CONFIRMED order changes the total
+        // the confirm-time invoice was written against. Reconcile that pending
+        // invoice in the same transaction so the ledger never bills a stale
+        // amount. Settled (non-pending) invoices are left alone — reversing a
+        // settled document is the payment path's job, not an edit's.
+        if (nextTotals) {
+            const { Invoice } = require('../entities');
+            if (typeof Invoice?.findAll === 'function') {
+                const invoices = await Invoice.findAll({
+                    where: { shop_id: shopId, invoice_type: 'Order' },
+                    transaction,
+                });
+                for (const invoice of invoices) {
+                    const invMeta = (typeof invoice.metadata === 'string'
+                        ? (() => { try { return JSON.parse(invoice.metadata); } catch { return {}; } })()
+                        : (invoice.metadata || {}));
+                    if (String(invMeta.orderId || '') !== String(orderId)) continue;
+                    if (invoice.status !== 'pending') continue;
+                    await invoice.update({
+                        amount: nextTotals.total,
+                        metadata: { ...invMeta, total: nextTotals.total, subtotal: nextTotals.subtotal },
+                    }, { transaction });
+                    auditChanges.invoice_reconciled = { from: Number(invoice.amount), to: nextTotals.total };
+                }
+            }
+        }
+
+        return { order, auditChanges };
+    });
+
+    // Durable action audit outside the row lock (never fails the amendment).
+    try {
+        await AuditLog.create({
+            user_id: userId,
+            shop_id: shopId,
+            action: 'ORDER_AMENDED',
+            resource_type: 'order',
+            resource_id: orderId,
+            metadata: { changes: amendment.auditChanges },
+        });
+    } catch (auditErr) {
+        console.error('Amendment audit log failed', {
+            orderId,
+            errorCode: safeErrorCode(auditErr, 'AMENDMENT_AUDIT_FAILED'),
+        });
+    }
+    for (const fireInvalidation of stockInvalidations) {
+        try { fireInvalidation(); } catch (_) { /* retry helper logs */ }
+    }
+
+    return getOrderById(orderId, userId, shopId);
+};
+
+/**
+ * M08 ORD-16 (F-26) — authoritative filtered export rows.
+ *
+ * Same filter/bucket/search/date authority as the list (one whereClause
+ * builder), flat projection, hard row cap — the CSV formatting and
+ * formula-injection escaping live in the controller (transport concern).
+ * Returns { rows, truncated } so the UI can label the scope honestly.
+ */
+const EXPORT_MAX_ROWS = 5000;
+
+const getOrdersForExport = async (userId, shopId, filters = {}) => {
+    const userShop = await verifyShopAccess(userId, shopId);
+    // M08 review minor-6: export is a bulk PII surface (up to 5000 rows of
+    // customer names/phones/addresses). The register promised owner/admin; a
+    // paginated list view is the per-row surface staff keep.
+    const role = String(userShop?.role || '').trim().toLowerCase();
+    if (!['owner', 'admin'].includes(role)) {
+        throw new AppError(
+            'Only the shop owner or an admin can export the full order list',
+            403,
+            'EXPORT_OWNER_ONLY',
+        );
+    }
+    // One filter authority with the list (buildOrderListWhere) — an export can
+    // never contain rows the identical UI filter could not return.
+    const whereClause = await buildOrderListWhere(shopId, filters);
+    const rows = await Order.findAll({
+        where: whereClause,
+        attributes: [
+            'id', 'order_number', 'created_at', 'order_status', 'payment_status',
+            'payment_method', 'fulfillment_status', 'delivery_status', 'channel',
+            'customer_name', 'customer_phone', 'subtotal', 'discount', 'tax',
+            'delivery_fee', 'total', 'note',
+        ],
+        include: [{ model: OrderItem, as: 'order_items', attributes: ['product_id', 'variant_id', 'quantity', 'price', 'total'] }],
+        order: [['created_at', 'DESC']],
+        limit: EXPORT_MAX_ROWS + 1,
+        distinct: true,
+    });
+    const truncated = rows.length > EXPORT_MAX_ROWS;
+    return { rows: truncated ? rows.slice(0, EXPORT_MAX_ROWS) : rows, truncated };
+};
+
+/**
+ * M08 ORD-19 — order activity history.
+ *
+ * Merges the row-embedded durable entries (creation + update-order +
+ * amendment audit_log, confirm-effect failures from ORD-04) with the
+ * AuditLog table rows for this order (mobile/web sources). Read-only,
+ * tenant-scoped, capped, newest-first. No PII beyond the order itself.
+ */
+const getOrderActivity = async (orderId, userId, shopId) => {
+    await verifyShopAccess(userId, shopId);
+    const order = await Order.findOne({ where: { id: orderId, shop_id: shopId } });
+    if (!order) throw new AppError('Order not found', 404);
+
+    let meta = order.metadata || {};
+    if (typeof meta === 'string') {
+        try { meta = JSON.parse(meta); } catch (_) { meta = {}; }
+    }
+    const events = [];
+    for (const entry of Array.isArray(meta.audit_log) ? meta.audit_log : []) {
+        events.push({
+            at: entry.changed_at || entry.amended_at || null,
+            actor: entry.changed_by || entry.amended_by || null,
+            kind: entry.kind === 'amendment' ? 'amendment' : 'update',
+            changes: entry.changes || null,
+        });
+    }
+
+    if (typeof AuditLog?.findAll === 'function') {
+        const rows = await AuditLog.findAll({
+            where: { shop_id: shopId, resource_type: 'order', resource_id: orderId },
+            attributes: ['action', 'user_id', 'created_at', 'metadata'],
+            order: [['created_at', 'DESC']],
+            limit: 200,
+        }).catch(() => []);
+        for (const row of rows) {
+            events.push({
+                at: row.createdAt ?? row.created_at ?? null,
+                actor: row.user_id || null,
+                kind: String(row.action || '').toLowerCase(),
+                changes: row.metadata && typeof row.metadata === 'object' ? row.metadata : null,
+            });
+        }
+    }
+
+    events.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+    return {
+        order_id: orderId,
+        created_at: order.createdAt ?? order.created_at ?? null,
+        order_status: order.order_status,
+        events: events.slice(0, 200),
+    };
+};
+
 module.exports = {
     createOrder,
     createOrderInternal,
@@ -3525,11 +4175,15 @@ module.exports = {
     getOrderWorklistCounts,
     deleteOrder,
     confirmOrder,
-    finalizeOrder,
     getOrdersByCustomer,
     cancelOrder,
     cancelOrderInTransaction,
     createReturnRequest,
+    amendOrder,
+    listOrdersPage,
+    getOrdersForExport,
+    getOrderActivity,
+    restoreOrderInventory,
     bookForOrder,
     claimCourierDispatchRecord,
     transitionCourierDispatchRecord,

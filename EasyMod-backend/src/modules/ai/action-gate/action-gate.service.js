@@ -35,6 +35,8 @@ const CHECK_NAMES = Object.freeze([
     'merchant_mode_allows_mutation',
     'cost_budget_available',
     'authorization_ttl_available',
+    // M08 ORD-13 (PE-09/14): the shop's stored cap becomes real here.
+    'order_value_within_auto_cap',
 ]);
 
 const CAPABILITIES = Object.freeze({
@@ -131,6 +133,20 @@ const evaluateChecks = (action, context, now) => {
         && Number.isFinite(expiresAt)
         && expiresAt > now.getTime()
         && expiresAt - now.getTime() <= AUTHORIZATION_TTL_MS);
+    // M08 ORD-13 (PE-09/14) — max_auto_order_value enforcement. The shop's
+    // stored cap was validated on write and enforced NOWHERE; every AI-
+    // originated CREATE_ORDER above it now fails closed and lands in the
+    // existing merchant-review flow (same non-invalidation path as budget
+    // denial). A cap of 0/absent means unbounded. Enforcement is CODE ONLY —
+    // AI order-creation activation itself remains founder-gated.
+    if (action?.actionType === 'CREATE_ORDER') {
+        const cap = Number(context.maxAutoOrderValue);
+        const orderValue = Number(context.orderValue);
+        check('order_value_within_auto_cap', !(Number.isFinite(cap) && cap > 0)
+            || (Number.isFinite(orderValue) && orderValue <= cap));
+    } else {
+        result.order_value_within_auto_cap = true;
+    }
 
     return { checkResults: result, reasonCode };
 };

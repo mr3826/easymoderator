@@ -31,6 +31,10 @@ jest.mock('../order.controller', () => {
         confirmOrder: handler('confirmOrder'),
         bulkCreateOrders: handler('bulkCreateOrders'),
         getReturnRequests: handler('getReturnRequests'),
+        // M08 ORD-16/17/19
+        exportOrders: handler('exportOrders'),
+        amendOrder: handler('amendOrder'),
+        getOrderActivity: handler('getOrderActivity'),
         getOrders: handler('getOrders'),
         getOrderCounts: handler('getOrderCounts'),
         getOrdersByCustomer: handler('getOrdersByCustomer'),
