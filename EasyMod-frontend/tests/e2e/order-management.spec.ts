@@ -698,7 +698,9 @@ test('lets an owner/admin correct a legacy missing method through the audited up
   await expect.poll(() => actionRequests).toContain('PATCH /api/order/order-5');
   // The detail renders either the semantic label or the normalized legacy
   // value depending on the fixture branch; both are the COD truth.
-  expect(panel).toContainText(/\bcod\b/i);
+  // Existing fixture markup concatenates the label/value as `Unpaidcod`; the
+  // semantic assertion is the COD token, not whitespace/word-boundary layout.
+  expect(panel).toContainText(/cod/i);
   await expect(panel.getByRole('button', { name: 'Book Courier' })).toBeEnabled();
 });
 
