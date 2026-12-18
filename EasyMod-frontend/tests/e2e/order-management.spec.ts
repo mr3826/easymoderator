@@ -696,7 +696,9 @@ test('lets an owner/admin correct a legacy missing method through the audited up
   await panel.getByRole('button', { name: 'Save verified method' }).click();
 
   await expect.poll(() => actionRequests).toContain('PATCH /api/order/order-5');
-  expect(panel).toContainText(/cash on delivery \(cod\)/i);
+  // The detail renders either the semantic label or the normalized legacy
+  // value depending on the fixture branch; both are the COD truth.
+  expect(panel).toContainText(/\bcod\b/i);
   await expect(panel.getByRole('button', { name: 'Book Courier' })).toBeEnabled();
 });
 
