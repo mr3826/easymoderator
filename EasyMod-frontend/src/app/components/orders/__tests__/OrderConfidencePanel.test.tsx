@@ -104,7 +104,9 @@ describe('OrderConfidencePanel', () => {
     });
     render(<OrderConfidencePanel orderId="o-1" />);
     fireEvent.click(await screen.findByTestId('order-confidence-submit'));
-    expect(await screen.findByTestId('order-confidence-decision')).toHaveTextContent('Needs owner review');
+    await waitFor(() =>
+      expect(screen.getByTestId('order-confidence-decision')).toHaveTextContent('Needs owner review'),
+    );
     // staff cannot approve: the form is replaced by guidance
     expect(screen.getByTestId('order-confidence-approve-help')).toBeInTheDocument();
     expect(screen.queryByTestId('order-confidence-submit')).not.toBeInTheDocument();
