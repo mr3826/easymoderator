@@ -24,7 +24,8 @@ describe('Stage-2 deterministic intent rules', () => {
         expect(result.intentId).toBe(intentId);
         expect(result.domain).toBe(domain);
         expect(result.source).toBe('RULE');
-        expect(result.matchedRule).toMatch(/^1\.2\.0:/);
+        // M06 R1 added full-turn Bangla opt-out phrases → ruleset 1.3.0.
+        expect(result.matchedRule).toMatch(/^1\.3\.0:/);
     });
 
     test.each([

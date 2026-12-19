@@ -21,6 +21,7 @@ import type {
   MessageAttachment,
   MessageDeliveryState,
   MessageMetadata,
+  ProductCardMetadata,
   ResponseTemplate,
   SuggestionVisibility,
 } from "@/api/types/conversation";
@@ -44,6 +45,11 @@ function isValidMediaUrl(url: unknown): url is string {
   } catch {
     return false;
   }
+}
+
+function normalizeProductCards(value: MessageMetadata["product_card"]): ProductCardMetadata[] {
+  const cards = Array.isArray(value) ? value : value ? [value] : [];
+  return cards.filter((card): card is ProductCardMetadata => Boolean(card && typeof card === "object")).slice(0, 3);
 }
 
 const FOCUS_RING =
@@ -249,6 +255,7 @@ const MessageItem = memo(function MessageItem({
   const attachments = Array.isArray(message.metadata?.attachments)
     ? message.metadata.attachments
     : [];
+  const productCards = normalizeProductCards(message.metadata?.product_card);
 
   return (
     <div className={`flex ${message.sender === "customer" ? "justify-start" : "justify-end"}`}>
@@ -289,30 +296,34 @@ const MessageItem = memo(function MessageItem({
               : t("inbox.media.previousMessage")}
           </div>
         )}
-        {message.metadata?.product_card ? (
+        {productCards.length > 0 ? (
           <div
             data-testid="message-product-card"
-            className={`rounded-xl border p-2.5 space-y-1.5 ${
+            className={`rounded-xl border p-2.5 space-y-2 ${
               message.sender === "agent"
                 ? "border-white/20 bg-em-midnight-700 text-white"
                 : "border-em-border bg-em-bg-muted text-em-text-primary"
             }`}
           >
-            {isValidMediaUrl(message.metadata.product_card.image_url) && (
-              <AttachmentImage
-                url={message.metadata.product_card.image_url}
-                alt={message.metadata.product_card.title || t("inbox.media.attachment")}
-                className="max-h-40 w-full rounded-lg object-cover"
-                fallbackLabel={t("inbox.attachmentUnavailable")}
-                retryLabel={t("inbox.retry")}
-              />
-            )}
-            <p className="text-sm font-semibold">{message.metadata.product_card.title || message.content}</p>
-            {message.metadata.product_card.subtitle && (
-              <p className={`text-xs ${message.sender === "agent" ? "text-em-midnight-200" : "text-em-text-secondary"}`}>
-                {message.metadata.product_card.subtitle}
-              </p>
-            )}
+            {productCards.map((card, index) => (
+              <div key={`${card.product_id || card.title || "product"}-${index}`} className={index > 0 ? "border-t border-em-border/60 pt-2" : ""}>
+                {isValidMediaUrl(card.image_url) && (
+                  <AttachmentImage
+                    url={card.image_url}
+                    alt={card.title || t("inbox.media.attachment")}
+                    className="max-h-40 w-full rounded-lg object-cover"
+                    fallbackLabel={t("inbox.attachmentUnavailable")}
+                    retryLabel={t("inbox.retry")}
+                  />
+                )}
+                <p className="text-sm font-semibold">{card.title || message.content}</p>
+                {card.subtitle && (
+                  <p className={`text-xs ${message.sender === "agent" ? "text-em-midnight-200" : "text-em-text-secondary"}`}>
+                    {card.subtitle}
+                  </p>
+                )}
+              </div>
+            ))}
           </div>
         ) : message.metadata?.attachment_available === false ? (
           <span role="status" className="text-sm italic text-em-text-secondary">
@@ -618,7 +629,10 @@ interface InboxThreadDetailProps {
   lastSyncAt?: number | null;
   sseConnected?: boolean;
   onMessageSent: (message: Message) => void;
-  onSendFailed: () => void;
+  // M06 R7 review #9: the originating conversation id travels with the failure so
+  // a send that fails after an A→B thread switch clears A's indicator and never
+  // writes into B's scope.
+  onSendFailed: (error?: unknown, conversationId?: string) => void;
   onTemplatesChanged: () => Promise<void>;
 }
 
@@ -681,6 +695,12 @@ export function InboxThreadDetail({
   const [retryingMessageId, setRetryingMessageId] = useState<string | null>(null);
   const retryInFlightRef = useRef(new Set<string>());
   const retryIdempotencyKeysRef = useRef(new Map<string, string>());
+  // M06 R7 review #9: an in-flight send/retry whose failure lands after the
+  // merchant switched thread must not surface its toast in the new scope. The
+  // async closure captures the originating `selectedConversation`; this ref
+  // always holds the LATEST selection so the catch can compare the two.
+  const selectedConversationIdRef = useRef(selectedConversation.id);
+  selectedConversationIdRef.current = selectedConversation.id;
   const resolveDialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(resolveDialogRef, showResolveDialog);
 
@@ -689,6 +709,7 @@ export function InboxThreadDetail({
       (m) => isReviewableSuggestion(m)
     ) ?? null;
   const heldMeta = heldAiMsg?.metadata as MessageMetadata | undefined;
+  const draftProductCards = normalizeProductCards(heldMeta?.product_card);
   const aiSuggestion = heldAiMsg?.ai_suggestion || heldAiMsg?.content || "";
   const lastCustomerMsg = [...messages].reverse().find((m) => m.sender === "customer") ?? null;
   const lastAgentMsg = [...messages].reverse().find((m) => m.sender === "agent") ?? null;
@@ -803,8 +824,10 @@ export function InboxThreadDetail({
         toast.warning(t("inbox.taskOutcome.replyPending"));
       }
     } catch (err: unknown) {
-      onSendFailed();
-      toast.error((err as { message?: string })?.message || t("inbox.errors.sendSuggestionFailed"));
+      onSendFailed(err, selectedConversation.id);
+      if (selectedConversationIdRef.current === selectedConversation.id) {
+        toast.error((err as { message?: string })?.message || t("inbox.errors.sendSuggestionFailed"));
+      }
     } finally {
       setSendingSuggestion(false);
     }
@@ -886,8 +909,10 @@ export function InboxThreadDetail({
       onMessageSent(message);
       if (!isProviderConfirmed(message)) toast.warning(t("inbox.taskOutcome.replyPending"));
     } catch (err: unknown) {
-      onSendFailed();
-      toast.error((err as { message?: string })?.message || t("inbox.errors.retryFailed"));
+      onSendFailed(undefined, selectedConversation.id);
+      if (selectedConversationIdRef.current === selectedConversation.id) {
+        toast.error((err as { message?: string })?.message || t("inbox.errors.retryFailed"));
+      }
     } finally {
       retryInFlightRef.current.delete(messageId);
       setRetryingMessageId(null);
@@ -1213,8 +1238,27 @@ export function InboxThreadDetail({
                className={`w-full text-sm text-em-text-primary mb-2 rounded-lg border border-em-border-strong bg-em-bg-surface p-2 focus:outline-none ${FOCUS_RING}`}
              />
            ) : (
-             <p className="text-sm text-em-text-primary mb-2 italic">"{aiSuggestion}"</p>
-           )}
+              <p className="text-sm text-em-text-primary mb-2 italic">"{aiSuggestion}"</p>
+            )}
+            {!editingSuggestion && draftProductCards.length > 0 && (
+              <div data-testid="draft-product-card" className="mb-2 rounded-xl border border-em-border bg-em-bg-muted p-2.5 space-y-2">
+                {draftProductCards.map((card, index) => (
+                  <div key={`${card.product_id || card.title || "draft-product"}-${index}`} className={index > 0 ? "border-t border-em-border/60 pt-2" : ""}>
+                    {isValidMediaUrl(card.image_url) && (
+                      <AttachmentImage
+                        url={card.image_url}
+                        alt={card.title || t("inbox.media.attachment")}
+                        className="max-h-32 w-full rounded-lg object-cover"
+                        fallbackLabel={t("inbox.attachmentUnavailable")}
+                        retryLabel={t("inbox.retry")}
+                      />
+                    )}
+                    <p className="text-sm font-semibold text-em-text-primary">{card.title || t("inbox.media.attachment")}</p>
+                    {card.subtitle && <p className="text-xs text-em-text-secondary">{card.subtitle}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
           {isLowConfidence && (
             <p className="text-xs text-em-sunlight-700 mb-2 flex items-center gap-1">
               <AlertTriangle className="w-3 h-3" aria-hidden="true" /> {t("inbox.lowConfidence")}
@@ -1311,7 +1355,7 @@ export function InboxThreadDetail({
         loadingTemplates={loadingTemplates}
         planFeaturesAdvancedAI={planFeaturesAdvancedAI}
         onMessageSent={onMessageSent}
-        onSendFailed={onSendFailed}
+        onSendFailed={(err) => onSendFailed(err, selectedConversation.id)}
         onTemplatesChanged={onTemplatesChanged}
       />
 

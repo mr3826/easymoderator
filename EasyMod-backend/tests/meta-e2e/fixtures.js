@@ -335,5 +335,8 @@ module.exports = {
     syncSchema,
     truncateAll,
     seed,
+    // M06: mission suites seed additional synthetic catalog rows through the
+    // SAME builder (ai_search_text included) so free-text search reaches them.
+    product,
     assertDisposableDatabase,
 };

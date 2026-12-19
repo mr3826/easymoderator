@@ -43,9 +43,20 @@ const STOP_KEYWORDS = [
     'band koro',      // Banglish spelling variant
     'বন্ধ',          // BN — bondho ("stop")
     'বন্ধ করো',      // BN — bondho koro ("stop it")
+    'বন্ধ করুন',      // BN — honorific stop (stage-2 aligned)
     'আর না',         // BN — ar na ("no more")
     'থামুন',         // BN — thamun ("stop")
     'স্টপ',          // BN transliteration
+    // M06 R1: full-turn Bangla opt-out utterances, aligned with
+    // stage2-rules STOP_OPT_OUT_PHRASES. Negated stops ("বন্ধ করেন না")
+    // and question-shaped substrings intentionally do NOT match.
+    'আর মেসেজ চাই না',
+    'মেসেজ বন্ধ',
+    'আর মেসেজ দিবেন না',
+    'আর মেসেজ দেবেন না',
+    'ar message diben na',
+    'ar message deben na',
+    'ar msg diben na',
 ];
 
 const META_CONSENT_PLATFORMS = new Set(['facebook', 'messenger', 'instagram']);
@@ -73,7 +84,9 @@ function hasRequiredContextValue(value) {
 
 function isStopKeyword(text) {
     if (!text || typeof text !== 'string') return false;
-    const normalized = text.trim().toLowerCase();
+    // Full-turn match with optional trailing punctuation only — a substring
+    // or question ("আর মেসেজ দিবেন না কেন?") is not an opt-out command here.
+    const normalized = text.trim().toLowerCase().replace(/[.!।?]+$/u, '').trim();
     if (!normalized) return false;
     return STOP_KEYWORDS.some(k => normalized === k.toLowerCase());
 }

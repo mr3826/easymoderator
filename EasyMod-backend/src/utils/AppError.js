@@ -28,6 +28,8 @@ class AppError extends Error {
     super(message);
     this.name = 'AppError';
     this.status = status;
+    // Preserve the Express-style alias used by older callers and API tests.
+    this.statusCode = status;
     this.code = code;
     this.details = details;
     this.timestamp = new Date().toISOString();

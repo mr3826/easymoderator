@@ -469,3 +469,53 @@ test('keyboard-only draft review: Send this → Edit & send → Dismiss are tabb
         return parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== 'none';
     })).toBe(true);
 });
+
+// ── M06 R7: draft product-card preview (1–3 cards, hide-on-edit, BN 390px) ────
+const m06Cards = [
+    { product_id: 'p-m06-1', title: 'Classic Blue Denim Jeans', subtitle: 'Blue / 32 — ৳1,290' },
+    { product_id: 'p-m06-2', title: 'EM M06 Plain Tee', subtitle: 'White — ৳450' },
+];
+
+const heldDraftWithCards = (conversationId: string) => {
+    const draft = heldDraft(conversationId);
+    return {
+        ...draft,
+        metadata: { ...draft.metadata, product_card: m06Cards },
+    };
+};
+
+test('M06: draft preview shows product cards and hides them while editing', async ({ page }) => {
+    const state = await setupRoutes(page, {
+        messagesFor: (id) => [customerMessage(id), heldDraftWithCards(id)],
+    });
+    await loginAndGo(page);
+    await page.getByRole('button', { name: /Alice/ }).first().click();
+    const preview = page.getByTestId('draft-product-card');
+    await expect(preview).toBeVisible();
+    await expect(preview.getByText('Classic Blue Denim Jeans')).toBeVisible();
+    await expect(preview.getByText('EM M06 Plain Tee')).toBeVisible();
+    await page.getByRole('button', { name: 'Edit & send', exact: true }).click();
+    await expect(preview).toHaveCount(0);
+    expect(state.unexpected).toEqual([]);
+});
+
+test('M06 BN 390×844: draft card preview renders without horizontal overflow', async ({ page }) => {
+    const state = await setupRoutes(page, {
+        messagesFor: (id) => [customerMessage(id), heldDraftWithCards(id)],
+    });
+    // Sign in with the default EN chrome first: loginAndGo matches English
+    // label/role selectors, and the signin form renders Bangla labels under
+    // lang=bn. The BN locale + 390px viewport are applied to the inbox surface
+    // actually under test (draft-card overflow), not to the login funnel.
+    await loginAndGo(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+        window.localStorage.setItem('easymod_lang', 'bn');
+    });
+    await page.goto('/inbox');
+    await page.getByRole('button', { name: /Alice/ }).first().click();
+    await expect(page.getByTestId('draft-product-card')).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    expect(state.unexpected).toEqual([]);
+});

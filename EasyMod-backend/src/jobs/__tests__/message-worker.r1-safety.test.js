@@ -297,3 +297,66 @@ test('processMessageJob holds candidate and never calls provider when 24h outbou
     }));
     expect(mockSendMessage).not.toHaveBeenCalled();
 });
+
+// ── M06 whole-branch review Important #6: STOP opt-out durability ──
+// A retryable consent-store failure while recording an opt-out must NOT be
+// swallowed: the job re-throws so BullMQ retries until the opt-out is durable.
+// Otherwise the next ordinary message resumes automation. A non-retryable
+// audit failure still fails closed for THIS turn (no send) without retrying.
+describe('M06 R1 review #6 — worker STOP opt-out durability', () => {
+    const consentService = require('src/modules/consent/consent.service');
+    const stopConversation = () => ({
+        id: 'conv-1',
+        customer_id: 'customer-1',
+        channel: 'messenger',
+        meta_channel_id: 'channel-1',
+        hitl: false,
+        status: 'open',
+        metadata: {},
+    });
+    const stopJob = () => ({
+        id: 'job-stop',
+        data: {
+            shopId: 'shop-1',
+            conversationId: 'conv-1',
+            messageId: 'message-1',
+            externalId: 'external-1',
+            message: 'আর মেসেজ দিবেন না',
+            platform: 'facebook',
+            recipientId: 'recipient-1',
+            metaChannelId: 'channel-1',
+            senderInfo: {},
+        },
+        moveToDelayed: jest.fn(),
+    });
+
+    afterEach(() => { jest.restoreAllMocks(); });
+
+    test('a retryable recordOptOut failure re-throws so the job retries (opt-out not lost)', async () => {
+        mockConversationFindOne.mockResolvedValue(stopConversation());
+        jest.spyOn(consentService, 'recordOptOut').mockRejectedValue(
+            Object.assign(new Error('consent store down'), { retryable: true, code: 'CONSENT_STATE_UNAVAILABLE' }),
+        );
+        await expect(processMessageJob(stopJob())).rejects.toMatchObject({ retryable: true });
+        expect(mockSendMessage).not.toHaveBeenCalled();
+    });
+
+    test('a non-retryable recordOptOut failure still holds this turn without retrying', async () => {
+        mockConversationFindOne.mockResolvedValue(stopConversation());
+        jest.spyOn(consentService, 'recordOptOut').mockRejectedValue(
+            Object.assign(new Error('audit write failed'), { retryable: false }),
+        );
+        const result = await processMessageJob(stopJob());
+        expect(result).toEqual(expect.objectContaining({ sent: false, reason: 'stop_opt_out' }));
+        expect(mockSendMessage).not.toHaveBeenCalled();
+    });
+
+    test('a successful recordOptOut holds the turn and records the opt-out (positive control)', async () => {
+        mockConversationFindOne.mockResolvedValue(stopConversation());
+        const spy = jest.spyOn(consentService, 'recordOptOut').mockResolvedValue(undefined);
+        const result = await processMessageJob(stopJob());
+        expect(result).toEqual(expect.objectContaining({ sent: false, reason: 'stop_opt_out' }));
+        expect(spy).toHaveBeenCalled();
+        expect(mockSendMessage).not.toHaveBeenCalled();
+    });
+});

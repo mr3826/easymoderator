@@ -128,7 +128,16 @@ export type HeldReason =
   | 'newer_customer_message'
   | 'executed_mutation_without_outbound_send';
 
-export interface MessageMetadata {
+ export interface ProductCardMetadata {
+   product_id?: string;
+   variant_id?: string;
+   variant_label?: string;
+   title?: string;
+   subtitle?: string;
+   image_url?: string;
+ }
+
+ export interface MessageMetadata {
   reply_evidence?: {
     reasons: string[];
     provenance: 'model' | 'deterministic' | 'fallback' | null;
@@ -142,14 +151,7 @@ export interface MessageMetadata {
   file_name?: string;
   mime_type?: string;
   file_size?: number;
-  product_card?: {
-    product_id?: string;
-    variant_id?: string;
-    variant_label?: string;
-    title?: string;
-    subtitle?: string;
-    image_url?: string;
-  };
+   product_card?: ProductCardMetadata | ProductCardMetadata[] | null;
   attachment_source?: string | null;
   attachment_storage_key?: string | null;
   attachment_available?: boolean;

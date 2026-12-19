@@ -28,6 +28,7 @@ const grounding = require('./grounding');
 const {
     buildProductPresentation,
     renderMessengerProductPresentation,
+    formatPrice,
 } = require('./product-experience/product-presentation');
 const { withEvidenceSnapshot } = require('./contracts/evidence.contract');
 const { faqContent, faqSnapshot } = require('./knowledge-snapshot');
@@ -36,6 +37,8 @@ const { faqContent, faqSnapshot } = require('./knowledge-snapshot');
 const { renderPolicyParts } = require('../knowledge/index-source.contract');
 const { hashOperatingContext } = require('./shop-operating-context.service');
 const { recordReadAction } = require('./action-gate');
+const { Conversation, Message } = require('../conversation/conversation.entity');
+const { resolveEligibleReplyTarget } = require('../conversation/conversation-history.projection');
 const {
     GREETING_PATTERN,
     NON_PRODUCT_CHATTER,
@@ -599,8 +602,54 @@ const route = async ({
     // product context for the next turn). Pure reads; the grounding lanes
     // remain the single authority for the answer.
     const routeClockMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+    const quotedTarget = replyContext
+        ? await resolveEligibleReplyTarget({
+            shopId,
+            conversationId,
+            replyContext,
+            Message,
+            Conversation,
+            now: Number.isFinite(routeClockMs) ? routeClockMs : Date.now(),
+        }).catch(() => null)
+        : null;
+    const priorReference = grounding.isPriorProductReference(message)
+        ? grounding.priorContextProductIds(history, {
+            now: Number.isFinite(routeClockMs) ? routeClockMs : Date.now(),
+        })
+        : null;
+    if (priorReference && priorReference.status !== 'RESOLVED') {
+        return {
+            response: grounding.whichProductReply(language),
+            confidence: 1.0,
+            source: priorReference.status === 'AMBIGUOUS'
+                ? 'grounding_prior_product_ambiguous'
+                : 'grounding_prior_product_missing',
+            productPresentation: null,
+            sourceReferences: null,
+        };
+    }
+    const resolvedContextIds = quotedTarget
+        ? quotedTarget.productIds
+        : priorReference?.productIds?.length
+            ? priorReference.productIds
+            : null;
+    const resolvedContextHistory = quotedTarget
+        ? [{
+            role: 'assistant',
+            sourceReferences: quotedTarget.productIds.map((id, index) => ({
+                kind: 'product',
+                id,
+                title: quotedTarget.productNames?.[index] || null,
+                contextEligible: true,
+            })),
+            productPresentation: null,
+            createdAt: quotedTarget.message?.created_at || quotedTarget.message?.createdAt || now,
+        }]
+        : history;
     const contextReferenceIds = !imageUrls.length && shopId && Array.isArray(history)
-        ? grounding.contextProductIds(history, { now: Number.isFinite(routeClockMs) ? routeClockMs : Date.now() })
+        ? (resolvedContextIds || grounding.contextProductIds(resolvedContextHistory, {
+            now: Number.isFinite(routeClockMs) ? routeClockMs : Date.now(),
+        }))
         : [];
     const referenceIdentityClaim = grounding.identifyingTerms(message)
         .some(term => !(grounding.askedAttributes(message) || [])
@@ -612,7 +661,7 @@ const route = async ({
             || CONTEXT_PRODUCT_QUESTION.test(message));
 
     if (ROUTER_DISABLED) {
-        return _callLlm({ shopId, message, history, conversationId, traceId, language, systemPrompt, preferredProvider, imageUrls, replyContext, evaluationClient, now });
+        return _callLlm({ shopId, message, history, conversationId, traceId, language, systemPrompt, preferredProvider, imageUrls, replyContext, quotedTarget, priorReference, evaluationClient, now });
     }
 
     // ------------------------------------------------------------------
@@ -621,7 +670,7 @@ const route = async ({
     const settingsGeneration = evaluationClient ? null : await getShopSettingsGeneration(shopId);
     // A generation read failure must not turn into generation zero: bypass the
     // local cache so a stale response cannot be replayed after a settings write.
-    const cacheKey = evaluationClient || CACHE_TTL <= 0 || imageUrls.length > 0 || settingsGeneration === null
+    const cacheKey = evaluationClient || CACHE_TTL <= 0 || imageUrls.length > 0 || settingsGeneration === null || quotedTarget
         ? null
         : normalisedKey(
             shopId,
@@ -736,7 +785,7 @@ const route = async ({
     // — a catalog-adjacent keyword must not answer, and clear, an attribute
     // question about a product already under discussion.
     // ------------------------------------------------------------------
-    if (!attributeReferenceFollowUp) try {
+    if (!attributeReferenceFollowUp && !quotedTarget) try {
         const { FaqResponse } = require('../entities');
         const { Op } = require('sequelize');
 
@@ -851,7 +900,7 @@ const route = async ({
     // ------------------------------------------------------------------
     // Stage 3: Full LLM call with context
     // ------------------------------------------------------------------
-    return _callLlm({ shopId, message, history, conversationId, traceId, language, systemPrompt, preferredProvider, cacheKey, imageUrls, replyContext, evaluationClient, now });
+    return _callLlm({ shopId, message, history, conversationId, traceId, language, systemPrompt, preferredProvider, cacheKey, imageUrls, replyContext, quotedTarget, priorReference, evaluationClient, now });
 };
 
 /**
@@ -1036,7 +1085,7 @@ const _mergeVectorProductCandidates = async (candidates, productIds, shopId) => 
     }
 };
 
-const _callLlm = async ({ shopId, message, history, conversationId, traceId = null, language, systemPrompt, preferredProvider, cacheKey, imageUrls = [], replyContext = null, evaluationClient = null, now = new Date() }) => {
+const _callLlm = async ({ shopId, message, history, conversationId, traceId = null, language, systemPrompt, preferredProvider, cacheKey, imageUrls = [], replyContext = null, quotedTarget = null, priorReference = null, evaluationClient = null, now = new Date() }) => {
     const routeClockMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
     const contextClockMs = Number.isFinite(routeClockMs) ? routeClockMs : Date.now();
     const currentOperatingContextHash = hashOperatingContext(operatingContextFromPrompt(systemPrompt));
@@ -1109,8 +1158,24 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     // the router is called on EVERY turn including fast mocked/no-cache paths —
     // history/metadata-based reads (like contextProductIds) are the contract
     // for this path, not live queries.
+    const contextHistory = quotedTarget
+        ? [{
+            role: 'assistant',
+            sourceReferences: quotedTarget.productIds.map((id, index) => ({
+                kind: 'product',
+                id,
+                title: quotedTarget.productNames?.[index] || null,
+                contextEligible: true,
+            })),
+            createdAt: quotedTarget.message?.created_at || quotedTarget.message?.createdAt || now,
+        }]
+        : history;
     const activeContextProductIds = !imageUrls.length && shopId
-        ? grounding.contextProductIds(history, { now: contextClockMs })
+        ? (quotedTarget
+            ? quotedTarget.productIds
+            : priorReference?.productIds?.length
+                ? priorReference.productIds
+                : grounding.contextProductIds(history, { now: contextClockMs }))
         : [];
 
     if (imageUrls.length > 0) {
@@ -1219,7 +1284,7 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
         attributeFollowUp = Boolean(shopId && grounding.isAttributeOnlyQuery(message));
         const hasActiveProductContext = activeContextProductIds.length > 0;
         const contextProductFollowUp = hasActiveProductContext
-            && !hasConflictingContextProductCategory(message, history, activeContextProductIds)
+            && !hasConflictingContextProductCategory(message, contextHistory, activeContextProductIds)
             && (grounding.isMediaRequest(message)
                 || (shouldSearchProducts(message) && CONTEXT_PRODUCT_QUESTION.test(message)));
         const useContextProducts = attributeFollowUp || contextProductFollowUp;
@@ -1238,7 +1303,7 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
         // them together keeps the added grounding work off the critical path.
         [searchOutcome, knowledge] = await Promise.all([
             useContextProducts
-                ? _loadContextProducts(shopId, history, activeContextProductIds)
+                ? _loadContextProducts(shopId, contextHistory, activeContextProductIds)
                 : (shopId && shouldSearchProducts(message)
                     // PE-02: budget ("under ৳1000", "১০০০ টাকার মধ্যে",
                     // "1 hajar er niche", "1000-2000") and an explicitly named
@@ -1308,10 +1373,12 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
     const contextProductFollowUp = Boolean(!imageUrls.length
         && shopId
         && activeContextProductIds.length
-        && !hasConflictingContextProductCategory(message, history, activeContextProductIds)
+        && !hasConflictingContextProductCategory(message, contextHistory, activeContextProductIds)
         && (grounding.isMediaRequest(message) || CONTEXT_PRODUCT_QUESTION.test(message)));
     const useContextProducts = attributeFollowUp || contextProductFollowUp;
-    const selectedVariants = grounding.contextSelectedVariants(history, {
+    const selectedVariants = quotedTarget?.selectedVariants && Object.keys(quotedTarget.selectedVariants).length
+        ? quotedTarget.selectedVariants
+        : grounding.contextSelectedVariants(history, {
         shopId,
         now: contextClockMs,
         activeProductIds: activeContextProductIds,
@@ -1543,6 +1610,7 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
             responseCondensed: deterministic.responseCondensed,
             confidence: deterministic.confidence,
             source: deterministic.source,
+            productPresentation: deterministic.productPresentation || null,
             // WS-C M1: card/presentation suppression signal for the controller
             // (clarification turns ship no catalog cards by design).
             clarifyReferents: deterministic.clarifyReferents === true,
@@ -1658,6 +1726,9 @@ const _callLlm = async ({ shopId, message, history, conversationId, traceId = nu
         fallbackUsed,
         grounding: evidence,
         knowledgeObservation,
+        productPresentation: evidence?.verifiedProducts?.length
+            ? buildProductPresentation(evidence, { message, language, selectedVariants })
+            : null,
         sourceReferences: sourceReferences.length ? sourceReferences : null,
     };
 };
@@ -1771,6 +1842,7 @@ const _deterministicProductReply = (evidence, language, {
                 || undefined,
             confidence: 1.0,
             source: 'grounding_ambiguous_products',
+            productPresentation: presentation,
         };
     }
 
@@ -1833,6 +1905,7 @@ const _deterministicProductReply = (evidence, language, {
                 response,
                 confidence: 1.0,
                 source: 'grounding_product_presentation',
+                productPresentation: presentation,
             };
             // §1: `response` stays the authoritative full echo + notes. The
             // worker may swap in `responseCondensed` (short echo + the SAME
@@ -1858,13 +1931,48 @@ const _deterministicProductReply = (evidence, language, {
             }
         }
 
-        if (asksAvailability && !selectedVariant) {
+        // M06 R6: an explicit option request is answered at the OPTION level.
+        // A bare parent-level stock claim must never stand in for the truth
+        // about the specific combination the customer asked for.
+        const variantResolution = presentation.products[0]?.variantResolution || 'NONE';
+        const responseLanguage = presentation.language;
+        if (asksAvailability && !selectedVariant && variantResolution === 'EXPLICIT_UNAVAILABLE') {
+            const rendered = renderMessengerProductPresentation(presentation, language);
+            if (rendered.text) {
+                const unavailable = responseLanguage === 'bn'
+                    ? 'আপনার চাওয়া অপশনটি নেই।'
+                    : responseLanguage === 'en'
+                        ? 'The option you asked for is not available.'
+                        : 'Apnar chawa option ta nei.';
+                return presentationResponse(rendered, value => wrapNotes(`${value}\n${unavailable}`));
+            }
+        }
+        if (asksAvailability && !selectedVariant && variantResolution === 'MATCHED_COMBINATIONS') {
+            const rendered = renderMessengerProductPresentation(presentation, language);
+            if (rendered.text) {
+                const matching = presentation.products[0]?.matchingVariants || [];
+                const comboLines = matching.map((variant) => {
+                    const price = formatPrice(variant.price);
+                    const availability = variant.availability?.state === 'KNOWN'
+                        ? (variant.availability.value === 'IN_STOCK'
+                            ? (responseLanguage === 'bn' ? 'স্টকে আছে' : responseLanguage === 'en' ? 'in stock' : 'stock-e ache')
+                            : variant.availability.value === 'BACKORDER'
+                                ? (responseLanguage === 'bn' ? 'প্রি-অর্ডার' : responseLanguage === 'en' ? 'backorder' : 'pre-order')
+                                : (responseLanguage === 'bn' ? 'স্টকে নেই' : responseLanguage === 'en' ? 'out of stock' : 'stock-e nei'))
+                        : null;
+                    return [`${variant.option} ${variant.value}`, price, availability].filter(Boolean).join(' — ');
+                });
+                return presentationResponse(rendered, value => wrapNotes([value, ...comboLines].join('\n')));
+            }
+        }
+        if (asksAvailability && !selectedVariant && variantResolution === 'NONE') {
             const stock = presentation.products[0]?.attributes?.stock;
-            if (stock?.state === 'KNOWN' && ['IN_STOCK', 'OUT_OF_STOCK'].includes(stock.value)) {
-                const responseLanguage = presentation.language;
+            if (stock?.state === 'KNOWN' && ['IN_STOCK', 'OUT_OF_STOCK', 'BACKORDER'].includes(stock.value)) {
                 const status = stock.value === 'IN_STOCK'
                     ? (responseLanguage === 'bn' ? 'স্টকে আছে।' : responseLanguage === 'en' ? 'In stock.' : 'Stock-e ache.')
-                    : (responseLanguage === 'bn' ? 'স্টকে নেই।' : responseLanguage === 'en' ? 'Out of stock.' : 'Stock-e nei.');
+                    : stock.value === 'BACKORDER'
+                        ? (responseLanguage === 'bn' ? 'প্রি-অর্ডার নেওয়া যাবে।' : responseLanguage === 'en' ? 'Available on backorder.' : 'Pre-order newa jabe.')
+                        : (responseLanguage === 'bn' ? 'স্টকে নেই।' : responseLanguage === 'en' ? 'Out of stock.' : 'Stock-e nei.');
                 const rendered = renderMessengerProductPresentation(presentation, language);
                 if (rendered.text) {
                     return presentationResponse(rendered, value => wrapNotes(`${value}\n${status}`));

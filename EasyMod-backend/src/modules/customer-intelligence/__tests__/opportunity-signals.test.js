@@ -28,7 +28,10 @@ describe('classifyMessage (real Stage-2 rules)', () => {
     ])('%s → %s', (_label, text, code) => {
         const result = signals.classifyMessage(msg('m1', text, 60));
         expect(result).toMatchObject({ kind: 'signal', signal: { code, message_id: 'm1', source: 'MESSAGE' } });
-        expect(result.signal.rule).toMatch(/^1\.2\.0:/);
+        // M06 bumped the Stage-2 ruleset to 1.3.0 (full-turn Bangla opt-out
+        // utterances); the version label follows the intentional bump. The
+        // behavioral assertions above (kind/signal/code) are unchanged.
+        expect(result.signal.rule).toMatch(/^1\.3\.0:/);
     });
 
     test('negated purchase is not a signal', () => {

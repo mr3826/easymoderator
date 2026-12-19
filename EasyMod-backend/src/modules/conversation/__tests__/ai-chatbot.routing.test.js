@@ -29,6 +29,12 @@ const mockKnowledgeService = {
 const mockOperatingContextService = {
     getOperatingContext: jest.fn(),
 };
+// M06 review #4 fixture completeness: the controller now fails CLOSED to MANUAL
+// when the shop row is missing/unknown ("never turn an unknown into permission").
+// These mode-precedence tests exercise an ACTIVE shop, so provide a real shop row
+// (and a consented customer) — assertions below are unchanged.
+const mockShop = { findByPk: jest.fn() };
+const mockCustomer = { findOne: jest.fn() };
 
 jest.mock('express-validator', () => ({
     validationResult: jest.fn(() => ({ isEmpty: () => true })),
@@ -44,7 +50,7 @@ jest.mock('../../../utils/cache.service', () => ({
     setForShop: jest.fn(async () => undefined),
 }));
 jest.mock('../../ai/prompt-sanitizer.service', () => ({ isTooLong: jest.fn(() => false) }));
-jest.mock('../../entities', () => ({ SupportTicket: { create: jest.fn() } }));
+jest.mock('../../entities', () => ({ SupportTicket: { create: jest.fn() }, Shop: mockShop, Customer: mockCustomer }));
 jest.mock('../../ai/intent-router.service', () => mockIntentRouter);
 jest.mock('../../knowledge/knowledge.service', () => mockKnowledgeService);
 jest.mock('../../ai/shop-operating-context.service', () => mockOperatingContextService);
@@ -85,6 +91,8 @@ const baseRequest = (overrides = {}) => ({
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockShop.findByPk.mockResolvedValue({ id: SHOP_ID, is_active: true, settings: {} });
+    mockCustomer.findOne.mockResolvedValue({ id: 'cust-1', shop_id: SHOP_ID, messaging_consent: { facebook: { opted_in: true } } });
     shopService.getShopAiSettings.mockResolvedValue({
         automation_mode: AI_REPLY_MODES.DRAFT,
         confidence_threshold: 75,

@@ -446,6 +446,14 @@ async function handleOrderFlow({
         };
     }
     if (isNegatedPurchase(message) || isNegatedMutation(message)) {
+        // M06 T06/T11: a negation that ALSO asks a read-only question ("দাম
+        // জানতে চাই, অর্ডার করব না") must be answered by the grounded
+        // pipeline — swallowing it here refuses the price inquiry and wipes
+        // sourceReferences. Zero searches, zero sessions on this path.
+        const readOnlyInquiry = /\b(?:price|cost|dam|daam|koto|taka|available|availability|stock|delivery|shipping|charge|policy|exchange|refund|details|information)\b|দাম|মূল্য|কত|টাকা|স্টক|আছে|ডেলিভারি|চার্জ|পলিসি|এক্সচেঞ্জ|রিফান্ড|তথ্য|জানতে চাই/i.test(String(message || ''));
+        if (readOnlyInquiry) {
+            return { handled: false, meta: { order_session: 'no_mutation' } };
+        }
         return {
             handled: true,
             response: language === 'en'

@@ -282,13 +282,14 @@ function buildCoalescedTurn(messages) {
  * recent AI/business reply, oldest → newest, folded via buildCoalescedTurn.
  * Returns an empty turn when the conversation's latest message is already a reply.
  */
-async function loadPendingCustomerTurn(conversationId) {
+async function loadPendingCustomerTurn(conversationId, { transaction = null } = {}) {
     const { Message } = require('../modules/conversation/conversation.entity');
     const { isProviderConfirmed } = require('../modules/conversation/message-lifecycle');
     const recent = await Message.findAll({
         where: { conversation_id: conversationId },
         order: [['created_at', 'DESC']],
         limit: 30,
+        ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
     });
 
     const pending = [];

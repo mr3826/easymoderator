@@ -243,6 +243,9 @@ describe('M05 INB-04 — regenerateAiDraft grounding contract (real grounding ga
                 }),
             },
             Customer: {},
+            // M06: regenerateAiDraft reads the shop safety state (emergency stop /
+            // is_active) before generation and again inside the commit transaction.
+            Shop: { findByPk: jest.fn().mockResolvedValue({ id: 'shop-1', is_active: true, ai_emergency_stop: false }) },
             MetaChannel: {},
             MetaChannelSettings: {},
             InboxDeliveryOutbox: {},

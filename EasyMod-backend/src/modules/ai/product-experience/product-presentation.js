@@ -84,21 +84,77 @@ const OPTION_REQUEST_STOP_WORDS = new Set([
     'size', 'sizes', 'color', 'colour', 'দাম', 'মূল্য', 'কত', 'আছে', 'স্টক', 'সাইজ', 'রং',
 ]);
 
-const resolveRequestedVariant = (variants, message) => {
-    if (!message) return { variant: null, explicit: false };
-    const matches = variants.filter(variant => optionValueAppears(message, variant.value));
-    if (matches.length === 1) return { variant: matches[0], explicit: true };
-    if (matches.length > 1) return { variant: null, explicit: true };
+const resolveRequestedVariant = (variants, message, additionalOptionValues = []) => {
+    if (!message) return { variant: null, explicit: false, resolution: 'NONE', matches: [] };
+    const matches = variants.filter((variant) => {
+        const components = String(variant.value || '').split('/').map((part) => part.trim()).filter(Boolean);
+        return optionValueAppears(message, variant.value)
+            || components.some((component) => optionValueAppears(message, component));
+    });
+    const exactMatches = variants.filter((variant) => optionValueAppears(message, variant.value));
+    if (exactMatches.length === 1) {
+        return { variant: exactMatches[0], explicit: true, resolution: 'MATCHED_SINGLE', matches: exactMatches };
+    }
+    // M06 R6: when the message names two or more distinct option components
+    // (e.g. "black 32"), EVERY named component must land on ONE eligible SKU.
+    // Partial component overlap must never select a variant that satisfies
+    // only part of the request ("black 32" ≠ Blue/32, ≠ Black/34).
+    const componentSet = (variant) => new Set(
+        String(variant.value || '').split('/').map((part) => normalizeOptionText(part).trim()).filter(Boolean),
+    );
+    const mentionedComponents = new Set();
+    for (const variant of variants) {
+        for (const component of componentSet(variant)) {
+            if (optionValueAppears(message, component)) mentionedComponents.add(component);
+        }
+    }
+    // M06 R6: disabled-variant option values are still part of what the
+    // customer can ask for. They widen mention detection ONLY — covering
+    // variants below are always the eligible ones.
+    for (const value of additionalOptionValues) {
+        for (const part of String(value || '').split('/').map((piece) => piece.trim()).filter(Boolean)) {
+            if (optionValueAppears(message, part)) mentionedComponents.add(normalizeOptionText(part).trim());
+        }
+    }
+    if (mentionedComponents.size >= 2) {
+        const covering = variants.filter((variant) => {
+            const components = componentSet(variant);
+            return [...mentionedComponents].every((component) => components.has(component));
+        });
+        if (covering.length === 1) {
+            return { variant: covering[0], explicit: true, resolution: 'MATCHED_SINGLE', matches: covering };
+        }
+        if (covering.length > 1) {
+            return { variant: null, explicit: true, resolution: 'MATCHED_COMBINATIONS', matches: covering };
+        }
+        return { variant: null, explicit: true, resolution: 'EXPLICIT_UNAVAILABLE', matches: [] };
+    }
+    if (matches.length === 1) {
+        return { variant: matches[0], explicit: true, resolution: 'MATCHED_SINGLE', matches };
+    }
+    if (matches.length > 1) {
+        return { variant: null, explicit: true, resolution: 'MATCHED_COMBINATIONS', matches };
+    }
 
     const optionLabel = String.raw`(?:size|sizes|color|colour|variant|option|সাইজ|রং)`;
+    // M06 R6: Bengali option labels inflect ("36 সাইজটা", "সাইজের") — the
+    // explicit-request detector must see through the same determiner/case
+    // suffixes the option-value matcher peels, or an unknown size silently
+    // degrades to NONE and gets answered with parent-level stock copy.
+    const labelTail = String.raw`(?:গুলো(?:র|ির)?|গুলি(?:র)?|টার|টির|টা|টি|ের|কে|র|ে)?(?![\p{L}\p{N}])`;
     const request = String(message).match(new RegExp(
-        String.raw`(?:^|[^\p{L}\p{N}])${optionLabel}(?![\p{L}\p{N}])\s*[:=-]?\s*([\p{L}\p{N}-]+)|([\p{L}\p{N}-]+)\s+(?:${optionLabel})(?![\p{L}\p{N}])`,
+        String.raw`(?:^|[^\p{L}\p{N}])${optionLabel}${labelTail}\s*[:=-]?\s*([\p{L}\p{N}-]+)|([\p{L}\p{N}-]+)\s+${optionLabel}${labelTail}`,
         'iu',
     ));
     const requestedValue = request?.[1] || request?.[2] || null;
     const explicitUnknown = requestedValue
         && !OPTION_REQUEST_STOP_WORDS.has(requestedValue.toLocaleLowerCase());
-    return { variant: null, explicit: Boolean(explicitUnknown) };
+    return {
+        variant: null,
+        explicit: Boolean(explicitUnknown),
+        resolution: explicitUnknown ? 'EXPLICIT_UNAVAILABLE' : 'NONE',
+        matches: [],
+    };
 };
 
 const buildProductPresentation = (evidence, {
@@ -125,7 +181,11 @@ const buildProductPresentation = (evidence, {
                 ? { state: 'AVAILABLE', url: variant.imageUrl }
                 : { state: 'UNKNOWN', url: null },
         }));
-        const currentRequest = resolveRequestedVariant(variants.filter(variant => variant.id), message);
+        const currentRequest = resolveRequestedVariant(
+            variants.filter(variant => variant.id),
+            message,
+            Array.isArray(facts.disabledOptions?.value) ? facts.disabledOptions.value : [],
+        );
         const priorSelectionId = selectedVariants?.[String(product.id)]?.id
             || selectedVariants?.[String(product.id)]?.variantId;
         const priorSelection = priorSelectionId
@@ -158,11 +218,20 @@ const buildProductPresentation = (evidence, {
             selectedVariant: selected
                 ? { id: selected.id, option: selected.option, value: selected.value }
                 : null,
+            variantResolution: currentRequest.resolution,
+            matchingVariants: currentRequest.matches.map(variant => ({
+                id: variant.id,
+                option: variant.option,
+                value: variant.value,
+                price: variant.price,
+                availability: variant.availability,
+            })),
             attributes: {
                 material: factDto(facts.material),
                 color: factDto(facts.color),
                 size: factDto(facts.size || facts.sizes),
                 stock: factDto(facts.stock),
+                allowBackorder: factDto(facts.allowBackorder),
             },
             variants,
             image: imageUrl ? { state: 'AVAILABLE', url: imageUrl } : { state: 'UNKNOWN', url: null },
@@ -290,6 +359,7 @@ const stockCardToken = (fact, normalizedLanguage) => {
     if (fact?.state !== 'KNOWN') return null;
     if (fact.value === 'IN_STOCK') return normalizedLanguage === 'bn' ? 'স্টকে আছে' : 'In stock';
     if (fact.value === 'OUT_OF_STOCK') return normalizedLanguage === 'bn' ? 'স্টকে নেই' : 'Out of stock';
+    if (fact.value === 'BACKORDER') return normalizedLanguage === 'bn' ? 'প্রি-অর্ডার নেওয়া যাবে' : 'Backorder available';
     return null;
 };
 
@@ -311,7 +381,9 @@ const stockSourceFor = (product) => (product.selectedVariant
 // half-listed variant set would misrepresent availability, so it never ships.
 const variantSummaryPart = (product) => {
     const inStock = (product.variants || []).filter(variant =>
-        variant.availability?.state === 'KNOWN' && variant.availability.value === 'IN_STOCK' && variant.value);
+        variant.availability?.state === 'KNOWN'
+        && ['IN_STOCK', 'BACKORDER'].includes(variant.availability.value)
+        && variant.value);
     if (inStock.length < 2) return null;
     const byOption = new Map();
     for (const variant of inStock) {
@@ -435,7 +507,7 @@ const cardCarriesFacts = (product, normalizedLanguage, card) => {
         || stockSource?.state === 'UNKNOWN';
     if (!singlePrice || !stockShown) return false;
     if (!product.selectedVariant) {
-        const { availableVariants } = availableVariantsFor(product);
+        const { availableVariants } = availableVariantsFor(product, normalizedLanguage);
         if (availableVariants.length) {
             const summary = variantSummaryPart(product);
             const showsValues = Boolean(summary && summary.values
@@ -536,17 +608,21 @@ const cardPointerFor = (normalizedLanguage) => (normalizedLanguage === 'bn'
     : normalizedLanguage === 'en'
         ? 'The details are on the card.'
         : 'Tothyo gulo card-e dekhe nin.');
-const availableVariantsFor = (product) => {
+const availableVariantsFor = (product, normalizedLanguage = 'mixed') => {
     const variants = product.selectedVariant
         ? (product.variants || []).filter(variant => String(variant.id) === String(product.selectedVariant.id))
         : (product.variants || []);
     const availableVariants = variants
-        .filter(variant => variant.availability.state === 'KNOWN' && variant.availability.value === 'IN_STOCK')
+        .filter(variant => variant.availability.state === 'KNOWN'
+            && ['IN_STOCK', 'BACKORDER'].includes(variant.availability.value))
         .map(variant => {
             const option = safeLabel(variant.option);
             const value = safeLabel(variant.value);
             const variantPrice = variant.price.state === 'KNOWN' ? formatPrice(variant.price) : null;
-            return `${option} ${value}${variantPrice ? ` (${variantPrice})` : ''}`.trim();
+            const suffix = variant.availability.value === 'BACKORDER'
+                ? (normalizedLanguage === 'bn' ? ' (প্রি-অর্ডার)' : ' (backorder)')
+                : '';
+            return `${option} ${value}${variantPrice ? ` (${variantPrice})` : ''}${suffix}`.trim();
         })
         .filter(Boolean);
     return { availableVariants, variants };
@@ -557,14 +633,19 @@ const availableVariantsFor = (product) => {
 // scrolls back later.
 const selectedAvailabilitySentence = (product, normalizedLanguage) => {
     if (!product || !product.selectedVariant) return null;
-    const { variants } = availableVariantsFor(product);
+    const { variants } = availableVariantsFor(product, normalizedLanguage);
     const label = `${safeLabel(product.selectedVariant.option)} ${safeLabel(product.selectedVariant.value)}`.trim();
     const selectedUnavailable = variants.some(variant =>
         variant.availability.state === 'KNOWN' && variant.availability.value === 'OUT_OF_STOCK');
+    const selectedBackorder = variants.some(variant =>
+        variant.availability.state === 'KNOWN' && variant.availability.value === 'BACKORDER');
     const selectedAvailable = variants.some(variant =>
         variant.availability.state === 'KNOWN' && variant.availability.value === 'IN_STOCK');
     if (selectedAvailable) {
         return normalizedLanguage === 'bn' ? `${label} স্টকে আছে।` : `${label} is in stock.`;
+    }
+    if (selectedBackorder) {
+        return normalizedLanguage === 'bn' ? `${label} প্রি-অর্ডার নেওয়া যাবে।` : `${label} is available on backorder.`;
     }
     if (selectedUnavailable) {
         return normalizedLanguage === 'bn' ? `${label} এখন স্টকে নেই।` : `${label} is currently out of stock.`;
@@ -574,7 +655,7 @@ const selectedAvailabilitySentence = (product, normalizedLanguage) => {
 const productEchoLines = (presentation, normalizedLanguage) => presentation.products.map(product => {
     const title = safeLabel(normalizedLanguage === 'bn' ? product.titleBn || product.title : product.title);
     const price = formatPrice(product.price);
-    const { availableVariants } = availableVariantsFor(product);
+    const { availableVariants } = availableVariantsFor(product, normalizedLanguage);
     const optionsLabel = normalizedLanguage === 'bn' ? 'উপলভ্য অপশন:' : 'Available options:';
     const sentence = selectedAvailabilitySentence(product, normalizedLanguage);
     return [
@@ -719,14 +800,18 @@ const buildCatalogCardsFromRows = (rows, shopId, language = 'mixed', detailUrlBy
                     price: priceKnown
                         ? { state: 'KNOWN', amount: Number(row.price), currency: DEFAULT_CURRENCY }
                         : { state: 'UNKNOWN', amount: null, currency: DEFAULT_CURRENCY },
-                    attributes: {
-                        stock: stockKnown === 'KNOWN'
-                            ? {
-                                state: 'KNOWN',
-                                value: row.track_quantity === true
-                                    ? (Number(row.quantity) > 0 ? 'IN_STOCK' : 'OUT_OF_STOCK')
+                        attributes: {
+                            stock: stockKnown === 'KNOWN'
+                                ? {
+                                    state: 'KNOWN',
+                                    value: row.track_quantity === true
+                                    ? (Number(row.quantity) > 0
+                                        ? 'IN_STOCK'
+                                        : (row.allow_backorder === true && row.in_stock !== false
+                                            ? 'BACKORDER'
+                                            : 'OUT_OF_STOCK'))
                                     : (row.in_stock === false ? 'OUT_OF_STOCK' : 'IN_STOCK'),
-                            }
+                                }
                             : { state: 'UNKNOWN', value: null },
                     },
                     variants: [],
@@ -763,6 +848,9 @@ module.exports = {
     buildMessengerProductCardList,
     renderMessengerProductPresentation,
     condenseMessengerProductReply,
+    // M06 R6: the router's combination listing formats variant prices with the
+    // SAME formatter as the echo — one price vocabulary, no parallel format.
+    formatPrice,
     validateProductPresentation,
     // Exported for the draft-approve rehydration (conversation.controller): the
     // SAME link authorization predicate the presentation bar applies — one rule,

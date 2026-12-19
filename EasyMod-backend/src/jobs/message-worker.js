@@ -47,6 +47,7 @@ const {
     readEmergencyStopState,
     buildEffectiveWorkerAiSettings,
 } = require('../modules/channel-providers/channel-automation.resolver');
+const { loadEligibleConversationHistory } = require('../modules/conversation/conversation-history.projection');
 const {
     MESSAGE_DELIVERY_STATES,
     SUGGESTION_VISIBILITY,
@@ -734,57 +735,17 @@ const buildWorkerAiSettings = (shopSettings = {}, channelSettings = {}, business
     return settings;
 };
 
-function hasExplicitDeliveryLifecycle(message) {
-    const metadata = message?.metadata && typeof message.metadata === 'object'
-        ? message.metadata
-        : {};
-    return message?.delivery_state != null
-        || message?.provider_message_id != null
-        || metadata.delivery_state != null
-        || metadata.delivery_status != null
-        || metadata.delivered !== undefined
-        || metadata.suggestion_visibility != null;
-}
-
 /**
  * Load the last 10 messages prior to the current turn, as LLM conversation
  * history. `excludeIds` is the id (or ids, for a coalesced burst) of the message(s)
  * that make up the *current* turn — they must not appear in history as well.
  */
 async function loadConversationHistory(conversationId, excludeIds) {
-    const exclude = new Set((Array.isArray(excludeIds) ? excludeIds : [excludeIds]).filter(Boolean));
-    const messages = await Message.findAll({
-        where: { conversation_id: conversationId },
-        order: [['created_at', 'DESC']],
-        limit: 11 + exclude.size,
+    return loadEligibleConversationHistory(conversationId, {
+        Message,
+        excludeIds,
+        limit: 10,
     });
-    return messages
-        .filter(m => !exclude.has(m.id))
-        // Legacy AI rows without lifecycle metadata predate the hotfix and are
-        // retained as historical context. New unsent candidates always carry
-        // an explicit lifecycle marker and must stay out of the transcript.
-        .filter(m => m.sender !== 'ai' || isProviderConfirmed(m) || !hasExplicitDeliveryLifecycle(m))
-        .slice(0, 10)
-        .reverse()
-        .map(m => {
-            const metadata = messageMetadata(m);
-            return {
-                role: m.sender === 'customer' ? 'user' : 'assistant',
-                content: m.content,
-                message: m.content,
-                createdAt: m.created_at || m.createdAt || null,
-                // REAL M-B root cause (third UAT proof, 07:22Z): storeAIResponse
-                // persists product references on the messages SOURCE_REFERENCES
-                // COLUMN, but history was built from the metadata bag, where
-                // that key never exists. contextProductIds therefore saw an
-                // empty transcript on every follow-up ("32 সাইজটা আছে?") no
-                // matter how correctly the write side populated it. Read the
-                // column first; keep the legacy metadata fallbacks.
-                sourceReferences: m.source_references || m.sourceReferences
-                    || metadata.sourceReferences || metadata.source_references || null,
-                productPresentation: metadata.product_presentation || metadata.productPresentation || null,
-            };
-        });
 }
 
 /**
@@ -2912,6 +2873,47 @@ async function processMessageJob(job) {
                 };
             }
         }
+    }
+
+    // STOP is terminal for this turn. Webhooks handle the fast path, but a
+    // queued/retried job must re-check consent before order-flow or LLM work so
+    // an already-running job cannot create a session or send after opt-out.
+    try {
+        const { classify } = require('../modules/ai/intent/stage2-rules');
+        const stopIntent = classify(effMessage, { language: detectedLanguage });
+        if (stopIntent?.intentId === 'STOP_OPT_OUT') {
+            try {
+                const consentService = require('../modules/consent/consent.service');
+                if (conversation.customer_id && metaChannelId) {
+                    await consentService.recordOptOut({
+                        shopId,
+                        channelId: metaChannelId,
+                        customerId: conversation.customer_id,
+                        platform,
+                        source: 'keyword_stop_worker',
+                        metadata: { conversationId },
+                    });
+                }
+            } catch (consentErr) {
+                // M06 R1 review #6: a RETRYABLE consent-store failure must NOT be
+                // swallowed — re-throw so the outer STOP guard re-throws to BullMQ
+                // and the job retries until the opt-out is durably recorded.
+                // Otherwise the next ordinary message resumes automation. A
+                // non-retryable audit failure still fails closed for THIS turn
+                // (no send) without forcing a retry.
+                if (consentErr?.retryable) throw consentErr;
+            }
+            return {
+                success: true,
+                conversationId,
+                confidence: 1.0,
+                sent: false,
+                reason: 'stop_opt_out',
+            };
+        }
+    } catch (stopErr) {
+        if (stopErr?.retryable) throw stopErr;
+        console.error(`[worker] STOP guard failed for conv ${conversationId}:`, stopErr.message);
     }
 
     if (!interactionTurn) {
