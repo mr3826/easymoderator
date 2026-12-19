@@ -1459,13 +1459,36 @@ export default function UnifiedInbox() {
     }
   };
 
-  const handleMessageSendFailed = () => {
-    if (!selectedConversation) return;
+  const handleMessageSendFailed = async (error?: unknown, conversationId?: string) => {
+    // M06 R7 review #9: scope to the ORIGINATING thread, not whatever is selected
+    // now. A send that fails after an A→B switch must clear A's sending indicator
+    // (never B's) and must not reload A's messages into B's view.
+    const targetId = conversationId ?? selectedConversationRef.current?.id;
+    if (!targetId) return;
     setAiReplyStatuses((prev) => {
       const next = { ...prev };
-      delete next[selectedConversation.id];
+      delete next[targetId];
       return next;
     });
+    const candidate = error as {
+      status?: number;
+      statusCode?: number;
+      code?: string;
+      response?: { status?: number; data?: { code?: string } };
+    } | undefined;
+    const status = candidate?.status
+      ?? candidate?.statusCode
+      ?? candidate?.response?.status;
+    const code = candidate?.code || candidate?.response?.data?.code;
+    if (status === 409 || code === "DRAFT_SUPERSEDED") {
+      // The list projection refresh is always safe; reload thread messages only
+      // when the originating thread is still on screen so A never writes into B.
+      const stillSelected = selectedConversationRef.current?.id === targetId;
+      await Promise.allSettled([
+        stillSelected ? loadMessagesRef.current(targetId, 1) : Promise.resolve(),
+        loadConversationsRef.current(),
+      ]);
+    }
   };
 
   // P+01: merchant acted on the inbox lead (contacted / dismissed / state
@@ -1532,9 +1555,17 @@ export default function UnifiedInbox() {
 
   const handleRegenerateDraft = async (dismissMessageId?: string | null) => {
     if (!selectedConversation || regeneratingDraft) return;
+    const targetConversationId = selectedConversation.id;
+    const targetShopId = activeShopId;
     setRegeneratingDraft(true);
     try {
-      const freshDraft = await regenerateAiDraft(selectedConversation.id, dismissMessageId);
+      const freshDraft = await regenerateAiDraft(targetConversationId, dismissMessageId);
+      if (
+        selectedConversationRef.current?.id !== targetConversationId
+        || authService.getCurrentShopId() !== targetShopId
+      ) {
+        return;
+      }
       setDismissedSuggestionId(null);
       seenMessageIdsRef.current.add(freshDraft.id);
       setMessages((prev) => {
@@ -1545,7 +1576,14 @@ export default function UnifiedInbox() {
       });
       toast.success(t("inbox.draftRegenerated"));
     } catch (err: unknown) {
-      toast.error((err as { message?: string })?.message || t("inbox.errors.regenerateDraft"));
+      // M06 R7 review #9: a regenerate that fails after the merchant switched
+      // thread/shop must not surface its toast in the new scope.
+      if (
+        selectedConversationRef.current?.id === targetConversationId
+        && authService.getCurrentShopId() === targetShopId
+      ) {
+        toast.error((err as { message?: string })?.message || t("inbox.errors.regenerateDraft"));
+      }
     } finally {
       setRegeneratingDraft(false);
     }

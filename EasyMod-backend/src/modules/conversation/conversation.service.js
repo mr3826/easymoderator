@@ -2,6 +2,7 @@ const {
     Conversation,
     Message,
     Customer,
+    Shop,
     MetaChannel,
     MetaChannelSettings,
     InboxDeliveryOutbox,
@@ -48,6 +49,7 @@ const {
     resolveAttachmentStorageKey,
 } = require('./attachment-storage');
 const { resolvePublicAssetOrigin } = require('../../config/origins');
+const { loadEligibleConversationHistory } = require('./conversation-history.projection');
 
 const PLACEHOLDER_CUSTOMER_NAMES = new Set([
     'customer',
@@ -82,10 +84,11 @@ async function acquireBulkDeliveryLock(conversationId) {
         });
     }
     if (!lock?.success) {
-        const error = new Error('Another Inbox delivery is in progress; retry after it completes');
-        error.statusCode = 409;
-        error.code = 'CONVERSATION_DELIVERY_BUSY';
-        throw error;
+        throw new AppError(
+            'Another Inbox delivery is in progress; retry after it completes',
+            409,
+            'CONVERSATION_DELIVERY_BUSY',
+        );
     }
     return lock;
 }
@@ -1550,28 +1553,20 @@ class ConversationService {
                 return { message: mapMessage(candidate, shopId), alreadySent: true };
             }
             if (state === MESSAGE_DELIVERY_STATES.SEND_PENDING) {
-                const error = new Error('AI suggestion send is already in progress');
-                error.statusCode = 409;
-                error.code = 'DRAFT_SEND_IN_PROGRESS';
-                throw error;
+                throw new AppError('AI suggestion send is already in progress', 409, 'DRAFT_SEND_IN_PROGRESS');
             }
             if (normalizeObject(candidate.metadata).provider_send_attempted === true) {
-                const error = new Error('Provider delivery was already attempted; send a fresh merchant reply after checking the channel');
-                error.statusCode = 409;
-                error.code = 'PROVIDER_SEND_ALREADY_ATTEMPTED';
-                throw error;
+                throw new AppError(
+                    'Provider delivery was already attempted; send a fresh merchant reply after checking the channel',
+                    409,
+                    'PROVIDER_SEND_ALREADY_ATTEMPTED',
+                );
             }
             if (state === MESSAGE_DELIVERY_STATES.DISMISSED) {
-                const error = new Error('AI suggestion was dismissed');
-                error.statusCode = 409;
-                error.code = 'DRAFT_DISMISSED';
-                throw error;
+                throw new AppError('AI suggestion was dismissed', 409, 'DRAFT_DISMISSED');
             }
             if (!isReviewableSuggestion(candidate)) {
-                const error = new Error('AI suggestion is not awaiting merchant approval');
-                error.statusCode = 409;
-                error.code = 'DRAFT_NOT_APPROVABLE';
-                throw error;
+                throw new AppError('AI suggestion is not awaiting merchant approval', 409, 'DRAFT_NOT_APPROVABLE');
             }
 
             // M05 INB-04: prevent accidental approval of drafts superseded by a
@@ -1626,10 +1621,11 @@ class ConversationService {
                         sender: 'ai',
                         created_at: candidate.created_at || null,
                     });
-                    const error = new Error('This AI draft was superseded by newer conversation activity. Regenerate a fresh draft or send a manual reply.');
-                    error.statusCode = 409;
-                    error.code = 'DRAFT_SUPERSEDED';
-                    throw error;
+                    throw new AppError(
+                        'This AI draft was superseded by newer conversation activity. Regenerate a fresh draft or send a manual reply.',
+                        409,
+                        'DRAFT_SUPERSEDED',
+                    );
                 }
             }
 
@@ -1759,28 +1755,20 @@ class ConversationService {
                 return { message: mapMessage(candidate, shopId), alreadyDismissed: true, dismissedSiblingMessageIds };
             }
             if (state === MESSAGE_DELIVERY_STATES.SENT || state === MESSAGE_DELIVERY_STATES.DELIVERED) {
-                const error = new Error('A sent AI message cannot be dismissed');
-                error.statusCode = 409;
-                error.code = 'DRAFT_ALREADY_SENT';
-                throw error;
+                throw new AppError('A sent AI message cannot be dismissed', 409, 'DRAFT_ALREADY_SENT');
             }
             if (state === MESSAGE_DELIVERY_STATES.SEND_PENDING) {
-                const error = new Error('AI suggestion send is already in progress');
-                error.statusCode = 409;
-                error.code = 'DRAFT_SEND_IN_PROGRESS';
-                throw error;
+                throw new AppError('AI suggestion send is already in progress', 409, 'DRAFT_SEND_IN_PROGRESS');
             }
             if (normalizeObject(candidate.metadata).provider_send_attempted === true) {
-                const error = new Error('Provider delivery was already attempted; reconcile the message before dismissing it');
-                error.statusCode = 409;
-                error.code = 'PROVIDER_SEND_ALREADY_ATTEMPTED';
-                throw error;
+                throw new AppError(
+                    'Provider delivery was already attempted; reconcile the message before dismissing it',
+                    409,
+                    'PROVIDER_SEND_ALREADY_ATTEMPTED',
+                );
             }
             if (!isReviewableSuggestion(candidate)) {
-                const error = new Error('AI suggestion is not dismissible');
-                error.statusCode = 409;
-                error.code = 'DRAFT_NOT_DISMISSIBLE';
-                throw error;
+                throw new AppError('AI suggestion is not dismissible', 409, 'DRAFT_NOT_DISMISSIBLE');
             }
 
             const metadata = dismissedMetadata(candidate, actorId, dismissedAt);
@@ -1966,45 +1954,78 @@ class ConversationService {
             );
         }
 
-        // Dismiss any prior reviewable suggestion on this conversation so only
-        // the freshly regenerated draft remains active for the turn.
-        if (dismissMessageId) {
-            await this.dismissAiDraft(conversationId, shopId, dismissMessageId, actorId).catch(() => {});
-        }
-        const existingRows = typeof Message.findAll === 'function'
-            ? (await Message.findAll({
-                where: { conversation_id: conversationId, sender: 'ai' },
-                order: [['created_at', 'DESC']],
-                limit: 30,
-            }) || [])
-            : [];
-        for (const row of existingRows) {
-            if (!isReviewableSuggestion(row)) continue;
-            await this.dismissAiDraft(conversationId, shopId, row.id, actorId).catch(() => {});
-        }
-
         const ConversationStateService = require('./conversation-state-standalone.service');
         const AIChatbotController = require('./ai-chatbot.controller');
         const grounding = require('../ai/grounding');
         const shopService = require('../shop/shop.service');
+        const { classify } = require('../ai/intent/stage2-rules');
+        const { deriveReplyConfidence } = require('../ai/reply-confidence.service');
 
         const combinedText = pendingTurn.combinedText || (pendingTurn.imageUrls?.length ? '[image]' : '');
-        const recentHistoryRows = await Message.findAll({
-            where: { conversation_id: conversationId },
-            order: [['created_at', 'DESC']],
-            limit: 12,
-        });
-        const conversationHistory = (recentHistoryRows || [])
-            .reverse()
-            .filter((m) => m.sender === 'customer' || m.sender === 'business' || isProviderConfirmed(m))
-            .map((m) => ({
-                role: m.sender === 'customer' ? 'user' : 'assistant',
-                content: m.content || '',
-                sender: m.sender,
-                created_at: m.created_at,
-            }));
-
         const detectedLanguage = ConversationStateService.detectLanguage(combinedText || 'hello');
+        const platform = conversation.channel === 'messenger' ? 'facebook' : (conversation.channel || 'facebook');
+
+        // M06 R1/R2 — durable safety guards BEFORE any model call. Unknown shop
+        // state fails closed; an opted-out or handing-off turn never regenerates.
+        const assertShopSafety = async () => {
+            let shopRow;
+            try {
+                shopRow = await Shop.findByPk(shopId);
+            } catch (error) {
+                throw new AppError('AI could not generate a grounded draft for this turn', 503, 'DRAFT_GENERATION_UNAVAILABLE');
+            }
+            if (!shopRow) {
+                throw new AppError('Shop not found', 404, 'SHOP_NOT_FOUND');
+            }
+            if (shopRow.is_active === false) {
+                throw new AppError('Shop is not active', 409, 'SHOP_INACTIVE');
+            }
+            if (readEmergencyStopState(shopRow).active) {
+                throw new AppError('AI is paused for this shop (emergency stop)', 409, 'EMERGENCY_STOP_ACTIVE');
+            }
+        };
+        await assertShopSafety();
+
+        const consentState = normalizeObject(conversation.customer?.messaging_consent);
+        if (consentState[platform]?.opted_out_at) {
+            throw new AppError('Customer has opted out of AI messaging', 409, 'CUSTOMER_OPTED_OUT');
+        }
+        const turnClassification = classify(combinedText || '', { language: detectedLanguage });
+        if (turnClassification?.intentId === 'STOP_OPT_OUT') {
+            // Lazy: the consent store pulls entity definitions; loading it on
+            // every regeneration would couple draft reads to consent storage.
+            const consentService = require('../consent/consent.service');
+            try {
+                await consentService.recordOptOut({
+                    shopId,
+                    channelId: conversation.meta_channel_id || null,
+                    customerId: conversation.customer_id,
+                    platform,
+                    source: 'keyword_stop',
+                    metadata: { origin: 'draft_regenerate' },
+                });
+            } catch (error) {
+                createLogger('draft-regenerate', shopId).warn('regenerateAiDraft: failed to persist opt-out (still refusing generation)', {
+                    conversationId, shopId, error: error.message,
+                });
+            }
+            throw new AppError('Customer has opted out of AI messaging', 409, 'CUSTOMER_OPTED_OUT');
+        }
+        if (turnClassification?.intentId === 'HUMAN_HANDOFF_REQUEST') {
+            throw new AppError('Customer requested a human agent', 409, 'HUMAN_HANDOFF_REQUIRED');
+        }
+
+        const startedWithHitl = conversation.hitl === true;
+        const regenStartedAtMs = Date.now();
+        const lastPendingMessage = pendingTurn.messages[pendingTurn.messages.length - 1];
+        const replyContext = lastPendingMessage?.metadata?.reply_to || null;
+
+        const conversationHistory = await loadEligibleConversationHistory(conversationId, {
+            Message,
+            excludeIds: pendingTurn.messages.map((message) => message.id),
+            limit: 10,
+        });
+
         const entities = ConversationStateService.extractEntities(combinedText || '');
         const shopAiSettings = await shopService.getShopAiSettings(shopId).catch(() => ({ ...DEFAULT_AI_SETTINGS }));
         const draftSettings = {
@@ -2015,25 +2036,34 @@ class ConversationService {
             draft_orders_only: true,
         };
 
-        const intentResult = await AIChatbotController.processNewIntent(
-            combinedText || '[image]',
-            conversationHistory,
-            entities,
-            detectedLanguage,
-            draftSettings,
-            {
-                shop_id: shopId,
-                conversation_id: conversation.id,
-                customer_id: conversation.customer_id,
-                customer_channel_id: conversation.customer?.channel_user_id || null,
-                platform: conversation.channel === 'messenger' ? 'facebook' : (conversation.channel || 'facebook'),
-                meta_channel_id: conversation.meta_channel_id || null,
-                conversation_history: conversationHistory,
-                active_order_session: null,
-            },
-            pendingTurn.imageUrls || [],
-            null,
-        );
+        let intentResult;
+        try {
+            intentResult = await AIChatbotController.processNewIntent(
+                combinedText || '[image]',
+                conversationHistory,
+                entities,
+                detectedLanguage,
+                draftSettings,
+                {
+                    shop_id: shopId,
+                    conversation_id: conversation.id,
+                    customer_id: conversation.customer_id,
+                    customer_channel_id: conversation.customer?.channel_user_id || null,
+                    platform,
+                    meta_channel_id: conversation.meta_channel_id || null,
+                    conversation_history: conversationHistory,
+                    active_order_session: null,
+                },
+                pendingTurn.imageUrls || [],
+                replyContext,
+                // M06 R2/R3: regeneration is draft-only — router failures must
+                // surface as 503, never fall back to order/handoff mutations.
+                { mutationsAllowed: false, draftOnly: true },
+            );
+        } catch (error) {
+            if (error instanceof AppError) throw error;
+            throw new AppError('AI could not generate a grounded draft for this turn', 503, 'DRAFT_GENERATION_UNAVAILABLE');
+        }
 
         const groundingEvidence = intentResult?.grounding
             || intentResult?.groundingEvidence
@@ -2046,6 +2076,10 @@ class ConversationService {
             modelGenerated: typeof grounding.isModelGenerated === 'function'
                 ? grounding.isModelGenerated(intentResult?.source)
                 : intentResult?.deterministic !== true,
+            // M06 R3: the draft gate must see exactly what the merchant will
+            // review — attachments and product card included.
+            attachments: Array.isArray(intentResult?.attachments) ? intentResult.attachments : [],
+            productCard: intentResult?.productCard || null,
         });
         if (typeof grounding.logGroundingDecision === 'function') {
             grounding.logGroundingDecision({
@@ -2068,6 +2102,35 @@ class ConversationService {
             throw new AppError('AI could not generate a grounded draft for this turn', 503, 'DRAFT_GENERATION_UNAVAILABLE');
         }
 
+        // M06 R3: persist the same confidence provenance the worker records, so
+        // drafted-only replies expose reply_evidence through the inbox projection.
+        let replyEvidence = null;
+        try {
+            const observation = deriveReplyConfidence({
+                groundingDecision: verdict?.decision,
+                groundingReason: verdict?.reasonCode || null,
+                violations: verdict?.violations || [],
+                evidence: groundingEvidence,
+                replySource: intentResult?.source || null,
+                provider: intentResult?.provider || null,
+                fallbackUsed: intentResult?.fallbackUsed === true,
+                orderFlowHandled: false,
+                faqScore: intentResult?.faqScore ?? null,
+                deliveredText: draftText,
+                replyMode: 'DRAFT',
+            });
+            if (observation) {
+                replyEvidence = {
+                    reasons: observation.reasonCodes || observation.reasons || [],
+                    provenance: observation.provenance || null,
+                };
+            }
+        } catch (error) {
+            createLogger('draft-regenerate', shopId).warn('regenerateAiDraft: reply confidence derivation failed', {
+                conversationId, shopId, error: error.message,
+            });
+        }
+
         const draftMetadata = {
             delivered: false,
             delivery_status: 'held',
@@ -2078,22 +2141,137 @@ class ConversationService {
             logical_turn_id: pendingTurn.logicalTurnId,
             regenerated_by_user_id: actorId || null,
             regenerated_at: new Date().toISOString(),
-            ...(verdict?.replyEvidence ? { reply_evidence: verdict.replyEvidence } : {}),
+            ...(replyEvidence ? { reply_evidence: replyEvidence } : {}),
+            ...(intentResult?.productPresentation ? { product_presentation: intentResult.productPresentation } : {}),
+            ...(intentResult?.productCard ? { product_card: intentResult.productCard } : {}),
+            ...(intentResult?.responseCondensed ? { response_condensed: intentResult.responseCondensed } : {}),
+            ...(intentResult?.attachments?.length ? { attachments: intentResult.attachments } : {}),
         };
 
-        const created = await Message.create({
-            conversation_id: conversationId,
-            content: draftText,
-            sender: 'ai',
-            ai_suggestion: draftText,
-            ai_confidence: typeof intentResult?.confidence === 'number' ? intentResult.confidence : null,
-            source_references: intentResult?.sourceReferences || null,
-            delivery_state: MESSAGE_DELIVERY_STATES.DRAFT_READY,
-            delivery_source: 'AI_DRAFT',
-            provider_message_id: null,
-            metadata: draftMetadata,
-        });
+        let created;
+        const dismissedRows = [];
+        const transaction = await sequelize.transaction();
+        try {
+            const lockedConversation = await Conversation.findOne({
+                where: { id: conversationId, shop_id: shopId },
+                ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
+            });
+            if (!lockedConversation) {
+                throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+            }
+            // M06 R4 — commit-time fences: state may have changed while the
+            // model was generating outside any lock.
+            if (['closed', 'archived'].includes(lockedConversation.status)) {
+                throw new AppError('Cannot regenerate an AI draft on a closed conversation', 409, 'CONVERSATION_CLOSED');
+            }
+            if (!startedWithHitl && lockedConversation.hitl === true) {
+                throw new AppError('A human agent took over this conversation', 409, 'TAKEOVER_ACTIVE');
+            }
+            await assertShopSafety();
 
+            const latestPendingTurn = await loadPendingCustomerTurn(conversationId, { transaction });
+            const initialMessageId = pendingTurn.lastMessageId
+                || pendingTurn.messages[pendingTurn.messages.length - 1]?.id;
+            const latestMessageId = latestPendingTurn?.lastMessageId
+                || latestPendingTurn?.messages?.[latestPendingTurn.messages.length - 1]?.id;
+            if (!latestPendingTurn?.messages?.length || String(latestMessageId) !== String(initialMessageId)) {
+                throw new AppError(
+                    'A newer customer message superseded this draft request',
+                    409,
+                    'DRAFT_SUPERSEDED',
+                    { conversationId, latestMessageId: latestMessageId || null },
+                );
+            }
+
+            const existingRows = typeof Message.findAll === 'function'
+                ? (await Message.findAll({
+                    where: { conversation_id: conversationId, sender: 'ai' },
+                    order: [['created_at', 'DESC']],
+                    limit: 30,
+                    ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
+                }) || [])
+                : [];
+            // M06 R4 — a competing regeneration that committed after this
+            // request started wins; never overwrite the newer draft.
+            for (const row of existingRows) {
+                if (!isReviewableSuggestion(row)) continue;
+                const rowMetadata = normalizeObject(row.metadata);
+                const rowRegeneratedAtMs = Date.parse(rowMetadata.regenerated_at || '');
+                if (
+                    rowMetadata.logical_turn_id
+                    && String(rowMetadata.logical_turn_id) === String(pendingTurn.logicalTurnId)
+                    && Number.isFinite(rowRegeneratedAtMs)
+                    && rowRegeneratedAtMs > regenStartedAtMs
+                ) {
+                    throw new AppError(
+                        'A newer regeneration superseded this draft request',
+                        409,
+                        'DRAFT_SUPERSEDED',
+                        { conversationId, newerMessageId: row.id },
+                    );
+                }
+            }
+            for (const row of existingRows) {
+                // M06 R3: canonical reviewability is the ONLY dismissal gate.
+                // An explicit dismissMessageId can never dismiss a protected
+                // (sent/failed/in-flight/provider-attempted) row.
+                if (!isReviewableSuggestion(row)) continue;
+                const currentMetadata = normalizeObject(row.metadata);
+                const nextMetadata = {
+                    ...currentMetadata,
+                    delivered: false,
+                    delivery_status: 'dismissed',
+                    delivery_state: MESSAGE_DELIVERY_STATES.DISMISSED,
+                    suggestion_visibility: SUGGESTION_VISIBILITY.HIDDEN_DISMISSED,
+                    dismissed_by_user_id: actorId || null,
+                    dismissed_at: new Date().toISOString(),
+                    dismissed_reason: 'regenerated',
+                };
+                if (typeof row.update === 'function') {
+                    await row.update({
+                        delivery_state: MESSAGE_DELIVERY_STATES.DISMISSED,
+                        metadata: nextMetadata,
+                    }, transaction ? { transaction } : undefined);
+                } else if (typeof Message.update === 'function') {
+                    await Message.update({
+                        delivery_state: MESSAGE_DELIVERY_STATES.DISMISSED,
+                        metadata: nextMetadata,
+                    }, { where: { id: row.id, conversation_id: conversationId }, ...(transaction ? { transaction } : {}) });
+                }
+                dismissedRows.push({ row, nextMetadata });
+            }
+
+            created = await Message.create({
+                conversation_id: conversationId,
+                content: draftText,
+                sender: 'ai',
+                ai_suggestion: draftText,
+                ai_confidence: typeof intentResult?.confidence === 'number' ? intentResult.confidence : null,
+                source_references: intentResult?.sourceReferences || null,
+                delivery_state: MESSAGE_DELIVERY_STATES.DRAFT_READY,
+                delivery_source: 'AI_DRAFT',
+                provider_message_id: null,
+                metadata: draftMetadata,
+            }, transaction ? { transaction } : undefined);
+            if (transaction?.commit) await transaction.commit();
+        } catch (error) {
+            if (transaction?.rollback) await transaction.rollback();
+            throw error;
+        }
+
+        // M06 R3: replacement/dismissal events are emitted only after commit.
+        for (const { row, nextMetadata } of dismissedRows) {
+            sseManager.emit(shopId, 'message_delivery_updated', {
+                conversation_id: conversationId,
+                message_id: row.id,
+                metadata: nextMetadata,
+                delivery_state: MESSAGE_DELIVERY_STATES.DISMISSED,
+                delivery_source: row.delivery_source || 'AI_DRAFT',
+                content: row.content || null,
+                sender: 'ai',
+                created_at: row.created_at || null,
+            });
+        }
         const projected = mapMessage(created, shopId);
         sseManager.emit(shopId, 'new_message', {
             conversation_id: conversationId,
@@ -2162,16 +2340,18 @@ class ConversationService {
             const forced = opts.force === true && privileged;
             if (actor && conversation.assignee_id && !sameOwner && !privileged && !forced) {
                 if (updates.hitl === true && conversation.hitl === true) {
-                    const error = new Error('This conversation is already assigned to another team member');
-                    error.code = 'HUMAN_TAKEOVER_CONFLICT';
-                    error.statusCode = 409;
-                    throw error;
+                    throw new AppError(
+                        'This conversation is already assigned to another team member',
+                        409,
+                        'HUMAN_TAKEOVER_CONFLICT',
+                    );
                 }
                 if ((updates.hitl === false || updates.status === 'closed') && conversation.hitl === true) {
-                    const error = new Error('Only the assigned teammate (or an admin/owner) can resolve this handoff');
-                    error.code = 'HANDOFF_RESOLUTION_CONFLICT';
-                    error.statusCode = 409;
-                    throw error;
+                    throw new AppError(
+                        'Only the assigned teammate (or an admin/owner) can resolve this handoff',
+                        409,
+                        'HANDOFF_RESOLUTION_CONFLICT',
+                    );
                 }
             }
             // MW-V1 D2: an explicit assignment must reference an ACTIVE MEMBER

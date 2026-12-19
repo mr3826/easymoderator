@@ -15,6 +15,7 @@ const {
     isBeforeResumeBoundary,
 } = require('./message-lifecycle');
 const { sequelize } = require('../../utils/database/database-setup');
+const { loadEligibleConversationHistory } = require('./conversation-history.projection');
 
 // Import OrderSessionService
 const OrderSessionService = require('../order/order-session-standalone.service');
@@ -158,26 +159,11 @@ class ConversationStateService {
                 }
             });
 
-            // FIX BUG #1: Get last 11 messages, exclude the newest (current message),
-            // and use the 10 previous messages as context history.
-            // This ensures the current message is not duplicated when passed to LLM.
-            const allRecentMessages = await Message.findAll({
-                where: { conversation_id: conversation.id },
-                order: [['created_at', 'DESC']],
-                limit: 11
+            const conversationHistory = await loadEligibleConversationHistory(conversation.id, {
+                Message,
+                excludeIds: [messageRecord.id],
+                limit: 10,
             });
-
-            // Find and remove the current message (most recent) from history
-            // The rest become the context history (up to 10 messages)
-            const previousMessages = allRecentMessages.filter(msg => msg.id !== messageRecord.id);
-            const recentMessages = previousMessages.slice(0, 10).reverse();
-
-            const conversationHistory = recentMessages.map(msg => ({
-                role: msg.sender === 'customer' ? 'user' : 'assistant',
-                message: msg.content,
-                content: msg.content,
-                timestamp: msg.created_at
-            }));
 
             // Check for active order session
             const activeOrderSession = await OrderSessionService.getActiveSession(

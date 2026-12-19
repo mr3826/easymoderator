@@ -126,6 +126,7 @@ const getSearchSql = () => `
         p.quantity,
         p.track_quantity,
         p.in_stock,
+        p.allow_backorder,
         p.is_active,
         p.variants,
         p.images,
@@ -262,7 +263,7 @@ const searchByAttributes = async (params) => {
 const getProductLive = async (productId, shopId) => {
     const results = await sequelize.query(`
         SELECT p.id, p.shop_id, p.name, p.name_bn, p.price, p.compare_at_price,
-               p.quantity, p.track_quantity, p.in_stock, p.is_active, p.variants,
+               p.quantity, p.track_quantity, p.in_stock, p.allow_backorder, p.is_active, p.variants,
                p.images, p.image_url, p.category, p.aliases, p.ai_category,
                product_variant_records.product_variants
         FROM products p
@@ -310,7 +311,13 @@ const resolveSelectedVariant = (product, selector) => {
     const byValue = variants.find((v) => {
         if (!v) return false;
         const value = typeof v.option_value === 'string' ? v.option_value.trim().toLowerCase() : '';
-        return value && wanted.includes(value);
+        const parts = value.split('/').map((part) => part.trim()).filter(Boolean);
+        const attributes = v.attributes && typeof v.attributes === 'object' ? v.attributes : {};
+        const attributeValues = Object.values(attributes).map((part) => String(part).trim().toLowerCase());
+        const availableValues = new Set([value, ...parts, ...attributeValues].filter(Boolean));
+        return wanted.length > 1
+            ? wanted.every((item) => availableValues.has(item))
+            : wanted.some((item) => availableValues.has(item));
     });
     return byValue ? { status: 'matched', variant: byValue } : { status: 'missing' };
 };
@@ -331,7 +338,8 @@ const checkStock = async (productId, shopId, requestedQty = 1, variantSelector =
     const product = await getProductLive(productId, shopId);
     if (!product) return { available: false, reason: 'Product not found' };
     if (!product.is_active) return { available: false, reason: 'Product is no longer available' };
-    if (!product.in_stock) return { available: false, reason: 'Product is out of stock' };
+    const productAllowsBackorder = product.allow_backorder === true && product.in_stock !== false;
+    if (!product.in_stock && !productAllowsBackorder) return { available: false, reason: 'Product is out of stock' };
 
     const selection = resolveSelectedVariant(product, variantSelector);
     if (selection.status === 'missing') {
@@ -352,21 +360,33 @@ const checkStock = async (productId, shopId, requestedQty = 1, variantSelector =
                 // Tracked product with an unresolvable variant quantity → fail closed.
                 return { available: false, reason: 'Stock for the selected option is unavailable', selectedVariant: variant, invalid_variant_stock: true };
             }
-            if (vQty < requestedQty) {
+            if (vQty < requestedQty && !productAllowsBackorder) {
                 return { available: false, reason: `Only ${vQty} unit(s) left in stock`, quantity: vQty, selectedVariant: variant };
             }
-            return { available: true, reason: null, product, selectedVariant: variant, quantity: vQty };
+            return {
+                available: true,
+                reason: null,
+                product,
+                selectedVariant: variant,
+                quantity: vQty,
+                backorder: vQty < requestedQty,
+            };
         }
         // Not tracked at product level: product.in_stock already gated above.
         return { available: true, reason: null, product, selectedVariant: variant };
     }
 
     // No variant selected → preserve the original product-level semantics.
-    if (product.track_quantity && product.quantity < requestedQty) {
+    if (product.track_quantity && product.quantity < requestedQty && !productAllowsBackorder) {
         // Expose the live count so callers can localise "only N left" without re-querying.
         return { available: false, reason: `Only ${product.quantity} unit(s) left in stock`, quantity: product.quantity };
     }
-    return { available: true, reason: null, product };
+    return {
+        available: true,
+        reason: null,
+        product,
+        backorder: product.track_quantity && product.quantity < requestedQty,
+    };
 };
 
 // ---------------------------------------------------------------------------
@@ -376,7 +396,7 @@ const checkStock = async (productId, shopId, requestedQty = 1, variantSelector =
 const fallbackSearch = async (shopId, limit, { throwOnError = false, minPrice = null, maxPrice = null } = {}) => {
     const results = await sequelize.query(`
         SELECT p.id, p.shop_id, p.name, p.name_bn, p.price, p.compare_at_price,
-               p.quantity, p.track_quantity, p.in_stock, p.is_active, p.variants, p.images, p.image_url,
+               p.quantity, p.track_quantity, p.in_stock, p.allow_backorder, p.is_active, p.variants, p.images, p.image_url,
                p.tags, p.aliases, p.brand, p.description, p.ai_description, p.ai_tags,
                p.category, p.ai_category, p.ai_color_primary, p.ai_material, p.ai_attributes,
                product_variant_records.product_variants
@@ -416,6 +436,7 @@ const formatProduct = (row) => {
     // read quantity 0 as "sold out" for a shop that never tracked quantity.
     track_quantity:   row.track_quantity === true,
     in_stock:         row.in_stock !== false,
+    allow_backorder:  row.allow_backorder === true,
     is_active:        row.is_active !== false,
     variants:         Array.isArray(relationalVariants) && relationalVariants.length
         ? relationalVariants
@@ -469,7 +490,7 @@ const getProductsByIds = async (productIds, shopId, { throwOnError = false } = {
     const results = await sequelize.query(`
         SELECT
             p.id, p.shop_id, p.name, p.name_bn, p.category, p.price, p.compare_at_price,
-            p.quantity, p.track_quantity, p.in_stock, p.is_active, p.variants, p.images, p.image_url,
+            p.quantity, p.track_quantity, p.in_stock, p.allow_backorder, p.is_active, p.variants, p.images, p.image_url,
             p.tags, p.aliases, p.brand, p.description, p.ai_description, p.ai_tags,
             p.ai_category, p.ai_color_primary, p.ai_material, p.ai_attributes,
             product_variant_records.product_variants

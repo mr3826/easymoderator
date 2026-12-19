@@ -37,7 +37,7 @@ interface InboxComposerProps {
   loadingTemplates: boolean;
   planFeaturesAdvancedAI: boolean;
   onMessageSent: (message: Message) => void;
-  onSendFailed?: () => void;
+  onSendFailed?: (error?: unknown) => void;
   onTemplatesChanged: () => Promise<void>;
 }
 
@@ -234,7 +234,7 @@ export function InboxComposer({
       toast.success(t("inbox.composer.productCardSent"));
     } catch (error) {
       toast.error(getErrorMessage(error, t("inbox.composer.productCardFailed")));
-      onSendFailed?.();
+      onSendFailed?.(error);
     } finally {
       setSendingProductId(null);
     }
@@ -367,7 +367,7 @@ export function InboxComposer({
       setEditingMessage("");
       handleAttachmentClear();
     } catch (err: unknown) {
-      onSendFailed?.();
+      onSendFailed?.(err);
       const rawMsg = getErrorMessage(err, "");
       const friendly = getDenyMessage(rawMsg || "error", lang as "bn" | "en");
       setSendError(friendly);

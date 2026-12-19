@@ -25,6 +25,14 @@ const {
 // so the keyword-fallback tier cannot shadow complaint escalation (e.g. 'hi' inside
 // 'this') nor start a session on a substring match (e.g. 'order' inside 'border').
 const { wordBoundaryMatches } = require('../ai/intent/stage2-rules');
+const { classify } = require('../ai/intent/stage2-rules');
+const { isStopKeyword } = require('../consent/consent.service');
+const consentService = require('../consent/consent.service');
+const {
+    resolveChannelAutomation,
+    readEmergencyStopState,
+} = require('../channel-providers/channel-automation.resolver');
+const { normalizeThreshold, normalizeConfidence } = require('../ai/confidence-gate.service');
 
 const presetLogger = createLogger('AiChatbotPreset');
 
@@ -82,6 +90,47 @@ function mergeAiSettings(shopSettings, channelSettings) {
         // Page-level automation_mode is legacy data and cannot override the
         // business reply mode, including when the business mode is absent.
         automation_mode: normalizeAiReplyMode(shopSettings?.automation_mode || AI_REPLY_MODES.MANUAL),
+    };
+}
+
+async function resolveControllerAutomation(shopId, shopAISettings, channelSettings) {
+    const { Shop } = require('../entities');
+    let shop = null;
+    try {
+        shop = typeof Shop?.findByPk === 'function'
+            ? await Shop.findByPk(shopId, { attributes: ['id', 'is_active', 'settings'] })
+            : null;
+    } catch (_) {
+        return {
+            ...mergeAiSettings(shopAISettings, channelSettings),
+            automation_mode: AI_REPLY_MODES.MANUAL,
+            allow_order_creation: false,
+            automation_warnings: ['shop_safety_state_unavailable'],
+        };
+    }
+    // M06 R2 review #4: a missing shop row or an unavailable Shop model is an
+    // UNKNOWN safety state, never permission. Fail closed to MANUAL exactly like
+    // a lookup exception — "never turn an unknown into permission."
+    if (!shop) {
+        return {
+            ...mergeAiSettings(shopAISettings, channelSettings),
+            automation_mode: AI_REPLY_MODES.MANUAL,
+            allow_order_creation: false,
+            automation_warnings: ['shop_safety_state_unavailable'],
+        };
+    }
+    const resolved = resolveChannelAutomation({
+        shopAiSettings: shopAISettings,
+        channelSettings,
+        emergencyStop: readEmergencyStopState(shop),
+        shopIsActive: shop.is_active !== false,
+    });
+    return {
+        ...mergeAiSettings(shopAISettings, channelSettings),
+        ...resolved.effective,
+        automation_mode: resolved.mode,
+        automation_mode_source: resolved.modeSource,
+        automation_warnings: resolved.warnings,
     };
 }
 
@@ -203,22 +252,115 @@ class AIChatbotController {
                     } catch { return {}; }
                 })()
             ]);
-            const aiSettings = mergeAiSettings(shopAISettings, channelAISettings);
+            const aiSettings = await resolveControllerAutomation(shop_id, shopAISettings, channelAISettings);
+            const effectiveMode = normalizeAiReplyMode(aiSettings.automation_mode);
+            // M06 R2 review #5: the 48h onboarding clamp governs AUTHORITY
+            // (commercial mutations), not just the reply surface — compute it
+            // before mutationsAllowed so an AUTO shop in its first 48h cannot
+            // create/continue orders while its replies are draft-only.
+            const shopCreatedAt = aiSettings.shop_created_at;
+            const isOnboarding = shopCreatedAt
+                && (Date.now() - new Date(shopCreatedAt).getTime()) < 48 * 60 * 60 * 1000;
+            const stopRequested = isStopKeyword(message)
+                || classify(message, { language: detectedLanguage }).intentId === 'STOP_OPT_OUT';
+
+            // M06 R1 review #3: read DURABLE platform consent before any action.
+            // An already-opted-out customer sending ordinary text must not
+            // continue an ACTIVE order session or receive autonomous output via
+            // this HTTP route. Mirrors the worker's irreversible-boundary read;
+            // Meta-only (legacy non-Meta webchat doctrine exempts it). A failed
+            // or missing consent read fails CLOSED (blocks automation).
+            let durableOptOut = false;
+            let consentUnavailable = false;
+            const metaConversation = ['messenger', 'facebook', 'instagram'].includes(normalizedPlatform);
+            if (metaConversation && ingestionResult.customer_id) {
+                try {
+                    const { Customer } = require('../entities');
+                    const customer = typeof Customer?.findOne === 'function'
+                        ? await Customer.findOne({
+                            where: { id: ingestionResult.customer_id, shop_id },
+                            attributes: ['id', 'shop_id', 'messaging_consent'],
+                        })
+                        : null;
+                    if (!customer || String(customer.shop_id) !== String(shop_id)) {
+                        consentUnavailable = true;
+                    } else {
+                        const consentPlatform = normalizedPlatform === 'instagram' ? 'instagram' : 'facebook';
+                        durableOptOut = Boolean(customer.messaging_consent?.[consentPlatform]?.opted_out_at);
+                    }
+                } catch (_) {
+                    consentUnavailable = true;
+                }
+            }
+            const mutationsAllowed = isAutoSendMode(effectiveMode)
+                && aiSettings.allow_order_creation !== false
+                && !isOnboarding
+                && !durableOptOut
+                && !consentUnavailable;
 
             // Step 4: Determine if we should continue order session or process new intent
             let response;
             let confidence;
             let sourceReferences = null;
+            let productPresentation = null;
             let shouldContinueOrderSession = false;
 
-            if (active_order_session && active_order_session.status === 'ACTIVE') {
+            if (stopRequested) {
+                try {
+                    if (ingestionResult.customer_id && meta_channel_id) {
+                        await consentService.recordOptOut({
+                            shopId: shop_id,
+                            channelId: meta_channel_id,
+                            customerId: ingestionResult.customer_id,
+                            platform,
+                            source: 'keyword_stop',
+                            metadata: { source: 'ai_chatbot_controller' },
+                        });
+                    }
+                } catch (_) { /* consent persistence failure must not resume automation */ }
+                response = detectedLanguage === 'en'
+                    ? "Understood. We won't send automated messages for now."
+                    : 'বুঝেছি। এখন থেকে স্বয়ংক্রিয় বার্তা পাঠানো হবে না।';
+                confidence = 1.0;
+            } else if (durableOptOut || consentUnavailable) {
+                // M06 R1 review #3: already opted out, or consent state unknown
+                // (fail closed). Hold automation — no order session, no autonomous
+                // intent output. An unknown state hands off to a human rather than
+                // claiming an opt-out that was never recorded.
+                response = durableOptOut
+                    ? (detectedLanguage === 'en'
+                        ? "Understood. We won't send automated messages for now."
+                        : 'বুঝেছি। এখন থেকে স্বয়ংক্রিয় বার্তা পাঠানো হবে না।')
+                    : (detectedLanguage === 'en'
+                        ? 'A team member will continue this conversation from here.'
+                        : 'একজন টিম সদস্য এখান থেকে কথোপকথনটি এগিয়ে নেবেন।');
+                confidence = 1.0;
+                await ConversationStateService.updateConversationState(conversation_id, {
+                    intent: durableOptOut ? 'opted_out_blocked' : 'consent_state_unavailable',
+                    language: detectedLanguage,
+                    confidence,
+                    automation_mode: aiSettings.automation_mode,
+                });
+            } else if (active_order_session && active_order_session.status === 'ACTIVE' && !mutationsAllowed) {
+                response = detectedLanguage === 'en'
+                    ? 'A team member will continue this order from here.'
+                    : 'একজন টিম সদস্য এখান থেকে অর্ডারটি এগিয়ে নেবেন।';
+                confidence = 1.0;
+                await ConversationStateService.updateConversationState(conversation_id, {
+                    intent: 'order_session_blocked',
+                    language: detectedLanguage,
+                    confidence,
+                    automation_mode: aiSettings.automation_mode,
+                });
+            } else if (active_order_session && active_order_session.status === 'ACTIVE') {
                 // Continue existing order session
                 shouldContinueOrderSession = true;
                 const stepResult = await OrderSessionService.processStep(
                     active_order_session.id,
                     shop_id,
                     message,
-                    imageUrls.length ? { imageUrl: imageUrls[0] } : null
+                    imageUrls.length ? { imageUrl: imageUrls[0] } : null,
+                    { mutationsAllowed, conversationId: conversation_id }
                 );
 
                 response = stepResult.prompt;
@@ -243,6 +385,7 @@ class AIChatbotController {
                     ingestionResult,
                     imageUrls,
                     ingestionResult.reply_context || null,
+                    { mutationsAllowed },
                 );
                 // Same gate as the Messenger worker — this HTTP entry point must
                 // not be a way around the trust boundary.
@@ -262,17 +405,33 @@ class AIChatbotController {
                     evidence: intentResult.grounding,
                     violations: verdict.violations,
                 });
-                response = verdict.text ?? intentResult.response;
-                confidence = verdict.reasonCode === grounding.ReasonCode.RETRIEVAL_FAILED
-                    ? 0
-                    : intentResult.confidence;
-                sourceReferences = intentResult.sourceReferences || null;
+                // M06 F-03: a SUPPRESS verdict (or any verdict without text)
+                // must NEVER fall back to the raw ungrounded model candidate.
+                // Silence plus the deterministic verification copy is the safe
+                // surface; confidence 0 also pulls the knowledge-gap capture.
+                if (verdict.decision === grounding.GroundingDecision.SUPPRESS || !verdict.text) {
+                    response = AIChatbotController.buildVerificationRequest(detectedLanguage, message);
+                    confidence = 0;
+                    sourceReferences = null;
+                    productPresentation = null;
+                } else {
+                    response = verdict.text;
+                    confidence = verdict.reasonCode === grounding.ReasonCode.RETRIEVAL_FAILED
+                        ? 0
+                        : intentResult.confidence;
+                    sourceReferences = intentResult.sourceReferences || null;
+                    productPresentation = intentResult.productPresentation || null;
+                }
             }
 
             // H3: Confidence gate — if below threshold, intercept and request verification
-            // Threshold stored as 0-100 integer; confidence is 0.0-1.0 float
-            const thresholdFraction = aiSettings.confidence_threshold / 100;
-            const gateFailed = !shouldContinueOrderSession && confidence < thresholdFraction;
+            // Threshold stored as 0-100 integer (0–1 fractions accepted); confidence
+            // is 0.0-1.0. M06 F-03: a missing threshold defaults to 0.75 instead of
+            // NaN (which failed OPEN), and unknown confidence fails closed.
+            const thresholdFraction = normalizeThreshold(aiSettings.confidence_threshold);
+            const normalizedConfidence = normalizeConfidence(confidence);
+            const gateFailed = !shouldContinueOrderSession
+                && (normalizedConfidence === null || normalizedConfidence < thresholdFraction);
 
             if (gateFailed) {
                 response = AIChatbotController.buildVerificationRequest(detectedLanguage, message);
@@ -288,15 +447,14 @@ class AIChatbotController {
                 });
             }
 
-            // Onboarding window: first 48h after shop creation → force DRAFT so merchant
-            // can see what the bot says before going fully live.
-            const shopCreatedAt = aiSettings.shop_created_at;
-            const isOnboarding = shopCreatedAt
-                && (Date.now() - new Date(shopCreatedAt).getTime()) < 48 * 60 * 60 * 1000;
-            const effectiveMode = isOnboarding
+            // Onboarding window: first 48h after shop creation → force DRAFT so
+            // merchant can see what the bot says before going fully live.
+            // isOnboarding was computed above (before mutationsAllowed) so the
+            // reply surface and the commercial-mutation authority agree.
+            const responseMode = isOnboarding
                 ? AI_REPLY_MODES.DRAFT
                 : normalizeAiReplyMode(aiSettings.automation_mode);
-            const isDraft = !isAutoSendMode(effectiveMode);
+            const isDraft = !isAutoSendMode(responseMode);
 
             // Step 5: Store AI response
             await ConversationStateService.storeAIResponse(conversation_id, response, {
@@ -310,6 +468,7 @@ class AIChatbotController {
                 is_draft: isDraft,
                 is_onboarding: !!isOnboarding,
                 sourceReferences,
+                product_presentation: productPresentation,
             });
 
             // Step 6: Return response
@@ -346,11 +505,24 @@ class AIChatbotController {
      * Falls back to keyword matching if all LLM providers are unavailable.
      * Returns { response: string, confidence: number (0.0–1.0) }.
      */
-    static async processNewIntent(message, conversationHistory, entities, language, aiSettings, ingestionResult, imageUrls = [], replyContext = null) {
+    static async processNewIntent(message, conversationHistory, entities, language, aiSettings, ingestionResult, imageUrls = [], replyContext = null, options = {}) {
         const { shop_id, customer_channel_id, platform } = ingestionResult;
         const { conversation_id } = ingestionResult;
+        const mutationsAllowed = options.mutationsAllowed !== false
+            && aiSettings?.allow_order_creation !== false;
 
         const hasImages = imageUrls.length > 0;
+
+        if (isStopKeyword(message) || classify(message, { language }).intentId === 'STOP_OPT_OUT') {
+            return {
+                response: language === 'en'
+                    ? "Understood. We won't send automated messages for now."
+                    : 'বুঝেছি। এখন থেকে স্বয়ংক্রিয় বার্তা পাঠানো হবে না।',
+                confidence: 1.0,
+                source: 'stop_opt_out',
+                sourceReferences: null,
+            };
+        }
 
         // --- Try the AI intent router first ---
         try {
@@ -461,6 +633,10 @@ class AIChatbotController {
                 productCard: messengerPayload.productCard || null,
             };
         } catch (llmError) {
+            // M06 F-02: draft regeneration must never enter the mutating keyword
+            // fallback (order-session seeding / handoff escalation). Surface the
+            // failure so the caller can hold the turn without side effects.
+            if (options.draftOnly === true) throw llmError;
             // LLM/router unavailable — fall through to keyword matching
             console.warn('Intent router unavailable, falling back to keyword matching:', llmError.message);
         }
@@ -483,7 +659,7 @@ class AIChatbotController {
         ];
         const hasOrderIntent = wordBoundaryMatches(lowerMessage, orderKeywords);
 
-        if (hasOrderIntent) {
+        if (hasOrderIntent && mutationsAllowed) {
             const productInfo = AIChatbotController.extractProductInfo(message, entities);
             // D-P2-01: meta_channel_id is carried from the ingestion result (it is
             // not a free variable in this scope). `startOrderSession` only SEEDS the

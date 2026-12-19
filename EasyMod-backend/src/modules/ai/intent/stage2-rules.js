@@ -2,10 +2,13 @@
 
 const { resolveDomain } = require('../contracts/intent.contract');
 
+// 1.3.0 (M06 2026-12-19): full-turn Bangla opt-out utterances
+// (আর মেসেজ দিবেন না / দেবেন না) joined STOP_OPT_OUT. Additive — no
+// previously-positive phrase changes classification.
 // 1.2.0 (mission 2026-12-10): Bangla-script loanword cancel negation
 // (ক্যানসেল) + honorific negated purchase (করবেন/করেন না). Additive guards —
 // no previously-positive phrase changes classification.
-const RULESET_VERSION = '1.2.0';
+const RULESET_VERSION = '1.3.0';
 
 // Existing order-flow literals. Keep these sets in this module so every
 // deterministic caller shares the exact same characterization surface.
@@ -115,8 +118,25 @@ const STOP_OPT_OUT_PHRASES = Object.freeze([
     'stop', 'unsubscribe', 'opt out', 'do not message me', 'dont message me',
     'no more messages',
     'message bondho', 'msg bondho', 'ar message diben na', 'ar msg diben na',
+    // M06 R1: full-turn Bangla opt-out commands observed in the pilot corpus.
+    'আর মেসেজ দিবেন না', 'আর মেসেজ দেবেন না',
     ...PENDING_BANGLA_LANGUAGE_QA_LITERALS.slice(0, 3),
 ]);
+// M06 R1 review #2: full-turn opt-out commands consent.isStopKeyword recognizes
+// but the substring/word-boundary phrase list missed. The regenerate path uses
+// classify() only, so classify must cover EVERY consent STOP_KEYWORD. Exact
+// full-turn match (trailing punctuation stripped) mirrors consent semantics and
+// avoids over-broad Bengali substring hits ("দোকান বন্ধ", negated "বন্ধ করবেন না").
+// Kept in sync with consent.service STOP_KEYWORDS by m06-opt-out-phrases.test.js.
+const STOP_OPT_OUT_EXACT = Object.freeze([
+    'ar na', 'bondo koro', 'band koro', 'ar message deben na',
+    'বন্ধ', 'বন্ধ করো', 'আর না', 'থামুন', 'স্টপ',
+]);
+const isFullTurnStop = (value) => {
+    const normalized = String(value || '').trim().toLowerCase().replace(/[.!।?]+$/u, '').trim();
+    if (!normalized) return false;
+    return STOP_OPT_OUT_EXACT.some(keyword => normalized === keyword.toLowerCase());
+};
 const HUMAN_HANDOFF_PHRASES = Object.freeze([
     'real person', 'talk to a person', 'talk to human', 'talk to a human', 'connect me to customer care',
     'customer care chai', 'i need customer care', 'human please', 'human help', 'need a human',
@@ -307,7 +327,7 @@ const classify = (text, options = {}) => {
     });
 
     if (!value) return make('GENERAL_CHAT_OR_UNKNOWN', { language }, 'empty', false, 0);
-    if (phraseMatches(value, STOP_OPT_OUT_PHRASES)) return make('STOP_OPT_OUT', {}, 'stop_opt_out');
+    if (phraseMatches(value, STOP_OPT_OUT_PHRASES) || isFullTurnStop(value)) return make('STOP_OPT_OUT', {}, 'stop_opt_out');
     if (phraseMatches(value, HUMAN_HANDOFF_PHRASES)
         || /^(?:human|customer\s+care)(?:\s+(?:please|help|chai))?$/i.test(value)) {
         return make('HUMAN_HANDOFF_REQUEST', {}, 'human_handoff');

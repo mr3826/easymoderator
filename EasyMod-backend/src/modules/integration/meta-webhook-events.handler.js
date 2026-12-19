@@ -31,6 +31,11 @@ const { recordReceiptClaimConflict, recordInboundEventMetric } = require('./meta
 const { cacheRedis } = require('../../config/redis');
 const config = require('../../config/config');
 const receiptService = require('./meta-webhook-receipt.service');
+const {
+    hasExplicitDeliveryLifecycle,
+    isHistoryEligibleMessage,
+} = require('../conversation/conversation-history.projection');
+const { isProviderConfirmed } = require('../conversation/message-lifecycle');
 
 const logger = createLogger('MetaWebhookEvents');
 
@@ -616,6 +621,10 @@ async function resolveLocalReplyContext({
         });
     }
     if (!referenced) return null;
+    if (!isHistoryEligibleMessage(referenced)) return null;
+    if (referenced.sender === 'ai'
+        && hasExplicitDeliveryLifecycle(referenced)
+        && !isProviderConfirmed(referenced)) return null;
 
     const metadata = referenced.metadata && typeof referenced.metadata === 'object'
         ? referenced.metadata

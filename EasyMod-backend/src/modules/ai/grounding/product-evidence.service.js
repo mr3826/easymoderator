@@ -63,6 +63,10 @@ const INTENT_STOPWORDS = new Set([
     'dekhan', 'den', 'den', 'pabo', 'paoa', 'pawa', 'ei', 'eta', 'ota', 'ta', 'ti',
     'tar', 'amar', 'apnar', 'apni', 'ami', 'kore', 'koren', 'korbo', 'abar', 'plz',
     'chobi', 'chobita', 'sure', 'to', 'na', 'hobe', 'hoy', 'kemon', 'onek', 'kichu',
+    // Banglish anaphora/determiners. These are references to the active
+    // product, not new catalog identity claims.
+    'etar', 'eita', 'eitar', 'otar', 'oita', 'oitar', 'onno', 'onnota', 'ager',
+    'agerta', 'arekta',
     // Bengali script
     'দাম', 'মূল্য', 'কত', 'টাকা', 'দেখান', 'দেখাও', 'আছে', 'নাই', 'নেই', 'কি', 'কী',
     'কিনব', 'কিনবো', 'লাগবে', 'চাই', 'অর্ডার', 'এই', 'এটা', 'ওটা', 'টা', 'টি',
@@ -339,7 +343,9 @@ const matchTerms = (product, terms) => {
 const askedAttributes = (message) => {
     if (!message || typeof message !== 'string') return [];
     const lower = message.toLowerCase().replace(/[০-৯]/g, digit => String('০১২৩৪৫৬৭৮৯'.indexOf(digit)));
-    const asksNumericSize = /\bw\s?\d{2}\b/i.test(lower) || /(?:সাইজ|মাপ)\s*\d{1,3}/i.test(lower);
+    const asksNumericSize = /\bw\s?\d{2}\b/i.test(lower)
+        || /(?:সাইজ|মাপ)\s*\d{1,3}/i.test(lower)
+        || /(?:^|\s)\d{1,3}\s*(?:আছে|ase|ache|available|stock|পাবেন|paben)/i.test(lower);
     const asksPriceOrAvailability = /\b(?:price|cost|dam|daam|koto|taka|stock|available|availability|ache|ase|delivery|shipping|charge)\b|দাম|মূল্য|কত|টাকা|স্টক|ডেলিভারি|আছে|পাওয়া যাবে|পাওয়া যাবে/i.test(lower);
     const hasAvailabilityCue = /\b(?:stock|available|availability|in stock|quantity|ache|ase|stock e ache|stock e ase)\b|স্টক|আছে|পাওয়া যাবে|পাওয়া যাবে/i.test(lower);
     const hasAttributeQuestionCue = /\b(?:what|which|is|are|it|this|that|eta|eita|otar|tar|made|ki|kina)\b|কি|কী|এর/i.test(lower);
@@ -370,15 +376,32 @@ const askedAttributes = (message) => {
 const buildFacts = (product) => {
     const variants = relationalVariantsOf(product);
     const activeVariants = variants.filter(v => v?.is_active !== false);
+    const optionParts = (variant) => {
+        const names = String(variant?.option_name || variant?.option || '').split('/').map((part) => part.trim());
+        const values = String(variant?.option_value || variant?.value || '').split('/').map((part) => part.trim());
+        const parts = {};
+        for (let index = 0; index < Math.min(names.length, values.length); index += 1) {
+            const name = names[index].toLowerCase();
+            if (name) parts[name] = values[index];
+        }
+        const attributes = variant?.attributes && typeof variant.attributes === 'object'
+            ? variant.attributes
+            : {};
+        if (!parts.color && attributes.color) parts.color = safeVariantText(attributes.color);
+        if (!parts.size && attributes.size) parts.size = safeVariantText(attributes.size);
+        return parts;
+    };
     const sizes = [...new Set(activeVariants.map(v => {
+        const parts = optionParts(v);
         const name = safeVariantText(v?.option_name || v?.option)?.toLowerCase();
-        return safeVariantText(v?.size) || (name === 'size'
+        return safeVariantText(v?.size) || parts.size || (name === 'size'
             ? safeVariantText(v?.option_value || v?.value)
             : null);
     }).filter(Boolean))];
     const colors = [...new Set(activeVariants.map(v => {
+        const parts = optionParts(v);
         const name = safeVariantText(v?.option_name || v?.option)?.toLowerCase();
-        return safeVariantText(v?.color) || (name === 'color'
+        return safeVariantText(v?.color) || parts.color || (name === 'color'
             ? safeVariantText(v?.option_value || v?.value)
             : null);
     }).filter(Boolean))];
@@ -387,6 +410,8 @@ const buildFacts = (product) => {
     const uncertain = (value) => ({ state: FactState.UNCERTAIN, value: value || null });
     const tracked = product.track_quantity === true;
     const effectiveQuantity = computeEffectiveQuantity(product);
+    const parentOrderable = product.is_active !== false && product.in_stock !== false;
+    const allowBackorder = product.allow_backorder === true && parentOrderable;
     const stockValue = product.is_active === false
         ? 'DISCONTINUED'
         : !tracked
@@ -394,7 +419,7 @@ const buildFacts = (product) => {
                 ? 'OUT_OF_STOCK'
                 : product.in_stock === true ? 'IN_STOCK' : null
             : !Number.isFinite(effectiveQuantity) || effectiveQuantity <= 0
-                ? 'OUT_OF_STOCK'
+                ? (allowBackorder ? 'BACKORDER' : 'OUT_OF_STOCK')
                 : 'IN_STOCK';
 
     return {
@@ -405,6 +430,7 @@ const buildFacts = (product) => {
         // quantity at 0 with track_quantity false — reading that as "sold out"
         // told real customers every in-stock product was unavailable.
         stock: stockValue ? known(stockValue) : unknown(),
+        allowBackorder: known(allowBackorder),
         // A tracked product with relational variants uses the same effective
         // total as the Products stock filter; a stale parent quantity cannot
         // contradict variant availability.
@@ -420,6 +446,7 @@ const buildFacts = (product) => {
         size: sizes.length ? known(sizes.join(', ')) : unknown(),
         sizes: sizes.length ? known(sizes.join(', ')) : unknown(),
         variants: activeVariants.map(v => {
+            const parts = optionParts(v);
             const optionName = safeVariantText(v?.option_name || v?.option || (v?.size ? 'Size' : v?.color ? 'Color' : null));
             const optionValue = safeVariantText(v?.option_value || v?.value || v?.size || v?.color);
             const rawPrice = v?.price == null ? product.price : v.price;
@@ -449,13 +476,26 @@ const buildFacts = (product) => {
                 // products; the parent-level "quantity:0 is not a stock
                 // signal" concern lives in stockValue, NOT here.
                 availability: Number.isFinite(quantity)
-                    ? known(stockValue === 'IN_STOCK' && quantity > 0 ? 'IN_STOCK' : 'OUT_OF_STOCK')
+                    ? known(stockValue === 'IN_STOCK' && quantity > 0
+                        ? 'IN_STOCK'
+                        : (allowBackorder && quantity <= 0 ? 'BACKORDER' : 'OUT_OF_STOCK'))
                     : unknown(),
+                color: parts.color || null,
+                size: parts.size || null,
                 imageUrl: productMediaUrl({ images: [v?.attributes?.image_url].filter(Boolean) }, product.shop_id || product.shopId),
             };
         }),
         brand: product.brand ? known(product.brand) : unknown(),
         category: product.category ? known(product.category) : unknown(),
+        // M06 R6: option values of DISABLED variants stay in the request
+        // vocabulary — a customer asking for a disabled option must get an
+        // honest "unavailable", never a silent match onto a different SKU.
+        disabledOptions: known([...new Set(
+            variants
+                .filter(variant => variant?.is_active === false)
+                .map(variant => safeVariantText(variant?.option_value || variant?.value))
+                .filter(Boolean),
+        )]),
     };
 };
 
@@ -571,14 +611,19 @@ const filterExcludedCandidates = ({ shopId, message, candidates = [] }) => {
     if (!excludedNoun) return candidates;
     const excludedTerms = identifyingTerms(excludedNoun);
     if (!excludedTerms.length) return candidates;
-    const messageHaystack = ` ${normalisePhraseText(message)} `;
     const excludedHaystack = ` ${normalisePhraseText(excludedNoun)} `;
     return candidates.filter(candidate => {
         if (!candidate || !candidate.id || !candidate.name) return true;
         const candidateShopId = candidate.shop_id || candidate.shopId;
         if (!candidateShopId || String(candidateShopId) !== String(shopId)) return true;
         if (matchTerms(candidate, excludedTerms).length === excludedTerms.length) return false;
-        if (quotesRowName(candidate, messageHaystack)) return false;
+        // M06 F-10: scope the verbatim-quote check to the EXCLUDED NOUN, not the
+        // whole message. "X বাদ দিয়ে Y দেখান" quotes both products; only the row
+        // named inside the ruled-out noun is the excluded one. Scoping to the
+        // full message wrongly dropped the requested product Y and collapsed a
+        // real catalog to a false NOT_FOUND. The term-coverage and identity-name
+        // checks below are already noun-scoped; this keeps the quote check consistent.
+        if (quotesRowName(candidate, excludedHaystack)) return false;
         const identityNames = [
             candidate.name,
             candidate.name_bn,
@@ -959,6 +1004,45 @@ const contextSelectedVariants = (history = [], {
     return {};
 };
 
+const PRIOR_PRODUCT_REFERENCE_PATTERN = /\b(?:agerta|ager\s+ta|previous\s+one)\b|আগেরটা|আগের\s*(?:পণ্য|প্রোডাক্ট)/i;
+
+const isPriorProductReference = (message) => PRIOR_PRODUCT_REFERENCE_PATTERN.test(String(message || ''));
+
+/**
+ * Resolve "the previous one" to the preceding distinct grounded product set.
+ * A set with multiple products is intentionally ambiguous: do not silently
+ * choose one card just because it happened to be first in the prior reply.
+ */
+const priorContextProductIds = (history = [], { now = Date.now(), ttlMs = PRODUCT_CONTEXT_TTL_MS } = {}) => {
+    const distinctSets = [];
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+        const turn = history[index] || {};
+        if (turn.role === 'user' || turn.role === 'customer') continue;
+        const references = turn.sourceReferences || turn.source_references || [];
+        const ids = [...new Set((Array.isArray(references) ? references : [])
+            .filter((reference) => reference?.kind === 'product'
+                && reference?.id
+                && reference.contextEligible !== false)
+            .map((reference) => String(reference.id)))];
+        if (!ids.length) continue;
+        const createdAt = turn.createdAt || turn.created_at;
+        if (createdAt != null) {
+            const timestamp = new Date(createdAt).getTime();
+            if (!Number.isFinite(timestamp) || timestamp > now + 5 * 60 * 1000 || now - timestamp > ttlMs) continue;
+        }
+        const signature = [...ids].sort().join('|');
+        if (distinctSets.some((entry) => entry.signature === signature)) continue;
+        distinctSets.push({ signature, ids });
+        if (distinctSets.length === 2) break;
+    }
+    const prior = distinctSets[1];
+    if (!prior) return { status: 'NONE', productIds: [], candidateIds: [] };
+    if (prior.ids.length !== 1) {
+        return { status: 'AMBIGUOUS', productIds: [], candidateIds: prior.ids };
+    }
+    return { status: 'RESOLVED', productIds: prior.ids, candidateIds: prior.ids };
+};
+
 module.exports = {
     resolveProductEvidence,
     resolveContextualAttributeEvidence,
@@ -967,6 +1051,8 @@ module.exports = {
     filterExcludedCandidates,
     contextProductIds,
     contextSelectedVariants,
+    isPriorProductReference,
+    priorContextProductIds,
     satisfiesAttributeTerms,
     identifyingTerms,
     askedAttributes,
