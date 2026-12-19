@@ -4,7 +4,7 @@
 **Branch:** `feat/inbox-excellence-m05-20261218`
 **Worktree:** `D:\easymod\_wt-inbox-excellence-m05-20261218`
 **Baseline:** `16f223b1ab9fea298b90134fa9db8b873a47e3cb` (reconciled against latest `origin/main` before merge — see `07-deployment-receipt.md`)
-**Terminal target:** `M05_INBOX_DEPLOYED_RUNTIME_VERIFIED_FOUNDER_REVIEW_READY` (not founder-accepted; no `PILOT_GO`)
+**Terminal target:** `M05_INBOX_DEPLOYED_RUNTIME_VERIFIED_FOUNDER_REVIEW_READY` — **achieved on `a9cd0226`** (runtime-verified in `07-deployment-receipt.md`; not founder-accepted, no `PILOT_GO`)
 
 ## Documents
 
@@ -45,23 +45,23 @@ Customer message
 | **ADR-0013** (Channel Automation Ownership) | `workflowEffectiveMode` applied consistently in `getConversations`, `getConversationById`, `updateConversation`, and `inbox-needs-reply.service.js`; HITL takeover cancels burst timer and holds `SEND_PENDING`/`DRAFT_READY`/`GENERATING`. |
 | **ADR-0017** (Standing Deployment Authority) | Two-stage reader-floor → paired-promotion deploy via `release-window-plan.js`, exclusive lease `/opt/easymod/.deploy-lease.json`, `PRODUCTION_DEPLOY_ENABLED` re-armed to `false` with read-back. |
 
-## Capability Truth Matrix (pre-deployment snapshot; production columns updated in `07-deployment-receipt.md`)
+## Capability Truth Matrix (finalized on `a9cd0226` — evidence in `07-deployment-receipt.md`)
 
 | Capability | Source | Config-Enabled | Test-Verified | Deployed | Runtime-Verified | Merchant-Accessible |
 |---|---|---|---|---|---|---|
-| Post-delivery send truth (`createMessage`) | Yes | Yes | Yes (unit + PG/Redis) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| SSE reconnect replay (`?last_event_id=`) & shop-switch reconnect | Yes | Yes | Yes (unit + PG/Redis) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Row-locked draft supersession (`409 DRAFT_SUPERSEDED`) & regenerate | Yes | Yes | Yes (unit + PG/Redis + E2E) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| HITL takeover holds `SEND_PENDING`/`DRAFT_READY`/`GENERATING` & cancels burst timer | Yes | Yes | Yes (unit + PG/Redis) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Channel-effective ADR-0013 projection & needs-reply parity | Yes | Yes | Yes (unit + E2E) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Action Queue dedup (active threads, max 1 draft, manual failed sends) | Yes | Yes | Yes (unit) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Bengali-digit & BD phone search (`০-৯`, `01`/`+880`/`880`) + Page filter | Yes | Yes | Yes (unit + PG/Redis) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Bangla/Banglish cancel, opt-out & handoff intent rules (`stage2-rules.js`) | Yes | Yes | Yes (158 rule tests) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Variant-accurate product card + Storefront "View details" CTA | Yes | Yes | Yes (unit + PG/Redis) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Multi-Page Storefront return handoff (`?ctx=`) | Yes | Entitlement-gated | Yes (unit + PG/Redis + E2E) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Inline `AssistedOrderDrawer` (M08 `POST /api/order` + `Idempotency-Key`) | Yes | Yes | Yes (Vitest + screenshot) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
-| Voice endpoint perimeter (`verifyShopAccess` + `claimGate` + tenant check) | Yes | Off by default (`409`) | Yes (security suites) | Pending Step 8b | Pending Step 8b | Gate-controlled |
-| Full EN/BN localization & mobile `390×844` composer layout | Yes | Yes | Yes (AST parity + 5 PNGs) | Pending Step 8b | Pending Step 8b | Pending Step 8b |
+| Post-delivery send truth (`createMessage`) | Yes | Yes | Yes (unit + PG/Redis) | Yes `a9cd0226` | Yes (auth journey: reads `200`; Meta provider leg simulated by design) | Yes |
+| SSE reconnect replay (`?last_event_id=`) & shop-switch reconnect | Yes | Yes | Yes (unit + PG/Redis) | Yes `a9cd0226` | Partial (SSE pub/sub `ready` in `/health/ready`; replay proven in integration/E2E, not probed live in prod) | Yes |
+| Row-locked draft supersession (`409 DRAFT_SUPERSEDED`) & regenerate | Yes | Yes | Yes (unit + PG/Redis + E2E) | Yes `a9cd0226` | Yes (prod: `409` + persisted `DISMISSED`; regenerate `201 DRAFT_READY`) | Yes |
+| HITL takeover holds `SEND_PENDING`/`DRAFT_READY`/`GENERATING` & cancels burst timer | Yes | Yes | Yes (unit + PG/Redis) | Yes `a9cd0226` | Yes (prod: pending candidate `HELD` after `hitl:true`) | Yes |
+| Channel-effective ADR-0013 projection & needs-reply parity | Yes | Yes | Yes (unit + E2E) | Yes `a9cd0226` | Yes (prod: `?needs_reply=true` + count `200`) | Yes |
+| Action Queue dedup (active threads, max 1 draft, manual failed sends) | Yes | Yes | Yes (unit) | Yes `a9cd0226` | Gated (`action_queue` off on review shop → `409`; unit-proven) | Pilot-gated |
+| Bengali-digit & BD phone search (`০-৯`, `01`/`+880`/`880`) + Page filter | Yes | Yes | Yes (unit + PG/Redis) | Yes `a9cd0226` | Yes (prod: `০১৭৯৯৯৯০৫০৫` search hit) | Yes |
+| Bangla/Banglish cancel, opt-out & handoff intent rules (`stage2-rules.js`) | Yes | Yes | Yes (158 rule tests) | Yes `a9cd0226` | CI-gated (Meta-shaped E2E on `a9cd0226`; no synthetic provider turn in prod) | Yes |
+| Variant-accurate product card + Storefront "View details" CTA | Yes | Yes | Yes (unit + PG/Redis) | Yes `a9cd0226` | Partial (endpoint live; outbound Meta card leg simulated by design) | Yes |
+| Multi-Page Storefront return handoff (`?ctx=`) | Yes | Entitlement-gated | Yes (unit + PG/Redis + E2E) | Yes `a9cd0226` | Yes (prod: ref `201` → `?ctx=` `200`, invalid fallback `200`) | Yes |
+| Inline `AssistedOrderDrawer` (M08 `POST /api/order` + `Idempotency-Key`) | Yes | Yes | Yes (Vitest + screenshot) | Yes `a9cd0226` | Yes (bundle served; M08 `/api/order/counts` `200`; order submit not fired against prod data) | Yes (authenticated) |
+| Voice endpoint perimeter (`verifyShopAccess` + `claimGate` + tenant check) | Yes | Off by default (`409`) | Yes (security suites) | Yes `a9cd0226` | Yes (prod: `409 FEATURE_DISABLED`, model `gemini-2.5-flash`, claim unavailable) | Gate-controlled |
+| Full EN/BN localization & mobile `390×844` composer layout | Yes | Yes | Yes (AST parity + 5 PNGs) | Yes `a9cd0226` | Yes (prod live browser check: Bangla shell renders) | Yes |
 
 ## Authenticated Merchant Review URLs
 

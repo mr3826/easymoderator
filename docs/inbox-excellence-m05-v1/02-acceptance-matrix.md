@@ -22,7 +22,7 @@
 | Media failures have understandable recovery states | PASS (local) | `conversation.attachment-durability.integration.test.js` + voice fail-closed `409`/`404` |
 | Bangla and English layouts usable and accessible | PASS (local) | 100% EN/BN AST parity + 5 screenshots (`overflowPx: 0`, `axeCriticalOrSerious: []`, `0` violations on BN desktop/mobile) |
 | Existing native mobile contracts remain compatible | PASS (local) | `EasyMod-mobile`: 3/3 suites (16/16 tests) passed; zero edits under `EasyMod-mobile/` |
-| Required CI and security gates pass on exact candidate | Pending Step 8a | Updated in `05-verification-and-ci.md` after PR CI |
+| Required CI and security gates pass on exact candidate | PASS (deployed `a9cd0226`) | PR Merge Gate + Security Scan `success` on `2dfcb935`/`e805a658`; main qual run `50411280735` + Stage1 `50413426230` + Stage2 `50414201018` all `success`; see `07-deployment-receipt.md` |
 | No interference with active M08 agent | PASS | Separate worktree/branch/ports/Docker stack; zero M08 file edits; zero DB migrations |
 
 ## Phase C — 8 Desired Merchant Journeys

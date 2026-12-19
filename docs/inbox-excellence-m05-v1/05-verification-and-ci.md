@@ -16,6 +16,11 @@
 
 *(Note: `pilot-plus.spec.ts` is not part of the CI-gated Playwright list in `.github/workflows/ci-cd.yml` and carries pre-existing stale locators on `/orders`, outside M05 scope.)*
 
-## Post-Rebase Compatibility & PR CI Qualification
+## Post-Rebase Compatibility & PR CI Qualification (completed)
 
-- Post-rebase verification against latest `origin/main` (including M08 PR `#402`/`#403`), PR number, exact PR head SHA, and GitHub Actions check runs are recorded in [`07-deployment-receipt.md`](./07-deployment-receipt.md) upon completion of Step 8a/8b.
+- Reconciled against latest `origin/main` including M08 `#401`/`#402`/`#403`; zero file overlap and zero DB migrations re-verified.
+- PR Merge Gate + Security Scan: `success` on exact PR heads `2dfcb935` (`#404`) and `e805a658` (`#406`).
+- Merged `main` SHAs: `a4074e25` (`#404`, 2026-12-18T22:09:42Z) and `a9cd0226` (`#406`, 2026-12-18T23:22:27Z).
+- Exact-SHA `main` qualification on `a9cd0226` — run `50411280735`: Quality fast, Backend integration (PostgreSQL + Redis), Meta-shaped E2E (AI trust boundary), Frontend Playwright (mock-only), Deployment configuration dry run, Build & publish immutable images, Record candidate qualification — all `success`.
+- Deployment Stage 1 (`restore-floor`) run `50413426230` → Deployment `8677809309`; Stage 2 (`target=all`) run `50414201018` → Deployment `8678001110` (`Production deploy + verification` `success`).
+- Full release contract, container digests, gate/lease restoration and production runtime verification matrix are recorded in [`07-deployment-receipt.md`](./07-deployment-receipt.md).
