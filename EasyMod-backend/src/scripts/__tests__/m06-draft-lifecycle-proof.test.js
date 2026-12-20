@@ -382,6 +382,46 @@ describe('evaluateRegeneratedFacts', () => {
     });
 });
 
+// The first production proof run failed WRONG_PRICE_FIGURE because the DB
+// hands back numeric(10,2) as '1290.00' while the visible reply asserts
+// '৳1,290'. buildAllowedFigures must register every canonical spelling.
+describe('buildAllowedFigures (prod DECIMAL regression)', () => {
+    const helpers = () => loadHelpers();
+    const prodRows = () => ({
+        product: { price: '1290.00' },
+        variants: [{ price: '1290.00' }, { price: '1390.00' }],
+        decoy: { price: '1190.00' },
+    });
+    test('decimal strings register integer spellings', () => {
+        const set = helpers().buildAllowedFigures(prodRows());
+        expect(set.has('1290')).toBe(true);
+        expect(set.has('1390')).toBe(true);
+        expect(set.has('1290.00')).toBe(true);
+    });
+    test('decoy spellings are removed in all forms', () => {
+        const set = helpers().buildAllowedFigures({ ...prodRows(), variants: [{ price: '1190.00' }] });
+        expect(set.has('1190')).toBe(false);
+        expect(set.has('1190.00')).toBe(false);
+    });
+    test('prod-shaped draft passes end-to-end', () => {
+        const allowedFigures = helpers().buildAllowedFigures(prodRows());
+        const facts = {
+            productId: JEANS,
+            allowedFigures,
+            decoyPattern: /shirt|শার্ট/i,
+            falseColorClaim: { colorRe: /কালো|black/i, positiveRe: /আছে|in stock/i, negativeRe: /নেই|out of stock/i },
+        };
+        expect(evalFactsWith(facts)).toBeNull();
+    });
+    function evalFactsWith(facts) {
+        return loadHelpers().evaluateRegeneratedFacts({
+            content: 'Classic Blue Denim Jeans — ৳1,290 · ১৩৯০-এ Black/34। নীল ৩২ স্টকে আছে।',
+            source_references: [{ kind: 'product', id: JEANS }],
+            metadata: {},
+        }, facts);
+    }
+});
+
 // ── lifecycle regressions (unchanged contracts, re-pinned) ──────────────────
 
 test('approve answering INTERNAL_ERROR (the M05 defect) FAILS the proof', async () => {

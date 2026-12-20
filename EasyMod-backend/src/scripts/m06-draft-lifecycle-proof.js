@@ -91,6 +91,39 @@ const referencedProductIds = (draft) => {
 };
 
 /**
+ * Allowed price figures from live catalog rows. DECIMAL columns come back as
+ * strings like '1290.00' while the visible reply asserts '৳1,290' → figure
+ * '1290'; register every canonical integer spelling so display formatting
+ * cannot fake a mismatch — and drop the decoy's spellings so a leak stays a
+ * leak even when both amounts share digits.
+ */
+function buildAllowedFigures({ product, variants = [], decoy = null } = {}) {
+    const addAmount = (set, value) => {
+        if (value == null) return;
+        set.add(String(value));
+        const n = Number(value);
+        if (Number.isFinite(n)) {
+            set.add(String(Math.round(n)));
+            if (Number.isInteger(n)) set.add(String(n));
+        }
+    };
+    const dropAmount = (set, value) => {
+        if (value == null) return;
+        set.delete(String(value));
+        const n = Number(value);
+        if (Number.isFinite(n)) {
+            set.delete(String(Math.round(n)));
+            if (Number.isInteger(n)) set.delete(String(n));
+        }
+    };
+    const allowedFigures = new Set();
+    if (product) addAmount(allowedFigures, product.price);
+    for (const v of variants) addAmount(allowedFigures, v.price);
+    if (decoy) dropAmount(allowedFigures, decoy.price);
+    return allowedFigures;
+}
+
+/**
  * evaluateRegeneratedFacts(draft, facts) → null (faithful) or a machine reason.
  * `facts` is READ LIVE from the shop store at proof time (getGroundingFacts):
  * { productId, allowedFigures:Set<string>, decoyPattern:RegExp,
@@ -401,7 +434,7 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
     return result;
 }
 
-module.exports = { runM06DraftLifecycleProof, evaluateRegeneratedFacts, priceFigures, normalizeFacts };
+module.exports = { runM06DraftLifecycleProof, evaluateRegeneratedFacts, priceFigures, normalizeFacts, buildAllowedFigures };
 
 /* istanbul ignore next — executed only inside the backend container during a
    guarded seed dispatch (run_m06_proof=true). Establishes a REAL ADR-0016 web
@@ -445,13 +478,16 @@ if (require.main === module) {
             },
             // LIVE shop evidence for the answer-faithfulness legs — read at
             // proof time from the sanctioned synthetic review shop only.
+            // Prices arrive as DECIMAL strings ('1290.00' — the first prod run
+            // proved the column is numeric(10,2) while replies assert '৳1,290'
+            // → '1290'), so every amount is registered in ALL its canonical
+            // integer spellings; non-integers keep the raw form too.
             async getGroundingFacts({ sku, decoySku }) {
                 const product = await Product_by_sku(sku);
                 if (!product) return null;
                 const decoy = await Product_by_sku(decoySku);
                 const variants = await ProductVariant_by_product(product.id);
-                const allowedFigures = new Set([String(product.price), ...variants.map((v) => String(v.price))]);
-                if (decoy) allowedFigures.delete(String(decoy.price));
+                const allowedFigures = buildAllowedFigures({ product, variants, decoy });
                 return {
                     productId: String(product.id),
                     allowedFigures,
