@@ -27,7 +27,12 @@ import EmergencyStopCard from "./EmergencyStopCard";
 import BusinessDefaultsSummaryCard from "./BusinessDefaultsSummaryCard";
 import { useChannelSettingsSSE } from "./useChannelSettingsSSE";
 import { OAUTH_PENDING_KEY } from "./oauthKeys";
-import { BADGE_LABEL_KEYS, MODE_LABEL_KEYS, deriveChannelBadge } from "./channelAutomation";
+import {
+  BADGE_LABEL_KEYS,
+  MODE_LABEL_KEYS,
+  TOKEN_EXPIRY_WARNING_DAYS,
+  deriveChannelBadge,
+} from "./channelAutomation";
 
 const ANIMATE = import.meta.env.MODE !== "test";
 
@@ -171,7 +176,8 @@ export default function ChannelsOverview() {
               const effectiveMode = channel.effective_mode ?? "MANUAL";
               const tokenExpiryWarning =
                 channel.tokenExpiresAt &&
-                new Date(channel.tokenExpiresAt).getTime() - Date.now() < 14 * 86_400_000;
+                new Date(channel.tokenExpiresAt).getTime() - Date.now() <
+                  TOKEN_EXPIRY_WARNING_DAYS * 86_400_000;
 
               return (
                 <article

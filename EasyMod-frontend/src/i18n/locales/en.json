@@ -2985,8 +2985,9 @@
         "ceiling": "Shop-wide limit",
         "desc": "The shop-wide reply mode is the limit. A Page can be less automatic than the shop default, never more.",
         "edit": "Edit defaults",
-        "title": "Business defaults",
-        "unavailable": "Business defaults unavailable"
+        "scopeAll": "All Pages",
+        "title": "Reply defaults",
+        "unavailable": "Reply defaults unavailable"
       },
       "detail": {
         "addSlot": "Add time slot for {{day}}",

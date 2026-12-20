@@ -10,6 +10,14 @@ import type {
   EmergencyStopState,
 } from "@/api/types/conversation";
 
+/**
+ * Single source of truth for the "connection expires soon" warning window
+ * (display-truth B5): the overview cards, the Page detail diagnostics chip
+ * and the connector list all read this. They previously disagreed (14d vs 7d
+ * vs 14d), so a Page could look healthy in detail while the overview warned.
+ */
+export const TOKEN_EXPIRY_WARNING_DAYS = 14;
+
 /** Restriction order: MANUAL > DRAFT > AUTO. */
 export const MODE_RANK: Record<AiReplyMode, number> = {
   AUTO: 1,

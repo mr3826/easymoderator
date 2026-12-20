@@ -4,6 +4,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ChannelsOverview from '@/app/components/channels/ChannelsOverview';
+import { TOKEN_EXPIRY_WARNING_DAYS } from '@/app/components/channels/channelAutomation';
 import type { MetaChannel } from '@/api/domains/meta-channels';
 import type { ChannelAutomationWarning } from '@/api/types/conversation';
 
@@ -172,5 +173,42 @@ describe('ChannelsOverview', () => {
 
     const link = await screen.findByRole('link', { name: /Manage/i });
     expect(link).toHaveAttribute('href', '/manage-shop/channels/c1');
+  });
+
+  // Task 4 (A2): the landing names its two destinations — the Page grid under
+  // the "Facebook Pages" title and the retitled "Reply defaults" summary card
+  // carrying the "All Pages" scope label.
+  it('presents the Reply defaults destination with its All Pages scope label', async () => {
+    metaApi.listMetaChannels.mockResolvedValue([baseChannel('p1')]);
+    renderOverview();
+
+    expect(await screen.findByRole('heading', { name: 'Facebook Pages' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Reply defaults' })).toBeInTheDocument();
+    expect(screen.getByText('All Pages')).toBeInTheDocument();
+    // The Edit destination of the defaults card is unchanged.
+    expect(screen.getByRole('link', { name: /Edit defaults/i })).toHaveAttribute(
+      'href',
+      '/manage-shop/automation',
+    );
+  });
+
+  // Task 4 (B5): ONE threshold (TOKEN_EXPIRY_WARNING_DAYS) drives the warning;
+  // 10 days out is inside it, 20 days out is not.
+  it('warns on token expiry from the shared TOKEN_EXPIRY_WARNING_DAYS threshold', async () => {
+    expect(TOKEN_EXPIRY_WARNING_DAYS).toBe(14);
+    const isoIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+    metaApi.listMetaChannels.mockResolvedValue([
+      baseChannel('soon', { tokenExpiresAt: isoIn(10) }),
+      baseChannel('later', { tokenExpiresAt: isoIn(20) }),
+    ]);
+    renderOverview();
+
+    await waitFor(() => expect(screen.getByTestId('channel-card-soon')).toBeInTheDocument());
+    expect(screen.getByTestId('channel-card-soon')).toHaveTextContent(
+      'Your Page connection expires within 14 days.',
+    );
+    expect(screen.getByTestId('channel-card-later')).not.toHaveTextContent(
+      'Your Page connection expires within 14 days.',
+    );
   });
 });

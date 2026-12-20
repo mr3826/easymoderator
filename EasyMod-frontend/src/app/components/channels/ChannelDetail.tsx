@@ -37,6 +37,7 @@ import {
   DEFAULT_HOUR_SLOT,
   MODE_LABEL_KEYS,
   MODE_SOURCE_LABEL_KEYS,
+  TOKEN_EXPIRY_WARNING_DAYS,
   allowedOverrideModes,
   deriveChannelBadge,
   editableHoursAreClosed,
@@ -951,7 +952,8 @@ export default function ChannelDetail() {
                     <dt className="text-em-text-secondary">{t("manageShop.channels.detail.tokenExpiryLabel")}</dt>
                     <dd className="mt-0.5 text-em-text-primary">
                       {new Date(channel.tokenExpiresAt).toLocaleDateString()}
-                      {new Date(channel.tokenExpiresAt).getTime() - Date.now() < 7 * 24 * 60 * 60 * 1000 && (
+                      {new Date(channel.tokenExpiresAt).getTime() - Date.now() <
+                        TOKEN_EXPIRY_WARNING_DAYS * 86_400_000 && (
                         <span className="ml-2 rounded bg-em-warning-100 px-1.5 py-0.5 text-[11px] font-medium text-em-warning-700">
                           {t("manageShop.channels.detail.tokenExpiringSoon")}
                         </span>

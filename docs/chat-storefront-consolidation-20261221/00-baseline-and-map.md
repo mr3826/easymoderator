@@ -197,7 +197,7 @@ locales). `/storefront` scrolls at document level, so its pair genuinely renders
 - Task 3: SettingsHub tile consolidation — **DONE this branch** (§2.1 After filled: 9→7 tiles, new SettingsHub unit test). The execution brief ALSO folded the former Task 4 + Task 6 items in here: Profile/legacy bot-link removal + `automationLink.*` locale strip + `noteBody` copy + backend `ai_settings` href (§2.2/§3 After filled). Receipt: `task-3-report.md`. Supersession note: `01-supersession-and-navigation.md` (retires FAQ-matrix P11 + A0 keep-deep-link).
 - ~~Task 4: business-info bot-link + ProfileTab wiring~~ — closed by Task 3.
 - Task 5: storefront card (setup/empty/published states) — fills §2.5 After row.
-- Task 6: backend state-truth (setup-status stale href §3) — fills §3 After notes.
+- Task 6: backend state-truth (setup-status stale href §3) — fills §3 After notes. (remaining: connect_channel href — deferred)
 - Task 7: test-lane updates + guardrail re-pins — fills "Tests pinning it" rows.
 
 (Each task appends its After rows and links its receipt here; do not rewrite the Before column.)

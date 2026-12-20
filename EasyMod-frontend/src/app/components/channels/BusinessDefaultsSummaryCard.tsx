@@ -30,9 +30,16 @@ export default function BusinessDefaultsSummaryCard() {
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-em-text-primary">
-            {t("manageShop.channels.defaults.title")}
-          </h2>
+          {/* Task 4 (A2): destination label + scope. The defaults apply to every
+              connected Page; a single Page is named in its own detail screen. */}
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-bold text-em-text-primary">
+              {t("manageShop.channels.defaults.title")}
+            </h2>
+            <span className="rounded-full bg-em-violet-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-em-violet-700">
+              {t("manageShop.channels.defaults.scopeAll")}
+            </span>
+          </div>
           <p className="mt-1 text-xs text-em-text-secondary">
             {t("manageShop.channels.defaults.desc")}
           </p>

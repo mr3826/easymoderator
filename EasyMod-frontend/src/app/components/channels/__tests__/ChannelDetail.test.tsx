@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ChannelDetail from '@/app/components/channels/ChannelDetail';
+import { TOKEN_EXPIRY_WARNING_DAYS } from '@/app/components/channels/channelAutomation';
 import type { MetaChannel } from '@/api/domains/meta-channels';
 
 const metaApi = vi.hoisted(() => ({
@@ -454,6 +455,40 @@ describe('ChannelDetail', () => {
     expect(diag).not.toHaveTextContent('pages_manage_metadata');
     expect(diag).not.toHaveTextContent('EAAG');
     expect(screen.queryByTestId('channel-mme-link-helper')).not.toBeInTheDocument();
+  });
+
+  // Task 4 (A2): the detail header names the selected Page, so the merchant
+  // never confuses it with the shop-wide "All Pages" Reply-defaults scope.
+  it('names the selected Page in the header', async () => {
+    renderDetail();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Page One' })).toBeInTheDocument();
+  });
+
+  // Task 4 (B5): the detail chip shares the single TOKEN_EXPIRY_WARNING_DAYS
+  // threshold with the overview (it used to hide inside 7d while the overview
+  // warned inside 14d).
+  it('shows the expiring-soon chip 10 days out — the shared 14-day threshold', async () => {
+    metaApi.listMetaChannels.mockResolvedValue([
+      { ...channel, tokenExpiresAt: new Date(Date.now() + 10 * 86_400_000).toISOString() },
+    ]);
+    expect(TOKEN_EXPIRY_WARNING_DAYS).toBe(14);
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+
+    expect(screen.getByTestId('channel-connection-diagnostics')).toHaveTextContent('Expiring soon');
+  });
+
+  it('does not show the expiring-soon chip 20 days out', async () => {
+    metaApi.listMetaChannels.mockResolvedValue([
+      { ...channel, tokenExpiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() },
+    ]);
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+
+    await screen.findByTestId('channel-connection-diagnostics');
+    expect(screen.getByTestId('channel-connection-diagnostics')).not.toHaveTextContent('Expiring soon');
   });
 
   it('shows sanitized m.me referral helper on Advanced tab only when interaction_choices is true', async () => {

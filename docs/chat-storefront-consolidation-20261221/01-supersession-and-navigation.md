@@ -1,7 +1,7 @@
 # Supersession + Navigation — chat out of the Business hub and Profile
 
 Mission: **Consolidate Chat Settings + Storefront setup**, branch
-`feat-chat-settings-storefront-setup-20261221` (worktree `_wt-chat-storefront-20261221`).
+`feat/chat-settings-storefront-setup-20261221` (worktree `_wt-chat-storefront-20261221`).
 Written by Task 3 of the execution brief (`task-3-brief.md`, A5 / S02 / S07 / S11).
 Receipt: `.superpowers/sdd/execute-easymoderator-business-and-chat-adaptive-kurzweil/task-3-report.md`.
 
