@@ -71,7 +71,9 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
         if (inbox.status === 200) pass('inbox_read'); else fail('inbox_read', `status=${inbox.status}`);
 
         // 2) Run-owned synthetic customer + non-Meta webchat conversation.
-        const digits = String(Date.now()).slice(-7);
+        // Validator contract: customer.validator.js REST number pattern
+        // ^01[3-9]\d{8}$ — 017 + EIGHT digits = 11 total.
+        const digits = String(Date.now()).slice(-8);
         const cust = await call('POST', '/api/customer/create', {
             name: `${marker} Customer`,
             number: `017${digits}`,
