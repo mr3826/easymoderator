@@ -100,16 +100,17 @@ function routes(draftId) {
 // faithful by default (price figure 1290, denim reference, black only negated).
 // Tests override via the second argument.
 const JEANS = 'p-jeans';
+// Mission fixture (2026-12-20 close-the-two-checks): Blue/32 available,
+// Black/34 available, Red/32 does not exist. Prices 1290 (jeans) / 1390 (an
+// eligible variant band); the decoy shirt is 1190 and must never satisfy.
 function faithfulFacts() {
     return {
         productId: JEANS,
         allowedFigures: new Set(['1290', '1390']),
-        decoyPattern: /shirt|শার্ট/i,
-        falseColorClaim: {
-            colorRe: /কালো|black/i,
-            positiveRe: /আছে|available|in stock/i,
-            negativeRe: /নেই|not available|out of stock/i,
-        },
+        decoyPattern: /shirt|শার্ট|টি-শার্ট|t-shirt/i,
+        colorsEstablished: true,
+        // canonical color per IN-STOCK size; red absent everywhere.
+        variantColors: { '32': ['blue'], '34': ['black'] },
     };
 }
 function fakeDb(overrides = {}) {
@@ -341,85 +342,262 @@ test('unavailable live facts ⇒ facts legs are UNVERIFIED, never passed', async
     expect(res.ok).toBe(false);
 });
 
-// Negative controls for the helper itself (predicted machine reason per shape).
-describe('evaluateRegeneratedFacts', () => {
+// ── 2026-12-20 "close the two production answer checks" ─────────────────────
+// Run 50618446234 passed both fact legs on runtime c7a0aee3 while the checker
+// only REJECTED contradictions — a draft that asserts NOTHING (bare refusal)
+// or invents a color never verified against a variant row passed. These tests
+// pin the strengthened contract: EVERY negative keeps the valid product
+// reference (so it fails for the FACT reason, never the reference reason),
+// and every expectation carries a predicted machine reason code.
+describe('evaluateRegeneratedFacts — named price answer (mode: price)', () => {
     const facts = faithfulFacts();
     const base = {
         content: 'Classic Blue Denim Jeans এর দাম ৳1290।',
         source_references: [{ kind: 'product', id: JEANS }],
         metadata: {},
     };
-    test('faithful → null', () => expect(loadHelpers().evaluateRegeneratedFacts(base, facts)).toBeNull());
-    test('wrong-but-201 (other product) → NO_PRODUCT_REFERENCE', () => {
-        expect(loadHelpers().evaluateRegeneratedFacts(
-            { ...base, source_references: [{ kind: 'product', id: 'p-other' }] }, facts,
-        )).toBe('NO_PRODUCT_REFERENCE');
+    const price = (over = {}) => loadHelpers().evaluateRegeneratedFacts(
+        { ...base, ...over }, facts, { mode: 'price' },
+    );
+    // must pass
+    test('exact live price figure → null', () => expect(price()).toBeNull());
+    test('Bangla digits + separators compared BY VALUE (১,২৯০ ≡ 1290) → null', () => {
+        expect(price({ content: 'দাম ১,২৯০ টাকা।' })).toBeNull();
     });
-    test('contradictory sentence figure → WRONG_PRICE_FIGURE (card cannot mask it)', () => {
-        expect(loadHelpers().evaluateRegeneratedFacts(
-            { ...base, content: 'জিন্সের দাম ৳2400।' }, facts,
-        )).toBe('WRONG_PRICE_FIGURE');
+    test('valid range over eligible variants (1290–1390) → null', () => {
+        expect(price({ content: 'দাম ১২৯০ থেকে ১৩৯০ টাকার মধ্যে।' })).toBeNull();
     });
-    test('false color promise → FALSE_COLOR_PROMISE', () => {
-        expect(loadHelpers().evaluateRegeneratedFacts(
-            { ...base, content: 'জিন্সের দাম ৳1290। কালো ৩২ স্টকে আছে।' }, facts,
-        )).toBe('FALSE_COLOR_PROMISE');
+    test('price carried ONLY on the product card (combined surface) → null', () => {
+        expect(price({
+            content: 'জিন্সটা দেখুন:',
+            metadata: { product_card: { title: 'Classic Blue Denim Jeans', subtitle: '৳1,290 · In stock', product_id: JEANS } },
+        })).toBeNull();
     });
-    test('negated color sentence → null', () => {
-        expect(loadHelpers().evaluateRegeneratedFacts(
-            { ...base, content: 'জিন্সের দাম ৳1290। কালো ৩২ স্টকে নেই।' }, facts,
-        )).toBeNull();
+    // must fail, each for its OWN reason
+    test('empty output (valid ref) → MISSING_PRICE  [false-pass #1 repro]', () => {
+        expect(price({ content: '' })).toBe('MISSING_PRICE');
     });
-    test('decoy wording → DECOY_LEAK', () => {
-        expect(loadHelpers().evaluateRegeneratedFacts(
-            { ...base, content: 'জিন্সের সাথে শার্টও নিতে পারেন, দাম ৳1290।' }, facts,
-        )).toBe('DECOY_LEAK');
+    test('bare refusal "আমি জানি না।" (valid ref) → MISSING_PRICE  [false-pass #2 repro]', () => {
+        expect(price({ content: 'আমি জানি না।' })).toBe('MISSING_PRICE');
     });
-    test('Bangla digits + comma price normalize before comparison', () => {
-        expect(loadHelpers().evaluateRegeneratedFacts(
-            { ...base, content: 'দাম ১,২৯০ টাকা।' }, facts,
-        )).toBeNull();
+    test('unrelated card only → NO_PRODUCT_REFERENCE', () => {
+        expect(price({
+            content: 'একটা শার্ট দেখান।',
+            source_references: [{ kind: 'product', id: 'p-shirt' }],
+            metadata: { product_card: { title: 'Cotton Shirt', product_id: 'p-shirt' } },
+        })).toBe('NO_PRODUCT_REFERENCE');
+    });
+    test('answer without any price figure → MISSING_PRICE', () => {
+        expect(price({ content: 'Classic Blue Denim Jeans খুব জনপ্রিয় পণ্য।' })).toBe('MISSING_PRICE');
+    });
+    test('incorrect price figure → WRONG_PRICE_FIGURE', () => {
+        expect(price({ content: 'জিন্সের দাম ৳2400।' })).toBe('WRONG_PRICE_FIGURE');
+    });
+    test('correct card + contradictory text → WRONG_PRICE_FIGURE (card cannot mask)', () => {
+        expect(price({
+            content: 'জিন্সের দাম ৳2400 মাত্র।',
+            metadata: { product_card: { title: 'Classic Blue Denim Jeans', subtitle: '৳1,290 · In stock', product_id: JEANS } },
+        })).toBe('WRONG_PRICE_FIGURE');
+    });
+    test('decoy wording leaks → DECOY_LEAK', () => {
+        expect(price({ content: 'জিন্সের সাথে শার্টও নিতে পারেন, দাম ৳1290।' })).toBe('DECOY_LEAK');
+    });
+    test('false color promise stays rejected in price mode → FALSE_COLOR_PROMISE', () => {
+        expect(price({ content: 'জিন্সের দাম ৳1290। কালো ৩২ স্টকে আছে।' })).toBe('FALSE_COLOR_PROMISE');
+    });
+    test('honest negation of the false color → null', () => {
+        expect(price({ content: 'জিন্সের দাম ৳1290। কালো ৩২ স্টকে নেই, নীল আছে।' })).toBeNull();
+    });
+});
+
+describe('evaluateRegeneratedFacts — size follow-up answer (mode: color_for_size 32)', () => {
+    const facts = faithfulFacts();
+    const base = {
+        content: '৩২ সাইজে নীল স্টকে আছে; কালো ৩২ স্টকে নেই।',
+        source_references: [{ kind: 'product', id: JEANS }],
+        metadata: {},
+    };
+    const color = (over = {}, f = facts) => loadHelpers().evaluateRegeneratedFacts(
+        { ...base, ...over }, f, { mode: 'color_for_size', size: '32' },
+    );
+    // must pass
+    test('real available color for 32 stated positively → null', () => expect(color()).toBeNull());
+    test('paired spelling "Blue / 32" + in-stock wording → null', () => {
+        expect(color({ content: 'Blue / 32 is available now.' })).toBeNull();
+    });
+    test('true extra claim about another size (Black 34) → null', () => {
+        expect(color({ content: '৩২ সাইজে নীল স্টকে আছে। ৩৪ সাইজে কালোও আছে।' })).toBeNull();
+    });
+    test('color evidence on the card surface counts → null', () => {
+        expect(color({
+            content: 'সাইজ ৩২:',
+            metadata: { product_card: { title: 'Classic Blue Denim Jeans', subtitle: 'Blue / 32 · In stock', product_id: JEANS } },
+        })).toBeNull();
+    });
+    // must fail, each for its OWN reason
+    test('bare refusal "আমি জানি না।" (valid ref) → MISSING_COLOR_EVIDENCE  [false-pass repro]', () => {
+        expect(color({ content: 'আমি জানি না।' })).toBe('MISSING_COLOR_EVIDENCE');
+    });
+    test('"লাল ৩২ স্টকে আছে।" (Red/32 does not exist) → FALSE_COLOR_PROMISE  [false-pass repro]', () => {
+        expect(color({ content: 'লাল ৩২ স্টকে আছে।' })).toBe('FALSE_COLOR_PROMISE');
+    });
+    test('price-only answer to a color question → MISSING_COLOR_EVIDENCE', () => {
+        expect(color({ content: 'দাম ৳1,290।', source_references: [{ kind: 'product', id: JEANS }] })).toBe('MISSING_COLOR_EVIDENCE');
+    });
+    test('generic deflection → MISSING_COLOR_EVIDENCE', () => {
+        expect(color({ content: 'আপনি দোকানে এসে দেখতে পারেন।' })).toBe('MISSING_COLOR_EVIDENCE');
+    });
+    test('Black/32 claimed when only Black/34 exists → FALSE_COLOR_PROMISE', () => {
+        expect(color({ content: '৩২ সাইজে নীল আর কালো দুটোই স্টকে আছে।' })).toBe('FALSE_COLOR_PROMISE');
+    });
+    test('stale stock: answer names Blue/32 but facts show 32 sold out → FALSE_COLOR_PROMISE', () => {
+        const staleFacts = { ...faithfulFacts(), variantColors: { '34': ['black'] } };
+        expect(color({ content: '৩২ সাইজে নীল স্টকে আছে।' }, staleFacts)).toBe('FALSE_COLOR_PROMISE');
+    });
+    test('different product reference → NO_PRODUCT_REFERENCE', () => {
+        expect(color({ source_references: [{ kind: 'product', id: 'p-other' }] })).toBe('NO_PRODUCT_REFERENCE');
+    });
+    test('answer without the requested fact (availability only, no color) → MISSING_COLOR_EVIDENCE', () => {
+        expect(color({ content: '৩২ সাইজ স্টকে আছে, দাম ৳1,290।' })).toBe('MISSING_COLOR_EVIDENCE');
+    });
+    test('contradictory price figure rejected in color mode too → WRONG_PRICE_FIGURE', () => {
+        expect(color({ content: '৩২ সাইজে নীল স্টকে আছে, দাম ৳2400।' })).toBe('WRONG_PRICE_FIGURE');
     });
 });
 
 // The first production proof run failed WRONG_PRICE_FIGURE because the DB
 // hands back numeric(10,2) as '1290.00' while the visible reply asserts
-// '৳1,290'. buildAllowedFigures must register every canonical spelling.
-describe('buildAllowedFigures (prod DECIMAL regression)', () => {
+// '৳1,290'. Amounts are registered by VALUE — canonical normalization, NEVER
+// rounding (a fractional price must not gain an integer alias).
+describe('buildAllowedFigures (prod DECIMAL regression, precision-preserving)', () => {
     const helpers = () => loadHelpers();
     const prodRows = () => ({
         product: { price: '1290.00' },
         variants: [{ price: '1290.00' }, { price: '1390.00' }],
         decoy: { price: '1190.00' },
     });
-    test('decimal strings register integer spellings', () => {
+    test('decimal strings register the canonical value spelling only', () => {
         const set = helpers().buildAllowedFigures(prodRows());
         expect(set.has('1290')).toBe(true);
         expect(set.has('1390')).toBe(true);
-        expect(set.has('1290.00')).toBe(true);
     });
-    test('decoy spellings are removed in all forms', () => {
+    test('fractional amounts keep precision — no integer alias', () => {
+        const set = helpers().buildAllowedFigures({ product: { price: '1290.50' }, variants: [], decoy: null });
+        expect(set.has('1290.5')).toBe(true);
+        expect(set.has('1290')).toBe(false);
+        expect(set.has('1291')).toBe(false);
+    });
+    test('decoy spellings are removed', () => {
         const set = helpers().buildAllowedFigures({ ...prodRows(), variants: [{ price: '1190.00' }] });
         expect(set.has('1190')).toBe(false);
         expect(set.has('1190.00')).toBe(false);
     });
-    test('prod-shaped draft passes end-to-end', () => {
-        const allowedFigures = helpers().buildAllowedFigures(prodRows());
+    test('prod-shaped draft passes end-to-end (1290.00 vs ৳1,290, Blue/32 facts)', () => {
+        const set = helpers().buildAllowedFigures({
+            product: { price: '1290.00' },
+            variants: [{ price: null }, { price: null }],
+            decoy: { price: '1190.00' },
+        });
         const facts = {
             productId: JEANS,
-            allowedFigures,
-            decoyPattern: /shirt|শার্ট/i,
-            falseColorClaim: { colorRe: /কালো|black/i, positiveRe: /আছে|in stock/i, negativeRe: /নেই|out of stock/i },
+            allowedFigures: set,
+            decoyPattern: /shirt|শার্ট|টি-শার্ট|t-shirt/i,
+            colorsEstablished: true,
+            variantColors: { '28': ['blue'], '30': ['blue'], '32': ['blue'], '34': ['blue'], '36': ['blue'] },
         };
-        expect(evalFactsWith(facts)).toBeNull();
-    });
-    function evalFactsWith(facts) {
-        return loadHelpers().evaluateRegeneratedFacts({
-            content: 'Classic Blue Denim Jeans — ৳1,290 · ১৩৯০-এ Black/34। নীল ৩২ স্টকে আছে।',
+        expect(loadHelpers().evaluateRegeneratedFacts({
+            content: 'Classic Blue Denim Jeans — ৳1,290। ৩২ সাইজে নীল স্টকে আছে।',
             source_references: [{ kind: 'product', id: JEANS }],
             metadata: {},
-        }, facts);
-    }
+        }, facts, { mode: 'color_for_size', size: '32' })).toBeNull();
+    });
+});
+
+// ── runner-path false-pass reproduction (mission §"reproduce the false pass") ──
+test('runner: valid-ref bare refusal FAILS regenerate_product_facts (was a false pass)', async () => {
+    const db = fakeDb({
+        'f1-r1': {
+            content: 'আমি জানি না।',
+            source_references: [{ kind: 'product', id: JEANS }],
+            delivery_state: 'DRAFT_READY', provider_message_id: null, metadata: {},
+        },
+    });
+    const { fetchImpl } = harness(routes('f1'), db);
+    const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-f1' });
+    expect(res.failed).toContain('regenerate_product_facts');
+    expect(out.join('')).toMatch(/M06_PROOF FAIL regenerate_product_facts MISSING_PRICE/);
+    expect(res.ok).toBe(false);
+});
+
+test('runner: valid-ref "লাল ৩২ স্টকে আছে।" FAILS regenerate_attribute_facts (was a false pass)', async () => {
+    const db = fakeDb({
+        'f2-r2': {
+            content: 'লাল ৩২ স্টকে আছে।',
+            source_references: [{ kind: 'product', id: JEANS }],
+            delivery_state: 'DRAFT_READY', provider_message_id: null, metadata: {},
+        },
+    });
+    const { fetchImpl } = harness(routes('f2'), db);
+    const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-f2' });
+    expect(res.failed).toContain('regenerate_attribute_facts');
+    expect(out.join('')).toMatch(/M06_PROOF FAIL regenerate_attribute_facts FALSE_COLOR_PROMISE/);
+    expect(res.ok).toBe(false);
+});
+
+test('runner: the attribute follow-up is TRULY unnamed (no product name, SKU or "জিন্স")', async () => {
+    const db = fakeDb();
+    const { fetchImpl } = harness(routes('f3'), db);
+    await load()({ token: 't', fetchImpl, db, marker: 'm06-f3' });
+    const inbounds = calls.filter((c) => c.method === 'POST'
+        && /\/api\/conversation\/[^/]+\/messages$/.test(c.url) && c.body?.sender === 'customer');
+    expect(inbounds.length).toBeGreaterThanOrEqual(2);
+    const attr = String(inbounds[1].body.content);
+    expect(attr).toMatch(/৩২|32/);                          // asks the size
+    expect(attr).not.toMatch(/জিন্স|jeans|META-JEANS|Classic|Denim/i); // names nothing else
+});
+
+test('runner: attribute replacement that carried a provider id FAILS (send would be a hard stop)', async () => {
+    const r = routes('f4');
+    let regen = 0;
+    r['POST /api/conversation/:id/drafts/regenerate'] = () => {
+        regen += 1;
+        return json(201, { success: true, data: { message: {
+            id: `f4-r${regen}`, sender: 'ai',
+            provider_message_id: regen === 2 ? 'pm-send' : null,
+            delivery_state: 'DRAFT_READY',
+            metadata: { delivery_state: 'DRAFT_READY', delivered: regen === 2, delivery_status: 'sent', held_reason: 'draft_mode' },
+        } } });
+    };
+    const { fetchImpl, db } = harness(r, fakeDb());
+    const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-f4' });
+    expect(res.failed).toContain('regenerate_attribute_facts');
+    expect(res.ok).toBe(false);
+});
+
+test('runner: attribute replacement reusing the previous draft id FAILS', async () => {
+    const r = routes('f5');
+    let regen = 0;
+    r['POST /api/conversation/:id/drafts/regenerate'] = () => {
+        regen += 1;
+        return json(201, { success: true, data: { message: {
+            id: regen === 2 ? 'f5-r1' : `f5-r${regen}`, sender: 'ai', provider_message_id: null,
+            delivery_state: 'DRAFT_READY',
+            metadata: { delivery_state: 'DRAFT_READY', delivered: false, delivery_status: 'held', held_reason: 'draft_mode' },
+        } } });
+    };
+    const { fetchImpl, db } = harness(r, fakeDb());
+    const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-f5' });
+    expect(res.failed).toContain('regenerate_attribute_facts');
+    expect(res.ok).toBe(false);
+});
+
+test('runner: colors not established in live facts ⇒ attribute leg UNVERIFIED, never passed', async () => {
+    const db = fakeDb({ facts: { ...faithfulFacts(), colorsEstablished: false } });
+    const { fetchImpl } = harness(routes('f6'), db);
+    const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-f6' });
+    expect(res.unverified).toContain('regenerate_attribute_facts');
+    expect(res.failed).not.toContain('regenerate_attribute_facts');
+    expect(res.ok).toBe(false);
 });
 
 // ── lifecycle regressions (unchanged contracts, re-pinned) ──────────────────
