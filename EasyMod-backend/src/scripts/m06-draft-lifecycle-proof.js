@@ -276,6 +276,7 @@ if (require.main === module) {
         };
 
         let signedIn = false;
+        let proofOk = false;
         try {
             const boot = await sessionFetch(`${API}/api/csrf`, { headers: { Origin: APP_URL, Accept: 'application/json' } });
             const bj = await boot.json().catch(() => null);
@@ -287,6 +288,7 @@ if (require.main === module) {
                 headers: { 'Content-Type': 'application/json', Origin: APP_URL },
                 body: JSON.stringify({ email: 'merchant@easymod.tech', password }),
             });
+            await signin.json().catch(() => null); // drain body
             signedIn = signin.status === 200 && jar.has('access_token');
             if (!signedIn) { line(`M06_DRAFT_PROOF=FAIL (signin ${signin.status})`); process.exit(1); return; }
             line('M06_DRAFT_PROOF session=web-200');
@@ -305,14 +307,25 @@ if (require.main === module) {
                 authHeaders: { Cookie: cookieHeader() },
                 fetchImpl: sessionFetch, db, marker,
             });
+            proofOk = res.ok;
             line(`M06_DRAFT_PROOF=${res.ok ? 'PASS' : 'FAIL'} legs=${res.legs.length} failed=${res.failed.join(',') || 'none'} unverified=${res.unverified.join(',') || 'none'}`);
-            process.exitCode = res.ok ? 0 : 1;
         } catch (e) {
+            proofOk = false;
             line(`M06_DRAFT_PROOF=FAIL (${String(e.message || e).slice(0, 80)})`);
-            process.exitCode = 1;
         } finally {
-            try { if (signedIn) await sessionFetch(`${API}/api/auth/logout`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: APP_URL }, body: '{}' }); } catch (_) { /* best effort */ }
+            // Best-effort logout; fully drain/cancel the response so no dangling
+            // socket rejection can flip the exit code after the proof decided it.
+            try {
+                if (signedIn) {
+                    const lo = await sessionFetch(`${API}/api/auth/logout`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: APP_URL }, body: '{}' });
+                    await lo.body?.cancel().catch(() => {});
+                }
+            } catch (_) { /* best effort */ }
             await sequelize.close().catch(() => {});
+            // Exit code is the PROOF outcome only — never teardown noise. Force it
+            // so an in-flight unhandled rejection cannot turn a PASS into exit 1
+            // (compose run | tee + pipefail would otherwise fail the step).
+            process.exit(proofOk ? 0 : 1);
         }
     })();
 }
