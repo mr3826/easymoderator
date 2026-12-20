@@ -155,18 +155,24 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
         if (approve.status === 409 && approveCode === 'DRAFT_SUPERSEDED') pass('stale_approve_409_code');
         else fail('stale_approve_409_code', `status=${approve.status} code=${approveCode.slice(0, 40) || 'none'}`);
 
-        // 5) Dismissal must be persisted (not just the response).
-        const msgs = await call('GET', `/api/conversation/${conversationId}/messages?limit=50`);
-        const row = findDraft(msgs.json, dm.id);
-        const rmeta = (row && row.metadata) || {};
-        const rstate = row?.delivery_state || rmeta.delivery_state;
-        if (rstate === 'DISMISSED' && rmeta.held_reason === 'newer_customer_message' && (row?.provider_message_id ?? null) === null) {
+        // 5) The supersession must be PERSISTED as an authoritative row state,
+        //    not merely reflected in one response. The merchant transcript view
+        //    intentionally hides dismissed (and held, non-reviewable) AI drafts,
+        //    so the durable fact is read from the store the API writes through —
+        //    via the injected db handle. (The 409 DRAFT_SUPERSEDED code itself was
+        //    already proven over HTTP by stale_approve_409_code.)
+        const dispRow = await db.findMessage(dm.id);
+        const dispMeta = (dispRow && dispRow.metadata) || {};
+        const dispState = dispRow?.delivery_state || dispMeta.delivery_state;
+        if (dispState === 'DISMISSED' && dispMeta.held_reason === 'newer_customer_message'
+            && (dispRow?.provider_message_id ?? null) === null) {
             pass('dismissal_persisted');
         } else {
-            fail('dismissal_persisted', `state=${String(rstate).slice(0, 24)} held=${String(rmeta.held_reason).slice(0, 24)}`);
+            fail('dismissal_persisted', `state=${String(dispState).slice(0, 24)} held=${String(dispMeta.held_reason).slice(0, 24)}`);
         }
 
-        // 6) Takeover holds a pending candidate: fresh draft, then hitl:true.
+        // 6) Takeover must HOLD a pending candidate: fresh draft, then hitl:true.
+        //    HELD is likewise a durable row state read from the authoritative store.
         const draft2 = await call('POST', `/api/conversation/${conversationId}/drafts/regenerate`, {});
         const d2 = draft2.json?.data?.message || draft2.json?.message || null;
         if (draft2.status !== 201 || !d2) {
@@ -175,8 +181,7 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
         }
         const takeover = await call('PATCH', `/api/conversation/${conversationId}`, { hitl: true });
         if (takeover.status >= 400) { fail('takeover_held', `patch status=${takeover.status}`); return finish(); }
-        const msgs2 = await call('GET', `/api/conversation/${conversationId}/messages?limit=50`);
-        const row2 = findDraft(msgs2.json, d2.id);
+        const row2 = await db.findMessage(d2.id);
         const state2 = row2?.delivery_state || (row2?.metadata || {}).delivery_state;
         if (state2 === 'HELD' && (row2?.provider_message_id ?? null) === null) pass('takeover_held');
         else fail('takeover_held', `state=${String(state2).slice(0, 24)}`);
@@ -200,15 +205,6 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
     }
 }
 
-function findDraft(payload, id) {
-    // Deployed getMessages: { success, data: { messages:[...], suggestions, pagination } }.
-    const d = payload?.data;
-    const rows = Array.isArray(payload?.messages) ? payload.messages
-        : (Array.isArray(d?.messages) ? d.messages
-            : (Array.isArray(d) ? d : []));
-    return rows.find((r) => String(r.id) === String(id)) || null;
-}
-
 module.exports = { runM06DraftLifecycleProof };
 
 /* istanbul ignore next — executed only inside the backend container during a
@@ -230,6 +226,14 @@ if (require.main === module) {
         const { Customer, Conversation, Message, ConversationTurn } = entities;
 
         const db = {
+            async findMessage(id) {
+                if (!id) return null;
+                const row = await Message.findByPk(id, { attributes: ['id', 'delivery_state', 'provider_message_id', 'metadata'] });
+                if (!row) return null;
+                let meta = row.metadata;
+                if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch (_) { meta = {}; } }
+                return { delivery_state: row.delivery_state, provider_message_id: row.provider_message_id, metadata: meta || {} };
+            },
             async deleteMessages(convIds) {
                 if (!convIds.length) return 0;
                 await Message.destroy({ where: { conversation_id: convIds } });

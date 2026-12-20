@@ -62,39 +62,45 @@ function harness(routes, db) {
 }
 
 // These fakes mirror the DEPLOYED c7a0aee3 wire contract (verified against the
-// running build in attempt 3), not an assumed one:
+// running build), not an assumed one:
 //  - conversation create returns { success, data:{ id } }
-//  - regenerate returns { success, data:{ message:{ ..., delivery_state } } }
+//  - regenerate returns { success, data:{ message:{ id, delivery_state } } } with a
+//    NEW row id per call (each regenerate inserts a fresh draft)
 //  - global error handler (AppError.toJSON) emits { success:false, code } TOP-level
-//  - getMessages returns { success, data:{ messages:[...], pagination } }
-// Draft state observed by successive GET /messages calls: supersede dismissal,
-// then takeover hold.
+// The durable DISMISSED / HELD states are observed via db.findMessage (the store
+// the API writes through), because the merchant transcript deliberately hides
+// non-provider-confirmed and non-reviewable AI drafts.
 function routes(draftId) {
-    let reads = 0;
+    let regen = 0;
     return {
         'GET /api/conversation': () => json(200, { success: true, data: [] }),
         'POST /api/customer/create': () => json(201, { success: true, data: { id: 'cust-1' } }),
         'POST /api/conversation': () => json(201, { success: true, data: { id: 'conv-1' } }),
         'POST /api/conversation/:id/messages': () => json(201, { success: true, data: { id: 'msg-1' } }),
-        'POST /api/conversation/:id/drafts/regenerate': () => json(201, { success: true, data: { message: {
-            id: draftId, sender: 'ai', provider_message_id: null, delivery_state: 'DRAFT_READY',
-            metadata: { delivery_state: 'DRAFT_READY', delivered: false, delivery_status: 'held', held_reason: 'draft_mode' },
-        } } }),
+        'POST /api/conversation/:id/drafts/regenerate': () => {
+            regen += 1;
+            return json(201, { success: true, data: { message: {
+                id: `${draftId}-r${regen}`, sender: 'ai', provider_message_id: null, delivery_state: 'DRAFT_READY',
+                metadata: { delivery_state: 'DRAFT_READY', delivered: false, delivery_status: 'held', held_reason: 'draft_mode' },
+            } } });
+        },
         'POST /api/conversation/:id/messages/:id/approve': () => json(409, { success: false, code: 'DRAFT_SUPERSEDED', message: 'This AI draft was superseded by newer conversation activity.' }),
         'PATCH /api/conversation/:id': () => json(200, { success: true, data: { id: 'conv-1', hitl: true } }),
-        'GET /api/conversation/:id/messages': () => {
-            reads += 1;
-            const state = reads === 1 ? 'DISMISSED' : 'HELD';
-            const held = reads === 1 ? 'newer_customer_message' : 'human_takeover';
-            return json(200, { success: true, data: { messages: [{ id: draftId, sender: 'ai', provider_message_id: null,
-                delivery_state: state, metadata: { delivery_state: state, held_reason: held, delivered: false } }], pagination: { total: 1 } } });
-        },
     };
 }
 
-function fakeDb() {
+// Default durable states: first draft (-r1) dismissed by newer inbound, second
+// (-r2) held by takeover. Tests override via the second argument.
+function fakeDb(overrides = {}) {
     return {
         deleted: { conversations: 0, messages: 0, customers: 0 },
+        async findMessage(id) {
+            const key = String(id);
+            if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
+            if (key.endsWith('-r1')) return { delivery_state: 'DISMISSED', provider_message_id: null, metadata: { held_reason: 'newer_customer_message' } };
+            if (key.endsWith('-r2')) return { delivery_state: 'HELD', provider_message_id: null, metadata: { held_reason: 'human_active' } };
+            return null;
+        },
         async deleteMessages() { this.deleted.messages += 1; return 1; },
         async deleteConversation() { this.deleted.conversations += 1; return 1; },
         async deleteCustomer() { this.deleted.customers += 1; return 1; },
@@ -169,12 +175,19 @@ test('web-session transport: authHeaders (Cookie + CSRF) accepted, no Bearer req
     expect(out.join('')).not.toMatch(/opaque/);
 });
 
-test('missing DRAFT_SUPERSEDED persisted dismissal fails the proof', async () => {
+test('a persisted row that is NOT dismissed (still DRAFT_READY) fails dismissal_persisted', async () => {
     const r = routes('d6');
-    r['GET /api/conversation/:id/messages'] = () => json(200, { success: true, data: { messages: [{ id: 'd6', sender: 'ai',
-        provider_message_id: null, delivery_state: 'DRAFT_READY', metadata: { delivery_state: 'DRAFT_READY' } }] } });
-    const { fetchImpl, db } = harness(r, fakeDb());
+    // Authoritative store says the draft was never superseded to DISMISSED.
+    const { fetchImpl, db } = harness(r, fakeDb({ 'd6-r1': { delivery_state: 'DRAFT_READY', provider_message_id: null, metadata: { held_reason: 'draft_mode' } } }));
     const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-c6' });
     expect(res.ok).toBe(false);
     expect(res.failed).toContain('dismissal_persisted');
+});
+
+test('a takeover row that is not HELD (or carries a provider id) fails takeover_held', async () => {
+    const r = routes('d7b');
+    const { fetchImpl, db } = harness(r, fakeDb({ 'd7b-r2': { delivery_state: 'DRAFT_READY', provider_message_id: null, metadata: { held_reason: 'draft_mode' } } }));
+    const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-c7b' });
+    expect(res.ok).toBe(false);
+    expect(res.failed).toContain('takeover_held');
 });
