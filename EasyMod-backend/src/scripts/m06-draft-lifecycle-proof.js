@@ -308,7 +308,12 @@ if (require.main === module) {
                 fetchImpl: sessionFetch, db, marker,
             });
             proofOk = res.ok;
-            line(`M06_DRAFT_PROOF=${res.ok ? 'PASS' : 'FAIL'} legs=${res.legs.length} failed=${res.failed.join(',') || 'none'} unverified=${res.unverified.join(',') || 'none'}`);
+            // Counts on their own line; the VERDICT is a bare exact marker so the
+            // workflow's `grep -Fxq 'M06_DRAFT_PROOF=PASS'` full-line match can fire
+            // (a trailing field on the same line makes -x miss, which failed an
+            // otherwise-passing run — attempts 6 & 7 proved all 5 legs then tripped here).
+            line(`M06_DRAFT_PROOF_SUMMARY legs=${res.legs.length} failed=${res.failed.join(',') || 'none'} unverified=${res.unverified.join(',') || 'none'}`);
+            line(`M06_DRAFT_PROOF=${res.ok ? 'PASS' : 'FAIL'}`);
         } catch (e) {
             proofOk = false;
             line(`M06_DRAFT_PROOF=FAIL (${String(e.message || e).slice(0, 80)})`);
