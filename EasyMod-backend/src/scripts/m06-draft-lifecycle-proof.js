@@ -1,0 +1,259 @@
+'use strict';
+
+/**
+ * M06 §8 bounded production draft-lifecycle proof — runs INSIDE the backend
+ * container during a guarded seed dispatch (PILOT_VERIFY_M06=true), against the
+ * merchant's own authenticated HTTP surface. Non-Meta webchat only. It never
+ * sends, never touches Meta, never flips flags or modes, and never prints a
+ * token, password, message body, or customer record — only leg names, HTTP
+ * statuses, machine codes, and counts.
+ *
+ * Legs (each proven through real routes on the deployed binary):
+ *  inbox_read              authenticated inbox list answers 200
+ *  regenerate_draft_ready  POST /drafts/regenerate → 201, DRAFT_READY,
+ *                          provider_message_id null, delivered false
+ *  stale_approve_409_code  newer inbound, then approve the stale draft →
+ *                          409 with machine code DRAFT_SUPERSEDED (the M06 fix;
+ *                          M05 returned INTERNAL_ERROR here)
+ *  dismissal_persisted     draft row now DISMISSED + held_reason
+ *                          newer_customer_message, still provider_message_id null
+ *  takeover_held           fresh draft then PATCH {hitl:true} → candidate HELD
+ *
+ * Dependency injection: { token, fetchImpl, db, marker } — unit tests pass
+ * fakes; the standalone runner passes the real container models.
+ *
+ * If the model/provider boundary cannot ground a draft (503 / generation
+ * unavailable) the dependent legs are reported UNVERIFIED — never as a pass,
+ * and never as a release-regression FAIL.
+ */
+
+const API = process.env.PILOT_VERIFY_API_URL || process.env.API_URL || 'https://api.easymod.tech';
+const APP_URL = process.env.APP_URL || 'https://app.easymod.tech';
+
+function line(text) { process.stdout.write(`${text}\n`); }
+
+async function runM06DraftLifecycleProof({ token, fetchImpl, db, marker } = {}) {
+    const legs = [];
+    const failed = [];
+    const unverified = [];
+    const pass = (leg) => { legs.push(leg); line(`M06_PROOF PASS ${leg}`); };
+    const fail = (leg, detail) => { failed.push(leg); line(`M06_PROOF FAIL ${leg} ${detail}`); };
+    const skip = (leg, detail) => { unverified.push(leg); line(`M06_PROOF SKIP ${leg} ${detail}`); };
+
+    const call = async (method, path, body) => {
+        const res = await fetchImpl(`${API}${path}`, {
+            method,
+            headers: {
+                Accept: 'application/json',
+                Origin: APP_URL,
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+            },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+        let json = null;
+        try { json = await res.json(); } catch (_) { /* non-JSON */ }
+        return { status: res.status, json };
+    };
+
+    const result = { ok: false, legs, failed, unverified, conversationId: null, customerId: null };
+    if (!token || !db) { fail('session', 'no token or db handle'); return result; }
+
+    let conversationId = null;
+    let customerId = null;
+    try {
+        // 1) Authenticated inbox read.
+        const inbox = await call('GET', '/api/conversation?page=1&limit=50');
+        if (inbox.status === 200) pass('inbox_read'); else fail('inbox_read', `status=${inbox.status}`);
+
+        // 2) Run-owned synthetic customer + non-Meta webchat conversation.
+        const digits = String(Date.now()).slice(-7);
+        const cust = await call('POST', '/api/customer/create', {
+            name: `${marker} Customer`,
+            number: `017${digits}`,
+            channel: 'webchat',
+        });
+        customerId = cust.json?.data?.id || cust.json?.customer?.id || null;
+        if (cust.status >= 400 || !customerId) {
+            fail('fixture_setup', `customer status=${cust.status}`);
+            return finish();
+        }
+        const conv = await call('POST', '/api/conversation', {
+            customer_id: customerId,
+            channel: 'webchat',
+            channel_type: 'webchat',
+            role: 'user',
+            message: 'm06 synthetic webchat thread',
+        });
+        conversationId = conv.json?.conversation_id || conv.json?.data?.id || null;
+        result.conversationId = conversationId;
+        result.customerId = customerId;
+        if (conv.status >= 400 || !conversationId) {
+            fail('fixture_setup', `conversation status=${conv.status}`);
+            return finish();
+        }
+        line(`M06_PROOF PASS fixture_setup (ids redacted, marker=${marker})`);
+
+        // Known product turn with an unnamed-attribute follow-up (inbound tail).
+        const inbound1 = await call('POST', `/api/conversation/${conversationId}/messages`, {
+            sender: 'customer',
+            message_type: 'text',
+            content: `${marker} ৩২ সাইজের জিন্সটা আসলে কোন কালারের স্টকে আছে?`,
+        });
+        if (inbound1.status >= 400) {
+            fail('fixture_setup', `inbound status=${inbound1.status}`);
+            return finish();
+        }
+
+        // 3) Regenerate → 201 DRAFT_READY draft-only.
+        const draft = await call('POST', `/api/conversation/${conversationId}/drafts/regenerate`, {});
+        const dm = draft.json?.data?.message || draft.json?.message || null;
+        const dmeta = (dm && dm.metadata) || {};
+        const dstate = dm?.delivery_state || dmeta.delivery_state;
+        if (draft.status === 503 || (draft.status === 409 && draft.json?.error?.code === 'DRAFT_GENERATION_UNAVAILABLE')) {
+            skip('regenerate_draft_ready', 'provider-boundary (status=503) — deterministic CI lane remains authoritative');
+            skip('stale_approve_409_code', 'blocked-by-regenerate');
+            skip('dismissal_persisted', 'blocked-by-regenerate');
+            skip('takeover_held', 'blocked-by-regenerate');
+            return finish();
+        }
+        if (draft.status !== 201 || !dm) {
+            fail('regenerate_draft_ready', `status=${draft.status} code=${String(draft.json?.error?.code || '').slice(0, 40)}`);
+            skip('stale_approve_409_code', 'blocked-by-regenerate');
+            skip('dismissal_persisted', 'blocked-by-regenerate');
+            skip('takeover_held', 'blocked-by-regenerate');
+            return finish();
+        }
+        if (dm.provider_message_id != null || dstate !== 'DRAFT_READY' || dmeta.delivered === true) {
+            // A regeneration that carries a provider id IS a send — hard fail.
+            fail('regenerate_draft_ready', `not draft-only (state=${String(dstate).slice(0, 24)} provider_id=${dm.provider_message_id ? 'present' : 'null'})`);
+            return finish();
+        }
+        pass('regenerate_draft_ready');
+
+        // 4) Newer inbound supersedes; approving the stale draft must 409
+        //    with the STABLE machine code (the M06 headline fix).
+        const inbound2 = await call('POST', `/api/conversation/${conversationId}/messages`, {
+            sender: 'customer',
+            message_type: 'text',
+            content: `${marker} দামটা এখনও একই?`,
+        });
+        if (inbound2.status >= 400) fail('fixture_setup', `inbound2 status=${inbound2.status}`);
+        const approve = await call('POST',
+            `/api/conversation/${conversationId}/messages/${dm.id}/approve`,
+            { content: `${marker} approval click` });
+        const approveCode = String(approve.json?.error?.code || '');
+        if (approve.status === 409 && approveCode === 'DRAFT_SUPERSEDED') pass('stale_approve_409_code');
+        else fail('stale_approve_409_code', `status=${approve.status} code=${approveCode.slice(0, 40) || 'none'}`);
+
+        // 5) Dismissal must be persisted (not just the response).
+        const msgs = await call('GET', `/api/conversation/${conversationId}/messages?limit=50`);
+        const row = findDraft(msgs.json, dm.id);
+        const rmeta = (row && row.metadata) || {};
+        const rstate = row?.delivery_state || rmeta.delivery_state;
+        if (rstate === 'DISMISSED' && rmeta.held_reason === 'newer_customer_message' && (row?.provider_message_id ?? null) === null) {
+            pass('dismissal_persisted');
+        } else {
+            fail('dismissal_persisted', `state=${String(rstate).slice(0, 24)} held=${String(rmeta.held_reason).slice(0, 24)}`);
+        }
+
+        // 6) Takeover holds a pending candidate: fresh draft, then hitl:true.
+        const draft2 = await call('POST', `/api/conversation/${conversationId}/drafts/regenerate`, {});
+        const d2 = draft2.json?.data?.message || draft2.json?.message || null;
+        if (draft2.status !== 201 || !d2) {
+            skip('takeover_held', `regenerate2 status=${draft2.status}`);
+            return finish();
+        }
+        const takeover = await call('PATCH', `/api/conversation/${conversationId}`, { hitl: true });
+        if (takeover.status >= 400) { fail('takeover_held', `patch status=${takeover.status}`); return finish(); }
+        const msgs2 = await call('GET', `/api/conversation/${conversationId}/messages?limit=50`);
+        const row2 = findDraft(msgs2.json, d2.id);
+        const state2 = row2?.delivery_state || (row2?.metadata || {}).delivery_state;
+        if (state2 === 'HELD' && (row2?.provider_message_id ?? null) === null) pass('takeover_held');
+        else fail('takeover_held', `state=${String(state2).slice(0, 24)}`);
+        return finish();
+    } finally {
+        if (!result.conversationId && !result.customerId) { /* nothing claimed */ }
+    }
+
+    function finish() {
+        result.ok = failed.length === 0 && unverified.length === 0;
+        const allConvIds = [conversationId].filter(Boolean);
+        Promise.resolve()
+            .then(() => db.deleteMessages(allConvIds, marker))
+            .then(() => db.deleteConversation(allConvIds, marker))
+            .then(() => db.deleteCustomer([customerId].filter(Boolean)))
+            .then(() => line('M06_PROOF CLEANUP=OK'))
+            .catch(() => line('M06_PROOF CLEANUP=FAIL'))
+            .finally(() => { result.done = true; });
+        // Await the cleanup chain so callers see final counts.
+        return new Promise((resolve) => { const t = setInterval(() => { if (result.done) { clearInterval(t); resolve(result); } }, 5); });
+    }
+}
+
+function findDraft(payload, id) {
+    const rows = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload?.messages) ? payload.messages : []);
+    return rows.find((r) => String(r.id) === String(id)) || null;
+}
+
+module.exports = { runM06DraftLifecycleProof };
+
+/* istanbul ignore next — executed only inside the backend container during a
+   guarded seed dispatch (PILOT_VERIFY_M06=true). Native-signs the review
+   merchant, builds a marker-scoped model DB handle, runs the proof, exits
+   non-zero on any FAIL so the workflow fails honestly. Prints no secret. */
+if (require.main === module) {
+    (async () => {
+        require('dotenv').config();
+        const env = process.env;
+        const password = env.META_REVIEW_MERCHANT_PASSWORD;
+        const marker = `m06-${String(Date.now()).slice(-6)}`;
+        if (!password) { line('M06_DRAFT_PROOF=FAIL (no merchant password)'); process.exit(1); }
+
+        const { sequelize } = require('../utils/database/database-setup');
+        const entities = require('../modules/entities');
+        const { Customer, Conversation, Message, ConversationTurn } = entities;
+
+        const db = {
+            async deleteMessages(convIds) {
+                if (!convIds.length) return 0;
+                await Message.destroy({ where: { conversation_id: convIds } });
+                if (ConversationTurn) await ConversationTurn.destroy({ where: { conversation_id: convIds } }).catch(() => {});
+                return convIds.length;
+            },
+            async deleteConversation(convIds) {
+                if (!convIds.length) return 0;
+                await Conversation.destroy({ where: { id: convIds } });
+                return convIds.length;
+            },
+            async deleteCustomer(custIds) {
+                if (!custIds.length) return 0;
+                await Customer.destroy({ where: { id: custIds } });
+                return custIds.length;
+            },
+        };
+
+        let token = null;
+        try {
+            const signin = await fetch(`${API}/api/auth/native/signin`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Origin: APP_URL },
+                body: JSON.stringify({ email: 'merchant@easymod.tech', password }),
+            });
+            const sj = await signin.json().catch(() => null);
+            token = sj?.data?.accessToken || null;
+            if (!token) { line(`M06_DRAFT_PROOF=FAIL (signin ${signin.status})`); process.exit(1); return; }
+            // runM06DraftLifecycleProof cleans up its own run-owned fixtures via
+            // the injected db handle in finish(); no duplicate delete here.
+            const res = await runM06DraftLifecycleProof({ token, fetchImpl: fetch, db, marker });
+            line(`M06_DRAFT_PROOF=${res.ok ? 'PASS' : 'FAIL'} legs=${res.legs.length} failed=${res.failed.join(',') || 'none'} unverified=${res.unverified.join(',') || 'none'}`);
+            process.exitCode = res.ok ? 0 : 1;
+        } catch (e) {
+            line(`M06_DRAFT_PROOF=FAIL (${String(e.message || e).slice(0, 80)})`);
+            process.exitCode = 1;
+        } finally {
+            try { if (token) await fetch(`${API}/api/auth/native/logout`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: APP_URL, Authorization: `Bearer ${token}` }, body: '{}' }); } catch (_) { /* best effort */ }
+            await sequelize.close().catch(() => {});
+        }
+    })();
+}
