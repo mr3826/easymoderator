@@ -21,6 +21,14 @@
  * is ENABLED here so the promoted /storefront rail is in frame.
  * Locale traps: login labels/button and the account-menu trigger are Bengali at
  * easymod_lang=bn — dual-regex locators throughout.
+ *
+ * VIEWPORT truth (post-review): the app shell scrolls inside a `main` container, so
+ * Playwright fullPage:true degenerates to a plain viewport capture (all desktop PNGs
+ * came out exactly 1440x900). For manage-shop-business-info we therefore RAISE the
+ * viewport to 1440x1700 (tall:true below) so the bot-link card
+ * (business-info-automation-link) is provably in one frame; every other desktop
+ * shot stays an honest 1440x900 first viewport. Verify by IHDR: business-info PNGs
+ * are 1700 tall, the rest 900.
  */
 import { test, expect, type Page, type Route } from '@playwright/test';
 import * as path from 'node:path';
@@ -97,7 +105,7 @@ const KNOWN_PATHS = new Set([
     '/api/commercial/claims', '/api/commercial/billing-standing', '/api/public/commercial-contract',
     '/api/order/counts', '/api/conversation/needs-reply-count',
     '/api/product/stock-exceptions', '/api/shop/delivery/readiness', '/api/product',
-    '/api/storefront/manage', '/api/storefront/manage/stats', '/api/storefront/messaging-handoff',
+    '/api/storefront/manage', '/api/storefront/manage/stats',
 ]);
 const KNOWN_PATTERNS = [
     /^\/api\/conversation\/[\w-]+$/,
@@ -164,7 +172,8 @@ async function setupRoutes(page: Page) {
         if (pathName === '/api/shop/ai-settings' && method === 'GET') return route.fulfill({ json: json(aiSettings) });
         if (pathName === '/api/storefront/manage' && method === 'GET') return route.fulfill({ json: json(storefrontRecord) });
         if (pathName === '/api/storefront/manage/stats' && method === 'GET') return route.fulfill({ json: json({ days: 7, visits: 42, add_to_carts: 5, orders: 3, unique_customers: 4, delivered_orders: 2, revenue_bdt: 5700 }) });
-        if (pathName === '/api/storefront/messaging-handoff' && method === 'GET') return route.fulfill({ json: json(null) });
+        // Real merchant-view call is the PUBLIC handoff (storefront.ts L268-274) —
+        // there is NO /api/storefront/messaging-handoff endpoint.
         if (/^\/api\/storefront\/public\/[\w-]+\/handoff$/.test(pathName)) return route.fulfill({ json: json(null) });
         if (pathName === '/api/product' && method === 'GET') return route.fulfill({ json: json(products) });
         if (pathName === '/api/shop/me') return route.fulfill({ json: json(mockShop) });
@@ -217,9 +226,10 @@ async function boot(page: Page, locale: Locale, view: 'desktop' | 'mobile') {
     return state;
 }
 
-const desktopShots: Array<{ name: string; route: string; wait: (page: Page) => Promise<void> }> = [
+const desktopShots: Array<{ name: string; route: string; tall?: boolean; wait: (page: Page) => Promise<void> }> = [
     { name: 'manage-shop-hub', route: '/manage-shop', wait: (p) => expect(p.locator('a[href="/manage-shop/storefront"]')).toBeVisible() },
-    { name: 'manage-shop-business-info', route: '/manage-shop/business-info', wait: (p) => expect(p.getByTestId('business-info-automation-link')).toBeVisible() },
+    // tall: bot-link card sits below the 900px fold; 1440x1700 viewport proves it in frame
+    { name: 'manage-shop-business-info', route: '/manage-shop/business-info', tall: true, wait: (p) => expect(p.getByTestId('business-info-automation-link')).toBeVisible() },
     { name: 'manage-shop-channels', route: '/manage-shop/channels', wait: (p) => expect(p.getByText('My FB Page').first()).toBeVisible() },
     { name: 'manage-shop-automation', route: '/manage-shop/automation', wait: (p) => expect(p.getByTestId('automation-settings-fieldset')).toBeVisible() },
     { name: 'storefront', route: '/storefront', wait: (p) => expect(p.getByTestId('storefront-selected-count')).toBeVisible() },
@@ -229,6 +239,7 @@ for (const locale of ['en', 'bn'] as Locale[]) {
     for (const s of desktopShots) {
         test(`desktop ${locale}: ${s.name}`, async ({ page }) => {
             const state = await boot(page, locale, 'desktop');
+            if (s.tall) await page.setViewportSize({ width: 1440, height: 1700 });
             await page.goto(s.route);
             await s.wait(page);
             await settle(page);

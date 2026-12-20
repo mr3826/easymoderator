@@ -17,7 +17,7 @@ All line refs below were spot-checked against this worktree at `e1e079a5`.
 | Storefront rail entry | same file L79-81 | conditional on `useStorefrontEntitlement()` (L67) — same `/api/addons` STOREFRONT `enabled` state the manager uses (M12 D8 / SF-15); hidden on failed read |
 | Settings hub (`/manage-shop` index) | `EasyMod-frontend/src/app/components/SettingsHub.tsx` L9-64 | 9 tiles; tile2 channels L16-21, tile3 automation L22-27, tile6 storefront L40-45 (`/manage-shop/storefront`) |
 | Profile-tab bot link | `EasyMod-frontend/src/app/components/business-faq/ProfileTab.tsx` L627-644 | `<Link to="/manage-shop/automation" data-testid="business-info-automation-link">` — second entry point to Automation from inside business-info |
-| Rail title fallback | `DashboardLayout.tsx` L131 | any `/manage-shop*` path renders `nav.settings` as sticky title |
+| Rail title fallback | `DashboardLayout.tsx` L131 | sticky title = matched nav item name when one matches (e.g. `/manage-shop/faqs` shows its own "FAQs"); only when NO nav item matches does `/manage-shop*` fall back to `nav.settings` (the hub `/manage-shop` itself renders "Settings") |
 
 i18n keys (verified line numbers, `src/i18n/locales/`):
 
@@ -49,7 +49,7 @@ Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
 | Mounted component | `business-faq/BusinessFaqWorkspace.tsx` (routes.ts L220), 3 tabs Profile/FAQs/Policies; **Profile is the default tab**; `ProfileTab.tsx` holds the bot link L627-644 → `/manage-shop/automation` | |
 | API + react-query key | `GET/PUT /api/shop/business-info` (`src/api/domains/shop.ts` L28-36) via `apiClient.getShopBusinessInfo/updateShopBusinessInfo`; direct await + local state — **no react-query key** (ProfileTab L182, L295) | |
 | Server auth | `modules/shop/shop.routes.js` L71 GET: blanket `authenticate`; L74 PUT: `verifyShopAccess`, `requireOwner`, `shopBusinessInfoValidator` | |
-| Runtime consumers | rail `nav.businessInfo` (DashboardLayout L86); hub tile1 (SettingsHub L10-15); setup-status task `connect_meta`/business-info `href` (`modules/setup/setup-status.service.js`) | |
+| Runtime consumers | rail `nav.businessInfo` (DashboardLayout L86); hub tile1 (SettingsHub L10-15); setup-status task **`shop_profile`** `href: '/manage-shop/business-info'` (`modules/setup/setup-status.service.js` L17/L81-85) | |
 | Tests pinning it | `business-faq/__tests__/ProfileTab.test.tsx` (+ FaqTab/PoliciesTab); e2e `tests/e2e/business-info-guardrails.spec.ts`; legacy unit pins: `BusinessInfoSettings.test.tsx`, `BusinessInfoGuardrails.test.tsx` (see §4) | |
 
 ### 2.3 `/manage-shop/channels`
@@ -77,26 +77,71 @@ Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
 | Aspect | Before | After (template) |
 |---|---|---|
 | Mounted component | `storefront/StorefrontManager.tsx` — mounted TWICE: `/manage-shop/storefront` (routes.ts L229) and first-class `/storefront` (L247, M12 D8/SF-15; L229 kept for bookmarks + hub tile) | |
-| API + react-query key | `src/api/domains/storefront.ts` L179+: `GET/POST/PATCH /api/storefront/manage`, `PUT /manage/settings`, `PUT /manage/products`, `POST /manage/publish`, `POST /manage/unpublish`, `POST /manage/handoff-refs`, `GET /manage/stats`, `GET /api/storefront/messaging-handoff` (public buyer/receipt paths separate); + `GET /api/product` (`product.ts` L32-33) + entitlement `GET /api/addons`; component local state — **no react-query key** | |
-| Server auth | `modules/storefront/storefront.routes.js` L155-184: `/manage` subtree = `authenticate`, `verifyShopAccess`, `requireOwner` (all merchant writes owner-only; public `/store/:slug` surfaces gated server-side separately) | |
+| API + react-query key | `src/api/domains/storefront.ts` L179+: `GET/POST/PATCH /api/storefront/manage`, `PUT /manage/settings`, `PUT /manage/products`, `POST /manage/publish`, `POST /manage/unpublish`, `POST /manage/handoff-refs`, `GET /manage/stats`; merchant view also reads the public handoff `GET /api/storefront/public/:slug/handoff` (`getStorefrontMessagingHandoff` L268-274, routes L193); + `GET /api/product` (`product.ts` L32-33) + entitlement `GET /api/addons`; component local state — **no react-query key** | |
+| Server auth | `modules/storefront/storefront.routes.js` L155-184: `/manage` subtree = `authenticate`, `verifyShopAccess`, `requireOwner` (all merchant writes owner-only); public `/store/:slug` surfaces incl. `GET /public/:slug/handoff` (L193) = no auth, `publicIpLimiter` + `publicBrowseLimiter` + `resolvePublishedStorefront` gate | |
 | Runtime consumers | rail `nav.storefront` (entitlement-gated, DashboardLayout L79-81); hub tile6 (SettingsHub L40-45); `inbox/StorefrontHandoffButton.tsx`; public `StorefrontBuyer` at `/store/:slug` (routes.ts L178) | |
 | Tests pinning it | `storefront/StorefrontManager.test.tsx` (+ StorefrontBuyer/Receipt tests); e2e `storefront-m12-evidence.spec.ts`, `commerce-os-storefront.spec.ts` | |
 
+### 2.6 `/manage-shop/faqs`
+
+| Aspect | Before | After (template) |
+|---|---|---|
+| Mounted component | `business-faq/BusinessFaqWorkspace.tsx` (routes.ts L228) — same shell as business-info; initial tab is route-driven: pathname ending `/faqs` → **faqs** tab, everything else profile (BusinessFaqWorkspace L34-45) | |
+| API + react-query key | `GET/POST /api/knowledge/faqs`, `PATCH/DELETE /api/knowledge/faqs/:id`, `POST /api/knowledge/faqs/:id/{archive,restore,resync}`, `POST /api/knowledge/faq/search`, `GET /api/knowledge/gaps` + suggestions (`src/api/domains/knowledge.ts` L94-250 via `faqApi` aliases, api/index.ts L175-181); FaqTab direct await + local state — **no react-query key** | |
+| Server auth | `modules/knowledge/knowledge.routes.js` L11 `authenticate` blanket; L23-30 list/create/update/archive/restore = shop-member; L31-32 resync + delete = `requireOwner` | |
+| Runtime consumers | rail `nav.faqs` (DashboardLayout L91); hub tile8 (SettingsHub L52-57); `/knowledge` redirect (routes.ts L248) | |
+| Tests pinning it | `business-faq/__tests__/FaqTab.test.tsx`; e2e `faq-guardrails.spec.ts`, `business-faq-workspace.spec.ts`, `faq-worklist-lifecycle.spec.ts`; no test pin found for the `/knowledge` redirect | |
+
+### 2.7 `/channels` (redirect)
+
+| Aspect | Before | After (template) |
+|---|---|---|
+| Mounted component | none — loader `redirect('/manage-shop/channels')` inside the protected shell (routes.ts L214); sibling legacy redirect `/settings/channels` outside the shell (L269-271) | |
+| API + react-query key | none (redirect) | |
+| Server auth | shell `protectedLoader` (routes.ts L209) = authenticated session; no backend call for the redirect | |
+| Runtime consumers | old bookmarks; code that still links `/channels` (none found in routed app after W2 nav work) | |
+| Tests pinning it | no direct test pin found (routes.ts-level) | |
+
+### 2.8 `/channels/oauth-callback`
+
+| Aspect | Before | After (template) |
+|---|---|---|
+| Mounted component | `OAuthCallbackPage.tsx` — STANDALONE top-level route, deliberately OUTSIDE DashboardLayout (routes.ts L202-206) so the popup loads only spinner + postMessage handler | |
+| API + react-query key | completes the Meta exchange via `POST /api/channels/meta/oauth/callback` (`src/api/domains/meta-channels.ts` L185) + connect-asset L198 | |
+| Server auth | `meta-channel.routes.js`: oauth routes declared AFTER blanket `authenticate` (absolute L122) + `verifyShopAccess` (L127) — comment L130 "declared first to avoid /:channelId collision" refers to route order, not to auth | |
+| Runtime consumers | Messenger OAuth popup flow from ChannelsOverview/ChannelDetail connect buttons | |
+| Tests pinning it | `channels/__tests__/oauth-same-tab-return.route.test.tsx`; e2e `meta-oauth-contract.spec.ts`, `integration-flows.spec.ts` | |
+
+### 2.9 `/manage-shop/channels/:channelId` (ChannelDetail)
+
+| Aspect | Before | After (template) |
+|---|---|---|
+| Mounted component | `channels/ChannelDetail.tsx` (routes.ts L222) | |
+| API + react-query key | `GET/PATCH /api/channels/meta/:channelId/settings` (`meta-channels.ts` L337/L347), `PATCH /:channelId/purpose-label`, `GET /:channelId/consent-summary` (backend routes L157-178); react-query keys `channelQueryKeys`: `["channels"]` (L89-90) and `["channel-settings", channelId]` (L96), plus `["shop-ai-settings"]` (L103 via `getShopAISettings`); SSE invalidation in `useChannelSettingsSSE` | |
+| Server auth | `meta-channel.routes.js`: blanket `authenticate` (L122) + `verifyShopAccess` (L127); PATCH settings adds `requireOwner` (L161) | |
+| Runtime consumers | ChannelsOverview "Manage" link; per-page automation override UI (ADR-0013 §2) | |
+| Tests pinning it | `channels/__tests__/ChannelsGuardrails.test.tsx`, `channels/__tests__/oauth-same-tab-return.route.test.tsx`; e2e `channels-guardrails.spec.ts`, `ai-reply-mode.spec.ts` | |
+
 ## 3. Setup-status service (state-truth lane input)
 
-`EasyMod-backend/src/modules/setup/setup-status.service.js` — task CTA map; `GET /api/setup/status`
-is `authenticate`-only (`setup.routes.js` L9, L11). Known defect for this mission: `TASK_KEYS.AI_SETTINGS`
-`href: '/manage-shop/business-info'` (L97) — stale; the automation surface is `/manage-shop/automation`.
+`EasyMod-backend/src/modules/setup/setup-status.service.js` — task CTA map (`TASK_KEYS` L16-21:
+`connect_channel` L17, `shop_profile` L18, `first_product` L19, `ai_settings` L20); `GET /api/setup/status`
+is `authenticate`-only (`setup.routes.js` L9, L11). **Stale server pointers (this mission's targets):**
+
+- `connect_channel` → `href: '/manage-shop/chat-settings'` (L79) — legacy path that only works via the
+  redirect at routes.ts L224; should point at the consolidated channel surface.
+- `ai_settings` → `href: '/manage-shop/business-info'` (L97) — stale; the automation surface is
+  `/manage-shop/automation` (BusinessAutomationDefaults).
 
 ## 4. Legacy-flagged files (unrouted / dead pointers — do NOT revive as live UI)
 
 | File | Status | Tests still pinning it |
 |---|---|---|
-| `src/app/components/BusinessInfoSettings.tsx` | unrouted (absent from routes.ts) | `BusinessInfoSettings.test.tsx`, `BusinessInfoGuardrails.test.tsx` (both in `src/app/components/`) |
+| `src/app/components/BusinessInfoSettings.tsx` | unrouted (absent from routes.ts) | `BusinessInfoSettings.test.tsx` (in `src/app/components/`), `__tests__/BusinessInfoGuardrails.test.tsx` (in `src/app/components/__tests__/`) |
 | `src/app/components/ChatSettings.tsx` | unrouted; `/manage-shop/chat-settings` now only a redirect (routes.ts L224 → `/manage-shop/channels`) | `ChatSettings.test.tsx`, `src/test/Channels.test.tsx` |
 | `src/app/components/Reports.tsx` | `/reports` redirects to `/dashboard` (routes.ts L250-251); L334 still `navigate('/manage-shop/chat-settings')` — dead chat-settings link | route redirect itself |
 | `src/app/components/LandingPageV6Sections.tsx` | L137 `route: "/manage-shop/chat-settings"` — dead chat-settings link (redirects to channels) | landing e2e (public lane) |
-| `src/app/components/PaymentSettings.tsx` | retired pattern: `PaymentWorkspace` replaced it at the SAME URL (routes.ts L32-36 comment); legacy file kept for its own unit pins only, nothing mounts it | `__tests__/PaymentSettings.test.tsx`, `__tests__/PaymentGuardrails.test.tsx` |
+| `src/app/components/PaymentSettings.tsx` | retired pattern: `PaymentWorkspace` replaced it at the SAME URL (routes.ts L32-35 comment); legacy file kept for its own unit pins only, nothing mounts it | `__tests__/PaymentSettings.test.tsx`, `__tests__/PaymentGuardrails.test.tsx` |
 
 ## 5. Baseline screenshot inventory
 
@@ -107,10 +152,17 @@ Language forced per-capture with `localStorage.easymod_lang` init script.
 
 Naming: `<route-slug>-<locale>-<viewport>.png` under `artifacts/baseline/`.
 
+Capture-viewport note (post-review correction, PNG IHDR-verified): the app shell scrolls INSIDE a `main`
+container, so Playwright `fullPage:true` degenerates to a viewport shot — hub/channels/automation desktop
+PNGs are exactly 1440x900 (honest first-viewport state a merchant sees). The business-info desktop pair
+therefore uses a tall viewport (1440x1700) so the Profile form AND the `business-info-automation-link`
+bot card are provably in one frame (re-captured 2026-12-21, bot-link card visible at page bottom in both
+locales). `/storefront` scrolls at document level, so its pair genuinely renders full-page (1440x1929).
+
 | Shot | Route | Viewport | Locale |
 |---|---|---|---|
 | manage-shop-hub-{en,bn}-desktop | /manage-shop | 1440x900 | en, bn |
-| manage-shop-business-info-{en,bn}-desktop | /manage-shop/business-info (Profile tab, bot link in frame) | 1440x900 | en, bn |
+| manage-shop-business-info-{en,bn}-desktop | /manage-shop/business-info (Profile tab; bot link card IN FRAME — verified by re-capture + IHDR height 1700) | 1440x1700 | en, bn |
 | manage-shop-channels-{en,bn}-desktop | /manage-shop/channels | 1440x900 | en, bn |
 | manage-shop-automation-{en,bn}-desktop | /manage-shop/automation | 1440x900 | en, bn |
 | storefront-{en,bn}-desktop | /storefront | 1440x900 | en, bn |
