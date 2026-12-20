@@ -60,6 +60,9 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
     };
 
     const result = { ok: false, legs, failed, unverified, conversationId: null, customerId: null };
+    // Deployed globalErrorHandler (AppError.toJSON) emits the machine code at the
+    // TOP level; controller-local early returns use error.code. Read either.
+    const errCode = (j) => String((j && (j.code || (j.error && j.error.code))) || '');
     const authed = Boolean(token) || Boolean(authHeaders && Object.keys(authHeaders).length);
     if (!authed || !db) { fail('session', 'no authenticated session or db handle'); return result; }
 
@@ -116,7 +119,7 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
         const dm = draft.json?.data?.message || draft.json?.message || null;
         const dmeta = (dm && dm.metadata) || {};
         const dstate = dm?.delivery_state || dmeta.delivery_state;
-        if (draft.status === 503 || (draft.status === 409 && draft.json?.error?.code === 'DRAFT_GENERATION_UNAVAILABLE')) {
+        if (draft.status === 503 || (draft.status === 409 && errCode(draft.json) === 'DRAFT_GENERATION_UNAVAILABLE')) {
             skip('regenerate_draft_ready', 'provider-boundary (status=503) — deterministic CI lane remains authoritative');
             skip('stale_approve_409_code', 'blocked-by-regenerate');
             skip('dismissal_persisted', 'blocked-by-regenerate');
@@ -124,7 +127,7 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
             return finish();
         }
         if (draft.status !== 201 || !dm) {
-            fail('regenerate_draft_ready', `status=${draft.status} code=${String(draft.json?.error?.code || '').slice(0, 40)}`);
+            fail('regenerate_draft_ready', `status=${draft.status} code=${errCode(draft.json).slice(0, 40)}`);
             skip('stale_approve_409_code', 'blocked-by-regenerate');
             skip('dismissal_persisted', 'blocked-by-regenerate');
             skip('takeover_held', 'blocked-by-regenerate');
@@ -148,7 +151,7 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
         const approve = await call('POST',
             `/api/conversation/${conversationId}/messages/${dm.id}/approve`,
             { content: `${marker} approval click` });
-        const approveCode = String(approve.json?.error?.code || '');
+        const approveCode = errCode(approve.json);
         if (approve.status === 409 && approveCode === 'DRAFT_SUPERSEDED') pass('stale_approve_409_code');
         else fail('stale_approve_409_code', `status=${approve.status} code=${approveCode.slice(0, 40) || 'none'}`);
 
@@ -198,7 +201,11 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
 }
 
 function findDraft(payload, id) {
-    const rows = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload?.messages) ? payload.messages : []);
+    // Deployed getMessages: { success, data: { messages:[...], suggestions, pagination } }.
+    const d = payload?.data;
+    const rows = Array.isArray(payload?.messages) ? payload.messages
+        : (Array.isArray(d?.messages) ? d.messages
+            : (Array.isArray(d) ? d : []));
     return rows.find((r) => String(r.id) === String(id)) || null;
 }
 
