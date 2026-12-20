@@ -14,7 +14,7 @@
 
 | ID | Item | Owner | Status |
 |---|---|---|---|
-| FU-M06-01 | `release-window-plan.js` `parseArgs` camelCase bug — `--claim-lease`/`--check-only`/`--release-lease` silently inert | release tooling | open; M06 worked around with manually-written lease in exact tool format |
+| FU-M06-01 | `release-window-plan.js` `parseArgs` camelCase bug — `--claim-lease`/`--check-only`/`--release-lease` silently inert | release tooling | CLOSED 2026-12-20 by PR #421 (main 4c051450): strict parseArgs, flock atomic claim/release on owner+window identity, mutation-free --check-only; see 08 |
 | FU-M06-02 | Baked CI-20 battery in `seed-meta-review-merchant.js` (and `pilot-review-shop-verification.js`) still uses the native token path, now 403-walled by mobile API scoping | M09 tooling | open; seed workflow gained opt-in `skip_ci20_battery`; battery must migrate to web session like the M06 proof |
 | FU-M06-03 | Backorder order confirmation lacks customer-facing pre-order wording (review Important #7 ruling) | order-flow | open; reply-layer label exists; path not live (automation OFF) |
 | FU-M06-04 | `m05-inbox-integration` INB-03 reads unset `REDIS_PORT` → fixed 6379 (no listener); fails full-lane, passes with correct port | integration lane | documented pre-existing; not edited in M06 |
