@@ -61,6 +61,12 @@ function harness(routes, db) {
     return { fetchImpl, db };
 }
 
+// These fakes mirror the DEPLOYED c7a0aee3 wire contract (verified against the
+// running build in attempt 3), not an assumed one:
+//  - conversation create returns { success, data:{ id } }
+//  - regenerate returns { success, data:{ message:{ ..., delivery_state } } }
+//  - global error handler (AppError.toJSON) emits { success:false, code } TOP-level
+//  - getMessages returns { success, data:{ messages:[...], pagination } }
 // Draft state observed by successive GET /messages calls: supersede dismissal,
 // then takeover hold.
 function routes(draftId) {
@@ -68,20 +74,20 @@ function routes(draftId) {
     return {
         'GET /api/conversation': () => json(200, { success: true, data: [] }),
         'POST /api/customer/create': () => json(201, { success: true, data: { id: 'cust-1' } }),
-        'POST /api/conversation': () => json(201, { conversation_id: 'conv-1' }),
+        'POST /api/conversation': () => json(201, { success: true, data: { id: 'conv-1' } }),
         'POST /api/conversation/:id/messages': () => json(201, { success: true, data: { id: 'msg-1' } }),
         'POST /api/conversation/:id/drafts/regenerate': () => json(201, { success: true, data: { message: {
-            id: draftId, sender: 'ai', provider_message_id: null,
+            id: draftId, sender: 'ai', provider_message_id: null, delivery_state: 'DRAFT_READY',
             metadata: { delivery_state: 'DRAFT_READY', delivered: false, delivery_status: 'held', held_reason: 'draft_mode' },
         } } }),
-        'POST /api/conversation/:id/messages/:id/approve': () => json(409, { success: false, error: { code: 'DRAFT_SUPERSEDED', message: 'superseded' } }),
+        'POST /api/conversation/:id/messages/:id/approve': () => json(409, { success: false, code: 'DRAFT_SUPERSEDED', message: 'This AI draft was superseded by newer conversation activity.' }),
         'PATCH /api/conversation/:id': () => json(200, { success: true, data: { id: 'conv-1', hitl: true } }),
         'GET /api/conversation/:id/messages': () => {
             reads += 1;
             const state = reads === 1 ? 'DISMISSED' : 'HELD';
             const held = reads === 1 ? 'newer_customer_message' : 'human_takeover';
-            return json(200, { success: true, data: [{ id: draftId, sender: 'ai', provider_message_id: null,
-                delivery_state: state, metadata: { delivery_state: state, held_reason: held, delivered: false } }] });
+            return json(200, { success: true, data: { messages: [{ id: draftId, sender: 'ai', provider_message_id: null,
+                delivery_state: state, metadata: { delivery_state: state, held_reason: held, delivered: false } }], pagination: { total: 1 } } });
         },
     };
 }
@@ -122,7 +128,7 @@ test('happy path: all five legs pass, cleanup runs, no secrets printed', async (
 
 test('approve answering INTERNAL_ERROR (the M05 defect) FAILS the proof', async () => {
     const r = routes('d3');
-    r['POST /api/conversation/:id/messages/:id/approve'] = () => json(409, { success: false, error: { code: 'INTERNAL_ERROR', message: 'oops' } });
+    r['POST /api/conversation/:id/messages/:id/approve'] = () => json(409, { success: false, code: 'INTERNAL_ERROR', message: 'oops' });
     const { fetchImpl, db } = harness(r, fakeDb());
     const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-c3' });
     expect(res.ok).toBe(false);
@@ -141,7 +147,7 @@ test('a regenerate result that carries a provider_message_id (a real send) FAILS
 
 test('regenerate 503 is an UNVERIFIED leg (provider boundary), never a silent pass', async () => {
     const r = routes('d5');
-    r['POST /api/conversation/:id/drafts/regenerate'] = () => json(503, { success: false, error: { code: 'DRAFT_GENERATION_UNAVAILABLE' } });
+    r['POST /api/conversation/:id/drafts/regenerate'] = () => json(503, { success: false, code: 'DRAFT_GENERATION_UNAVAILABLE' });
     const { fetchImpl, db } = harness(r, fakeDb());
     const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-c5' });
     expect(res.ok).toBe(false);
@@ -165,8 +171,8 @@ test('web-session transport: authHeaders (Cookie + CSRF) accepted, no Bearer req
 
 test('missing DRAFT_SUPERSEDED persisted dismissal fails the proof', async () => {
     const r = routes('d6');
-    r['GET /api/conversation/:id/messages'] = () => json(200, { success: true, data: [{ id: 'd6', sender: 'ai',
-        provider_message_id: null, delivery_state: 'DRAFT_READY', metadata: { delivery_state: 'DRAFT_READY' } }] });
+    r['GET /api/conversation/:id/messages'] = () => json(200, { success: true, data: { messages: [{ id: 'd6', sender: 'ai',
+        provider_message_id: null, delivery_state: 'DRAFT_READY', metadata: { delivery_state: 'DRAFT_READY' } }] } });
     const { fetchImpl, db } = harness(r, fakeDb());
     const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-c6' });
     expect(res.ok).toBe(false);
