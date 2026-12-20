@@ -2,7 +2,7 @@
 
 /**
  * M06 §8 bounded production draft-lifecycle proof — runs INSIDE the backend
- * container during a guarded seed dispatch (PILOT_VERIFY_M06=true), against the
+ * container during a guarded seed dispatch (run_m06_proof=true), against the
  * merchant's own authenticated HTTP surface. Non-Meta webchat only. It never
  * sends, never touches Meta, never flips flags or modes, and never prints a
  * token, password, message body, or customer record — only leg names, HTTP
@@ -19,8 +19,9 @@
  *                          newer_customer_message, still provider_message_id null
  *  takeover_held           fresh draft then PATCH {hitl:true} → candidate HELD
  *
- * Dependency injection: { token, fetchImpl, db, marker } — unit tests pass
- * fakes; the standalone runner passes the real container models.
+ * Dependency injection: { token | authHeaders, fetchImpl, db, marker } — unit
+ * tests pass fakes; the standalone runner passes a real web session (cookies +
+ * CSRF) and the container models.
  *
  * If the model/provider boundary cannot ground a draft (503 / generation
  * unavailable) the dependent legs are reported UNVERIFIED — never as a pass,
@@ -32,7 +33,11 @@ const APP_URL = process.env.APP_URL || 'https://app.easymod.tech';
 
 function line(text) { process.stdout.write(`${text}\n`); }
 
-async function runM06DraftLifecycleProof({ token, fetchImpl, db, marker } = {}) {
+// Auth transport is injected: `authHeaders` for cookie/CSRF web sessions, or a
+// native `token` (Bearer) for isolated/lab runs. The container runner supplies
+// a fetchImpl whose requests already carry the session; the module only asserts
+// every proof call is authenticated (never anonymous).
+async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl, db, marker } = {}) {
     const legs = [];
     const failed = [];
     const unverified = [];
@@ -40,15 +45,13 @@ async function runM06DraftLifecycleProof({ token, fetchImpl, db, marker } = {}) 
     const fail = (leg, detail) => { failed.push(leg); line(`M06_PROOF FAIL ${leg} ${detail}`); };
     const skip = (leg, detail) => { unverified.push(leg); line(`M06_PROOF SKIP ${leg} ${detail}`); };
 
+    const baseHeaders = authHeaders && Object.keys(authHeaders).length
+        ? { Accept: 'application/json', Origin: APP_URL, 'Content-Type': 'application/json', ...authHeaders }
+        : { Accept: 'application/json', Origin: APP_URL, 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
     const call = async (method, path, body) => {
         const res = await fetchImpl(`${API}${path}`, {
             method,
-            headers: {
-                Accept: 'application/json',
-                Origin: APP_URL,
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-            },
+            headers: baseHeaders,
             ...(body ? { body: JSON.stringify(body) } : {}),
         });
         let json = null;
@@ -57,7 +60,8 @@ async function runM06DraftLifecycleProof({ token, fetchImpl, db, marker } = {}) 
     };
 
     const result = { ok: false, legs, failed, unverified, conversationId: null, customerId: null };
-    if (!token || !db) { fail('session', 'no token or db handle'); return result; }
+    const authed = Boolean(token) || Boolean(authHeaders && Object.keys(authHeaders).length);
+    if (!authed || !db) { fail('session', 'no authenticated session or db handle'); return result; }
 
     let conversationId = null;
     let customerId = null;
@@ -199,9 +203,11 @@ function findDraft(payload, id) {
 module.exports = { runM06DraftLifecycleProof };
 
 /* istanbul ignore next — executed only inside the backend container during a
-   guarded seed dispatch (PILOT_VERIFY_M06=true). Native-signs the review
-   merchant, builds a marker-scoped model DB handle, runs the proof, exits
-   non-zero on any FAIL so the workflow fails honestly. Prints no secret. */
+   guarded seed dispatch (run_m06_proof=true). Establishes a REAL ADR-0016 web
+   session (GET /api/csrf + POST /api/auth/signin, cookie jar + x-csrf-token —
+   native tokens are walled off from the merchant API), builds a marker-scoped
+   model DB handle, runs the proof, exits non-zero on any FAIL so the workflow
+   fails honestly. Prints no secret, cookie, token, or message body. */
 if (require.main === module) {
     (async () => {
         require('dotenv').config();
@@ -233,26 +239,58 @@ if (require.main === module) {
             },
         };
 
-        let token = null;
+        // Manual cookie jar (undici fetch does not persist cookies).
+        const jar = new Map();
+        const absorb = (res) => {
+            for (const raw of (typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [])) {
+                const pair = raw.split(';')[0];
+                const eq = pair.indexOf('=');
+                if (eq > 0) jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+            }
+        };
+        const cookieHeader = () => [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+        let csrf = null;
+        const sessionFetch = async (url, options = {}) => {
+            const headers = { ...(options.headers || {}) };
+            if (jar.size) headers.Cookie = cookieHeader();
+            if (csrf && headers['x-csrf-token'] === undefined) headers['x-csrf-token'] = csrf;
+            const res = await fetch(url, { ...options, headers, redirect: 'manual' });
+            absorb(res);
+            // The CSRF cookie may rotate; keep the header in sync with the jar.
+            const csrfCookie = [...jar.entries()].find(([k]) => /csrf/i.test(k));
+            if (csrfCookie) csrf = decodeURIComponent(csrfCookie[1]);
+            return res;
+        };
+
+        let signedIn = false;
         try {
-            const signin = await fetch(`${API}/api/auth/native/signin`, {
+            const boot = await sessionFetch(`${API}/api/csrf`, { headers: { Origin: APP_URL, Accept: 'application/json' } });
+            const bj = await boot.json().catch(() => null);
+            csrf = bj?.csrfToken || csrf;
+            if (boot.status !== 200 || !csrf) { line(`M06_DRAFT_PROOF=FAIL (csrf ${boot.status})`); process.exit(1); return; }
+
+            const signin = await sessionFetch(`${API}/api/auth/signin`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Origin: APP_URL },
                 body: JSON.stringify({ email: 'merchant@easymod.tech', password }),
             });
-            const sj = await signin.json().catch(() => null);
-            token = sj?.data?.accessToken || null;
-            if (!token) { line(`M06_DRAFT_PROOF=FAIL (signin ${signin.status})`); process.exit(1); return; }
+            signedIn = signin.status === 200 && jar.has('access_token');
+            if (!signedIn) { line(`M06_DRAFT_PROOF=FAIL (signin ${signin.status})`); process.exit(1); return; }
+            line('M06_DRAFT_PROOF session=web-200');
+
             // runM06DraftLifecycleProof cleans up its own run-owned fixtures via
             // the injected db handle in finish(); no duplicate delete here.
-            const res = await runM06DraftLifecycleProof({ token, fetchImpl: fetch, db, marker });
+            const res = await runM06DraftLifecycleProof({
+                authHeaders: { Cookie: cookieHeader() },
+                fetchImpl: sessionFetch, db, marker,
+            });
             line(`M06_DRAFT_PROOF=${res.ok ? 'PASS' : 'FAIL'} legs=${res.legs.length} failed=${res.failed.join(',') || 'none'} unverified=${res.unverified.join(',') || 'none'}`);
             process.exitCode = res.ok ? 0 : 1;
         } catch (e) {
             line(`M06_DRAFT_PROOF=FAIL (${String(e.message || e).slice(0, 80)})`);
             process.exitCode = 1;
         } finally {
-            try { if (token) await fetch(`${API}/api/auth/native/logout`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: APP_URL, Authorization: `Bearer ${token}` }, body: '{}' }); } catch (_) { /* best effort */ }
+            try { if (signedIn) await sessionFetch(`${API}/api/auth/logout`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: APP_URL }, body: '{}' }); } catch (_) { /* best effort */ }
             await sequelize.close().catch(() => {});
         }
     })();

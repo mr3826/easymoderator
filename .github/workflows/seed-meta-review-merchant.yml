@@ -21,6 +21,11 @@ on:
         required: false
         type: boolean
         default: false
+      skip_ci20_battery:
+        description: 'Skip the baked CI-20 verification battery (its native-token path is stale after mobile API scoping; seed itself still verifies)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: seed-meta-review-merchant
@@ -127,7 +132,7 @@ jobs:
           fingerprint: ${{ steps.ssh_host.outputs.fingerprint }}
           timeout: 300s
           command_timeout: 15m
-          envs: META_REVIEW_MERCHANT_PASSWORD,EXPECTED_SHA
+          envs: META_REVIEW_MERCHANT_PASSWORD,EXPECTED_SHA,PILOT_REVIEW_VERIFY
           script: |
             set -euo pipefail
             cd /opt/easymod
@@ -180,16 +185,22 @@ jobs:
               -e META_REVIEW_EXPECTED_DB_NAME=easymod_prod \
               -e META_REVIEW_SEED_CONFIRMATION=META-REVIEW-SEED \
               -e META_REVIEW_MERCHANT_PASSWORD="$META_REVIEW_MERCHANT_PASSWORD" \
+              -e PILOT_REVIEW_VERIFY="$PILOT_REVIEW_VERIFY" \
               backend node /app/src/scripts/seed-meta-review-merchant.js | tee "$OUTPUT"
             test -s "$OUTPUT"
             grep -Fx 'META_REVIEW_SEED=PASS' "$OUTPUT"
             grep -Fx 'AI_REPLY_MODE=MANUAL' "$OUTPUT"
             grep -Fx 'PRODUCT_GROUNDING=PASS' "$OUTPUT"
             grep -Fx 'META_DATA_SEEDED=NO' "$OUTPUT"
+            if [ "$PILOT_REVIEW_VERIFY" = 'false' ]; then
+              grep -Fx 'PILOT_REVIEW_VERIFY=SKIP' "$OUTPUT"
+              echo '==> baked CI-20 battery skipped (native-token path stale post mobile API scoping)'
+            fi
             echo '==> bounded Meta review seed completed'
         env:
           META_REVIEW_MERCHANT_PASSWORD: ${{ secrets.META_REVIEW_MERCHANT_PASSWORD }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          PILOT_REVIEW_VERIFY: ${{ inputs.skip_ci20_battery && 'false' || '' }}
 
       # M06 §8: opt-in bounded draft-lifecycle proof. Runs the marker-scoped
       # HTTP journey inside the already-deployed backend image (same digest
