@@ -50,6 +50,7 @@ import {
 import { OverrideControl } from "./OverrideControl";
 import { useChannelSettingsSSE } from "./useChannelSettingsSSE";
 import { useDialogFocus } from "../inbox/useDialogFocus";
+import { useDirtyUnloadGuard } from "@/app/lib/useDirtyUnloadGuard";
 
 type TabId = "reply" | "ai" | "orders" | "rules" | "advanced";
 
@@ -136,22 +137,58 @@ export default function ChannelDetail() {
     setConfirmingClosedHours(false);
   }, [hours]);
 
+  // Task 6 (B4): settings change on EVERY react-query refresh — the SSE hook
+  // above invalidates this key on channel_settings_changed / emergency_stop /
+  // ceiling events. The old effect re-seeded all four drafts unconditionally
+  // and clobbered unsaved edits. Each section now re-seeds only while it is
+  // CLEAN: its draft still equals the last value seeded from the server (the
+  // AISettingsForm isDirty JSON-compare pattern, per-section). A channelId
+  // change clears everything and forces a full re-seed.
+  const seedRef = useRef<{
+    channelId: string | undefined;
+    purposeLabel: string;
+    confidence: string;
+    greeting: string;
+    hours: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!settings) return;
-    setPurposeLabel(settings.purposeLabel ?? "");
-    setConfidenceDraft(
-      String(
+    const greetingValue: ChannelAutomationGreeting =
+      settings.overrides?.greeting ??
+      settings.effective?.greeting ?? { enabled: false, custom_text: "" };
+    const hoursValue = hoursToEditable(settings.businessHours as never);
+    const next = {
+      channelId,
+      purposeLabel: settings.purposeLabel ?? "",
+      confidence: String(
         settings.overrides?.confidence_threshold ??
           settings.effective?.confidence_threshold ??
           80,
       ),
+      greeting: JSON.stringify(greetingValue),
+      hours: JSON.stringify(hoursValue),
+    };
+    const prev = seedRef.current;
+    const reseedAll = !prev || prev.channelId !== channelId;
+    setPurposeLabel((cur) => (reseedAll || cur === prev?.purposeLabel ? next.purposeLabel : cur));
+    setConfidenceDraft((cur) => (reseedAll || cur === prev?.confidence ? next.confidence : cur));
+    setGreetingDraft((cur) =>
+      reseedAll || JSON.stringify(cur) === prev?.greeting ? greetingValue : cur,
     );
-    setGreetingDraft(
-      settings.overrides?.greeting ??
-        settings.effective?.greeting ?? { enabled: false, custom_text: "" },
-    );
-    setHours(hoursToEditable(settings.businessHours as never));
-  }, [settings]);
+    setHours((cur) => (reseedAll || JSON.stringify(cur) === prev?.hours ? hoursValue : cur));
+    seedRef.current = next;
+  }, [settings, channelId]);
+
+  // Task 6 (g): house dirty-navigation pattern (PoliciesTab precedent) — the
+  // guard applies to owners only; nobody else can dirty these drafts.
+  const anyDraftDirty =
+    seedRef.current !== null &&
+    (purposeLabel !== seedRef.current.purposeLabel ||
+      confidenceDraft !== seedRef.current.confidence ||
+      JSON.stringify(greetingDraft) !== seedRef.current.greeting ||
+      JSON.stringify(hours) !== seedRef.current.hours);
+  useDirtyUnloadGuard(anyDraftDirty && isOwner);
 
   const connection = useMetaChannelConnection();
   useDialogFocus(disconnectDialogRef, Boolean(connection.confirmDisconnect));

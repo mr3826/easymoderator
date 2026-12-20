@@ -24,7 +24,18 @@ import { MODE_LABEL_KEYS } from "./channelAutomation";
 const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
 
-export default function EmergencyStopCard() {
+export interface EmergencyStopCardProps {
+  /**
+   * Task 6 (B2): fired after a stop/resume mutation settles SUCCESSFULLY, so a
+   * hosting page that keeps its own copy of the settings can re-read it. The
+   * card's own cache invalidation stays the react-query sync mechanism; this
+   * is only for local (non-query) page state. Optional — existing hosts
+   * (channels overview) are unaffected.
+   */
+  onChanged?: () => void;
+}
+
+export default function EmergencyStopCard({ onChanged }: EmergencyStopCardProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const isOwner = authService.getCurrentShop()?.role?.toLowerCase() === "owner";
@@ -53,6 +64,7 @@ export default function EmergencyStopCard() {
       stayOpen(false);
       invalidate();
       toast.success(t("emergencyStop.activeTitle"));
+      onChanged?.();
     },
     onError: (error) =>
       toast.error(getErrorMessage(error, t("emergencyStop.errorStop"))),
@@ -67,6 +79,7 @@ export default function EmergencyStopCard() {
           ? t("emergencyStop.priorMode", { mode: t(MODE_LABEL_KEYS[result.prior_mode]) })
           : t("emergencyStop.resumeNote"),
       );
+      onChanged?.();
     },
     onError: (error) =>
       toast.error(getErrorMessage(error, t("emergencyStop.errorResume"))),

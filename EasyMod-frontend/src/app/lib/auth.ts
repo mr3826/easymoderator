@@ -326,6 +326,15 @@ export class AuthService {
       isAuthenticated: false,
       isLoading: false,
     });
+
+    // Task 6 (B6): switchShop/createShop invalidate ALL queries when the
+    // tenant changes; logout had no cache step at all, so shop data (AI
+    // settings, channels, conversations…) sat in the shared react-query
+    // singleton for the next account on this browser. clear() is the stronger
+    // end-of-session contract: the cache must be EMPTY, not merely stale.
+    // No import cycle risk — auth.ts already depends on queryClient.ts, which
+    // imports only @tanstack/react-query.
+    queryClient.clear();
   }
 
   // Utility methods

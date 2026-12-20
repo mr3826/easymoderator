@@ -415,6 +415,68 @@ describe('AISettingsForm', () => {
     });
   });
 
+  // Task 6 (B2): the host page re-reads server truth after the emergency-stop
+  // card settles. A CLEAN editor must adopt the new initialData (the MANUAL
+  // belt / resumed ceiling must surface)…
+  it('adopts new server data while the editor is clean', () => {
+    const v1 = { ...defaultSettings, automation_mode: 'DRAFT' } as ShopAISettings;
+    const v2 = {
+      ...defaultSettings,
+      automation_mode: 'AUTO',
+      auto_reply_enabled: true,
+    } as ShopAISettings;
+    const { rerender } = render(<AISettingsForm initialData={v1} onSave={mockOnSave} />);
+    expect(screen.getByTestId('ai-reply-mode-draft')).toHaveAttribute('aria-checked', 'true');
+
+    rerender(<AISettingsForm initialData={v2} onSave={mockOnSave} />);
+    expect(screen.getByTestId('ai-reply-mode-auto')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  // …while a DIRTY editor keeps every merchant field untouched (B4 half of the
+  // same bug: a background re-read must never clobber live edits).
+  it('never clobbers a dirty draft when new server data arrives', () => {
+    const v1 = { ...defaultSettings, automation_mode: 'DRAFT' } as ShopAISettings;
+    const { rerender } = render(<AISettingsForm initialData={v1} onSave={mockOnSave} />);
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '90' } });
+    fireEvent.click(screen.getByTestId('ai-reply-mode-draft'));
+
+    const v2 = {
+      ...defaultSettings,
+      automation_mode: 'MANUAL',
+      confidence_threshold: 60,
+    } as ShopAISettings;
+    rerender(<AISettingsForm initialData={v2} onSave={mockOnSave} />);
+
+    expect(screen.getByText('90%')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-reply-mode-draft')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  // Task 6 (g): house dirty-navigation pattern (PoliciesTab / DeliverySettings
+  // precedent) — beforeunload is attached iff the editor holds unsaved edits.
+  it('attaches the unload guard only while the editor is dirty', () => {
+    render(<AISettingsForm initialData={defaultSettings} onSave={mockOnSave} />);
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '85' } });
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+
+  it('detaches the unload guard after a successful save', async () => {
+    mockOnSave.mockResolvedValue({ ...defaultSettings, confidence_threshold: 85 });
+    render(<AISettingsForm initialData={defaultSettings} onSave={mockOnSave} />);
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '85' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+    await waitFor(() => expect(screen.getByText('Reply settings saved.')).toBeInTheDocument());
+
+    const after = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+  });
+
   it('updates cooldown minutes in handoff settings', async () => {
     render(<AISettingsForm {...defaultProps} initialData={defaultSettings} />);
     

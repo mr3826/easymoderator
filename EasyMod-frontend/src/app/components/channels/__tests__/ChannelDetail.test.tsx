@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import ChannelDetail from '@/app/components/channels/ChannelDetail';
 import { TOKEN_EXPIRY_WARNING_DAYS } from '@/app/components/channels/channelAutomation';
 import type { MetaChannel } from '@/api/domains/meta-channels';
@@ -108,8 +109,13 @@ const makeSettings = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+// Task 6: the harness keeps a handle on the QueryClient so tests can drive a
+// refetch exactly the way the SSE invalidation hook does.
+let lastClient: QueryClient | null = null;
+
 const renderDetail = () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  lastClient = client;
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/manage-shop/channels/c1']}>
@@ -503,5 +509,154 @@ describe('ChannelDetail', () => {
     const input = helper.querySelector('input')!;
     fireEvent.change(input, { target: { value: 'eid campaign 2026!' } });
     expect(helper).toHaveTextContent('https://m.me/page-1?ref=eidcampaign2026');
+  });
+
+  // Task 6 (B4): an SSE-triggered refetch (any new server copy) must NOT
+  // clobber a section the merchant is editing; clean sections DO re-seed.
+  it('preserves a dirty greeting draft across a settings refetch and re-seeds clean sections', async () => {
+    // The AI-tab editors render only for stored overrides — seed both so the
+    // draft inputs exist before the dirty/refetch dance.
+    const initial = makeSettings({
+      overrides: {
+        automation_mode: 'DRAFT',
+        confidence_threshold: 80,
+        greeting: { enabled: false, custom_text: '' },
+      },
+    });
+    const refetched = makeSettings({
+      overrides: {
+        automation_mode: 'DRAFT',
+        confidence_threshold: 65,
+        greeting: { enabled: true, custom_text: 'SERVER PUSHED GREETING' },
+      },
+      effective: {
+        ...makeSettings().effective,
+        confidence_threshold: 65,
+        greeting: { enabled: true, custom_text: 'SERVER PUSHED GREETING' },
+      },
+      purposeLabel: 'Koru flagship',
+    });
+    metaApi.getMetaChannelSettings
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(refetched);
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const textarea = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+    fireEvent.change(textarea, { target: { value: 'MY UNSAVED DRAFT' } });
+
+    // Exactly what useChannelSettingsSSE does on channel_settings_changed.
+    await act(async () => {
+      await lastClient!.invalidateQueries({ queryKey: ['channel-settings', 'c1'] });
+    });
+
+    // The dirty section survives…
+    expect(textarea).toHaveValue('MY UNSAVED DRAFT');
+    // …while the untouched confidence and purpose sections adopt the server
+    // copy (waitFor: the invalidate→refetch→re-seed chain settles on the next
+    // event-loop tick, as react-query notifies outside the act scope).
+    const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
+    await waitFor(() => expect(confidenceInput).toHaveValue(65));
+    expect(textarea).toHaveValue('MY UNSAVED DRAFT');
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+    expect(await screen.findByLabelText('Purpose label', { selector: 'input' })).toHaveValue('Koru flagship');
+  });
+
+  // Task 6 (d): a real i18n language switch re-renders through the actual
+  // react-i18next subscription; local draft state must survive the round-trip.
+  it('preserves dirty drafts across a changeLanguage round-trip (en → bn → en)', async () => {
+    const i18n = (await import('@/i18n')).default;
+    try {
+      metaApi.getMetaChannelSettings.mockResolvedValueOnce(
+        makeSettings({
+          overrides: {
+            automation_mode: 'DRAFT',
+            confidence_threshold: 80,
+            greeting: { enabled: false, custom_text: '' },
+          },
+        }),
+      );
+      renderDetail();
+      await screen.findByTestId('channel-effective-mode');
+      fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+      const textarea = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+      fireEvent.change(textarea, { target: { value: 'KEEP ACROSS LOCALES' } });
+
+      await act(async () => {
+        await i18n.changeLanguage('bn');
+      });
+      expect(i18n.language).toBe('bn');
+      expect(textarea).toHaveValue('KEEP ACROSS LOCALES');
+
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+      expect(textarea).toHaveValue('KEEP ACROSS LOCALES');
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
+  });
+
+  // Task 6 (e): a failed PATCH already keeps drafts + shows the error — pin
+  // it: no success path may fire and the draft must stay intact for retry.
+  it('retains drafts and shows an error (never a success) when the settings PATCH fails', async () => {
+    metaApi.updateMetaChannelSettings.mockRejectedValue({
+      type: 'CONFLICT',
+      statusCode: 409,
+      message: 'Only narrower modes are allowed.',
+      timestamp: new Date().toISOString(),
+    });
+    metaApi.getMetaChannelSettings.mockResolvedValueOnce(
+      makeSettings({
+        overrides: {
+          automation_mode: 'DRAFT',
+          confidence_threshold: 80,
+          greeting: { enabled: false, custom_text: '' },
+        },
+      }),
+    );
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+
+    const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
+    fireEvent.change(confidenceInput, { target: { value: '95' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').some((el) => el.textContent?.includes('Only narrower modes are allowed.'))).toBe(true);
+    });
+    // The draft stays for a retry, and no success toast is claimed.
+    expect(confidenceInput).toHaveValue(95);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  // Task 6 (g): house dirty-navigation pattern (PoliciesTab / DeliverySettings
+  // precedent): the beforeunload guard is attached iff an owner has live edits.
+  it('attaches the unload guard only while a section draft is dirty', async () => {
+    metaApi.getMetaChannelSettings.mockResolvedValueOnce(
+      makeSettings({
+        overrides: {
+          automation_mode: 'DRAFT',
+          confidence_threshold: 80,
+          greeting: { enabled: false, custom_text: '' },
+        },
+      }),
+    );
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const textarea = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+    fireEvent.change(textarea, { target: { value: 'dirty draft' } });
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
   });
 });

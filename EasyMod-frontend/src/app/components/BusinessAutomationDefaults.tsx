@@ -11,6 +11,7 @@ import { fadeUp } from "@/lib/motion";
 import { authService } from "../lib/auth";
 import AISettingsForm from "./AISettingsForm";
 import EmergencyStopCard from "./channels/EmergencyStopCard";
+import { useChannelSettingsSSE } from "./channels/useChannelSettingsSSE";
 import { MODE_LABEL_KEYS } from "./channels/channelAutomation";
 import { Claim } from "./claims/Claim";
 import { ClaimProvider } from "./claims/ClaimProvider";
@@ -74,6 +75,10 @@ export default function BusinessAutomationDefaults() {
   const [aiSettings, setAiSettings] = useState<ShopAISettings | null>(null);
   const [telegramStatus, setTelegramStatus] = useState<TelegramNotificationStatus | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  // Task 6 (B2): shop-scoped invalidation (emergency_stop_changed /
+  // ai_reply_mode_changed / channel_settings_changed) keeps every react-query
+  // reader on this page — the stop card above all — live without polling.
+  useChannelSettingsSSE();
 
   const load = useCallback(async () => {
     abortControllerRef.current = new AbortController();
@@ -136,6 +141,31 @@ export default function BusinessAutomationDefaults() {
     }
     return persisted;
   };
+
+  // Task 6 (B2) — single stop-state source, card→page half. Chosen design:
+  // the card's optional onChanged callback triggers a SILENT re-read of the
+  // page's local copy (the page already owns the guarded GET). This keeps one
+  // authority per consumer instead of re-plumbing the whole page onto a
+  // react-query observer: load()/handleSaveAISettings keep their abort-guarded
+  // local state, the card keeps its invalidation, and the SSE hook above covers
+  // every query-backed reader. Deliberately NOT load(): flipping isLoading
+  // would unmount the editor and clobber the merchant's in-flight draft. A
+  // failed reconcile is best-effort: the card's own success toast already
+  // reflects the write, and the server remains the authority on next save.
+  const reconcileAISettings = useCallback(async () => {
+    try {
+      const serverCopy = await apiClient.getShopAISettings();
+      if (!serverCopy || Object.keys(serverCopy).length === 0) return;
+      if (abortControllerRef.current?.signal.aborted) return;
+      setAiSettings((prev) => ({
+        ...serverCopy,
+        billing_ai_active: serverCopy.billing_ai_active ?? prev?.billing_ai_active,
+        billing_ai_state: serverCopy.billing_ai_state ?? prev?.billing_ai_state,
+      }));
+    } catch {
+      // Best-effort — see comment above.
+    }
+  }, []);
 
   // Write controls are OWNER-only (ADR-0013 §9, matches the server's
   // requireOwner). The server stays the authority; this is UX only.
@@ -290,9 +320,11 @@ export default function BusinessAutomationDefaults() {
                 </>
               )}
 
-              {/* Business-wide emergency stop (ADR-0013 §6) — same card as the channels overview. */}
+              {/* Business-wide emergency stop (ADR-0013 §6) — same card as the
+                  channels overview. Task 6 (B2): onChanged keeps the page's
+                  local stop copy in sync the moment a stop/resume settles. */}
               <div data-testid="emergency-stop-slot">
-                <EmergencyStopCard />
+                <EmergencyStopCard onChanged={reconcileAISettings} />
               </div>
             </div>
           </ClaimProvider>

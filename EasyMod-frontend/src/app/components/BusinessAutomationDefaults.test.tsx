@@ -2,14 +2,38 @@ import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import BusinessAutomationDefaults from './BusinessAutomationDefaults';
 
-// Resolve real English from en.json so assertions verify the actual (en-default)
-// copy, including the claim-registry text rendered through <Claim>.
+// Task 6 (d): the mock keeps a switchable language so a changeLanguage
+// round-trip (en → bn → en) plus a parent re-render is testable without the
+// real i18next singleton. Default stays 'en', so every existing assertion
+// reads the same copy it always did.
+const { testI18n } = vi.hoisted(() => {
+  let language = 'en';
+  return {
+    testI18n: {
+      get language() {
+        return language;
+      },
+      changeLanguage: (next: string) => {
+        language = next;
+        return Promise.resolve();
+      },
+    },
+  };
+});
+
+// Resolve real English from en.json (bn.json while switched) so assertions
+// verify the actual copy, including the claim-registry text rendered through
+// <Claim>.
 vi.mock('react-i18next', async () => {
   const en = (await import('@/i18n/locales/en.json')).default as Record<string, any>;
+  const bn = (await import('@/i18n/locales/bn.json')).default as Record<string, any>;
+  const lookup = (root: Record<string, any>, key: string) =>
+    key.split('.').reduce((o: any, k) => (o == null ? undefined : o[k]), root);
   const t = (key: string, opts?: any) => {
-    const v = key.split('.').reduce((o: any, k) => (o == null ? undefined : o[k]), en);
+    const v = lookup(testI18n.language === 'bn' ? bn : en, key) ?? lookup(en, key);
     if (typeof v !== 'string') return typeof opts === 'string' ? opts : key;
     if (opts && typeof opts === 'object') {
       return Object.entries(opts).reduce(
@@ -19,7 +43,12 @@ vi.mock('react-i18next', async () => {
     }
     return v;
   };
-  return { useTranslation: () => ({ t, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }) };
+  return {
+    useTranslation: () => ({
+      t,
+      i18n: { get language() { return testI18n.language; }, changeLanguage: testI18n.changeLanguage },
+    }),
+  };
 });
 
 const { mockGetShopAISettings, mockUpdateShopAISettings, mockGetTelegramStatus, mockGetCurrentShop } = vi.hoisted(() => ({
@@ -117,9 +146,18 @@ vi.mock('lucide-react', () => ({
 
 // The emergency stop card is a react-query consumer with its own dedicated
 // suite (channels/__tests__/EmergencyStopCard.test.tsx). Mock it here so the
-// page test stays focused on hosting the defaults form + the slot.
+// page test stays focused on hosting the defaults form + the slot. Task 6 (B2)
+// adds the card→page `onChanged` callback; the mock surfaces it as a button so
+// page tests can exercise the sync without duplicating the card's mutation
+// suite.
 vi.mock('./channels/EmergencyStopCard', () => ({
-  default: () => <div data-testid="emergency-stop-card-mock" />,
+  default: ({ onChanged }: { onChanged?: () => void }) => (
+    <div data-testid="emergency-stop-card-mock">
+      <button type="button" data-testid="mock-card-stop-changed" onClick={() => onChanged?.()}>
+        mock card settle
+      </button>
+    </div>
+  ),
 }));
 
 const mockAISettings = {
@@ -149,15 +187,25 @@ const STANDING = (overdue: boolean) => ({
   payUrl: 'https://app.easymoderator.test/subscription', claimId: 'billing.overdue_policy',
 });
 
-const renderPage = () =>
-  render(
+// Task 6 (B2): the page mounts useChannelSettingsSSE (a react-query consumer),
+// so the harness provides a QueryClient — the shopId mock yields null and the
+// hook stays inert; the provider only satisfies the context.
+const pageTree = (client: QueryClient) => (
+  <QueryClientProvider client={client}>
     <MemoryRouter>
       <BusinessAutomationDefaults />
-    </MemoryRouter>,
-  );
+    </MemoryRouter>
+  </QueryClientProvider>
+);
+
+const renderPage = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return { client, ...render(pageTree(client)) };
+};
 
 describe('BusinessAutomationDefaults', () => {
   beforeEach(() => {
+    testI18n.changeLanguage('en');
     mockGetShopAISettings.mockReset().mockResolvedValue(mockAISettings);
     mockGetTelegramStatus.mockReset().mockResolvedValue({ status: 'connected', connected: true });
     mockUpdateShopAISettings.mockReset().mockResolvedValue(mockAISettings);
@@ -421,6 +469,135 @@ describe('BusinessAutomationDefaults', () => {
     expect(screen.getByTestId('automation-settings-fieldset')).toBeDisabled();
     // The stop card itself stays usable so the owner can resume.
     expect(screen.getByTestId('emergency-stop-card-mock')).toBeInTheDocument();
+  });
+
+  // Task 6 (B2): the stop card and the page must share ONE stop truth. When
+  // the card's resume settles (onChanged), the page re-reads the server copy
+  // LIVE — no remount, no stale disabled fieldset.
+  it('resume via the stop card re-enables the editor without a remount', async () => {
+    mockGetShopAISettings.mockReset();
+    mockGetShopAISettings
+      .mockResolvedValueOnce({
+        ...mockAISettings,
+        automation_mode: 'MANUAL',
+        emergency_stop: {
+          active: true,
+          at: '2026-12-20T00:00:00.000Z',
+          by: 'user-1',
+          source: 'merchant',
+          prior_mode: 'DRAFT',
+        },
+      }) // mount load: stop active → fieldset disabled
+      .mockResolvedValueOnce({
+        ...mockAISettings,
+        emergency_stop: { active: false, at: null, by: null, source: null, prior_mode: null },
+      }); // card resume settles → page re-read: stop gone
+    renderPage();
+
+    const fieldset = await screen.findByTestId('automation-settings-fieldset');
+    expect(fieldset).toBeDisabled();
+    expect(screen.getByTestId('automation-emergency-stop-notice')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('mock-card-stop-changed'));
+
+    // waitFor: under load the fieldset attribute clears in the page re-render
+    // while the form's clean-adoption effect flushes one render later.
+    await waitFor(() => {
+      expect(fieldset).not.toBeDisabled();
+      expect(screen.queryByTestId('automation-emergency-stop-notice')).not.toBeInTheDocument();
+      expect(screen.getByTestId('ai-reply-mode-draft')).toHaveAttribute('aria-checked', 'true');
+    });
+    // Same DOM node proves the form re-adopted server truth without remounting.
+    expect(screen.getByTestId('automation-settings-fieldset')).toBe(fieldset);
+    expect(mockGetShopAISettings).toHaveBeenCalledTimes(2);
+  });
+
+  // Task 6 (B2): engaging via the card writes the MANUAL belt server-side; the
+  // page must show that truth — disabled editor, notice, MANUAL pill AND (a
+  // clean editor) the MANUAL mode selected — after the card settles.
+  it('engage via the stop card disables the editor and shows the MANUAL belt from the server copy', async () => {
+    mockGetShopAISettings.mockReset();
+    mockGetShopAISettings
+      .mockResolvedValueOnce({ ...mockAISettings, automation_mode: 'AUTO', auto_reply_enabled: true })
+      .mockResolvedValueOnce({
+        ...mockAISettings,
+        automation_mode: 'MANUAL',
+        auto_reply_enabled: false,
+        emergency_stop: {
+          active: true,
+          at: '2026-12-21T00:00:00.000Z',
+          by: 'user-1',
+          source: 'merchant',
+          prior_mode: 'AUTO',
+        },
+      });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ai-reply-mode-auto')).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.getByTestId('automation-settings-fieldset')).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('mock-card-stop-changed'));
+
+    // waitFor covers the adoption effect flushing one render after the page
+    // state update that disables the fieldset.
+    await waitFor(() => {
+      expect(screen.getByTestId('automation-settings-fieldset')).toBeDisabled();
+      expect(screen.getByTestId('automation-emergency-stop-notice')).toBeInTheDocument();
+      expect(screen.getByText(/Mode: Manual replies only/i)).toBeInTheDocument();
+      // A clean editor adopts the server's MANUAL belt.
+      expect(screen.getByTestId('ai-reply-mode-manual')).toHaveAttribute('aria-checked', 'true');
+    });
+    expect(mockGetShopAISettings).toHaveBeenCalledTimes(2);
+  });
+
+  // Task 6 (B2) dirty half: a live merchant edit must survive the re-read —
+  // only the stop-derived state (disabling, pill, notice) follows the server.
+  it('an incoming stop keeps dirty editor fields untouched while the stop state follows the server', async () => {
+    mockGetShopAISettings.mockReset();
+    mockGetShopAISettings
+      .mockResolvedValueOnce({ ...mockAISettings, automation_mode: 'AUTO', auto_reply_enabled: true })
+      .mockResolvedValueOnce({
+        ...mockAISettings,
+        automation_mode: 'MANUAL',
+        auto_reply_enabled: false,
+        emergency_stop: {
+          active: true,
+          at: '2026-12-21T00:00:00.000Z',
+          by: 'user-1',
+          source: 'merchant',
+          prior_mode: 'AUTO',
+        },
+      });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ai-reply-mode')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '95' } }); // dirty edit
+    fireEvent.click(screen.getByTestId('mock-card-stop-changed'));
+
+    await waitFor(() => expect(screen.getByTestId('automation-settings-fieldset')).toBeDisabled());
+    // The dirty field survives…
+    expect(screen.getByText('95%')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-reply-mode-auto')).toHaveAttribute('aria-checked', 'true');
+    // …while the server truth shows through the page-level state.
+    expect(screen.getByText(/Mode: Manual replies only/i)).toBeInTheDocument();
+    expect(screen.getByTestId('automation-emergency-stop-notice')).toBeInTheDocument();
+  });
+
+  // Task 6 (d): a changeLanguage re-render must not lose dirty drafts.
+  it('preserves dirty drafts across a changeLanguage round-trip (en → bn → en)', async () => {
+    const view = renderPage();
+    await waitFor(() => expect(screen.getByTestId('ai-reply-mode')).toBeInTheDocument());
+    const textarea = screen.getByLabelText('First customer message reply');
+    fireEvent.change(textarea, { target: { value: 'UNSAVED DRAFT TEXT' } });
+    fireEvent.click(screen.getByTestId('ai-reply-mode-auto'));
+
+    testI18n.changeLanguage('bn');
+    view.rerender(pageTree(view.client));
+    expect(screen.getByDisplayValue('UNSAVED DRAFT TEXT')).toBeInTheDocument();
+
+    testI18n.changeLanguage('en');
+    view.rerender(pageTree(view.client));
+    expect(screen.getByDisplayValue('UNSAVED DRAFT TEXT')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-reply-mode-auto')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('shows a read-only notice for non-owners and disables writes', async () => {
