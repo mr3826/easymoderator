@@ -227,8 +227,31 @@ node EasyMod-backend/scripts/release-window-plan.js \
   --candidate <full-main-sha> \
   --floor-backend sha256:<qualified-floor-be> --floor-frontend sha256:<qualified-floor-fe> \
   --ssh-target ubuntu@<host> --ssh-key ~/.ssh/easymod_oci_deploy \
-  --owner <agent-id> [--claim-lease]
+  --owner <agent-id> [--window <window-id>] \
+  [--check-only | --claim-lease [--takeover-stale] | --release-lease]
 ```
+
+FU-M06-01 (closed 2026-12-20): boolean flags are now parsed into the fields
+the code actually reads, unknown/malformed/repeated flags exit 2 before any
+host or GitHub adapter exists, and the three modes are mutually exclusive.
+`--check-only` is strictly read-only — it never pulls probe images, never
+touches the lease or the gate, and lists what it could not prove under
+`incomplete_evidence` instead of pretending. `--claim-lease` runs the full
+preflight first and refuses to claim while ANY blocker (including an
+unreadable gate state or a competing run) is open; the claim itself is one
+`flock`-guarded compare-and-create (temp file + rename) and the planner then
+re-reads `/opt/easymod/.deploy-lease.json` to verify what the host actually
+persisted. `--release-lease` needs only `--owner` plus the exact window
+identity (`--window`, or the leading 12 chars of `--candidate`): it never
+requalifies the candidate, so a failed deployment can always release its OWN
+lease after main has moved; owner AND window must both match in the same
+locked compare-and-remove, otherwise the lease is KEPT. A stale lease is
+never silently taken over — after confirming no live run, opt in explicitly
+with `--takeover-stale` (age is re-checked under the lock). A corrupt lease
+is always refused: inspect it, confirm no live run, and remove it out of
+band — the planner will not delete what it cannot attribute. Exit codes:
+0 clean plan, 1 blockers, 2 argument/usage contract violated (writes were
+impossible), 3 crash.
 
 It verifies: candidate == main tip; exact-SHA qualification lanes + Security
 Scan; candidate `:sha` tags resolve to arm64 images whose revision labels
