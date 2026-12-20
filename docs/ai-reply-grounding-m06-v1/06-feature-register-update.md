@@ -1,0 +1,22 @@
+# 06 · Feature-register update (merge-ready rows)
+
+| Capability | Merchant benefit | Authority / mode | Baseline → now | Evidence | Deploy | Runtime proof | Limitation | Next owner |
+|---|---|---|---|---|---|---|---|---|
+| Regenerate holds a **true draft**: 201 `DRAFT_READY`, `provider_message_id:null`, never delivered | "Regenerate" can no longer silently send or claim a provider id | Draft-only regeneration path, HTTP merchant surface | M05: partially held / INTERNAL_ERROR polish items → M06: guards + commit fences + canonical 409 `DRAFT_SUPERSEDED` | `m06-regenerate-guards.test.js`, races 9/9, meta-e2e T10 | `c7a0aee3` | see 05 | — | — |
+| Consent fail-closed (STOP/opt-out, handoff, emergency stop) on worker + controller + regenerate | Silence is preserved under uncertainty; unknown ≠ permission | All AI reply surfaces; deployed config stays MANUAL/automation-OFF | ~2 keyword gaps + swallowed retryable errors → exact full-turn set + durable reads + BullMQ retry | `m06-opt-out-phrases.test.js`, `message-worker.r1-safety.test.js`, `m06-controller-grounding-safety.test.js` | `c7a0aee3` | `AI_REPLY_MODE=MANUAL` re-asserted at seed | webchat exempt from durable Meta consent per legacy doctrine (no web auto-send) | — |
+| Variant truth: composite attribute matching, honest unavailability, distinct backorder label | "black 32" never answered as Blue/32; no false "we sell it" / false "we don't" | AI reply grounding layer | first-match/silent-fallback → one-eligible-variant rule + `EXPLICIT_UNAVAILABLE` | `m06-variant-truth.test.js`, `m06-router-variant-truth.test.js`, T04 | `c7a0aee3` | — | single-attribute checkout selector still first-match (pre-existing; fail-closed-on-ambiguity logged minor) | product engine |
+| Outbound gate now covers **exchange/return** claims (F-11) | Fabricated "7-day no-questions" promises are held pre-send | Grounding gate | delivery-only authority → delivery + exchange/return, noun-scoped | `m06-exchange-policy.test.js` (12), grounding regression 324/324 | `c7a0aee3` | — | exchange assertion needs policy-backed wording, else held (fail-safe) | — |
+| Exclusion truth (F-10) | "Jacket বাদ দিয়ে" no longer hides the product the merchant does sell | Context/search lanes | whole-message quote scope → noun-scoped | `m06-exclusion-scope.test.js` | `c7a0aee3` | — | partial-name exclusion in search stays fail-closed by design (WS-C M4) | — |
+| Shared-history projection | Quoted/older answers ground on eligible history only, correctly scoped | worker + regenerate + ingest | ad hoc eligibility → canonical helper, real columns, bounded scan | `m06-history-projection.test.js` (22) | `c7a0aee3` | — | legacy SENT-with-only-external_id rows not provider-confirmed (canonical predicate) | — |
+| Inbox isolation (R7 frontend) | One thread's failure can no longer wipe/refresh another's draft UI | Merchant web app | cross-thread status/toast/reload → originating-scope | `M06InboxIsolation.test.tsx` (10), `M06ProductCards.test.tsx` (7), Playwright 46/46 | FE `def9e48b…` | — | 409-regenerate relies on SSE for thread refresh (deferred minor) | — |
+
+## Follow-up register (opened by M06, not in M06 scope)
+
+| ID | Item | Owner | Status |
+|---|---|---|---|
+| FU-M06-01 | `release-window-plan.js` `parseArgs` camelCase bug — `--claim-lease`/`--check-only`/`--release-lease` silently inert | release tooling | open; M06 worked around with manually-written lease in exact tool format |
+| FU-M06-02 | Baked CI-20 battery in `seed-meta-review-merchant.js` (and `pilot-review-shop-verification.js`) still uses the native token path, now 403-walled by mobile API scoping | M09 tooling | open; seed workflow gained opt-in `skip_ci20_battery`; battery must migrate to web session like the M06 proof |
+| FU-M06-03 | Backorder order confirmation lacks customer-facing pre-order wording (review Important #7 ruling) | order-flow | open; reply-layer label exists; path not live (automation OFF) |
+| FU-M06-04 | `m05-inbox-integration` INB-03 reads unset `REDIS_PORT` → fixed 6379 (no listener); fails full-lane, passes with correct port | integration lane | documented pre-existing; not edited in M06 |
+| FU-M06-05 | Frontend unit-lane flake hygiene (`AutomationGuardrails.test.tsx:267` load flake forced one stage-2 re-dispatch) | frontend | open since pilot-launch-closure-20261208 |
+| FU-M06-06 | Worker-path onboarding DRAFT window (declined-to-judge #2) | worker owner | open, low priority (automation OFF) |
