@@ -185,10 +185,12 @@ export default function AISettingsForm({ initialData, onSave, telegramStatus = n
         // ceiling for up to the 5-min queryClient staleTime. This is the single
         // invalidation owner for the save flow; the parent owns the state
         // re-read (B3).
-        await queryClient.invalidateQueries({ queryKey: ["shop-ai-settings"] });
-        await queryClient.invalidateQueries({ queryKey: ["channels"] });
-        await queryClient.invalidateQueries({ queryKey: ["channel-settings"] });
-        await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["shop-ai-settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["channels"] }),
+          queryClient.invalidateQueries({ queryKey: ["channel-settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["conversations"] }),
+        ]);
       } catch {
         // A cache refresh failure must not turn a successful settings write into an error.
       }

@@ -301,6 +301,53 @@ describe('BusinessAutomationDefaults', () => {
     expect(screen.getByTestId('automation-billing-paused')).toHaveAttribute('data-overdue', 'true');
   });
 
+  // Task 5 review (Important-1): the echo and the re-read must DIFFER here —
+  // a "fire the GET but render the echo" implementation would pass every
+  // same-value test. The server copy (MANUAL + emergency stop active) is what
+  // the page must adopt; the echo's false AUTO must never surface.
+  it('renders the server re-read copy when it diverges from the PUT echo', async () => {
+    const serverTruth = {
+      ...mockAISettings,
+      automation_mode: 'MANUAL',
+      auto_reply_enabled: false,
+      billing_ai_state: 'blocked',
+      billing_ai_active: false,
+      emergency_stop: {
+        active: true,
+        at: '2026-12-21T00:00:00.000Z',
+        by: 'user-9',
+        source: 'ops',
+        prior_mode: 'AUTO',
+      },
+    };
+    mockGetShopAISettings.mockReset();
+    mockGetShopAISettings
+      .mockResolvedValueOnce({ ...mockAISettings, billing_ai_state: 'blocked', billing_ai_active: false }) // mount load (no stop)
+      .mockResolvedValueOnce(serverTruth); // post-save re-read: server is MANUAL, stop active
+    mockUseBillingStanding.mockReturnValue({ data: STANDING(true), isPending: false, isError: false });
+    // The echo claims the AUTO write landed and carries no billing/stop fields.
+    mockUpdateShopAISettings.mockResolvedValue({ ...mockAISettings, automation_mode: 'AUTO', auto_reply_enabled: true });
+    renderPage();
+    await screen.findByTestId('automation-billing-paused');
+
+    fireEvent.click(screen.getByTestId('ai-reply-mode-auto'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Reply settings saved.')).toBeInTheDocument();
+    });
+    // Pill + state come from the server copy, not the echo: MANUAL, and the
+    // emergency-stop notice/disabled fieldset the echo never mentioned appear.
+    expect(screen.getByText(/Mode: Manual replies only/i)).toBeInTheDocument();
+    expect(screen.getByTestId('automation-emergency-stop-notice')).toBeInTheDocument();
+    expect(screen.getByTestId('automation-settings-fieldset')).toBeDisabled();
+    // Billing tri-state stays honest across the adoption, and the write itself
+    // still reads as successful.
+    expect(screen.getByTestId('automation-billing-paused')).toHaveAttribute('data-overdue', 'true');
+    expect(screen.queryByText(/refresh failed/i)).not.toBeInTheDocument();
+    expect(mockGetShopAISettings).toHaveBeenCalledTimes(2);
+  });
+
   // Task 5 (B3) fallback half: if the post-save re-read fails, the page keeps
   // the echo-adopted state (plus preserved billing fields) — a refresh failure
   // must never turn a successful write into a visible failure.

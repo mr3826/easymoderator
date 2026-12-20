@@ -127,11 +127,13 @@ export default function BusinessAutomationDefaults() {
     } catch {
       // Re-read failed — the echo fallback above already reflects the write.
     }
-    setAiSettings({
-      ...persisted,
-      billing_ai_active: persisted.billing_ai_active ?? aiSettings?.billing_ai_active,
-      billing_ai_state: persisted.billing_ai_state ?? aiSettings?.billing_ai_state,
-    });
+    if (!abortControllerRef.current?.signal.aborted) {
+      setAiSettings({
+        ...persisted,
+        billing_ai_active: persisted.billing_ai_active ?? aiSettings?.billing_ai_active,
+        billing_ai_state: persisted.billing_ai_state ?? aiSettings?.billing_ai_state,
+      });
+    }
     return persisted;
   };
 
