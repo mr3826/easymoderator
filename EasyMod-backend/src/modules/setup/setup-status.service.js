@@ -94,7 +94,9 @@ const TASK_DEFINITIONS = Object.freeze({
         title: 'Configure AI reply settings',
         description: 'Keep AI replies in draft mode with a confidence threshold until the shop is ready for automation.',
         ctaLabel: 'Review AI settings',
-        href: '/manage-shop/business-info',
+        // Chat consolidation (A5): AI reply settings live under the standalone
+        // Chat Settings group at /manage-shop/automation.
+        href: '/manage-shop/automation',
     },
 });
 

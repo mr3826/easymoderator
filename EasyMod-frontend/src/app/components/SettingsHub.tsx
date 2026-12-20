@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Building2, MessagesSquare, Bot, Truck, CreditCard, ChevronRight, Bell, BookOpen, ShoppingBag } from "lucide-react";
+import { Building2, Truck, CreditCard, ChevronRight, Bell, BookOpen, ShoppingBag } from "lucide-react";
 import { PageHeader } from "./dashboard/PageHeader";
 
 const FOCUS_RING =
@@ -13,18 +13,9 @@ const items = [
     path: '/manage-shop/business-info',
     icon: Building2,
   },
-  {
-    nameKey: 'manageShop.hub.channels.name',
-    descKey: 'manageShop.hub.channels.desc',
-    path: '/manage-shop/channels',
-    icon: MessagesSquare,
-  },
-  {
-    nameKey: 'manageShop.hub.automation.name',
-    descKey: 'manageShop.hub.automation.desc',
-    path: '/manage-shop/automation',
-    icon: Bot,
-  },
+  // Chat consolidation (A5): the Channels and Automation tiles moved out of
+  // the Business hub into the standalone "Chat Settings" rail group — the hub
+  // is business configuration only. The URLs are unchanged.
   {
     nameKey: 'manageShop.hub.deliverySettings.name',
     descKey: 'manageShop.hub.deliverySettings.desc',

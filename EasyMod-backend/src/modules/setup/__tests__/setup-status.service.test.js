@@ -163,6 +163,10 @@ describe('setup-status.service', () => {
             status: 'complete',
             warnings: [],
             meta: { automationMode: 'MANUAL' },
+            // Consolidation A5: the AI-settings task CTA must land on the
+            // automation page (chat affordances no longer live under
+            // business-info). Presence pin for the href rewrite in Task 3.
+            href: '/manage-shop/automation',
         });
     });
 

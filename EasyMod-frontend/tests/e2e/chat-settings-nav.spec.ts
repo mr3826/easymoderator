@@ -8,8 +8,9 @@
  * redirect with the new destination active. Mobile bottom bar composition is
  * unchanged (never 7). EN + BN. Allowlist+abort discipline is the same as
  * shell-guardrails.spec.ts — a chrome change that invents backend calls fails
- * here. Cross-task note: SettingsHub tile + Profile-tab bot-link ABSENCE pins
- * belong to Task 3 and are deliberately NOT asserted here.
+ * here. Task 3 (A5) pins now carried here as well: the Settings hub and the
+ * Profile tab have ZERO chat setup actions, and the onboarding note directs
+ * owners to Chat Settings (not Business Settings) for Draft/Auto.
  */
 import { test, expect, type Page, type Route } from '@playwright/test';
 
@@ -130,6 +131,15 @@ async function setupRoutes(page: Page, setupStatus: unknown = completeSetupStatu
         if (path === '/api/notifications/in-app') return route.fulfill({ json: json([]) });
         if (path === '/api/notifications/telegram') return route.fulfill({ json: json({ connected: false }) });
         if (path === '/api/shop/ai-settings' && method === 'GET') return route.fulfill({ json: json({ aiReplyMode: 'MANUAL' }) });
+        if (path === '/api/shop/business-info' && method === 'GET') {
+            // Task 3 pins mount the Business workspace Profile tab: an honest
+            // minimal profile payload so the tab renders (not the empty-array
+            // fallthrough below, which would starve it).
+            return route.fulfill({ json: json({ businessInfo: {
+                shopName: 'My BD Shop', phone: '01700000000', address: 'Dhaka',
+                openingHours: '9am-6pm', additionalInfo: '', socialLinks: {},
+            }, shop: mockShop }) });
+        }
         if (path === '/api/conversation' && method === 'GET') {
             return route.fulfill({ json: json({ conversations: [], ai_reply_mode: 'MANUAL', pagination: { total: 0, page: 1, pageSize: 50, totalPages: 1 } }) });
         }
@@ -345,5 +355,50 @@ test('S02 first-time setup + zero Pages + Storefront off: Chat Settings still di
     const chip = page.getByTestId('ai-status-chip');
     await expect(chip).toHaveAttribute('data-state', 'notConnected');
     await expect(chip).toHaveAttribute('href', '/manage-shop/channels');
+    expect(state.unexpected).toEqual([]);
+});
+
+// ── Task 3 (A5) deferred pins: chat affordances are GONE from hub + Profile ──
+
+test('A5 hub: Settings hub carries no chat setup actions (seven tiles, neither chat href)', async ({ page }) => {
+    const state = await setupRoutes(page);
+    await loginAndGo(page);
+    await page.goto('/manage-shop');
+    // The rail keeps the Chat Settings destination; the hub CONTENT must not.
+    // Scoping to main() is the point — an unscoped href query would hit the
+    // rail link and pass for the wrong reason.
+    const main = page.locator('main');
+    await expect(main.getByRole('link', { name: /Business Info/ })).toBeVisible();
+    await expect(main.getByRole('link')).toHaveCount(7);
+    await expect(main.locator('a[href="/manage-shop/channels"]')).toHaveCount(0);
+    await expect(main.locator('a[href="/manage-shop/automation"]')).toHaveCount(0);
+    // The storefront tile is untouched here (Task 7 owns it).
+    await expect(main.getByRole('link', { name: /Shopping page/ })).toHaveCount(1);
+    expect(state.unexpected).toEqual([]);
+});
+
+test('A5 profile: Business workspace Profile tab shows no bot deep-link', async ({ page }) => {
+    const state = await setupRoutes(page);
+    await loginAndGo(page);
+    await page.goto('/manage-shop/business-info');
+    await expect(page.getByTestId('profile-save')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('business-info-automation-link')).toHaveCount(0);
+    await expect(page.locator('main a[href="/manage-shop/automation"]')).toHaveCount(0);
+    expect(state.unexpected).toEqual([]);
+});
+
+test('A5 onboarding: the Draft/Auto note points at Chat Settings, not Business Settings', async ({ page }) => {
+    // Started flag → the in-progress setup list renders the note section.
+    await page.addInitScript(() => {
+        window.localStorage.setItem('easymod:business-setup:shop-1:started', '1');
+        window.localStorage.setItem('easymod:business-setup:default:started', '1');
+    });
+    const state = await setupRoutes(page, incompleteSetupStatus);
+    await loginAndGo(page);
+    await expect(page.getByText('Manual mode is recommended')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/choose Draft or Auto from Chat Settings/)).toBeVisible();
+    // Case-sensitive: the rail's "Business settings" group must not be confused
+    // with the retired onboarding copy.
+    await expect(page.getByText(/from Business Settings/)).toHaveCount(0);
     expect(state.unexpected).toEqual([]);
 });

@@ -639,12 +639,15 @@ function badgeFor(channelId: string) {
 // Business profile / defaults split
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('business profile has no AI controls and links to automation defaults', async ({ page }) => {
+test('business profile shows no bot deep-link and no AI controls (chat affordances consolidated)', async ({ page }) => {
   const state = freshState();
   await setupRoutes(page, state);
   await loginAndGo(page, '/manage-shop/business-info');
 
-  await expect(page.getByTestId('business-info-automation-link')).toBeVisible();
+  // Task 3: the automation deep-link left the profile entirely — the profile
+  // page is business facts only; chat setup lives in the Chat Settings group.
+  await expect(page.getByTestId('business-info-automation-link')).toHaveCount(0);
+  await expect(page.locator('a[href="/manage-shop/automation"]')).toHaveCount(0);
   await expect(page.getByTestId('ai-reply-mode')).toHaveCount(0);
   await expect(page.getByText('Save Reply Settings', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/AI is replying/)).toHaveCount(0);

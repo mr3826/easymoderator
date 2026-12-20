@@ -1738,7 +1738,7 @@
       },
       "missingPrefix": "বাকি:",
       "nextStep": "এখান থেকে শুরু করুন",
-      "noteBody": "নতুন ব্যবসায় EasyModerator ম্যানুয়াল মোডে শুরু হয়। আসল কাস্টমার প্রশ্ন পর্যালোচনা করার পর Business Settings থেকে Draft বা Auto বেছে নিন।",
+      "noteBody": "নতুন ব্যবসায় EasyModerator ম্যানুয়াল মোডে শুরু হয়। আসল কাস্টমার প্রশ্ন পর্যালোচনা করার পর চ্যাট সেটিংস থেকে Draft বা Auto বেছে নিন।",
       "noteTitle": "ম্যানুয়াল মোডে শুরু করা নিরাপদ",
       "progress": "{{total}}টির মধ্যে {{completed}}টি সম্পন্ন",
       "progressAlmostReady": "আপনার ব্যবসা প্রায় প্রস্তুত।",
@@ -2914,11 +2914,6 @@
       "additionalInfoHelp": "Customer ask করলে reply assistant এই তথ্য ব্যবহার করতে পারে।",
       "additionalInfoPlaceholder": "EasyModerator reply-তে ব্যবহার করবে এমন shop facts, policy, sizing note, warranty rule বা tone guidance লিখুন।",
       "address": "ঠিকানা",
-      "automationLink": {
-        "cta": "Automation defaults খুলুন",
-        "desc": "Reply mode ও greeting এখন ব্যবসার automation পেজে।",
-        "title": "অটোমেশন ডিফল্ট"
-      },
       "city": "শহর",
       "email": "ইমেইল",
       "emailHelp": "শুধু ক্রেতার যোগাযোগের জন্য। এটি আপনার লগইন পরিবর্তন করে না এবং সাইন-ইনে ব্যবহৃত হয় না।",

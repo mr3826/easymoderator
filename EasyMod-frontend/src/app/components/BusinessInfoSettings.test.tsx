@@ -155,16 +155,16 @@ describe('BusinessInfoSettings', () => {
     expect(document.querySelector('input[type="range"]')).toBeNull();
   });
 
-  it('links to the business automation defaults page', async () => {
+  it('renders no automation deep-link (chat affordances consolidated out of the hub)', async () => {
     await renderComponent();
 
     await waitFor(() => {
-      expect(screen.getByTestId('business-info-automation-link')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('Test Shop')).toBeInTheDocument();
     });
-    expect(screen.getByTestId('business-info-automation-link')).toHaveAttribute(
-      'href',
-      '/manage-shop/automation',
-    );
+    // Task 3 absence pin for the legacy (unrouted) shell: the bot link block is
+    // gone, so nothing here may point at /manage-shop/automation.
+    expect(screen.queryByTestId('business-info-automation-link')).toBeNull();
+    expect(document.querySelector('a[href="/manage-shop/automation"]')).toBeNull();
   });
 
   // ── Dirty-state tracking ────────────────────────────────────────────────

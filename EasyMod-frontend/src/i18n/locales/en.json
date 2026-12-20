@@ -1738,7 +1738,7 @@
       },
       "missingPrefix": "Missing:",
       "nextStep": "Start here",
-      "noteBody": "EasyModerator starts new businesses in Manual mode. Review real customer questions and choose Draft or Auto from Business Settings only when you are ready.",
+      "noteBody": "EasyModerator starts new businesses in Manual mode. Review real customer questions and choose Draft or Auto from Chat Settings only when you are ready.",
       "noteTitle": "Manual mode is recommended",
       "progress": "{{completed}} of {{total}} complete",
       "progressAlmostReady": "Your business is almost ready.",
@@ -2914,11 +2914,6 @@
       "additionalInfoHelp": "Saved here can be used by the reply assistant when customers ask.",
       "additionalInfoPlaceholder": "Add any shop facts, policies, sizing notes, warranty rules, or tone guidance EasyModerator should use in replies.",
       "address": "Address",
-      "automationLink": {
-        "cta": "Open automation defaults",
-        "desc": "Reply mode and greeting now live on the business automation page.",
-        "title": "Automation defaults"
-      },
       "city": "City",
       "email": "Email",
       "emailHelp": "Customer-facing contact only. This does not change your login and is never used for sign-in.",

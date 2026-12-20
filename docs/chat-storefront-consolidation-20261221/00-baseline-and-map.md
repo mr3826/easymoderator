@@ -47,17 +47,17 @@ Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
 
 | Aspect | Before (this baseline) | After (template — Tasks 2-7) |
 |---|---|---|
-| Mounted component | `SettingsHub.tsx` via `ManageShop.tsx` Outlet (routes.ts L216-219: index → SettingsHub) | |
-| API + react-query key | none — static `<Link>` tiles only | |
-| Server auth | n/a (no fetch) | |
-| Runtime consumers | rail `nav.settings` title fallback (DashboardLayout L131); hub tiles are the settings IA | |
-| Tests pinning it | no dedicated unit test found for SettingsHub; tile paths exercised indirectly via per-destination specs (see 2.2-2.5) | |
+| Mounted component | `SettingsHub.tsx` via `ManageShop.tsx` Outlet (routes.ts L216-219: index → SettingsHub) | **Task 3:** hub is **7 tiles** — tile2 channels + tile3 automation deleted (chat affordances moved to the Chat Settings rail group); tile6 storefront untouched (Task 7 owns it) |
+| API + react-query key | none — static `<Link>` tiles only | unchanged |
+| Server auth | n/a (no fetch) | unchanged |
+| Runtime consumers | rail `nav.settings` title fallback (DashboardLayout L131); hub tiles are the settings IA | unchanged — URLs preserved; `manageShop.hub.{channels,automation}.*` locale entries left unused-but-in-place (surgical) |
+| Tests pinning it | no dedicated unit test found for SettingsHub; tile paths exercised indirectly via per-destination specs (see 2.2-2.5) | **Task 3:** NEW `src/app/components/__tests__/SettingsHub.test.tsx` (7 tiles, no chat hrefs, storefront kept) + e2e `chat-settings-nav.spec.ts` A5 hub absence pin (scoped to `main`) |
 
 ### 2.2 `/manage-shop/business-info`
 
 | Aspect | Before | After (template) |
 |---|---|---|
-| Mounted component | `business-faq/BusinessFaqWorkspace.tsx` (routes.ts L220), 3 tabs Profile/FAQs/Policies; **Profile is the default tab**; `ProfileTab.tsx` holds the bot link L627-644 → `/manage-shop/automation` | |
+| Mounted component | `business-faq/BusinessFaqWorkspace.tsx` (routes.ts L220), 3 tabs Profile/FAQs/Policies; **Profile is the default tab**; `ProfileTab.tsx` holds the bot link L627-644 → `/manage-shop/automation` | **Task 3:** bot link block DELETED from `ProfileTab.tsx` (supersedes FAQ-redesign P11); legacy `BusinessInfoSettings.tsx` copy deleted too; `manageShop.businessInfo.automationLink.{cta,desc,title}` removed from BOTH locales — Profile carries zero chat affordances |
 | API + react-query key | `GET/PUT /api/shop/business-info` (`src/api/domains/shop.ts` L28-36) via `apiClient.getShopBusinessInfo/updateShopBusinessInfo`; direct await + local state — **no react-query key** (ProfileTab L182, L295) | |
 | Server auth | `modules/shop/shop.routes.js` L71 GET: blanket `authenticate`; L74 PUT: `verifyShopAccess`, `requireOwner`, `shopBusinessInfoValidator` | |
 | Runtime consumers | rail `nav.businessInfo` (DashboardLayout L86); hub tile1 (SettingsHub L10-15); setup-status task **`shop_profile`** `href: '/manage-shop/business-info'` (`modules/setup/setup-status.service.js` L18/L81-85) | |
@@ -141,8 +141,16 @@ is `authenticate`-only (`setup.routes.js` L9, L11). **Stale server pointers (thi
 
 - `connect_channel` → `href: '/manage-shop/chat-settings'` (L79) — legacy path that only works via the
   redirect at routes.ts L224; should point at the consolidated channel surface.
+  **After (Task 3): UNCHANGED** — the redirect is preserved and working; rewriting this href is
+  deferred (flagged, not silently touched).
 - `ai_settings` → `href: '/manage-shop/business-info'` (L97) — stale; the automation surface is
   `/manage-shop/automation` (BusinessAutomationDefaults).
+  **After (Task 3): REWRITTEN to `'/manage-shop/automation'`** (`setup-status.service.js` L99);
+  pinned in `setup-status.service.test.js` (ai_settings `href` assertion).
+
+`dashboard.setup.noteBody` (en/bn L1741): **After (Task 3)** — EN now says "…choose Draft or Auto
+from **Chat Settings**…"; BN uses natural Bengali word order with the nav label "চ্যাট সেটিংস"
+(transliterated "Business Settings" retired). Unit-visible via e2e `chat-settings-nav.spec.ts` A5 pin.
 
 ## 4. Legacy-flagged files (unrouted / dead pointers — do NOT revive as live UI)
 
@@ -186,8 +194,8 @@ locales). `/storefront` scrolls at document level, so its pair genuinely renders
 ## 6. After column — task ownership (template)
 
 - Task 2: nav consolidation — DONE this branch: `nav.chat` removed (rail + both locales), standalone `nav.groups.chatSettings`/`nav.chatSettings` added (§1a, §2.3/§2.4 After filled), account-menu row beside Shop settings, e2e `chat-settings-nav.spec.ts` + shell/unit pins. Receipt: `.superpowers/sdd/execute-easymoderator-business-and-chat-adaptive-kurzweil/task-2-report.md`. Hub-tile + Profile-tab absence assertions deliberately deferred to Task 3.
-- Task 3: SettingsHub tile consolidation — fills §2.1 After row.
-- Task 4: business-info bot-link + ProfileTab wiring — fills §2.2 After row.
+- Task 3: SettingsHub tile consolidation — **DONE this branch** (§2.1 After filled: 9→7 tiles, new SettingsHub unit test). The execution brief ALSO folded the former Task 4 + Task 6 items in here: Profile/legacy bot-link removal + `automationLink.*` locale strip + `noteBody` copy + backend `ai_settings` href (§2.2/§3 After filled). Receipt: `task-3-report.md`. Supersession note: `01-supersession-and-navigation.md` (retires FAQ-matrix P11 + A0 keep-deep-link).
+- ~~Task 4: business-info bot-link + ProfileTab wiring~~ — closed by Task 3.
 - Task 5: storefront card (setup/empty/published states) — fills §2.5 After row.
 - Task 6: backend state-truth (setup-status stale href §3) — fills §3 After notes.
 - Task 7: test-lane updates + guardrail re-pins — fills "Tests pinning it" rows.

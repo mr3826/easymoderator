@@ -364,14 +364,14 @@ test('social links are a labelled group with all six fields and extra info shows
     await expect(page.getByText('5/3000', { exact: true })).toBeVisible();
 });
 
-test('ADR-0013 boundary across ALL tabs: automation link, no AI control/radiogroup/range', async ({ page }) => {
+test('ADR-0013 boundary across ALL tabs: no automation deep-link, no AI control/radiogroup/range', async ({ page }) => {
     const state = await setupRoutes(page);
     await loginAndGo(page);
-    await expect(page.getByTestId('business-info-automation-link')).toHaveAttribute('href', '/manage-shop/automation');
-    // Round-2 copy contract: the deep-link desc retired the 'confidence' word
-    // (it promises only what the automation page actually controls).
-    await expect(page.getByTestId('business-info-automation-link')).toContainText('Reply mode and greeting now live on the business automation page.');
-    await expect(page.getByTestId('business-info-automation-link')).not.toContainText(/confidence/i);
+    // Consolidation Task 3 (A5): the bot deep-link left the Business workspace —
+    // chat affordances live in the standalone Chat Settings rail group. The
+    // former presence pins (href + round-2 desc copy) are now absence pins.
+    await expect(page.getByTestId('business-info-automation-link')).toHaveCount(0);
+    await expect(page.locator('a[href="/manage-shop/automation"]')).toHaveCount(0);
     await expect(page.getByTestId('ai-reply-mode')).toHaveCount(0);
     await expect(page.getByRole('radiogroup')).toHaveCount(0);
     await expect(page.locator('input[type="range"]')).toHaveCount(0);
@@ -379,12 +379,16 @@ test('ADR-0013 boundary across ALL tabs: automation link, no AI control/radiogro
 
     await activateTab(page, 'faqs');
     await expect(page.getByTestId('faq-search')).toBeVisible();
+    await expect(page.getByTestId('business-info-automation-link')).toHaveCount(0);
+    await expect(page.locator('a[href="/manage-shop/automation"]')).toHaveCount(0);
     await expect(page.getByTestId('ai-reply-mode')).toHaveCount(0);
     await expect(page.getByRole('radiogroup')).toHaveCount(0);
     await expect(page.locator('input[type="range"]')).toHaveCount(0);
 
     await activateTab(page, 'policies');
     await expect(page.locator('#business-faq-panel-policies')).toBeVisible();
+    await expect(page.getByTestId('business-info-automation-link')).toHaveCount(0);
+    await expect(page.locator('a[href="/manage-shop/automation"]')).toHaveCount(0);
     // Stance controls are native <select>s — the radiogroup==0 boundary stays
     // true workspace-wide (02 §3 a11y decision).
     await expect(page.getByTestId('policy-card-returns')).toBeVisible();
