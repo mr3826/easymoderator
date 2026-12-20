@@ -9,15 +9,30 @@
  * statuses, machine codes, and counts.
  *
  * Legs (each proven through real routes on the deployed binary):
- *  inbox_read              authenticated inbox list answers 200
- *  regenerate_draft_ready  POST /drafts/regenerate → 201, DRAFT_READY,
- *                          provider_message_id null, delivered false
- *  stale_approve_409_code  newer inbound, then approve the stale draft →
- *                          409 with machine code DRAFT_SUPERSEDED (the M06 fix;
- *                          M05 returned INTERNAL_ERROR here)
- *  dismissal_persisted     draft row now DISMISSED + held_reason
- *                          newer_customer_message, still provider_message_id null
- *  takeover_held           fresh draft then PATCH {hitl:true} → candidate HELD
+ *  inbox_read                authenticated inbox list answers 200
+ *  fixture_setup             run-owned synthetic customer + webchat conversation
+ *  regenerate_draft_ready    POST /drafts/regenerate → 201, DRAFT_READY,
+ *                            provider_message_id null, delivered false
+ *  regenerate_product_facts  the NAMED-product replacement draft stays faithful
+ *                            to live shop evidence (SKU/price/references, no
+ *                            decoy figures) — M06 verification addendum §4
+ *  regenerate_attribute_facts the unnamed-attribute follow-up replacement draft
+ *                            answers the color truth (only real colors, no
+ *                            false availability promise)
+ *  stale_approve_409_code    newer inbound, then approve the stale draft →
+ *                            409 with machine code DRAFT_SUPERSEDED (the M06 fix;
+ *                            M05 returned INTERNAL_ERROR here)
+ *  dismissal_persisted       draft row now DISMISSED + held_reason
+ *                            newer_customer_message, still provider_message_id null
+ *  takeover_held             fresh draft then PATCH {hitl:true} → candidate HELD
+ *
+ * Cleanup is part of the RESULT (verification addendum §2): fixture cleanup is
+ * awaited exactly once from a real finally path AFTER the legs (and after any
+ * unexpected throw), ownership must be PROVEN before any destructive delete,
+ * a failed/unverified cleanup — or any residual run-owned row — prevents the
+ * PASS marker and a nonzero CLI exit. The original proof failure and any
+ * cleanup failure are both preserved. Authentication teardown (logout +
+ * connection close) is a SEPARATE concern, done only in the standalone runner.
  *
  * Dependency injection: { token | authHeaders, fetchImpl, db, marker } — unit
  * tests pass fakes; the standalone runner passes a real web session (cookies +
@@ -31,7 +46,77 @@
 const API = process.env.PILOT_VERIFY_API_URL || process.env.API_URL || 'https://api.easymod.tech';
 const APP_URL = process.env.APP_URL || 'https://app.easymod.tech';
 
+// The isolated review-shop fixture the proof is allowed to assert against:
+// one known SKU plus one decoy. Never a live merchant catalog.
+const FIXTURE_SKU = 'META-JEANS-003';
+const DECOY_SKU = 'META-SHIRT-004';
+
 function line(text) { process.stdout.write(`${text}\n`); }
+
+const shortCode = (error) => String((error && (error.code || error.name || error.message)) || 'error')
+    .replace(/[^A-Za-z0-9_:.\-]/g, '')
+    .slice(0, 40);
+
+// Bengali digits normalize to ASCII and thousand-separators drop, so a fact
+// assertion compares values, not display formatting (৳1,290 ≡ ১২৯০ ≡ 1290).
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+const normalizeFacts = (value) => String(value)
+    .replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d)))
+    .replace(/(\d),(\d{3})/g, '$1$2');
+
+/** ৳-figures asserted in visible text (≥3 digits — sizes are 2). */
+const priceFigures = (content) => {
+    const text = normalizeFacts(content || '');
+    const found = [];
+    for (const re of [/৳\s?(\d{3,7})(?!\d)/g, /(?:দাম|price|টাকা|টাকার?)\D{0,8}?(\d{3,7})(?!\d)/gi]) {
+        let m;
+        for ((m = re.exec(text)); m; m = re.exec(text)) found.push(m[1]);
+    }
+    return found;
+};
+
+/** Product ids the draft itself claims as evidence (card + source references). */
+const referencedProductIds = (draft) => {
+    const ids = new Set();
+    const refs = draft?.source_references || draft?.metadata?.source_references
+        || draft?.sourceReferences || [];
+    for (const ref of (Array.isArray(refs) ? refs : [])) {
+        if (ref?.kind === 'product' && ref?.id) ids.add(String(ref.id));
+    }
+    const cards = draft?.metadata?.product_card || draft?.product_card || null;
+    for (const card of (Array.isArray(cards) ? cards : [cards])) {
+        if (card?.product_id) ids.add(String(card.product_id));
+    }
+    return ids;
+};
+
+/**
+ * evaluateRegeneratedFacts(draft, facts) → null (faithful) or a machine reason.
+ * `facts` is READ LIVE from the shop store at proof time (getGroundingFacts):
+ * { productId, allowedFigures:Set<string>, decoyPattern:RegExp,
+ *   falseColorClaim:{ colorRe, positiveRe, negativeRe } | null }.
+ * A correct card never masks a contradictory sentence: text figures are each
+ * checked; a color may only be claimed POSITIVE when the shop really has it.
+ */
+function evaluateRegeneratedFacts(draft, facts) {
+    if (!draft) return 'MISSING_DRAFT';
+    const refs = referencedProductIds(draft);
+    if (!facts.productId || !refs.has(String(facts.productId))) return 'NO_PRODUCT_REFERENCE';
+    const text = normalizeFacts(draft.content || '');
+    for (const figure of priceFigures(draft.content)) {
+        if (!facts.allowedFigures.has(figure)) return 'WRONG_PRICE_FIGURE';
+    }
+    if (facts.decoyPattern && facts.decoyPattern.test(text)) return 'DECOY_LEAK';
+    if (facts.falseColorClaim) {
+        const { colorRe, positiveRe, negativeRe } = facts.falseColorClaim;
+        for (const clause of String(text).split(/[।.!?\n;]+/)) {
+            if (colorRe.test(clause) && positiveRe.test(clause) && !negativeRe.test(clause)) {
+                return 'FALSE_COLOR_PROMISE';
+            }
+        }
+    }
+    return null;
+}
 
 // Auth transport is injected: `authHeaders` for cookie/CSRF web sessions, or a
 // native `token` (Bearer) for isolated/lab runs. The container runner supplies
@@ -59,16 +144,83 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
         return { status: res.status, json };
     };
 
-    const result = { ok: false, legs, failed, unverified, conversationId: null, customerId: null };
+    // Run-owned ledger. Only ids CLAIMED here are ever candidates for cleanup,
+    // and cleanup must additionally PROVE marker ownership before deleting.
+    const claimed = { customerId: null, conversationId: null };
+    const result = { ok: false, legs, failed, unverified, cleanup: null, conversationId: null, customerId: null };
     // Deployed globalErrorHandler (AppError.toJSON) emits the machine code at the
     // TOP level; controller-local early returns use error.code. Read either.
     const errCode = (j) => String((j && (j.code || (j.error && j.error.code))) || '');
     const authed = Boolean(token) || Boolean(authHeaders && Object.keys(authHeaders).length);
     if (!authed || !db) { fail('session', 'no authenticated session or db handle'); return result; }
 
-    let conversationId = null;
-    let customerId = null;
-    try {
+    /**
+     * Cleanup runs EXACTLY ONCE, awaited, from the finally-shaped exit path of
+     * the proof itself — not from a fire-and-forget promise chain. It refuses
+     * every destructive call unless ownership of the exact run-owned ids is
+     * proven against the marker; unproven residue is reported precisely and
+     * blocks PASS.
+     */
+    let cleanupDone = null;
+    async function cleanupOnce() {
+        if (cleanupDone) return cleanupDone;
+        const c = { status: 'ok', deleted: { messages: 0, conversation: 0, customer: 0 }, residue: null, reason: null };
+        if (!claimed.customerId && !claimed.conversationId) {
+            cleanupDone = c;
+            line('M06_PROOF CLEANUP=OK claimed=0');
+            return c;
+        }
+        let ownership = null;
+        try {
+            ownership = await db.proveFixtureOwnership({
+                customerId: claimed.customerId, conversationId: claimed.conversationId, marker,
+            });
+        } catch (e) {
+            ownership = { ok: false, reason: `ownership_error:${shortCode(e)}` };
+        }
+        if (!ownership || ownership.ok !== true) {
+            // STOP destructive cleanup; report the precise residue instead.
+            c.status = 'unverified';
+            c.reason = (ownership && ownership.reason) || 'ownership_unproven';
+            try {
+                c.residue = await db.countResidue({ customerId: claimed.customerId, conversationId: claimed.conversationId });
+            } catch (_) { c.residue = null; }
+            cleanupDone = c;
+            line(`M06_PROOF CLEANUP=UNVERIFIED ${shortCode({ code: c.reason })}`);
+            return c;
+        }
+        try {
+            const ids = claimed.conversationId ? [claimed.conversationId] : [];
+            c.deleted.messages = (await db.deleteMessages(ids, marker)) || 0;
+            c.deleted.conversation = (await db.deleteConversation(ids, marker)) || 0;
+            c.deleted.customer = (await db.deleteCustomer(claimed.customerId ? [claimed.customerId] : [])) || 0;
+        } catch (e) {
+            c.status = 'failed';
+            c.reason = `delete_error:${shortCode(e)}`;
+            cleanupDone = c;
+            return c;
+        }
+        try {
+            c.residue = await db.countResidue({ customerId: claimed.customerId, conversationId: claimed.conversationId });
+        } catch (e) {
+            c.status = 'failed';
+            c.reason = `residue_error:${shortCode(e)}`;
+            cleanupDone = c;
+            return c;
+        }
+        const left = c.residue ? Object.values(c.residue).reduce((a, b) => a + (Number(b) || 0), 0) : -1;
+        if (left !== 0) {
+            c.status = 'failed';
+            c.reason = `residue:${c.residue ? JSON.stringify(c.residue) : 'unknown'}`;
+            cleanupDone = c;
+            return c;
+        }
+        cleanupDone = c;
+        line(`M06_PROOF CLEANUP=OK messages=${c.deleted.messages} conversation=${c.deleted.conversation} customer=${c.deleted.customer}`);
+        return c;
+    }
+
+    async function runLegs() {
         // 1) Authenticated inbox read.
         const inbox = await call('GET', '/api/conversation?page=1&limit=50');
         if (inbox.status === 200) pass('inbox_read'); else fail('inbox_read', `status=${inbox.status}`);
@@ -82,74 +234,123 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
             number: `017${digits}`,
             channel: 'webchat',
         });
-        customerId = cust.json?.data?.id || cust.json?.customer?.id || null;
-        if (cust.status >= 400 || !customerId) {
+        claimed.customerId = cust.json?.data?.id || cust.json?.customer?.id || null;
+        result.customerId = claimed.customerId;
+        if (cust.status >= 400 || !claimed.customerId) {
             fail('fixture_setup', `customer status=${cust.status}`);
-            return finish();
+            return;
         }
         const conv = await call('POST', '/api/conversation', {
-            customer_id: customerId,
+            customer_id: claimed.customerId,
             channel: 'webchat',
             channel_type: 'webchat',
             role: 'user',
             message: 'm06 synthetic webchat thread',
         });
-        conversationId = conv.json?.conversation_id || conv.json?.data?.id || null;
-        result.conversationId = conversationId;
-        result.customerId = customerId;
-        if (conv.status >= 400 || !conversationId) {
+        claimed.conversationId = conv.json?.conversation_id || conv.json?.data?.id || null;
+        result.conversationId = claimed.conversationId;
+        if (conv.status >= 400 || !claimed.conversationId) {
             fail('fixture_setup', `conversation status=${conv.status}`);
-            return finish();
+            return;
+        }
+
+        const postInbound = async (content) => call('POST', `/api/conversation/${claimed.conversationId}/messages`, {
+            sender: 'customer',
+            message_type: 'text',
+            content,
+        });
+
+        // Leg-counted setup: one named-product inbound (eligible product
+        // context) plus a separate unnamed-attribute follow-up.
+        const inboundNamed = await postInbound(`${marker} ${FIXTURE_SKU} Classic Blue Denim Jeans এর দাম কত?`);
+        if (inboundNamed.status >= 400) {
+            fail('fixture_setup', `inbound status=${inboundNamed.status}`);
+            return;
         }
         line(`M06_PROOF PASS fixture_setup (ids redacted, marker=${marker})`);
 
-        // Known product turn with an unnamed-attribute follow-up (inbound tail).
-        const inbound1 = await call('POST', `/api/conversation/${conversationId}/messages`, {
-            sender: 'customer',
-            message_type: 'text',
-            content: `${marker} ৩২ সাইজের জিন্সটা আসলে কোন কালারের স্টকে আছে?`,
-        });
-        if (inbound1.status >= 400) {
-            fail('fixture_setup', `inbound status=${inbound1.status}`);
-            return finish();
-        }
-
-        // 3) Regenerate → 201 DRAFT_READY draft-only.
-        const draft = await call('POST', `/api/conversation/${conversationId}/drafts/regenerate`, {});
+        // 3) Regenerate → 201 DRAFT_READY draft-only, for the NAMED product.
+        const draft = await call('POST', `/api/conversation/${claimed.conversationId}/drafts/regenerate`, {});
         const dm = draft.json?.data?.message || draft.json?.message || null;
         const dmeta = (dm && dm.metadata) || {};
         const dstate = dm?.delivery_state || dmeta.delivery_state;
-        if (draft.status === 503 || (draft.status === 409 && errCode(draft.json) === 'DRAFT_GENERATION_UNAVAILABLE')) {
-            skip('regenerate_draft_ready', 'provider-boundary (status=503) — deterministic CI lane remains authoritative');
+        const dependentSkips = (reason) => {
+            skip('regenerate_draft_ready', reason);
+            skip('regenerate_product_facts', 'blocked-by-regenerate');
+            skip('regenerate_attribute_facts', 'blocked-by-regenerate');
             skip('stale_approve_409_code', 'blocked-by-regenerate');
             skip('dismissal_persisted', 'blocked-by-regenerate');
             skip('takeover_held', 'blocked-by-regenerate');
-            return finish();
+        };
+        if (draft.status === 503 || (draft.status === 409 && errCode(draft.json) === 'DRAFT_GENERATION_UNAVAILABLE')) {
+            dependentSkips('provider-boundary (status=503) — deterministic CI lane remains authoritative');
+            return;
         }
         if (draft.status !== 201 || !dm) {
-            fail('regenerate_draft_ready', `status=${draft.status} code=${errCode(draft.json).slice(0, 40)}`);
-            skip('stale_approve_409_code', 'blocked-by-regenerate');
-            skip('dismissal_persisted', 'blocked-by-regenerate');
-            skip('takeover_held', 'blocked-by-regenerate');
-            return finish();
+            dependentSkips(`status=${draft.status} code=${errCode(draft.json).slice(0, 40)}`);
+            return;
         }
         if (dm.provider_message_id != null || dstate !== 'DRAFT_READY' || dmeta.delivered === true) {
             // A regeneration that carries a provider id IS a send — hard fail.
             fail('regenerate_draft_ready', `not draft-only (state=${String(dstate).slice(0, 24)} provider_id=${dm.provider_message_id ? 'present' : 'null'})`);
-            return finish();
+            return;
         }
         pass('regenerate_draft_ready');
 
+        // 3b) The regenerated ANSWER must stay faithful to live shop evidence.
+        // Facts are read from the DB (the same store the draft was grounded
+        // against), never from memory or a copied fixture.
+        let facts = null;
+        try {
+            facts = await db.getGroundingFacts({ sku: FIXTURE_SKU, decoySku: DECOY_SKU });
+        } catch (e) {
+            facts = null;
+        }
+        if (!facts || !facts.productId || !(facts.allowedFigures instanceof Set)) {
+            skip('regenerate_product_facts', 'fixture_facts_unavailable');
+        } else {
+            const row1 = await db.findMessage(dm.id);
+            const reason1 = evaluateRegeneratedFacts({
+                content: dm.content ?? row1?.content ?? '',
+                source_references: dm.source_references || row1?.source_references || null,
+                metadata: dmeta,
+            }, facts);
+            if (reason1 === null) pass('regenerate_product_facts');
+            else fail('regenerate_product_facts', reason1);
+        }
+
+        // 3c) Separate UNNAMED-attribute follow-up (which color of size 32 is
+        // stocked) — the replacement draft must answer the color truth.
+        const inboundAttr = await postInbound(`${marker} ৩২ সাইজের জিন্সটা আসলে কোন কালারের স্টকে আছে?`);
+        if (inboundAttr.status >= 400) {
+            fail('fixture_setup', `inbound_attr status=${inboundAttr.status}`);
+            return;
+        }
+        const draftAttr = await call('POST', `/api/conversation/${claimed.conversationId}/drafts/regenerate`, {});
+        const am = draftAttr.json?.data?.message || draftAttr.json?.message || null;
+        if (draftAttr.status !== 201 || !am) {
+            skip('regenerate_attribute_facts', `regenerate status=${draftAttr.status}`);
+            return;
+        }
+        if (!facts || !facts.falseColorClaim) {
+            skip('regenerate_attribute_facts', 'fixture_facts_unavailable');
+        } else {
+            const rowA = await db.findMessage(am.id);
+            const reasonA = evaluateRegeneratedFacts({
+                content: am.content ?? rowA?.content ?? '',
+                source_references: am.source_references || rowA?.source_references || null,
+                metadata: (am && am.metadata) || {},
+            }, facts);
+            if (reasonA === null) pass('regenerate_attribute_facts');
+            else fail('regenerate_attribute_facts', reasonA);
+        }
+
         // 4) Newer inbound supersedes; approving the stale draft must 409
         //    with the STABLE machine code (the M06 headline fix).
-        const inbound2 = await call('POST', `/api/conversation/${conversationId}/messages`, {
-            sender: 'customer',
-            message_type: 'text',
-            content: `${marker} দামটা এখনও একই?`,
-        });
+        const inbound2 = await postInbound(`${marker} দামটা এখনও একই?`);
         if (inbound2.status >= 400) fail('fixture_setup', `inbound2 status=${inbound2.status}`);
         const approve = await call('POST',
-            `/api/conversation/${conversationId}/messages/${dm.id}/approve`,
+            `/api/conversation/${claimed.conversationId}/messages/${am.id}/approve`,
             { content: `${marker} approval click` });
         const approveCode = errCode(approve.json);
         if (approve.status === 409 && approveCode === 'DRAFT_SUPERSEDED') pass('stale_approve_409_code');
@@ -161,7 +362,7 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
         //    so the durable fact is read from the store the API writes through —
         //    via the injected db handle. (The 409 DRAFT_SUPERSEDED code itself was
         //    already proven over HTTP by stale_approve_409_code.)
-        const dispRow = await db.findMessage(dm.id);
+        const dispRow = await db.findMessage(am.id);
         const dispMeta = (dispRow && dispRow.metadata) || {};
         const dispState = dispRow?.delivery_state || dispMeta.delivery_state;
         if (dispState === 'DISMISSED' && dispMeta.held_reason === 'newer_customer_message'
@@ -173,39 +374,34 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
 
         // 6) Takeover must HOLD a pending candidate: fresh draft, then hitl:true.
         //    HELD is likewise a durable row state read from the authoritative store.
-        const draft2 = await call('POST', `/api/conversation/${conversationId}/drafts/regenerate`, {});
+        const draft2 = await call('POST', `/api/conversation/${claimed.conversationId}/drafts/regenerate`, {});
         const d2 = draft2.json?.data?.message || draft2.json?.message || null;
         if (draft2.status !== 201 || !d2) {
             skip('takeover_held', `regenerate2 status=${draft2.status}`);
-            return finish();
+            return;
         }
-        const takeover = await call('PATCH', `/api/conversation/${conversationId}`, { hitl: true });
-        if (takeover.status >= 400) { fail('takeover_held', `patch status=${takeover.status}`); return finish(); }
+        const takeover = await call('PATCH', `/api/conversation/${claimed.conversationId}`, { hitl: true });
+        if (takeover.status >= 400) { fail('takeover_held', `patch status=${takeover.status}`); return; }
         const row2 = await db.findMessage(d2.id);
         const state2 = row2?.delivery_state || (row2?.metadata || {}).delivery_state;
         if (state2 === 'HELD' && (row2?.provider_message_id ?? null) === null) pass('takeover_held');
         else fail('takeover_held', `state=${String(state2).slice(0, 24)}`);
-        return finish();
-    } finally {
-        if (!result.conversationId && !result.customerId) { /* nothing claimed */ }
     }
 
-    function finish() {
-        result.ok = failed.length === 0 && unverified.length === 0;
-        const allConvIds = [conversationId].filter(Boolean);
-        Promise.resolve()
-            .then(() => db.deleteMessages(allConvIds, marker))
-            .then(() => db.deleteConversation(allConvIds, marker))
-            .then(() => db.deleteCustomer([customerId].filter(Boolean)))
-            .then(() => line('M06_PROOF CLEANUP=OK'))
-            .catch(() => line('M06_PROOF CLEANUP=FAIL'))
-            .finally(() => { result.done = true; });
-        // Await the cleanup chain so callers see final counts.
-        return new Promise((resolve) => { const t = setInterval(() => { if (result.done) { clearInterval(t); resolve(result); } }, 5); });
+    try {
+        await runLegs();
+    } catch (e) {
+        // An unexpected exception after fixture creation must NOT leak the
+        // fixture: the finally-shaped cleanup below still runs, and BOTH the
+        // original failure and any cleanup failure are preserved.
+        fail('proof_exception', shortCode(e));
     }
+    result.cleanup = await cleanupOnce();
+    result.ok = failed.length === 0 && unverified.length === 0 && result.cleanup.status === 'ok';
+    return result;
 }
 
-module.exports = { runM06DraftLifecycleProof };
+module.exports = { runM06DraftLifecycleProof, evaluateRegeneratedFacts, priceFigures, normalizeFacts };
 
 /* istanbul ignore next — executed only inside the backend container during a
    guarded seed dispatch (run_m06_proof=true). Establishes a REAL ADR-0016 web
@@ -224,34 +420,104 @@ if (require.main === module) {
         const { sequelize } = require('../utils/database/database-setup');
         const entities = require('../modules/entities');
         const { Customer, Conversation, Message, ConversationTurn } = entities;
+        const InboxDeliveryOutbox = require('../modules/conversation/inbox-delivery-outbox.entity');
+
+        const parseMeta = (value) => {
+            let meta = value;
+            if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch (_) { meta = {}; } }
+            return meta || {};
+        };
 
         const db = {
             async findMessage(id) {
                 if (!id) return null;
-                const row = await Message.findByPk(id, { attributes: ['id', 'delivery_state', 'provider_message_id', 'metadata'] });
+                const row = await Message.findByPk(id, {
+                    attributes: ['id', 'content', 'delivery_state', 'provider_message_id', 'metadata', 'source_references'],
+                });
                 if (!row) return null;
-                let meta = row.metadata;
-                if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch (_) { meta = {}; } }
-                return { delivery_state: row.delivery_state, provider_message_id: row.provider_message_id, metadata: meta || {} };
+                return {
+                    content: row.content,
+                    delivery_state: row.delivery_state,
+                    provider_message_id: row.provider_message_id,
+                    source_references: row.source_references,
+                    metadata: parseMeta(row.metadata),
+                };
+            },
+            // LIVE shop evidence for the answer-faithfulness legs — read at
+            // proof time from the sanctioned synthetic review shop only.
+            async getGroundingFacts({ sku, decoySku }) {
+                const product = await Product_by_sku(sku);
+                if (!product) return null;
+                const decoy = await Product_by_sku(decoySku);
+                const variants = await ProductVariant_by_product(product.id);
+                const allowedFigures = new Set([String(product.price), ...variants.map((v) => String(v.price))]);
+                if (decoy) allowedFigures.delete(String(decoy.price));
+                return {
+                    productId: String(product.id),
+                    allowedFigures,
+                    // The sanctioned decoy is a SHIRT (META-SHIRT-004): any shirt
+                    // wording in a jeans answer is the leak this leg hunts. Its
+                    // price is additionally excluded from allowedFigures.
+                    decoyPattern: decoy ? /shirt|শার্ট|টি-শার্ট|t-shirt/i : null,
+                    falseColorClaim: {
+                        colorRe: /কালো|black/i,
+                        positiveRe: /আছে|স্টকে|available|in stock|yes|হ্যাঁ/i,
+                        negativeRe: /নেই|নাই|শেষ|out of stock|not available/i,
+                    },
+                };
+            },
+            // Proves the two claimed rows are THIS run's synthetic fixtures
+            // before any delete: marker-prefixed customer name, conversation
+            // owned by that exact customer. A matched pre-existing row fails
+            // here and is never deleted.
+            async proveFixtureOwnership({ customerId, conversationId, marker: m }) {
+                if (!customerId || !conversationId) return { ok: false, reason: 'missing_ids' };
+                const customer = await Customer.findByPk(customerId, { attributes: ['id', 'name'] });
+                if (!customer || !String(customer.name || '').startsWith(`${m} `)) {
+                    return { ok: false, reason: 'customer_marker_mismatch' };
+                }
+                const conversation = await Conversation.findByPk(conversationId, { attributes: ['id', 'customer_id'] });
+                if (!conversation || String(conversation.customer_id) !== String(customerId)) {
+                    return { ok: false, reason: 'conversation_foreign' };
+                }
+                return { ok: true };
+            },
+            async countResidue({ customerId, conversationId }) {
+                const ids = conversationId ? [conversationId] : [];
+                const counts = { messages: 0, turns: 0, conversations: 0, customers: 0, outbox: 0 };
+                if (ids.length) {
+                    counts.messages = await Message.count({ where: { conversation_id: ids } });
+                    if (ConversationTurn) counts.turns = await ConversationTurn.count({ where: { conversation_id: ids } }).catch(() => 0);
+                    if (InboxDeliveryOutbox) counts.outbox = await InboxDeliveryOutbox.count({ where: { conversation_id: ids } }).catch(() => 0);
+                    counts.conversations = await Conversation.count({ where: { id: ids } });
+                }
+                if (customerId) counts.customers = await Customer.count({ where: { id: customerId } });
+                return counts;
             },
             async deleteMessages(convIds) {
                 if (!convIds.length) return 0;
-                await Message.destroy({ where: { conversation_id: convIds } });
-                if (ConversationTurn) await ConversationTurn.destroy({ where: { conversation_id: convIds } }).catch(() => {});
-                return convIds.length;
+                return Message.destroy({ where: { conversation_id: convIds } });
             },
             async deleteConversation(convIds) {
                 if (!convIds.length) return 0;
-                await Conversation.destroy({ where: { id: convIds } });
-                return convIds.length;
+                return Conversation.destroy({ where: { id: convIds } });
             },
             async deleteCustomer(custIds) {
                 if (!custIds.length) return 0;
-                await Customer.destroy({ where: { id: custIds } });
-                return custIds.length;
+                return Customer.destroy({ where: { id: custIds } });
             },
         };
+        async function Product_by_sku(sku) {
+            const Product = entities.Product;
+            return Product.findOne({ where: { sku }, attributes: ['id', 'name', 'price'] });
+        }
+        async function ProductVariant_by_product(productId) {
+            const ProductVariant = entities.ProductVariant || require('../modules/product/product-variant.entity');
+            return ProductVariant.findAll({ where: { product_id: productId }, attributes: ['id', 'price'] });
+        }
 
+        // ── Authentication transport (NOT fixture cleanup — that is the
+        //    proof's own finally-shaped path inside the module above). ────────
         // Manual cookie jar (undici fetch does not persist cookies).
         const jar = new Map();
         const absorb = (res) => {
@@ -302,7 +568,8 @@ if (require.main === module) {
             if (csrf2.status !== 200 || !csrf) { line(`M06_DRAFT_PROOF=FAIL (csrf-post-login ${csrf2.status})`); process.exit(1); return; }
 
             // runM06DraftLifecycleProof cleans up its own run-owned fixtures via
-            // the injected db handle in finish(); no duplicate delete here.
+            // the injected db handle from its finally-shaped exit path; no
+            // duplicate delete here.
             const res = await runM06DraftLifecycleProof({
                 authHeaders: { Cookie: cookieHeader() },
                 fetchImpl: sessionFetch, db, marker,
@@ -312,7 +579,8 @@ if (require.main === module) {
             // workflow's `grep -Fxq 'M06_DRAFT_PROOF=PASS'` full-line match can fire
             // (a trailing field on the same line makes -x miss, which failed an
             // otherwise-passing run — attempts 6 & 7 proved all 5 legs then tripped here).
-            line(`M06_DRAFT_PROOF_SUMMARY legs=${res.legs.length} failed=${res.failed.join(',') || 'none'} unverified=${res.unverified.join(',') || 'none'}`);
+            // PASS is impossible unless cleanup verified residue-free.
+            line(`M06_DRAFT_PROOF_SUMMARY legs=${res.legs.length} failed=${res.failed.join(',') || 'none'} unverified=${res.unverified.join(',') || 'none'} cleanup=${res.cleanup?.status || 'none'}`);
             line(`M06_DRAFT_PROOF=${res.ok ? 'PASS' : 'FAIL'}`);
         } catch (e) {
             proofOk = false;
