@@ -3799,7 +3799,7 @@
     },
     "businessInfo": "ব্যবসার তথ্য",
     "categories": "ক্যাটাগরি",
-    "chat": "চ্যাট",
+    "chatSettings": "চ্যাট সেটিংস",
     "collapse": "ছোট করুন",
     "customers": "কাস্টমার",
     "dailyWork": "দৈনন্দিন কাজ",
@@ -3809,6 +3809,7 @@
     "groups": {
       "accountOps": "অ্যাকাউন্ট ও কার্যক্রম",
       "businessSettings": "ব্যবসার সেটিংস",
+      "chatSettings": "চ্যাট সেটিংস",
       "workspace": "কর্মক্ষেত্র"
     },
     "home": "আজকের অবস্থা",

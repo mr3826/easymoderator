@@ -27,6 +27,17 @@ i18n keys (verified line numbers, `src/i18n/locales/`):
 | `manageShop.hub.storefront.name/desc` | 3484-3487 | 3484-3487 | "Shopping page" / "কেনার পেজ" |
 | `dashboard.setup.noteBody` | 1741 | 1741 | mentions **"Business Settings"** as where Draft/Auto are chosen — the setup card never links there (see stale href below) |
 
+### 1a. Nav after — Task 2 (standalone Chat Settings destination)
+
+| Surface | Fact (after, this branch) |
+|---|---|
+| Rail groups | `DashboardLayout.tsx` renders **four** labelled groups: Workspace / **Chat Settings** / Business settings / Account & ops. Chat Settings sits between Workspace and Business settings; Business settings now holds 5 entries (chat entry removed) |
+| Chat Settings item | `chatSettingsNavigation` L88-90: `{ name: t('nav.chatSettings'), path: '/manage-shop/channels', icon: MessageSquare, groupPaths: ['/manage-shop/channels', '/manage-shop/automation'] }`; rail block L218-238 (`nav.groups.chatSettings` header L223). Active matcher / `allNavItems` (L136) / AppBar title unchanged in semantics |
+| Account menu | new row → `navigate('/manage-shop/channels')` with MessageSquare icon, **immediately after** the `nav.shopSettings` row (L382-386), same row component/handler style |
+| Mobile bottom bar | UNCHANGED — `mobileNavigation = navigation` (5 workspace destinations; never 7) |
+| Routes/URLs | zero changes — `/manage-shop/channels` canonical, `/channels` + `/manage-shop/chat-settings` redirects untouched |
+| i18n keys | `nav.chat` removed; replaced in place at **L3802** of en.json/bn.json by `nav.chatSettings` ("Chat Settings" / "চ্যাট সেটিংস"); `nav.groups.chatSettings` added at **L3812** inside `nav.groups` — both locales line-aligned; translation-coverage test green |
+
 ## 2. Route map (before column complete; after filled by Tasks 2-7)
 
 Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
@@ -49,7 +60,7 @@ Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
 | Mounted component | `business-faq/BusinessFaqWorkspace.tsx` (routes.ts L220), 3 tabs Profile/FAQs/Policies; **Profile is the default tab**; `ProfileTab.tsx` holds the bot link L627-644 → `/manage-shop/automation` | |
 | API + react-query key | `GET/PUT /api/shop/business-info` (`src/api/domains/shop.ts` L28-36) via `apiClient.getShopBusinessInfo/updateShopBusinessInfo`; direct await + local state — **no react-query key** (ProfileTab L182, L295) | |
 | Server auth | `modules/shop/shop.routes.js` L71 GET: blanket `authenticate`; L74 PUT: `verifyShopAccess`, `requireOwner`, `shopBusinessInfoValidator` | |
-| Runtime consumers | rail `nav.businessInfo` (DashboardLayout L86); hub tile1 (SettingsHub L10-15); setup-status task **`shop_profile`** `href: '/manage-shop/business-info'` (`modules/setup/setup-status.service.js` L17/L81-85) | |
+| Runtime consumers | rail `nav.businessInfo` (DashboardLayout L86); hub tile1 (SettingsHub L10-15); setup-status task **`shop_profile`** `href: '/manage-shop/business-info'` (`modules/setup/setup-status.service.js` L18/L81-85) | |
 | Tests pinning it | `business-faq/__tests__/ProfileTab.test.tsx` (+ FaqTab/PoliciesTab); e2e `tests/e2e/business-info-guardrails.spec.ts`; legacy unit pins: `BusinessInfoSettings.test.tsx`, `BusinessInfoGuardrails.test.tsx` (see §4) | |
 
 ### 2.3 `/manage-shop/channels`
@@ -59,7 +70,7 @@ Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
 | Mounted component | `channels/ChannelsOverview.tsx` (routes.ts L221); `channels/ChannelDetail.tsx` at L222 | |
 | API + react-query key | `GET /api/channels/meta` (`src/api/domains/meta-channels.ts` L166-169 `listMetaChannels`); react-query key `["channels"]` (ChannelsOverview L83-85); SSE `useChannelSettingsSSE` on `/api/conversation/events` invalidates `["channels"]`, `["channel-settings", id]`, `["conversations"]` | |
 | Server auth | `modules/channel-providers/meta-channel.routes.js` L122 `authenticate`, L127 `verifyShopAccess` (router mounted at `/api/channels/meta`; `GET /` = list, header doc L10) | |
-| Runtime consumers | rail `nav.chat` L87 points HERE (label "Chat"); hub tile2 (SettingsHub L16-21); `dashboard/ConnectionHealth.tsx`, `shell/AiStatusChip.tsx` also reference the path | |
+| Runtime consumers | rail `nav.chat` L87 points HERE (label "Chat"); hub tile2 (SettingsHub L16-21); `dashboard/ConnectionHealth.tsx`, `shell/AiStatusChip.tsx` also reference the path | **Task 2 (nav):** rail entry is now `nav.chatSettings` (DashboardLayout L88-90) inside the new standalone Chat Settings group rendered between Workspace and Business settings (L218-238), label "Chat Settings"/"চ্যাট সেটিংস"; account-menu row added immediately after Shop settings (L382-386). Hub tile2 untouched until Task 3; `ConnectionHealth`/`AiStatusChip` paths unchanged |
 | Tests pinning it | `channels/__tests__/ChannelsGuardrails.test.tsx`, `ChannelsOverview.test.tsx`, `oauth-same-tab-return.route.test.tsx`; e2e `channels-guardrails.spec.ts`, `channel-automation.spec.ts`, `meta-oauth-contract.spec.ts`, `ai-reply-mode.spec.ts` | |
 
 ### 2.4 `/manage-shop/automation`
@@ -69,7 +80,7 @@ Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
 | Mounted component | `BusinessAutomationDefaults.tsx` (routes.ts L223) | |
 | API + react-query key | `GET/PUT /api/shop/ai-settings` (`shop.ts` L82-90) + `GET /api/notifications/telegram` (`src/api/domains/notification.ts` L5-9); Promise.all direct await (component L84-85), save via `updateShopAISettings` (L117) — **no react-query key** | |
 | Server auth | `shop.routes.js` L101 GET: `authenticate`; L104 PUT: `verifyShopAccess`, `requireOwner` (intent-thresholds variants L113/L116 same pattern) | |
-| Runtime consumers | rail `nav.chat` `groupPaths` shadow-active (L87); hub tile3 (SettingsHub L22-27); ProfileTab bot link L627-644; **stale server pointer**: `setup-status.service.js` L97 `ai_settings` task `href: '/manage-shop/business-info'` (AI/automation settings live at `/manage-shop/automation`) | |
+| Runtime consumers | rail `nav.chat` `groupPaths` shadow-active (L87); hub tile3 (SettingsHub L22-27); ProfileTab bot link L627-644; **stale server pointer**: `setup-status.service.js` L97 `ai_settings` task `href: '/manage-shop/business-info'` (AI/automation settings live at `/manage-shop/automation`) | **Task 2 (nav):** `/manage-shop/automation` still lights the rail item through `groupPaths` — the entry moved into the standalone Chat Settings group (`nav.chatSettings` L88-90, matcher/title semantics unchanged). Hub tile3 until Task 3; bot link until Task 4; stale server pointer until Task 6 |
 | Tests pinning it | `BusinessAutomationDefaults.test.tsx`; `automation/__tests__/AutomationGuardrails.test.tsx`; e2e `automation-guardrails.spec.ts`, `ai-reply-mode.spec.ts` | |
 
 ### 2.5 `/storefront` (and `/manage-shop/storefront`)
@@ -108,7 +119,7 @@ Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
 |---|---|---|
 | Mounted component | `OAuthCallbackPage.tsx` — STANDALONE top-level route, deliberately OUTSIDE DashboardLayout (routes.ts L202-206) so the popup loads only spinner + postMessage handler | |
 | API + react-query key | completes the Meta exchange via `POST /api/channels/meta/oauth/callback` (`src/api/domains/meta-channels.ts` L185) + connect-asset L198 | |
-| Server auth | `meta-channel.routes.js`: oauth routes declared AFTER blanket `authenticate` (absolute L122) + `verifyShopAccess` (L127) — comment L130 "declared first to avoid /:channelId collision" refers to route order, not to auth | |
+| Server auth | `meta-channel.routes.js`: oauth routes declared AFTER blanket `authenticate` (absolute L122) + `verifyShopAccess` (L127) — comment L129 "declared first to avoid /:channelId collision" refers to route order, not to auth | |
 | Runtime consumers | Messenger OAuth popup flow from ChannelsOverview/ChannelDetail connect buttons | |
 | Tests pinning it | `channels/__tests__/oauth-same-tab-return.route.test.tsx`; e2e `meta-oauth-contract.spec.ts`, `integration-flows.spec.ts` | |
 
@@ -118,7 +129,7 @@ Route table authority: `EasyMod-frontend/src/app/routes.ts`. Server authority:
 |---|---|---|
 | Mounted component | `channels/ChannelDetail.tsx` (routes.ts L222) | |
 | API + react-query key | `GET/PATCH /api/channels/meta/:channelId/settings` (`meta-channels.ts` L337/L347), `PATCH /:channelId/purpose-label`, `GET /:channelId/consent-summary` (backend routes L157-178); react-query keys `channelQueryKeys`: `["channels"]` (L89-90) and `["channel-settings", channelId]` (L96), plus `["shop-ai-settings"]` (L103 via `getShopAISettings`); SSE invalidation in `useChannelSettingsSSE` | |
-| Server auth | `meta-channel.routes.js`: blanket `authenticate` (L122) + `verifyShopAccess` (L127); PATCH settings adds `requireOwner` (L161) | |
+| Server auth | `meta-channel.routes.js`: blanket `authenticate` (L122) + `verifyShopAccess` (L127); PATCH settings adds `requireOwner` (L165) | |
 | Runtime consumers | ChannelsOverview "Manage" link; per-page automation override UI (ADR-0013 §2) | |
 | Tests pinning it | `channels/__tests__/ChannelsGuardrails.test.tsx`, `channels/__tests__/oauth-same-tab-return.route.test.tsx`; e2e `channels-guardrails.spec.ts`, `ai-reply-mode.spec.ts` | |
 
@@ -165,7 +176,7 @@ locales). `/storefront` scrolls at document level, so its pair genuinely renders
 | manage-shop-business-info-{en,bn}-desktop | /manage-shop/business-info (Profile tab; bot link card IN FRAME — verified by re-capture + IHDR height 1700) | 1440x1700 | en, bn |
 | manage-shop-channels-{en,bn}-desktop | /manage-shop/channels | 1440x900 | en, bn |
 | manage-shop-automation-{en,bn}-desktop | /manage-shop/automation | 1440x900 | en, bn |
-| storefront-{en,bn}-desktop | /storefront | 1440x900 | en, bn |
+| storefront-{en,bn}-desktop | /storefront | 1440x1929 | en, bn |
 | manage-shop-channels-{en,bn}-mobile | /manage-shop/channels | 390x844 | en, bn |
 | manage-shop-automation-{en,bn}-mobile | /manage-shop/automation | 390x844 | en, bn |
 | manage-shop-account-menu-{en,bn}-mobile | /manage-shop, `#merchant-account-menu` dialog opened | 390x844 | en, bn |
@@ -174,7 +185,7 @@ locales). `/storefront` scrolls at document level, so its pair genuinely renders
 
 ## 6. After column — task ownership (template)
 
-- Task 2: nav consolidation (`nav.chat` label/target truth) — fills §2.3/§2.4 After rows.
+- Task 2: nav consolidation — DONE this branch: `nav.chat` removed (rail + both locales), standalone `nav.groups.chatSettings`/`nav.chatSettings` added (§1a, §2.3/§2.4 After filled), account-menu row beside Shop settings, e2e `chat-settings-nav.spec.ts` + shell/unit pins. Receipt: `.superpowers/sdd/execute-easymoderator-business-and-chat-adaptive-kurzweil/task-2-report.md`. Hub-tile + Profile-tab absence assertions deliberately deferred to Task 3.
 - Task 3: SettingsHub tile consolidation — fills §2.1 After row.
 - Task 4: business-info bot-link + ProfileTab wiring — fills §2.2 After row.
 - Task 5: storefront card (setup/empty/published states) — fills §2.5 After row.

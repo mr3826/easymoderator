@@ -81,10 +81,18 @@ export default function DashboardLayout() {
       : []),
   ];
 
-  // Business-settings group — paths/groupPaths unchanged from the live rail.
+  // Chat Settings group (consolidation A1) — a standalone destination between
+  // Workspace and Business settings, no longer buried in the settings group.
+  // Canonical path + groupPaths unchanged, so channel detail and automation
+  // still light it (defect 4).
+  const chatSettingsNavigation: NavEntry[] = [
+    { name: t('nav.chatSettings'), path: '/manage-shop/channels', icon: MessageSquare, groupPaths: ['/manage-shop/channels', '/manage-shop/automation'] },
+  ];
+
+  // Business-settings group — paths unchanged from the live rail; the Chat
+  // entry moved to its own group above (A1).
   const settingsNavigation: NavEntry[] = [
     { name: t('nav.businessInfo'), path: '/manage-shop/business-info', icon: Building2 },
-    { name: t('nav.chat'), path: '/manage-shop/channels', icon: MessageSquare, groupPaths: ['/manage-shop/channels', '/manage-shop/automation'] },
     { name: t('nav.delivery'), path: '/manage-shop/delivery-settings', icon: Truck },
     { name: t('nav.payment'), path: '/manage-shop/payment-settings', icon: CreditCard },
     { name: t('nav.notifications'), path: '/manage-shop/notifications', icon: Bell },
@@ -125,7 +133,7 @@ export default function DashboardLayout() {
     );
 
   // Derive page title from current route (check settings group first — more specific paths)
-  const allNavItems = [...settingsNavigation, ...navigation, subscriptionItem, auditItem];
+  const allNavItems = [...chatSettingsNavigation, ...settingsNavigation, ...navigation, subscriptionItem, auditItem];
   const activeNav = allNavItems.find(navItemMatches);
   const pageTitle = activeNav?.name
     ?? (location.pathname.startsWith('/manage-shop') ? t('nav.settings') : 'EasyModerator');
@@ -182,8 +190,9 @@ export default function DashboardLayout() {
           </div>
         </div>
 
-        {/* Nav — three labelled groups (D9). Group headers are hidden while
-            collapsed (icons + tooltips + aria remain, geometry unchanged). */}
+        {/* Nav — four labelled groups (D9; A1 adds Chat Settings). Group
+            headers are hidden while collapsed (icons + tooltips + aria
+            remain, geometry unchanged). */}
         <nav aria-label={t('nav.workspaceNavigation')} className="flex-1 py-3 px-2 overflow-y-auto">
           {/* Workspace group */}
           {!collapsed && (
@@ -204,6 +213,28 @@ export default function DashboardLayout() {
                 badgeHref={item.badgeHref}
               />
             ))}
+          </div>
+
+          {/* Chat Settings group (A1) — standalone, between Workspace and
+              Business settings. */}
+          <div className="mt-4 pt-3 border-t border-em-midnight-700">
+            {!collapsed && (
+              <div className="px-3 pb-1.5 text-xs font-semibold text-em-midnight-200">
+                {t('nav.groups.chatSettings')}
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {chatSettingsNavigation.map((item) => (
+                <ShellNavItem
+                  key={item.path}
+                  name={item.name}
+                  path={item.path}
+                  icon={item.icon}
+                  isActive={navItemMatches(item)}
+                  collapsed={collapsed}
+                />
+              ))}
+            </div>
           </div>
 
           {/* Business-settings group */}
@@ -349,6 +380,9 @@ export default function DashboardLayout() {
                     <button type="button" onClick={() => { setShowShopPanel(false); navigate("/manage-shop"); }} className={`w-full flex min-h-11 items-center gap-2.5 px-4 py-2 text-sm text-em-text-primary hover:bg-em-bg-muted transition-colors ${FOCUS_RING}`}>
                       <Store className="w-4 h-4 text-em-text-secondary" aria-hidden="true" />
                       {t('nav.shopSettings')}
+                    </button><button type="button" onClick={() => { setShowShopPanel(false); navigate("/manage-shop/channels"); }} className={`w-full flex min-h-11 items-center gap-2.5 px-4 py-2 text-sm text-em-text-primary hover:bg-em-bg-muted transition-colors ${FOCUS_RING}`}>
+                      <MessageSquare className="w-4 h-4 text-em-text-secondary" aria-hidden="true" />
+                      {t('nav.chatSettings')}
                     </button><button type="button" onClick={() => { setShowShopPanel(false); navigate("/subscription"); }} className={`w-full flex min-h-11 items-center gap-2.5 px-4 py-2 text-sm text-em-text-primary hover:bg-em-bg-muted transition-colors ${FOCUS_RING}`}>
                       <CreditCard className="w-4 h-4 text-em-text-secondary" aria-hidden="true" />
                       {t('nav.subscription')}

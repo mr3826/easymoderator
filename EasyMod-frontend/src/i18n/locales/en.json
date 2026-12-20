@@ -3799,7 +3799,7 @@
     },
     "businessInfo": "Business Info",
     "categories": "Categories",
-    "chat": "Chat",
+    "chatSettings": "Chat Settings",
     "collapse": "Collapse",
     "customers": "Customers",
     "dailyWork": "Daily work",
@@ -3809,6 +3809,7 @@
     "groups": {
       "accountOps": "Account & ops",
       "businessSettings": "Business settings",
+      "chatSettings": "Chat Settings",
       "workspace": "Workspace"
     },
     "home": "Home",
