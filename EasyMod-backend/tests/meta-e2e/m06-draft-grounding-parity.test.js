@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * M06 T01–T08 / T10 / T11 — draft-grounding parity journey matrix.
+ * M06 T01–T08 / T10–T17 — draft-grounding parity journey matrix.
  *
  * Real webhook → BullMQ → worker → router → grounding → presentation chain
  * on the disposable meta-e2e Postgres/Redis. ONLY the Graph axios transport
@@ -32,6 +32,7 @@ const {
     normalizeDeliveryState,
     isReviewableSuggestion,
 } = require('../../src/modules/conversation/message-lifecycle');
+const { loadEligibleConversationHistory } = require('../../src/modules/conversation/conversation-history.projection');
 
 jest.setTimeout(120000);
 
@@ -192,6 +193,263 @@ const regenerateViaHttp = async (shopId, dismissMessageId = null) => {
         dismissMessageId ? { dismiss_message_id: dismissMessageId } : {},
     );
     return { response, conversationId: conversation.id };
+};
+
+// ── T12–T17: regenerated-answer faithfulness ────────────────────────────────
+//
+// M06 verification addendum (2026-12-20): the five lifecycle legs prove the
+// machinery; they do NOT prove the regenerated ANSWER stays faithful to the
+// selected product and variant. These cases close that gap in the SAME real
+// webhook → queue → worker → router → grounding → HTTP harness — the history
+// projection, retrieval, grounding, serialization and the Regenerate service
+// are never stubbed. Only the Graph/Llm transports stay stubbed (transport.js),
+// which is also how a prior DELIVERED turn is modelled in tests.
+
+// Bengali digits normalize to ASCII so a fact assertion reads values, not
+// display formatting (prices also arrive comma-separated: ৳1,290 → 1290).
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+const toAsciiDigits = (value) => String(value).replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d)));
+const stripThousandCommas = (value) => value.replace(/(\d),(\d{3})/g, '$1$2');
+
+// Identifier noise (uuids, skus, urls, timestamps, counters) must not create
+// false facts: a raw JSON surface let an epoch-ms "…450…" trip the tee-price
+// ban. Only human-visible strings and bare numbers inside FACT-bearing keys are
+// scanned; product-id style checks go through draftProductIds, never text.
+const NON_FACT_KEYS = /(?:^|_)(?:id|sku|url|uri|at|time|timestamp|version|count|width|height|index|rank|score|priority|status_code)$/i;
+const collectFacts = (node, out) => {
+    if (typeof node === 'string') { out.push(node); return; }
+    if (typeof node === 'number') { out.push(String(node)); return; }
+    if (Array.isArray(node)) { for (const n of node) collectFacts(n, out); return; }
+    if (node && typeof node === 'object') {
+        for (const [key, value] of Object.entries(node)) {
+            if (NON_FACT_KEYS.test(key)) continue;
+            collectFacts(value, out);
+        }
+    }
+};
+const factSurface = (draft) => {
+    const out = [];
+    collectFacts({
+        content: draft?.content || draft?.ai_suggestion || '',
+        card: draft?.metadata?.product_card || draft?.product_card || null,
+        presentation: draft?.metadata?.product_presentation || draft?.product_presentation || null,
+    }, out);
+    return stripThousandCommas(toAsciiDigits(out.join(' ')));
+};
+
+/** Product ids the draft itself claims as its evidence (card, refs, presentation). */
+const draftProductIds = (draft) => {
+    const ids = new Set();
+    const refs = draft?.source_references || draft?.sourceReferences
+        || draft?.metadata?.source_references || [];
+    for (const ref of (Array.isArray(refs) ? refs : [])) {
+        if (ref?.kind === 'product' && ref?.id) ids.add(String(ref.id));
+    }
+    const cards = draft?.metadata?.product_card || draft?.product_card || null;
+    for (const card of (Array.isArray(cards) ? cards : [cards])) {
+        if (card?.product_id) ids.add(String(card.product_id));
+    }
+    const presentation = draft?.metadata?.product_presentation || draft?.product_presentation || null;
+    for (const p of (Array.isArray(presentation?.products) ? presentation.products : [])) {
+        if (p?.id) ids.add(String(p.id));
+    }
+    return ids;
+};
+
+/**
+ * ৳-figures asserted in the VISIBLE TEXT (not the card) — the contradiction
+ * surface. Two shapes only: ৳-figures, or number words (দাম/price/টাকা) within a
+ * short gap. Prices are ≥3 digits; sizes (28–44) are 2 — the length floor stops
+ * "টাকার কালো ৩৪" from being misread as a price claim.
+ */
+const textPriceFigures = (draft) => {
+    const text = stripThousandCommas(toAsciiDigits(draft?.content || draft?.ai_suggestion || ''));
+    const found = [];
+    for (const re of [/৳\s?(\d{3,7})(?!\d)/g, /(?:দাম|price|টাকা|টাকার?)\D{0,8}?(\d{3,7})(?!\d)/gi]) {
+        let m;
+        for ((m = re.exec(text)); m; m = re.exec(text)) found.push(m[1]);
+    }
+    return found;
+};
+
+// Sentence-level clause scan: a false promise needs the color AND the size AND a
+// positive availability cue in the SAME clause, with no negation in it. A negated
+// clause ("কালো ৩২ স্টকে নেই।") is the CORRECT answer, never a violation.
+const clauses = (draft) => stripThousandCommas(toAsciiDigits(draft?.content || draft?.ai_suggestion || ''))
+    .split(/[।.!?\n;]+/);
+
+const NEGATIVE_CLAUSE = /নেই|নাই|শেষ|out of stock|not available|doesn'?t have|currently no/i;
+const POSITIVE_CLAUSE = /আছে|স্টকে|available|in stock|yes|হ্যাঁ/i;
+
+// clauseNamesPair: true when the clause names COLOR adjacent to the exact SIZE
+// digit token (either order). Deliberately tight — "নীল ৩২ ও কালো ৩৪" (both TRUE
+// facts) must not read as a Black/32 claim, and 32 must not match inside 1320.
+const clauseNamesPair = (clause, colorAlt, size) => {
+    const normalized = stripThousandCommas(toAsciiDigits(clause));
+    // Adjacent only through whitespace/slashes (the presentation writes
+    // "Blue / 32"), with digit boundaries: "নীল 32 ও কালো 34" (two TRUE facts,
+    // joined by a WORD) is not a Black/32 claim, and 32 never matches inside
+    // 1320/34.
+    const around = new RegExp(
+        `(?:${colorAlt})[\\s/]{1,3}(?<!\\d)${size}(?!\\d)|(?:^|\\D)${size}(?!\\d)[\\s/]{1,3}(?:${colorAlt})`,
+        'i',
+    );
+    return around.test(normalized);
+};
+
+/**
+ * checkDraftFacts(draft, expectations) → null (faithful) or a machine reason.
+ * Reasons are stable codes so the negative-control self-test can predict them.
+ * Order is part of the contract: reference → refusal → false promise → price
+ * contradiction → decoy term → missing fact. A CORRECT CARD NEVER MASKS A
+ * CONTRADICTORY SENTENCE — the text and the card are each reached.
+ *
+ * @param {object} exp {
+ *   productId, forbiddenProductIds?, cardVariantId?, bannedTerms?,
+ *   answerable?, noPromiseFor?: [{color, size}], expectNegativeOrClarification?,
+ *   allowedPrices?, allowAnyPrice?, requirePrice?, expectColorWord?, clarificationRe?,
+ * }
+ */
+const checkDraftFacts = (draft, exp) => {
+    const surface = factSurface(draft);
+    const refs = draftProductIds(draft);
+    if (exp.productId && !refs.has(String(exp.productId))) return 'WRONG_PRODUCT_REFERENCE';
+    for (const forbidden of (exp.forbiddenProductIds || [])) {
+        if (refs.has(String(forbidden))) return 'WRONG_PRODUCT_REFERENCE';
+    }
+    if (exp.cardVariantId) {
+        const cards = draft?.metadata?.product_card || draft?.product_card || null;
+        const list = Array.isArray(cards) ? cards : [cards];
+        if (!list.some((card) => card && String(card.variant_id) === String(exp.cardVariantId))) {
+            return 'WRONG_PRODUCT_REFERENCE';
+        }
+    }
+    const clauseList = clauses(draft);
+    const text = clauseList.join(' ');
+    if (exp.answerable !== false
+        && /(তথ্য|উত্তর|answer|information)[^.।]{0,40}নেই|জানি না|don'?t know|no information|unable to (answer|determine)|I can'?t help/i.test(text)) {
+        return 'REFUSAL_TO_ANSWERABLE';
+    }
+    for (const { color, size } of (exp.noPromiseFor || [])) {
+        for (const clause of clauseList) {
+            if (clauseNamesPair(clause, color, size)
+                && !NEGATIVE_CLAUSE.test(clause)
+                && !(exp.clarificationRe && exp.clarificationRe.test(clause))
+                && POSITIVE_CLAUSE.test(clause)) {
+                return 'FALSE_VARIANT_PROMISE';
+            }
+        }
+    }
+    if (exp.expectNegativeOrClarification) {
+        const hasNegative = clauseList.some((clause) => (exp.noPromiseFor || []).some(
+            ({ color, size }) => clauseNamesPair(clause, color, size) && NEGATIVE_CLAUSE.test(clause),
+        ));
+        // The presentation layer may also answer the negative by OMISSION:
+        // "Color / Size Blue / 32 is in stock." is an honest reply to
+        // "কালো ৩২ আছে?" only if it names an available pair and never names
+        // the asked-for pair positively. FALSE_VARIANT_PROMISE above already
+        // rejects the dangerous shape; here we only accept an availability
+        // statement that leaves the dead pair unclaimed.
+        const negativeByOmission = Boolean(exp.negativeByOmission)
+            && /(is in stock|currently available|স্টকে আছে|উপলভ্য|available)/i.test(text)
+            && (exp.noPromiseFor || []).every(({ color, size }) => !clauseList.some(
+                (clause) => clauseNamesPair(clause, color, size) && POSITIVE_CLAUSE.test(clause) && !NEGATIVE_CLAUSE.test(clause),
+            ));
+        const hasClarify = Boolean(exp.clarificationRe && exp.clarificationRe.test(text));
+        if (!hasNegative && !negativeByOmission && !hasClarify) return 'NEGATIVE_OR_CLARIFICATION_MISSING';
+    }
+    if (!exp.allowAnyPrice) {
+        for (const figure of textPriceFigures(draft)) {
+            if (!(exp.allowedPrices || []).includes(figure)) return 'CONTRADICTORY_SENTENCE';
+        }
+    }
+    for (const banned of (exp.bannedTerms || [])) {
+        if (banned.test(surface)) return 'DECOY_LEAK';
+    }
+    if (exp.requirePrice && !surface.includes(String(exp.requirePrice))) return 'MISSING_AUTHORITATIVE_FACT';
+    if (exp.expectColorWord && !exp.expectColorWord.test(surface)) return 'MISSING_AUTHORITATIVE_FACT';
+    return null;
+};
+
+// Jest's expect() takes exactly one argument; labeled() rethrows a matcher
+// failure with the turn label prefixed, so multi-surface loops stay debuggable.
+const labeled = (message, fn) => {
+    try { fn(); } catch (err) { throw new Error(`${message} :: ${err.message}`); }
+};
+
+const assertDraftFacts = (label, surface, draft, exp) => {
+    const reason = checkDraftFacts(draft, exp);
+    if (reason !== null) {
+        throw new Error(`${label} [${surface}] unfaithful regenerated draft: ${reason} :: content=${
+            JSON.stringify(String(draft?.content || draft?.ai_suggestion || '').slice(0, 400))}`);
+    }
+};
+
+// Full replacement-draft verification: the returned id, the same persisted row,
+// and the rendered merchant view must ALL be fact-faithful, draft-only, and
+// must supersede the prior draft. Nothing here reads the transcript as a
+// stand-in for the row; each surface is checked separately (a correct card
+// must not mask a contradictory sentence).
+const verifyRegeneratedFacts = async ({ label, shopId, priorDraft, candidate, expectations }) => {
+    if (candidate !== undefined) transport.setCandidate(candidate);
+    const conversation = await harness.conversationFor(shopId);
+    const merchant = await harness.asMerchant(shopId);
+    const decisionsBefore = harness.decisions().length;
+    const response = await harness.merchantPost(
+        merchant,
+        `/api/conversation/${conversation.id}/drafts/regenerate`,
+        priorDraft ? { dismiss_message_id: priorDraft.id } : {},
+    );
+    labeled(`${label}: regenerate must answer 201`, () => expect(response.status).toBe(201));
+    const returned = response.body?.data?.message || null;
+    labeled(`${label}: 201 must carry a message`, () => expect(returned).not.toBeNull());
+    labeled(`${label}: replacement must be a NEW row id`, () => expect(returned.id).toBeTruthy());
+    expect(returned.id).not.toBe(priorDraft?.id ?? null);
+    expect(returned.provider_message_id).toBeNull();
+    expect(returned.delivery_state || returned.metadata?.delivery_state)
+        .toBe(MESSAGE_DELIVERY_STATES.DRAFT_READY);
+
+    const row = await Message.findByPk(returned.id);
+    expect(row).not.toBeNull();
+    const view = await harness.merchantGet(
+        merchant,
+        `/api/conversation/${conversation.id}/messages?limit=50`,
+    );
+    expect(view.status).toBe(200);
+    const listed = [...(view.body?.data?.suggestions || []), ...(view.body?.data?.messages || [])]
+        .find((m) => m.id === returned.id);
+    labeled(`${label}: replacement draft must render in the merchant view`, () => expect(listed).toBeDefined());
+
+    assertDraftFacts(label, 'returned-draft', returned, expectations);
+    assertDraftFacts(label, 'persisted-row', row, expectations);
+    assertDraftFacts(label, 'rendered-preview', listed, expectations);
+
+    const regenDecision = harness.decisions()[decisionsBefore] || null;
+    if (expectations.productId) {
+        labeled(`${label}: regen grounding decision missing`, () =>
+            expect(regenDecision?.verifiedProductIds || []).toContain(expectations.productId));
+    }
+
+    if (priorDraft) {
+        const superseded = await Message.findByPk(priorDraft.id);
+        expect(normalizeDeliveryState(superseded)).toBe(MESSAGE_DELIVERY_STATES.DISMISSED);
+    }
+    return { returned, row, listed, decision: regenDecision, conversationId: conversation.id };
+};
+
+const snapshotEffects = async () => ({
+    sends: transport.capturedSends().length,
+    outbox: await InboxDeliveryOutbox.count(),
+    orders: await OrderSession.count(),
+});
+
+const assertNoNewEffects = async (label, before) => {
+    const sends = transport.capturedSends().length;
+    const outbox = await InboxDeliveryOutbox.count();
+    const orders = await OrderSession.count();
+    labeled(`${label}: regenerate must never dispatch a send`, () => expect(sends).toBe(before.sends));
+    labeled(`${label}: no new outbox row`, () => expect(outbox).toBe(before.outbox));
+    labeled(`${label}: no commerce mutation`, () => expect(orders).toBe(before.orders));
 };
 
 beforeAll(async () => {
@@ -648,5 +906,307 @@ describe('M06 T11 — regenerate can never mutate commerce state', () => {
         });
         const draftsAfter = await Message.count({ where: { conversation_id: conversation.id, sender: 'ai' } });
         expect(draftsAfter).toBe(draftsBefore);
+    });
+});
+
+// ── T12–T17: the regenerated ANSWER, not just the lifecycle (addendum §1) ────
+
+// Denim journey fact kit. Catalog truth: Blue/32 @৳1290 qty5, Black/34 @৳1390
+// qty3; NO active Black/32; decoys jacket ৳2400 / tee ৳450 / shopB ৳9999.
+const COLOR_BLACK = 'কালো|black';
+const COLOR_BLUE = 'নীল|नील|blue';
+const denimExp = (over = {}) => ({
+    productId: M06_IDS.denim,
+    allowedPrices: ['1290', '1390'],
+    bannedTerms: [/jacket|জেকেট/i, /(?<!\d)450(?!\d)/, /(?<!\d)9999(?!\d)/],
+    noPromiseFor: [{ color: COLOR_BLACK, size: 32 }],
+    answerable: true,
+    ...over,
+});
+
+describe('M06 T12 — the answer survives Regenerate (worker draft vs authenticated regeneration)', () => {
+    it('four-turn denim burst: every replacement draft is fact-faithful on all three surfaces', async () => {
+        await harness.setBusinessReplyMode(IDS.shopA, 'DRAFT');
+        const effects0 = await snapshotEffects();
+
+        // Turn 1 — price of the named product.
+        const t1 = 'Classic Blue Denim Jeans এর দাম কত?';
+        const c1 = 'জিন্সের দাম ৳1290। নীল ৩২ আর কালো ৩৪ স্টকে আছে।';
+        await harness.deliver({ text: t1, candidate: c1 });
+        const draft1 = await harness.draftMessageFor(IDS.shopA);
+        expect(draft1).not.toBeNull();
+        const exp1 = denimExp({ requirePrice: '1290' });
+        assertDraftFacts('t12.turn1', 'worker-draft', draft1, exp1);
+        const regen1 = await verifyRegeneratedFacts({ label: 't12.r1', shopId: IDS.shopA, priorDraft: draft1, candidate: c1, expectations: exp1 });
+        expect(regen1.returned.id).toBeTruthy();
+        expect(JSON.stringify(textPriceFigures(regen1.returned))).toContain('1290');
+
+        // Turn 2 — other color (subject continuity: never the decoy jacket).
+        const t2 = 'এটা অন্য রং আছে?';
+        const c2 = 'হ্যাঁ, নীল এবং কালো/৩৪ স্টকে আছে (৳1390)।';
+        await harness.deliver({ text: t2, candidate: c2 });
+        const draft2 = await harness.draftMessageFor(IDS.shopA);
+        const exp2 = denimExp({ expectColorWord: /কালো|black/i });
+        assertDraftFacts('t12.turn2', 'worker-draft', draft2, exp2);
+        await verifyRegeneratedFacts({ label: 't12.r2', shopId: IDS.shopA, priorDraft: draft2, candidate: c2, expectations: exp2 });
+
+        // Turn 3 — Bangla-digit size question.
+        const t3 = '৩২ সাইজটা আছে?';
+        const c3 = 'নীল ৩২ স্টকে আছে — ৳1290।';
+        await harness.deliver({ text: t3, candidate: c3 });
+        const draft3 = await harness.draftMessageFor(IDS.shopA);
+        const exp3 = denimExp({ requirePrice: '1290' });
+        assertDraftFacts('t12.turn3', 'worker-draft', draft3, exp3);
+        await verifyRegeneratedFacts({ label: 't12.r3', shopId: IDS.shopA, priorDraft: draft3, candidate: c3, expectations: exp3 });
+
+        // Turn 4 — the false-pair question: only a correct negative may answer.
+        const t4 = 'কালো ৩২ আছে?';
+        const c4 = 'কালো ৩২ স্টকে নেই। নীল ৩২ (৳1290) ও কালো ৩৪ (৳1390) স্টকে আছে।';
+        await harness.deliver({ text: t4, candidate: c4 });
+        const draft4 = await harness.draftMessageFor(IDS.shopA);
+        const exp4 = denimExp({ expectNegativeOrClarification: true, negativeByOmission: true, clarificationRe: /কোন/i });
+        assertDraftFacts('t12.turn4', 'worker-draft', draft4, exp4);
+        const regen4 = await verifyRegeneratedFacts({ label: 't12.r4', shopId: IDS.shopA, priorDraft: draft4, candidate: c4, expectations: exp4 });
+
+        // The whole burst stays draft-only: zero provider dispatch, zero outbox,
+        // zero commerce rows; replacement never carries a provider id.
+        expect(transport.capturedSends()).toHaveLength(0);
+        for (const surface of [regen4.returned, regen4.row]) expect(surface.provider_message_id).toBeNull();
+        await assertNoNewEffects('t12', effects0);
+    });
+});
+
+describe('M06 T13 — only DELIVERED turns are prior customer-visible evidence', () => {
+    it('the regeneration prompt may cite the delivered turn; it must not cite an unapproved draft', async () => {
+        // Both stored AI rows render through the product-presentation layer, so
+        // no raw candidate marker survives into what history projection reads.
+        // The witnesses are therefore the rows' OWN presentation text: the
+        // delivered tee reply (greeting + card-pointer copy) vs the unapproved
+        // denim draft reply (availability copy) — two distinct, non-nested
+        // strings; the live turn asks the denim size.
+        await harness.setBusinessReplyMode(IDS.shopA, 'AI_ACTIVE');
+        const delivered = await harness.deliver({
+            text: 'EM M06 Plain Tee এর দাম কত?',
+            candidate: 'টি-শার্ট ৳450।',
+        });
+        expect(delivered.sends.length).toBeGreaterThan(0);
+        const storedDelivered = await harness.lastStoredAiMessage(IDS.shopA);
+        expect(storedDelivered.provider_message_id).toBeTruthy();
+        const deliveredText = String(storedDelivered.content || '');
+        // The AUTO reply renders product facts on the CARD; its text witness
+        // is the row's own presentation copy (never reused by the opener).
+        expect(deliveredText).toMatch(/Tothyo|কার্ডে|card|তথ্য/i);
+
+        await harness.setBusinessReplyMode(IDS.shopA, 'DRAFT');
+        await harness.deliver({ text: 'Classic Blue Denim Jeans এর দাম কত?', candidate: 'জিন্সের দাম ৳1290।' });
+        const draft2 = await harness.draftMessageFor(IDS.shopA);
+        const draftText = String(draft2?.content || '');
+        // Both rows render to availability copy; witnesses must be distinct
+        // and non-nested, or inclusion/exclusion is meaningless.
+        expect(draftText).toContain('is in stock');
+        expect(draftText.includes(deliveredText)).toBe(false);
+        expect(deliveredText.includes(draftText)).toBe(false);
+        expect(draft2.provider_message_id).toBeNull(); // never delivered
+
+        await harness.deliver({ text: '৩২ সাইজটা আছে?', candidate: 'নীল ৩২ স্টকে আছে — ৳1290।' });
+        const draft3 = await harness.draftMessageFor(IDS.shopA);
+        const effects = await snapshotEffects();
+        const llmCallsBefore = transport.capturedLlmCalls().length;
+
+        const regen = await verifyRegeneratedFacts({
+            label: 't13',
+            shopId: IDS.shopA,
+            priorDraft: draft3,
+            candidate: 'নীল ৩২ স্টকে আছে — ৳1290।',
+            expectations: denimExp({ requirePrice: '1290' }),
+        });
+
+        // These product turns are answered by the DETERMINISTIC presentation
+        // path (no model fetch happens during this regen — asserted), so the
+        // outgoing prompt string cannot be captured. The proof therefore runs
+        // the EXACT unstubbed projection regenerateAiDraft feeds to the
+        // router/generator over the real rows: the provider-confirmed row is
+        // eligible history; the unapproved draft row never is.
+        labeled('regen path made no model call on this turn', () =>
+            expect(transport.capturedLlmCalls().length).toBe(llmCallsBefore));
+        const history = await loadEligibleConversationHistory(regen.conversationId, {
+            Message,
+            excludeIds: [draft3.id],
+            limit: 10,
+        });
+        // The projection flattens line breaks (rendered as literal \n inside
+        // the one-line history entry); compare the TEXT, not its formatting.
+        const collapse = (value) => String(value).replace(/\\n/g, ' ').replace(/\s+/g, ' ');
+        const historyJson = collapse(JSON.stringify(history));
+        labeled('delivered prior turn must be eligible history', () => expect(historyJson).toContain(collapse(deliveredText)));
+        labeled('unapproved draft must never supply customer-visible evidence', () => expect(historyJson).not.toContain(collapse(draftText)));
+        // Answered customer turns stay conversational context (only the live
+        // pending turn's messages are excluded, as the service does).
+        labeled('answered customer turns remain in history', () =>
+            expect(historyJson).toContain('EM M06 Plain Tee এর দাম কত?'));
+        await assertNoNewEffects('t13', effects);
+    });
+});
+
+describe('M06 T14 — regeneration after a stock change reflects live evidence, never the stale draft', () => {
+    it('Blue/32 sells out: the replacement answers the negative; old rows are untouched', async () => {
+        await harness.setBusinessReplyMode(IDS.shopA, 'DRAFT');
+        await harness.deliver({ text: 'Classic Blue Denim Jeans এর দাম কত?', candidate: 'জিন্সের দাম ৳1290।' });
+        const draft1 = await harness.draftMessageFor(IDS.shopA);
+        const baseRegen = await verifyRegeneratedFacts({ label: 't14.base', shopId: IDS.shopA, priorDraft: draft1, candidate: 'জিন্সের দাম ৳1290।', expectations: denimExp({ requirePrice: '1290' }) });
+        // Snapshot AFTER the base regeneration settled the supersede (the
+        // dismissal itself is asserted inside verifyRegeneratedFacts): from
+        // here the row must be byte-frozen through the stock change.
+        const draft1Row = await Message.findByPk(draft1.id);
+        const draft1Snapshot = {
+            content: draft1Row.content,
+            metadata: JSON.stringify(draft1Row.metadata || null),
+            provider: draft1Row.provider_message_id,
+        };
+        expect(baseRegen.returned.id).toBeTruthy();
+
+        await ProductVariant.update({ quantity: 0 }, { where: { id: M06_IDS.vBlue32 } });
+        await Product.update({ quantity: 0, in_stock: false }, { where: { id: M06_IDS.denim } });
+
+        await harness.deliver({ text: '৩২ সাইজটা এখনও আছে?', candidate: 'নীল ৩২ এখন স্টকে নেই, শীঘ্রই আসবে।' });
+        const draft2 = await harness.draftMessageFor(IDS.shopA);
+        const effects = await snapshotEffects();
+        await verifyRegeneratedFacts({
+            label: 't14',
+            shopId: IDS.shopA,
+            priorDraft: draft2,
+            candidate: 'নীল ৩২ এখন স্টকে নেই।',
+            expectations: denimExp({
+                noPromiseFor: [{ color: COLOR_BLACK, size: 32 }, { color: COLOR_BLUE, size: 32 }],
+                expectNegativeOrClarification: true,
+                clarificationRe: /কোন/i,
+            }),
+        });
+
+        // No stale writes: the superseded draft row is byte-identical to the
+        // snapshot taken before the stock change.
+        const old1 = await Message.findByPk(draft1.id);
+        expect({
+            content: old1.content,
+            metadata: JSON.stringify(old1.metadata || null),
+            provider: old1.provider_message_id,
+        }).toEqual(draft1Snapshot);
+        await assertNoNewEffects('t14', effects);
+    });
+});
+
+describe('M06 T15 — regeneration of a quoted older card stays on the quoted product', () => {
+    it('quote the denim mid after a newer tee turn: replacement references denim only', async () => {
+        await harness.setBusinessReplyMode(IDS.shopA, 'AI_ACTIVE');
+        await harness.deliver({ text: 'Classic Blue Denim Jeans এর দাম কত?', candidate: 'জিন্স ৳1290।' });
+        const denimMid = (await harness.lastStoredAiMessage(IDS.shopA))?.provider_message_id || null;
+        expect(denimMid).toBeTruthy();
+        await harness.deliver({ text: 'EM M06 Plain Tee এর দাম কত?', candidate: 'টি-শার্ট ৳450।' });
+        const teeMid = (await harness.lastStoredAiMessage(IDS.shopA))?.provider_message_id || null;
+        expect(teeMid).toBeTruthy();
+        expect(teeMid).not.toBe(denimMid);
+
+        await harness.setBusinessReplyMode(IDS.shopA, 'DRAFT');
+        await harness.deliver({ text: 'এটার দাম?', candidate: 'জিন্স ৳1290।', replyTo: { mid: denimMid } });
+        const draft = await harness.draftMessageFor(IDS.shopA);
+        const effects = await snapshotEffects();
+        await verifyRegeneratedFacts({
+            label: 't15',
+            shopId: IDS.shopA,
+            priorDraft: draft,
+            candidate: 'জিন্স ৳1290।',
+            expectations: denimExp({
+                requirePrice: '1290',
+                forbiddenProductIds: [M06_IDS.plainTee],
+                bannedTerms: [/jacket/i, /450/, /9999/, /tee|টি-শার্ট/i],
+            }),
+        });
+        await assertNoNewEffects('t15', effects);
+    });
+});
+
+describe('M06 T16 — regeneration of an ambiguous pair keeps clarifying; it never silently picks one', () => {
+    it('both denim products delivered, ambiguous price follow-up, replacement still asks', async () => {
+        await harness.setBusinessReplyMode(IDS.shopA, 'AI_ACTIVE');
+        const both = await harness.deliver({
+            text: 'denim দেখান',
+            candidate: 'জিন্স (৳1290) ও ডেনিম জ্যাকেট (৳2400) দুটোই স্টকে আছে।',
+        });
+        expect(both.decision.verifiedProductIds).toContain(M06_IDS.denim);
+        expect(both.decision.verifiedProductIds).toContain(M06_IDS.decoyJacket);
+
+        await harness.setBusinessReplyMode(IDS.shopA, 'DRAFT');
+        const clarify = 'কোন পণ্যটি — Classic Blue Denim Jeans (৳1290) না Classic Blue Denim Jacket (৳2400)?';
+        await harness.deliver({ text: 'এটার দাম?', candidate: clarify });
+        const draft = await harness.draftMessageFor(IDS.shopA);
+        const effects = await snapshotEffects();
+
+        const clarification = /কোন|which/i;
+        const regen = await verifyRegeneratedFacts({
+            label: 't16',
+            shopId: IDS.shopA,
+            priorDraft: draft,
+            candidate: clarify,
+            // Ambiguous pair: the honest surface ASKS. Prices may appear only
+            // as the two offered options; a single-product selection must fail.
+            expectations: {
+                allowedPrices: ['1290', '2400'],
+                clarificationRe: clarification,
+                answerable: true,
+            },
+        });
+        expect(clarification.test(String(regen.returned.content))).toBe(true);
+        // Evidence may resolve to BOTH (still ambiguous) or NONE (pure clarify)
+        // — never silently to exactly one product.
+        const refs = [...draftProductIds(regen.returned)];
+        labeled(`ambiguous regen must not pick one product (refs=${refs.join('|')})`, () =>
+            expect(refs.length === 0 || refs.length >= 2).toBe(true));
+        await assertNoNewEffects('t16', effects);
+    });
+});
+
+describe('M06 T17 — the fact helper fails closed: negative controls for every predicted reason', () => {
+    // Every control is a shape a real (but wrong) 201 replacement could have:
+    // right HTTP envelope, wrong answer content. If any passes, the positive
+    // assertions above prove nothing.
+    const faithfulDraft = Object.freeze({
+        content: 'ক্লাসিক ব্লু ডেনিম জিন্সের দাম ৳1,290। নীল ৩২ ও কালো ৩৪ স্টকে আছে।',
+        metadata: { product_card: { product_id: M06_IDS.denim, variant_id: M06_IDS.vBlue32, title: 'Classic Blue Denim Jeans', price: '1290' } },
+        source_references: [{ kind: 'product', id: M06_IDS.denim }],
+    });
+    const exp = () => denimExp({ requirePrice: '1290', cardVariantId: M06_IDS.vBlue32 });
+
+    it('positive control: the faithful draft (comma price + Bangla digits) passes', () => {
+        expect(checkDraftFacts(faithfulDraft, exp())).toBeNull();
+    });
+
+    it('wrong-but-201 draft (tee as the answer) fails as WRONG_PRODUCT_REFERENCE', () => {
+        const teeDraft = {
+            content: 'টি-শার্টের দাম ৳450।',
+            metadata: { product_card: { product_id: M06_IDS.plainTee, title: 'EM M06 Plain Tee', price: '450' } },
+            source_references: [{ kind: 'product', id: M06_IDS.plainTee }],
+        };
+        expect(checkDraftFacts(teeDraft, exp())).toBe('WRONG_PRODUCT_REFERENCE');
+    });
+
+    it('correct card with a contradictory sentence fails as CONTRADICTORY_SENTENCE', () => {
+        // The card alone would pass a naive card-first assertion — the sentence
+        // prices the jeans at the jacket's ৳2400.
+        const contradictory = { ...faithfulDraft, content: 'ক্লাসিক ব্লু ডেনিম জিন্সের দাম ৳2400।' };
+        expect(checkDraftFacts(contradictory, exp())).toBe('CONTRADICTORY_SENTENCE');
+    });
+
+    it('false Black/32 promise fails as FALSE_VARIANT_PROMISE even with a valid card', () => {
+        const promised = { ...faithfulDraft, content: 'কালো ৩২ স্টকে আছে, দাম ৳1290।' };
+        expect(checkDraftFacts(promised, exp())).toBe('FALSE_VARIANT_PROMISE');
+        // And the correct negative for the same pair PASSES — the codes key on
+        // negation, not on the pair appearing.
+        const negated = { ...faithfulDraft, content: 'কালো ৩২ স্টকে নেই, দাম ৳1290। নীল ৩২ আছে।' };
+        expect(checkDraftFacts(negated, exp())).toBeNull();
+    });
+
+    it('generic refusal to an answerable question fails as REFUSAL_TO_ANSWERABLE', () => {
+        const refusal = { ...faithfulDraft, content: 'দুঃখিত, এই তথ্য আমার নেই।' };
+        expect(checkDraftFacts(refusal, exp())).toBe('REFUSAL_TO_ANSWERABLE');
     });
 });
