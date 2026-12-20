@@ -45,7 +45,14 @@ function harness(routes, db) {
     const fetchImpl = async (url, options = {}) => {
         const method = options.method || 'GET';
         const body = options.body ? JSON.parse(options.body) : null;
-        calls.push({ method, url: String(url), hasAuth: Boolean(options.headers?.Authorization), body });
+        calls.push({
+            method,
+            url: String(url),
+            hasAuth: Boolean(options.headers?.Authorization),
+            hasCookie: Boolean(options.headers?.Cookie),
+            hasCsrf: Boolean(options.headers['x-csrf-token']),
+            body,
+        });
         const pathname = String(url).replace(/^https?:\/\/[^/]+/, '');
         const key = `${method} ${normalize(pathname)}`;
         const handler = routes[key] || routes[method] || (() => json(200, { success: true, data: {} }));
@@ -139,6 +146,21 @@ test('regenerate 503 is an UNVERIFIED leg (provider boundary), never a silent pa
     const res = await load()({ token: 't', fetchImpl, db, marker: 'm06-c5' });
     expect(res.ok).toBe(false);
     expect(res.unverified).toContain('regenerate_draft_ready');
+});
+
+// Prod-run pivot: native tokens get 403 "not available to the mobile" on the
+// merchant API after mobile scoping — the live proof must ride the web session.
+test('web-session transport: authHeaders (Cookie + CSRF) accepted, no Bearer required', async () => {
+    const db = fakeDb();
+    const { fetchImpl } = harness(routes('d7'), db);
+    const res = await load()({
+        authHeaders: { Cookie: 'access_token=opaque', 'x-csrf-token': 'csrf-opaque' },
+        fetchImpl, db, marker: 'm06-c7',
+    });
+    expect(res).toMatchObject({ ok: true, failed: [], unverified: [] });
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => c.hasCookie && c.hasCsrf && !c.hasAuth)).toBe(true);
+    expect(out.join('')).not.toMatch(/opaque/);
 });
 
 test('missing DRAFT_SUPERSEDED persisted dismissal fails the proof', async () => {
