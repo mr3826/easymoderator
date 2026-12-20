@@ -222,6 +222,12 @@ describe('honesty copy for settings the runtime never reads', () => {
 describe('save adoption and load recovery (§16)', () => {
   it('adopts the persisted mode into the contextual pills after a successful save', async () => {
     vi.mocked(apiClient.updateShopAISettings).mockResolvedValue(settings({ automation_mode: 'MANUAL' }) as never);
+    // Task 5 (B3) harness adaptation: the page now RE-READS GET after the PUT,
+    // so the pill reads the re-read server copy (still the same contract:
+    // server-persisted mode shown immediately after save, never the client edit).
+    vi.mocked(apiClient.getShopAISettings)
+      .mockResolvedValueOnce(settings() as never) // mount load
+      .mockResolvedValueOnce(settings({ automation_mode: 'MANUAL', auto_reply_enabled: false }) as never); // post-save re-read
     renderPage();
     await waitFor(() => expect(screen.getByText(/Mode: Drafts for review/)).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('ai-reply-mode-manual'));

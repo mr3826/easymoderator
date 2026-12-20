@@ -272,6 +272,59 @@ describe('BusinessAutomationDefaults', () => {
     expect(screen.getByTestId('automation-billing-paused')).toHaveAttribute('data-overdue', 'true');
   });
 
+  // Task 5 (B3): the PUT echo is not the persisted truth — it omits the
+  // billing fields and can lag the server's final state. After a successful
+  // save the page must RE-READ GET /shop/ai-settings and adopt the server copy.
+  it('re-reads the persisted settings after a successful save and adopts the server copy', async () => {
+    const loaded = { ...mockAISettings, billing_ai_state: 'blocked', billing_ai_active: false };
+    const persisted = { ...loaded, automation_mode: 'AUTO', auto_reply_enabled: true };
+    mockGetShopAISettings.mockReset();
+    mockGetShopAISettings
+      .mockResolvedValueOnce(loaded) // mount load
+      .mockResolvedValueOnce(persisted); // post-save re-read
+    mockUseBillingStanding.mockReturnValue({ data: STANDING(true), isPending: false, isError: false });
+    // The echo mirrors the saved mode but carries NO billing fields.
+    mockUpdateShopAISettings.mockResolvedValue({ ...mockAISettings, automation_mode: 'AUTO', auto_reply_enabled: true });
+    renderPage();
+    await screen.findByTestId('automation-billing-paused');
+
+    fireEvent.click(screen.getByTestId('ai-reply-mode-auto'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+    await waitFor(() => expect(mockUpdateShopAISettings).toHaveBeenCalledTimes(1));
+
+    // The pill reads the RE-READ server copy, and the billing notice stays
+    // honest (blocked + verified overdue) across the adoption.
+    await waitFor(() => {
+      expect(screen.getByText(/Mode: Automatic replies/i)).toBeInTheDocument();
+    });
+    expect(mockGetShopAISettings).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('automation-billing-paused')).toHaveAttribute('data-overdue', 'true');
+  });
+
+  // Task 5 (B3) fallback half: if the post-save re-read fails, the page keeps
+  // the echo-adopted state (plus preserved billing fields) — a refresh failure
+  // must never turn a successful write into a visible failure.
+  it('keeps the echo-adopted state and billing fields when the post-save re-read fails', async () => {
+    mockGetShopAISettings.mockReset();
+    mockGetShopAISettings
+      .mockResolvedValueOnce({ ...mockAISettings, billing_ai_state: 'blocked', billing_ai_active: false })
+      .mockRejectedValueOnce(new Error('refresh failed'));
+    mockUseBillingStanding.mockReturnValue({ data: STANDING(true), isPending: false, isError: false });
+    mockUpdateShopAISettings.mockResolvedValue({ ...mockAISettings, automation_mode: 'AUTO', auto_reply_enabled: true });
+    renderPage();
+    await screen.findByTestId('automation-billing-paused');
+
+    fireEvent.click(screen.getByTestId('ai-reply-mode-auto'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Reply settings saved.')).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/refresh failed/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Mode: Automatic replies/i)).toBeInTheDocument();
+    expect(screen.getByTestId('automation-billing-paused')).toHaveAttribute('data-overdue', 'true');
+  });
+
   it('renders AUTO/DRAFT capability copy from the claim registry', async () => {
     renderPage();
 

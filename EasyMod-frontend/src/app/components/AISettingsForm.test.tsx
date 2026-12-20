@@ -341,7 +341,12 @@ describe('AISettingsForm', () => {
     expect(screen.getByTestId('ai-reply-mode-auto')).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('invalidates the inbox conversations after a successful save', async () => {
+  // Task 5 (B1): the conversations-only pin was intentionally widened to the
+  // full shop-ai cache set. Saving the business ceiling changes what the
+  // channels overview, every channel detail and the inbox may honestly show;
+  // leaving ["shop-ai-settings"] uninvalidated kept those readers stale for up
+  // to the 5-minute queryClient default (the ceiling bug this mission fixes).
+  it('invalidates the shop-ai cache keys after a successful save', async () => {
     mockOnSave.mockResolvedValue({});
     const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
 
@@ -351,8 +356,37 @@ describe('AISettingsForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
 
     await waitFor(() => {
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['shop-ai-settings'] });
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['channels'] });
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['channel-settings'] });
       expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['conversations'] });
     });
+  });
+
+  // Task 5 (B1) failure half: a rejected PUT must not claim success, must not
+  // touch the caches, and must keep the merchant's edits for retry.
+  it('retains edits and skips every invalidation when the save fails', async () => {
+    mockOnSave.mockRejectedValue({
+      type: 'VALIDATION_ERROR',
+      statusCode: 400,
+      message: 'Failed to save',
+      timestamp: '2026-08-02T00:00:00.000Z',
+    });
+    const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
+
+    render(<AISettingsForm {...defaultProps} initialData={defaultSettings} />);
+
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Failed to save')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Reply settings saved.')).not.toBeInTheDocument();
+    // The dirty edit survives so the merchant can retry without re-entering it.
+    expect(screen.getByText('80%')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Save Reply Settings/i })).not.toBeDisabled();
+    expect(invalidateQueries).not.toHaveBeenCalled();
   });
 
   it('preserves stored required_fields and legacy ask_email untouched on save', async () => {

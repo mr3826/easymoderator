@@ -179,6 +179,15 @@ export default function AISettingsForm({ initialData, onSave, telegramStatus = n
       };
       const persistedSettings = await onSave(settingsForSave);
       try {
+        // Task 5 (B1): the business ceiling feeds every shop-scoped reader —
+        // the defaults card, channels list, per-channel settings and the inbox.
+        // Invalidating only ["conversations"] left the others serving a cached
+        // ceiling for up to the 5-min queryClient staleTime. This is the single
+        // invalidation owner for the save flow; the parent owns the state
+        // re-read (B3).
+        await queryClient.invalidateQueries({ queryKey: ["shop-ai-settings"] });
+        await queryClient.invalidateQueries({ queryKey: ["channels"] });
+        await queryClient.invalidateQueries({ queryKey: ["channel-settings"] });
         await queryClient.invalidateQueries({ queryKey: ["conversations"] });
       } catch {
         // A cache refresh failure must not turn a successful settings write into an error.

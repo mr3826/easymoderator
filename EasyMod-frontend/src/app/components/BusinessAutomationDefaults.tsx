@@ -110,16 +110,27 @@ export default function BusinessAutomationDefaults() {
   }, [load]);
 
   // Adopt the persisted settings so the header pills never describe a mode the
-  // server has already replaced. The form keeps its own copy. The PUT echo
-  // carries no billing fields — keep the last known values so the AI-status
-  // notice never flips to a guessed state on every save.
+  // server has already replaced. The form keeps its own copy (and owns the
+  // cache invalidation, B1). Task 5 (B3): the PUT echo is not the persisted
+  // truth — it carries no billing fields — so after a successful write the
+  // page RE-READS GET /shop/ai-settings and adopts the server copy. If the
+  // re-read fails, keep the echo-adopted state: a refresh failure must never
+  // turn a successful write into a visible failure. Either way, preserve the
+  // last-known billing_ai_active/billing_ai_state when the adopted payload
+  // lacks them, so the AI-status notice never flips to a guessed state.
   const handleSaveAISettings = async (data: ShopAISettings) => {
-    const persisted = await apiClient.updateShopAISettings(data);
-    const next: ShopAISettings = persisted && Object.keys(persisted).length > 0 ? persisted : data;
+    const echo = await apiClient.updateShopAISettings(data);
+    let persisted: ShopAISettings = echo && Object.keys(echo).length > 0 ? echo : data;
+    try {
+      const serverCopy = await apiClient.getShopAISettings();
+      if (serverCopy && Object.keys(serverCopy).length > 0) persisted = serverCopy;
+    } catch {
+      // Re-read failed — the echo fallback above already reflects the write.
+    }
     setAiSettings({
-      ...next,
-      billing_ai_active: next.billing_ai_active ?? aiSettings?.billing_ai_active,
-      billing_ai_state: next.billing_ai_state ?? aiSettings?.billing_ai_state,
+      ...persisted,
+      billing_ai_active: persisted.billing_ai_active ?? aiSettings?.billing_ai_active,
+      billing_ai_state: persisted.billing_ai_state ?? aiSettings?.billing_ai_state,
     });
     return persisted;
   };

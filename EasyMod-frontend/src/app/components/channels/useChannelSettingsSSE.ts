@@ -1,8 +1,10 @@
 /**
  * useChannelSettingsSSE — scoped invalidation for the channel surfaces
- * (API_CONTRACT §8). The backend emits shop-scoped `channel_settings_changed`
- * and `emergency_stop_changed`; the channel pages re-read the affected
- * react-query keys instead of polling.
+ * (API_CONTRACT §8). The backend emits shop-scoped `channel_settings_changed`,
+ * `emergency_stop_changed` and `ai_reply_mode_changed` (business-ceiling
+ * changes, shop.service); the channel pages re-read the affected react-query
+ * keys instead of polling. The inbox keeps its own `ai_reply_mode_changed`
+ * handler (useInboxSSE) — the sets are disjoint by key, not by listener.
  */
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -28,12 +30,18 @@ export function useChannelSettingsSSE(): void {
       }
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
     });
-    client.on("emergency_stop_changed", () => {
+    const invalidateShopCeilingReaders = () => {
       void queryClient.invalidateQueries({ queryKey: ["shop-ai-settings"] });
       void queryClient.invalidateQueries({ queryKey: ["channels"] });
       void queryClient.invalidateQueries({ queryKey: ["channel-settings"] });
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
-    });
+    };
+    client.on("emergency_stop_changed", invalidateShopCeilingReaders);
+    // Business-ceiling change (shop.service emits this on the automation-mode
+    // PUT): same shop-scoped reader set as the stop, so an external change
+    // reaches the summary card / list / detail / inbox without waiting out the
+    // 5-min staleTime.
+    client.on("ai_reply_mode_changed", invalidateShopCeilingReaders);
     client.connect();
     return () => client.disconnect();
   }, [shopId, queryClient]);
