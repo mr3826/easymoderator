@@ -451,6 +451,24 @@ describe('AISettingsForm', () => {
     expect(screen.getByTestId('ai-reply-mode-draft')).toHaveAttribute('aria-checked', 'true');
   });
 
+  // Task 6 review Minor (a): a server copy HELD at a dirty arrival is adopted
+  // once the editor returns to clean (ref must only advance on actual
+  // adoption, so the pending truth is not silently dropped).
+  it('adopts the held server copy once the editor returns to clean', () => {
+    const v1 = { ...defaultSettings, automation_mode: 'DRAFT' } as ShopAISettings;
+    const v2 = { ...defaultSettings, automation_mode: 'MANUAL' } as ShopAISettings;
+    const { rerender } = render(<AISettingsForm initialData={v1} onSave={mockOnSave} />);
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '90' } }); // dirty
+
+    rerender(<AISettingsForm initialData={v2} onSave={mockOnSave} />);
+    // Held: the dirty editor is untouched and still shows v1's mode.
+    expect(screen.getByTestId('ai-reply-mode-draft')).toHaveAttribute('aria-checked', 'true');
+
+    // Undo the edit → clean → the pending server copy adopts.
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '75' } });
+    expect(screen.getByTestId('ai-reply-mode-manual')).toHaveAttribute('aria-checked', 'true');
+  });
+
   // Task 6 (g): house dirty-navigation pattern (PoliciesTab / DeliverySettings
   // precedent) — beforeunload is attached iff the editor holds unsaved edits.
   it('attaches the unload guard only while the editor is dirty', () => {

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import BusinessAutomationDefaults from './BusinessAutomationDefaults';
@@ -51,11 +51,12 @@ vi.mock('react-i18next', async () => {
   };
 });
 
-const { mockGetShopAISettings, mockUpdateShopAISettings, mockGetTelegramStatus, mockGetCurrentShop } = vi.hoisted(() => ({
+const { mockGetShopAISettings, mockUpdateShopAISettings, mockGetTelegramStatus, mockGetCurrentShop, mockGetCurrentShopId } = vi.hoisted(() => ({
   mockGetShopAISettings: vi.fn(),
   mockUpdateShopAISettings: vi.fn(),
   mockGetTelegramStatus: vi.fn(),
   mockGetCurrentShop: vi.fn(),
+  mockGetCurrentShopId: vi.fn(),
 }));
 
 vi.mock('@/api', () => ({
@@ -69,6 +70,25 @@ vi.mock('@/api', () => ({
 vi.mock('@/app/lib/auth', () => ({
   authService: {
     getCurrentShop: mockGetCurrentShop,
+    getCurrentShopId: mockGetCurrentShopId,
+  },
+}));
+
+// Task 6 review (Important-1): the page mounts useChannelSettingsSSE with a
+// reconcile callback. Capture the handlers (same pattern as
+// useChannelSettingsSSE.test) so tests can fire real shop-scoped events.
+const sseHandlers = vi.hoisted(() => new Map<string, (data?: any) => void>());
+vi.mock('@/api/sse-client', () => ({
+  createSSEClient: () => {
+    const client = {
+      on: (event: string, handler: (data?: any) => void) => {
+        sseHandlers.set(event, handler);
+        return client;
+      },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    return client;
   },
 }));
 
@@ -206,11 +226,24 @@ const renderPage = () => {
 describe('BusinessAutomationDefaults', () => {
   beforeEach(() => {
     testI18n.changeLanguage('en');
+    sseHandlers.clear();
+    // The SSE hook only wires listeners when a shop id exists AND EventSource
+    // is defined (same guard the hook documents). Stub both so the reconcile
+    // wiring is exercised in every test of this file.
+    vi.stubGlobal('EventSource', class {
+      close() {}
+      addEventListener() {}
+    });
     mockGetShopAISettings.mockReset().mockResolvedValue(mockAISettings);
     mockGetTelegramStatus.mockReset().mockResolvedValue({ status: 'connected', connected: true });
     mockUpdateShopAISettings.mockReset().mockResolvedValue(mockAISettings);
     mockGetCurrentShop.mockReset().mockReturnValue({ role: 'owner' });
+    mockGetCurrentShopId.mockReset().mockReturnValue('shop-1');
     mockUseBillingStanding.mockReset().mockReturnValue({ data: STANDING(false), isPending: false, isError: false });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('hosts the existing reply-settings form (ai-reply-mode kept)', async () => {
@@ -580,6 +613,80 @@ describe('BusinessAutomationDefaults', () => {
     // …while the server truth shows through the page-level state.
     expect(screen.getByText(/Mode: Manual replies only/i)).toBeInTheDocument();
     expect(screen.getByTestId('automation-emergency-stop-notice')).toBeInTheDocument();
+  });
+
+  // Task 6 review (Important-1): a stop engaged on ANOTHER tab reaches this
+  // page through SSE only. The page must reconcile its local copy on
+  // emergency_stop_changed without any card interaction — otherwise the
+  // fieldset stays enabled against a stopped shop until a save 409s.
+  it('SSE emergency_stop_changed reconciles the page without any card interaction', async () => {
+    mockGetShopAISettings.mockReset();
+    mockGetShopAISettings
+      .mockResolvedValueOnce(mockAISettings) // mount: no stop
+      .mockResolvedValueOnce({
+        ...mockAISettings,
+        automation_mode: 'MANUAL',
+        auto_reply_enabled: false,
+        emergency_stop: {
+          active: true,
+          at: '2026-12-21T00:00:00.000Z',
+          by: 'user-2',
+          source: 'admin',
+          prior_mode: 'DRAFT',
+        },
+      }); // the other tab's stop
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('automation-settings-fieldset')).not.toBeDisabled());
+    expect(sseHandlers.has('emergency_stop_changed')).toBe(true);
+
+    act(() => {
+      sseHandlers.get('emergency_stop_changed')!({});
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('automation-settings-fieldset')).toBeDisabled();
+      expect(screen.getByTestId('automation-emergency-stop-notice')).toBeInTheDocument();
+      expect(screen.getByTestId('ai-reply-mode-manual')).toHaveAttribute('aria-checked', 'true');
+    });
+    // The card mock was never clicked — this came from the SSE path alone.
+    expect(mockGetShopAISettings).toHaveBeenCalledTimes(2);
+  });
+
+  // Important-1 ceiling half + dirty-safety: ai_reply_mode_changed follows the
+  // server for the PAGE-level state (pill) while a dirty editor is untouched.
+  it('SSE ai_reply_mode_changed updates the server-truth state but keeps a dirty draft', async () => {
+    mockGetShopAISettings.mockReset();
+    mockGetShopAISettings
+      .mockResolvedValueOnce(mockAISettings) // mount: DRAFT ceiling
+      .mockResolvedValueOnce({ ...mockAISettings, automation_mode: 'AUTO', auto_reply_enabled: true });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ai-reply-mode')).toBeInTheDocument());
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '88' } }); // dirty edit
+
+    act(() => {
+      sseHandlers.get('ai_reply_mode_changed')!({});
+    });
+
+    await waitFor(() => {
+      // The page-level pill follows the server ceiling…
+      expect(screen.getByText(/Mode: Automatic replies/i)).toBeInTheDocument();
+      // …while the merchant's dirty field survives untouched.
+      expect(screen.getByText('88%')).toBeInTheDocument();
+    });
+  });
+
+  // Scope pin: channel_settings_changed is NOT a shop-ceiling event — the page
+  // must not fire a reconcile GET for it.
+  it('channel_settings_changed does not trigger a shop-settings reconcile', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ai-reply-mode')).toBeInTheDocument());
+    expect(mockGetShopAISettings).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      sseHandlers.get('channel_settings_changed')!({ channel_id: 'ch-9' });
+    });
+
+    expect(mockGetShopAISettings).toHaveBeenCalledTimes(1);
   });
 
   // Task 6 (d): a changeLanguage re-render must not lose dirty drafts.

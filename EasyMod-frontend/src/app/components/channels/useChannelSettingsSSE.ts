@@ -6,14 +6,31 @@
  * keys instead of polling. The inbox keeps its own `ai_reply_mode_changed`
  * handler (useInboxSSE) — the sets are disjoint by key, not by listener.
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createSSEClient } from "@/api/sse-client";
 import { authService } from "@/app/lib/auth";
 
-export function useChannelSettingsSSE(): void {
+export interface ChannelSettingsSSEOptions {
+  /**
+   * Task 6 review (Important-1): consumers that hold a LOCAL (non-react-query)
+   * copy of the shop ceiling — BusinessAutomationDefaults' page state — need
+   * the same live trigger the cache readers get. Fired after the standard
+   * invalidations on both shop-ceiling events (emergency_stop_changed,
+   * ai_reply_mode_changed); never on the channel-scoped event.
+   */
+  onShopCeilingChanged?: () => void;
+}
+
+export function useChannelSettingsSSE(options: ChannelSettingsSSEOptions = {}): void {
   const queryClient = useQueryClient();
   const shopId = authService.getCurrentShopId?.() ?? null;
+  // Kept in a ref so a caller-owned inline callback never re-runs the effect
+  // (and never reconnects the EventSource).
+  const onShopCeilingChangedRef = useRef(options.onShopCeilingChanged);
+  useEffect(() => {
+    onShopCeilingChangedRef.current = options.onShopCeilingChanged;
+  }, [options.onShopCeilingChanged]);
 
   useEffect(() => {
     // EventSource is absent in SSR/unit environments; invalidation is a
@@ -35,6 +52,7 @@ export function useChannelSettingsSSE(): void {
       void queryClient.invalidateQueries({ queryKey: ["channels"] });
       void queryClient.invalidateQueries({ queryKey: ["channel-settings"] });
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      onShopCeilingChangedRef.current?.();
     };
     client.on("emergency_stop_changed", invalidateShopCeilingReaders);
     // Business-ceiling change (shop.service emits this on the automation-mode

@@ -75,10 +75,6 @@ export default function BusinessAutomationDefaults() {
   const [aiSettings, setAiSettings] = useState<ShopAISettings | null>(null);
   const [telegramStatus, setTelegramStatus] = useState<TelegramNotificationStatus | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  // Task 6 (B2): shop-scoped invalidation (emergency_stop_changed /
-  // ai_reply_mode_changed / channel_settings_changed) keeps every react-query
-  // reader on this page — the stop card above all — live without polling.
-  useChannelSettingsSSE();
 
   const load = useCallback(async () => {
     abortControllerRef.current = new AbortController();
@@ -166,6 +162,13 @@ export default function BusinessAutomationDefaults() {
       // Best-effort — see comment above.
     }
   }, []);
+
+  // Task 6 (B2) + review (Important-1): shop-scoped SSE events keep every
+  // react-query reader live; onShopCeilingChanged additionally reconciles the
+  // page's LOCAL copy on emergency_stop_changed / ai_reply_mode_changed, so a
+  // stop engaged on ANOTHER tab re-disables this editor without a card click
+  // and without waiting for a save to 409.
+  useChannelSettingsSSE({ onShopCeilingChanged: reconcileAISettings });
 
   // Write controls are OWNER-only (ADR-0013 §9, matches the server's
   // requireOwner). The server stays the authority; this is UX only.

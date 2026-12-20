@@ -165,12 +165,15 @@ export default function AISettingsForm({ initialData, onSave, telegramStatus = n
   // DIRTY editor is never clobbered: the merchant's fields stay untouched and
   // the page-level state (disabled fieldset, pill, stop notice) carries the
   // server truth instead. Keyed on object identity: only an actual re-seed by
-  // the host (new object) triggers adoption.
+  // the host (new object) triggers adoption. The pending copy is HELD while
+  // dirty (ref advances only on adoption), so a server change that landed
+  // mid-edit surfaces the moment the editor returns to clean — it is never
+  // silently dropped.
   const lastSeededInitialRef = useRef(initialData);
   useEffect(() => {
     if (initialData === lastSeededInitialRef.current) return;
-    lastSeededInitialRef.current = initialData;
     if (JSON.stringify(aiSettings) !== JSON.stringify(savedAISettings)) return;
+    lastSeededInitialRef.current = initialData;
     const next = mergeAISettings(initialData);
     setAISettings(next);
     setSavedAISettings(next);

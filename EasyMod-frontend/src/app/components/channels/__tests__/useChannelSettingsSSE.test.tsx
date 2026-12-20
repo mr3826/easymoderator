@@ -83,6 +83,30 @@ describe('useChannelSettingsSSE', () => {
     unmount();
   });
 
+  // Task 6 review (Important-1): pages that keep a LOCAL (non-query) copy of
+  // the ceiling — BusinessAutomationDefaults — must be able to reconcile on
+  // the same shop-scoped events. The optional callback fires AFTER the same
+  // invalidations, on BOTH ceiling events, and never on the channel-scoped one.
+  it('invokes onShopCeilingChanged on ceiling events only (and still invalidates)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const onShopCeilingChanged = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { unmount } = renderHook(() => useChannelSettingsSSE({ onShopCeilingChanged }), { wrapper });
+
+    handlers.get('emergency_stop_changed')!();
+    expect(onShopCeilingChanged).toHaveBeenCalledTimes(1);
+    handlers.get('ai_reply_mode_changed')!();
+    expect(onShopCeilingChanged).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['shop-ai-settings'] });
+
+    handlers.get('channel_settings_changed')!({ channel_id: 'ch-9' });
+    expect(onShopCeilingChanged).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
   it('keeps channel_settings_changed scoped: list, the named channel, conversations only', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidate = vi.spyOn(client, 'invalidateQueries');

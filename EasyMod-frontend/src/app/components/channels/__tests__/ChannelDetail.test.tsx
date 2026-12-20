@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import ChannelDetail from '@/app/components/channels/ChannelDetail';
@@ -125,6 +125,25 @@ const renderDetail = () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+};
+
+// Routed variant so a test can NAVIGATE to a different channelId while the
+// component stays mounted (the param-change re-seed branch).
+const renderDetailRouted = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  lastClient = client;
+  const router = createMemoryRouter(
+    [{ path: '/manage-shop/channels/:channelId', element: <ChannelDetail /> }],
+    { initialEntries: ['/manage-shop/channels/c1'] },
+  );
+  return {
+    router,
+    ...render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  };
 };
 
 describe('ChannelDetail', () => {
@@ -658,5 +677,125 @@ describe('ChannelDetail', () => {
     const dirty = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(dirty);
     expect(dirty.defaultPrevented).toBe(true);
+  });
+
+  // Task 6 review (Important-2): the PATCH echo is RE-FETCHED canonical server
+  // state (overrides merged + canonicalized in updateSettings, then
+  // getSettings→serializeSettings) — it can legitimately differ from the
+  // submitted draft. The saved section must adopt the echo (input shows the
+  // server value, dirty state clears, the unload guard releases) while the
+  // clean-only rule keeps protecting the OTHER sections afterwards.
+  it('adopts a normalized PATCH echo for the saved section and stays seedable afterwards', async () => {
+    metaApi.getMetaChannelSettings
+      .mockResolvedValueOnce(
+        makeSettings({
+          overrides: {
+            automation_mode: 'DRAFT',
+            confidence_threshold: 80,
+            greeting: { enabled: false, custom_text: '' },
+          },
+        }),
+      )
+      // Later legitimate refetch — must re-seed normally once clean.
+      .mockResolvedValueOnce(
+        makeSettings({
+          overrides: {
+            automation_mode: 'DRAFT',
+            confidence_threshold: 60,
+            greeting: { enabled: false, custom_text: '' },
+          },
+        }),
+      );
+    metaApi.updateMetaChannelSettings.mockImplementation((_id: string, patch: Record<string, unknown>) => {
+      const ov = (patch.overrides ?? {}) as Record<string, unknown>;
+      // The server CANONICALIZES the submitted confidence (submitted 95 →
+      // persisted/echoed 70 — e.g. clamped to a business-side bound).
+      return Promise.resolve(
+        makeSettings({
+          overrides: {
+            ...ov,
+            confidence_threshold: 'confidence_threshold' in ov ? 70 : undefined,
+          },
+        }),
+      );
+    });
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
+    expect(confidenceInput).toHaveValue(80);
+
+    fireEvent.change(confidenceInput, { target: { value: '95' } });
+    // Dirty: the guard is attached.
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    // The input shows the ECHO value, not the submitted draft.
+    await waitFor(() => expect(confidenceInput).toHaveValue(70));
+    // The section is CLEAN again: the unload guard released.
+    const afterSave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(afterSave);
+    expect(afterSave.defaultPrevented).toBe(false);
+
+    // A later refetch (SSE-style) re-seeds normally.
+    await act(async () => {
+      await lastClient!.invalidateQueries({ queryKey: ['channel-settings', 'c1'] });
+    });
+    await waitFor(() => expect(confidenceInput).toHaveValue(60));
+  });
+
+  // Task 6 review Minor (b): the full-re-seed-on-channel-change branch —
+  // navigating to another Page must CLEAR pending drafts, not carry them over.
+  it('clears dirty drafts and fully re-seeds when navigating to a different channel', async () => {
+    const channel2: MetaChannel = { ...channel, id: 'c2', displayName: 'Page Two' };
+    metaApi.listMetaChannels.mockResolvedValue([channel, channel2]);
+    const settings2 = makeSettings({
+      purposeLabel: 'Support inbox',
+      overrides: {
+        automation_mode: 'DRAFT',
+        confidence_threshold: 55,
+        greeting: { enabled: true, custom_text: 'Hello from two' },
+      },
+      effective: {
+        ...makeSettings().effective,
+        confidence_threshold: 55,
+        greeting: { enabled: true, custom_text: 'Hello from two' },
+      },
+    });
+    metaApi.getMetaChannelSettings.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === 'c2'
+          ? settings2
+          : makeSettings({
+              overrides: {
+                automation_mode: 'DRAFT',
+                confidence_threshold: 80,
+                greeting: { enabled: false, custom_text: '' },
+              },
+            }),
+      ),
+    );
+    const { router } = renderDetailRouted();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const textarea = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+    fireEvent.change(textarea, { target: { value: 'STALE C1 DRAFT' } });
+
+    act(() => {
+      router.navigate('/manage-shop/channels/c2');
+    });
+
+    // The header follows the new Page and the AI drafts show ITS server copy —
+    // the stale c1 edit is gone (full re-seed). Fresh queries: the loading
+    // gate during the param-change unmounts/remounts the tab content.
+    expect(await screen.findByRole('heading', { level: 1, name: 'Page Two' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'AI behavior' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const ta2 = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+    expect(ta2).toHaveValue('Hello from two');
+    const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
+    expect(confidenceInput).toHaveValue(55);
   });
 });

@@ -107,19 +107,6 @@ export default function ChannelDetail() {
   });
   const business = businessQuery.data;
 
-  const mutation = useMutation({
-    mutationFn: (patch: MetaChannelSettingsPatch) =>
-      updateMetaChannelSettings(channelId as string, patch),
-    onSuccess: (data) => {
-      queryClient.setQueryData(channelQueryKeys.settings(channelId ?? ""), data);
-      void queryClient.invalidateQueries({ queryKey: channelQueryKeys.list() });
-      setSaveError(null);
-    },
-    onError: (error) => {
-      setSaveError(getErrorMessage(error, t("manageShop.channels.detail.saveError")));
-    },
-  });
-
   const [purposeLabel, setPurposeLabel] = useState("");
   const [savingLabel, setSavingLabel] = useState(false);
   const [confidenceDraft, setConfidenceDraft] = useState("80");
@@ -189,6 +176,58 @@ export default function ChannelDetail() {
       JSON.stringify(greetingDraft) !== seedRef.current.greeting ||
       JSON.stringify(hours) !== seedRef.current.hours);
   useDirtyUnloadGuard(anyDraftDirty && isOwner);
+
+  const mutation = useMutation({
+    mutationFn: (patch: MetaChannelSettingsPatch) =>
+      updateMetaChannelSettings(channelId as string, patch),
+    onSuccess: (data, patch) => {
+      queryClient.setQueryData(channelQueryKeys.settings(channelId ?? ""), data);
+      void queryClient.invalidateQueries({ queryKey: channelQueryKeys.list() });
+      setSaveError(null);
+      // Task 6 review (Important-2): the PATCH echo is RE-FETCHED canonical
+      // server state (meta-channel.service.updateSettings merges + canonicalizes
+      // overrides, then serializeSettings reads back the row + resolution) — it
+      // can legitimately differ from what was submitted (clamping, numeric
+      // canonicalization, null-removal). With clean-only seeding, that echo
+      // would pin the saved section DIRTY forever: the input keeps a value the
+      // server rejected, the unload guard never releases, and later legitimate
+      // re-seeds are suppressed. On SUCCESS the sections this patch wrote are
+      // force-reseeded from the echo — draft := echo AND seedRef advances with
+      // it, clearing the dirty state. Other sections keep the clean-only rule.
+      const seed = seedRef.current;
+      if (seed && data) {
+        const requestOverrides = (patch.overrides ?? {}) as Record<string, unknown>;
+        const echoOverrides = (data.overrides ?? {}) as Record<string, unknown>;
+        if ("confidence_threshold" in requestOverrides) {
+          const value = String(
+            echoOverrides.confidence_threshold ??
+              data.effective?.confidence_threshold ??
+              80,
+          );
+          seed.confidence = value;
+          setConfidenceDraft(value);
+        }
+        if ("greeting" in requestOverrides) {
+          const greetingValue: ChannelAutomationGreeting =
+            (echoOverrides.greeting as ChannelAutomationGreeting | undefined) ??
+            (data.effective?.greeting as ChannelAutomationGreeting | undefined) ?? {
+              enabled: false,
+              custom_text: "",
+            };
+          seed.greeting = JSON.stringify(greetingValue);
+          setGreetingDraft(greetingValue);
+        }
+        if ("businessHours" in patch) {
+          const hoursValue = hoursToEditable(data.businessHours as never);
+          seed.hours = JSON.stringify(hoursValue);
+          setHours(hoursValue);
+        }
+      }
+    },
+    onError: (error) => {
+      setSaveError(getErrorMessage(error, t("manageShop.channels.detail.saveError")));
+    },
+  });
 
   const connection = useMetaChannelConnection();
   useDialogFocus(disconnectDialogRef, Boolean(connection.confirmDisconnect));
