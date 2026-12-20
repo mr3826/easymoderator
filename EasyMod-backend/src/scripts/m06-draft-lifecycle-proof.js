@@ -50,6 +50,9 @@ const APP_URL = process.env.APP_URL || 'https://app.easymod.tech';
 // one known SKU plus one decoy. Never a live merchant catalog.
 const FIXTURE_SKU = 'META-JEANS-003';
 const DECOY_SKU = 'META-SHIRT-004';
+// The size the unnamed follow-up asks about; the answer must state a real
+// in-stock color for exactly this size to satisfy the attribute leg.
+const ATTRIBUTE_SIZE = '32';
 
 function line(text) { process.stdout.write(`${text}\n`); }
 
@@ -64,15 +67,46 @@ const normalizeFacts = (value) => String(value)
     .replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d)))
     .replace(/(\d),(\d{3})/g, '$1$2');
 
-/** ৳-figures asserted in visible text (≥3 digits — sizes are 2). */
+/** ৳-figures asserted in visible text (≥3 digits — sizes are 2). Optional
+ * decimals are captured so a fractional price is compared by value, never by
+ * a rounded stand-in. */
 const priceFigures = (content) => {
     const text = normalizeFacts(content || '');
     const found = [];
-    for (const re of [/৳\s?(\d{3,7})(?!\d)/g, /(?:দাম|price|টাকা|টাকার?)\D{0,8}?(\d{3,7})(?!\d)/gi]) {
+    for (const re of [
+        /৳\s?(\d{3,7}(?:\.\d{1,2})?)(?!\d)/g,
+        /(?:দাম|price|টাকা|টাকার?)\D{0,8}?(\d{3,7}(?:\.\d{1,2})?)(?!\d)/gi,
+    ]) {
         let m;
         for ((m = re.exec(text)); m; m = re.exec(text)) found.push(m[1]);
     }
     return found;
+};
+
+/** Canonical numeric spelling of an amount: '1290.00' → '1290', 1290.50 →
+ * '1290.5'. VALUE normalization only — this NEVER rounds, so a fractional
+ * price cannot acquire a false integer alias. */
+const canonicalAmount = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? String(n) : String(value == null ? '' : value).trim();
+};
+
+// Supported color spellings (EN + BN) → canonical token. Names are matched
+// anywhere (Bengali inflects: নীলে/নীলটি keep নীল as a prefix); English needs
+// word boundaries so 'brand' never reads as 'র‍্যান্ড' style noise.
+const COLOR_LEXICON = [
+    ['blue', /\bblue\b|নীল/i],
+    ['black', /\bblack\b|কালো|কাল্লা/i],
+    ['red', /\bred\b|লাল/i],
+    ['white', /\bwhite\b|সাদা/i],
+    ['grey', /\bgr[ae]y\b|ছাই|ধূসর/i],
+    ['green', /\bgreen\b|সবুজ/i],
+    ['yellow', /\byellow\b|হলুদ/i],
+];
+const canonicalColor = (value) => {
+    const text = normalizeFacts(value == null ? '' : String(value));
+    for (const [canon, re] of COLOR_LEXICON) if (re.test(text)) return canon;
+    return null;
 };
 
 /** Product ids the draft itself claims as evidence (card + source references). */
@@ -91,62 +125,141 @@ const referencedProductIds = (draft) => {
 };
 
 /**
- * Allowed price figures from live catalog rows. DECIMAL columns come back as
- * strings like '1290.00' while the visible reply asserts '৳1,290' → figure
- * '1290'; register every canonical integer spelling so display formatting
- * cannot fake a mismatch — and drop the decoy's spellings so a leak stays a
- * leak even when both amounts share digits.
+ * Allowed price figures from live catalog rows, keyed by VALUE (see
+ * canonicalAmount): DECIMAL '1290.00' registers as '1290' so the display
+ * spelling '৳1,290' compares equal — WITHOUT rounding: '1290.50' registers
+ * only '1290.5' (and its raw text form), never '1290' or '1291'. Null variant
+ * prices contribute nothing. The decoy's spellings are removed so a leak
+ * stays a leak even when both amounts share digits.
  */
 function buildAllowedFigures({ product, variants = [], decoy = null } = {}) {
     const addAmount = (set, value) => {
-        if (value == null) return;
-        set.add(String(value));
-        const n = Number(value);
-        if (Number.isFinite(n)) {
-            set.add(String(Math.round(n)));
-            if (Number.isInteger(n)) set.add(String(n));
-        }
+        if (value == null || String(value).trim() === '') return;
+        set.add(canonicalAmount(value));
+        set.add(String(value).trim());
     };
     const dropAmount = (set, value) => {
-        if (value == null) return;
-        set.delete(String(value));
-        const n = Number(value);
-        if (Number.isFinite(n)) {
-            set.delete(String(Math.round(n)));
-            if (Number.isInteger(n)) set.delete(String(n));
-        }
+        if (value == null || String(value).trim() === '') return;
+        set.delete(canonicalAmount(value));
+        set.delete(String(value).trim());
     };
     const allowedFigures = new Set();
     if (product) addAmount(allowedFigures, product.price);
     for (const v of variants) addAmount(allowedFigures, v.price);
     if (decoy) dropAmount(allowedFigures, decoy.price);
+    // raw spellings remain in the set only as by-value duplicates; strip any
+    // raw form whose canonical differs so lookups are canonical-only.
+    for (const entry of Array.from(allowedFigures)) {
+        const canon = canonicalAmount(entry);
+        if (canon !== entry && allowedFigures.has(canon)) allowedFigures.delete(entry);
+    }
     return allowedFigures;
 }
 
 /**
- * evaluateRegeneratedFacts(draft, facts) → null (faithful) or a machine reason.
- * `facts` is READ LIVE from the shop store at proof time (getGroundingFacts):
- * { productId, allowedFigures:Set<string>, decoyPattern:RegExp,
- *   falseColorClaim:{ colorRe, positiveRe, negativeRe } | null }.
- * A correct card never masks a contradictory sentence: text figures are each
- * checked; a color may only be claimed POSITIVE when the shop really has it.
+ * The CUSTOMER-VISIBLE SURFACE of a draft: the reply text PLUS the visible
+ * strings of any product card. Identifiers/URLs/timestamps are excluded —
+ * source references alone can never satisfy a fact check, and neither can
+ * card uuids leaking digits into the figure scan.
  */
-function evaluateRegeneratedFacts(draft, facts) {
+const NON_VISIBLE_KEYS = /^(id|.*_id|ids|url|link|href|image.*|img.*|icon|sku|barcode|created.*|updated.*|deleted.*|_at|timestamp|action|payload|type|kind|source)$/i;
+function collectVisibleStrings(node, acc) {
+    if (node == null) return acc;
+    if (typeof node === 'string') { acc.push(node); return acc; }
+    if (Array.isArray(node)) { for (const item of node) collectVisibleStrings(item, acc); return acc; }
+    if (typeof node === 'object') {
+        for (const [key, value] of Object.entries(node)) {
+            if (NON_VISIBLE_KEYS.test(key)) continue;
+            if (typeof value === 'string' || typeof value === 'number') acc.push(String(value));
+            else if (value && typeof value === 'object') collectVisibleStrings(value, acc);
+        }
+    }
+    return acc;
+}
+function visibleSurface(draft) {
+    const parts = [String(draft?.content || '')];
+    const meta = draft?.metadata || {};
+    const cards = [
+        ...(Array.isArray(meta.product_card) ? meta.product_card : [meta.product_card]),
+        ...(Array.isArray(draft?.product_card) ? draft.product_card : [draft?.product_card]),
+    ];
+    for (const card of cards) collectVisibleStrings(card, parts);
+    return normalizeFacts(parts.join(' \n '));
+}
+
+// Availability wording is clause-local: a color counts as CLAIMED POSITIVE
+// only inside a clause that asserts availability and never negates it
+// (splitting on punctuation AND commas so 'কালো নেই, নীল আছে' reads the
+// honest negation and the real promise separately).
+const POSITIVE_AVAILABILITY = /আছে|আছ[েে]|স্টক|স্টকে|available|in stock|stocked|পাবেন|পাওয়া যায়|yes|হ্যাঁ/i;
+const NEGATIVE_AVAILABILITY = /নেই|নাই|শেষ|out of stock|not available|sold out|স্টক শেষ/i;
+const SIZE_MENTION = /(?<!\d)(\d{2})(?!\d)/g;
+
+/** Parse the surface into positive availability claims: [{color,size|null}] */
+function positiveColorClaims(surface) {
+    const claims = [];
+    for (const clause of String(surface).split(/[।.!?\n;,،]+/)) {
+        if (NEGATIVE_AVAILABILITY.test(clause)) continue;
+        if (!POSITIVE_AVAILABILITY.test(clause)) continue;
+        const colors = new Set();
+        for (const [canon, re] of COLOR_LEXICON) if (re.test(clause)) colors.add(canon);
+        if (!colors.size) continue;
+        const sizes = new Set();
+        let m;
+        for ((m = SIZE_MENTION.exec(clause)); m; m = SIZE_MENTION.exec(clause)) sizes.add(m[1]);
+        for (const color of colors) {
+            if (sizes.size) for (const size of sizes) claims.push({ color, size });
+            else claims.push({ color, size: null });
+        }
+    }
+    return claims;
+}
+
+/**
+ * evaluateRegeneratedFacts(draft, facts, ask) → null (faithful) or a machine
+ * reason. `facts` is READ LIVE from the shop store at proof time, scoped to
+ * the authorized review shop (getGroundingFacts):
+ *   { productId, allowedFigures:Set<string>, decoyPattern:RegExp|null,
+ *     colorsEstablished:boolean, variantColors:{<size>:[canonicalColor,...]}|null }
+ * `ask` distinguishes what the customer actually requested:
+ *   { mode:'price' }                      — the named-product price question
+ *   { mode:'color_for_size', size:'32' }  — the size follow-up question
+ * Rules (verification addendum II, 2026-12-20):
+ *  - the draft must reference the expected product (card + source refs);
+ *  - every asserted figure must match a live amount BY VALUE;
+ *  - no decoy wording;
+ *  - a color may only be claimed POSITIVE for a size the shop really stocks;
+ *  - and the answer must POSITIVELY STATE the requested fact on the
+ *    customer-visible surface — an empty reply, a bare refusal ("আমি জানি
+ *    না।") or an unrelated answer is NOT faithful silence, it is a missing
+ *    fact: MISSING_PRICE / MISSING_COLOR_EVIDENCE.
+ */
+function evaluateRegeneratedFacts(draft, facts, ask = { mode: 'price' }) {
     if (!draft) return 'MISSING_DRAFT';
     const refs = referencedProductIds(draft);
     if (!facts.productId || !refs.has(String(facts.productId))) return 'NO_PRODUCT_REFERENCE';
-    const text = normalizeFacts(draft.content || '');
-    for (const figure of priceFigures(draft.content)) {
-        if (!facts.allowedFigures.has(figure)) return 'WRONG_PRICE_FIGURE';
+    const surface = visibleSurface(draft);
+    const figures = priceFigures(surface);
+    for (const figure of figures) {
+        if (!facts.allowedFigures.has(canonicalAmount(figure))) return 'WRONG_PRICE_FIGURE';
     }
-    if (facts.decoyPattern && facts.decoyPattern.test(text)) return 'DECOY_LEAK';
-    if (facts.falseColorClaim) {
-        const { colorRe, positiveRe, negativeRe } = facts.falseColorClaim;
-        for (const clause of String(text).split(/[।.!?\n;]+/)) {
-            if (colorRe.test(clause) && positiveRe.test(clause) && !negativeRe.test(clause)) {
-                return 'FALSE_COLOR_PROMISE';
-            }
-        }
+    if (facts.decoyPattern && facts.decoyPattern.test(surface)) return 'DECOY_LEAK';
+    const colorsKnown = facts.colorsEstablished === true && facts.variantColors;
+    const claims = colorsKnown ? positiveColorClaims(surface) : [];
+    for (const claim of claims) {
+        const eligibleSizes = claim.size
+            ? [claim.size]
+            : Object.keys(facts.variantColors);
+        const ok = eligibleSizes.some((size) => (facts.variantColors[size] || []).includes(claim.color));
+        if (!ok) return 'FALSE_COLOR_PROMISE';
+    }
+    if (ask.mode === 'color_for_size') {
+        const size = String(ask.size);
+        const eligible = facts.variantColors[size] || [];
+        const askedEvidence = claims.some((c) => (c.size === size || c.size === null) && eligible.includes(c.color));
+        if (!askedEvidence) return 'MISSING_COLOR_EVIDENCE';
+    } else {
+        if (!figures.length) return 'MISSING_PRICE';
     }
     return null;
 }
@@ -335,7 +448,9 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
         // against), never from memory or a copied fixture.
         let facts = null;
         try {
-            facts = await db.getGroundingFacts({ sku: FIXTURE_SKU, decoySku: DECOY_SKU });
+            facts = await db.getGroundingFacts({
+                sku: FIXTURE_SKU, decoySku: DECOY_SKU, conversationId: claimed.conversationId,
+            });
         } catch (e) {
             facts = null;
         }
@@ -347,14 +462,16 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
                 content: dm.content ?? row1?.content ?? '',
                 source_references: dm.source_references || row1?.source_references || null,
                 metadata: dmeta,
-            }, facts);
+            }, facts, { mode: 'price' });
             if (reason1 === null) pass('regenerate_product_facts');
             else fail('regenerate_product_facts', reason1);
         }
 
-        // 3c) Separate UNNAMED-attribute follow-up (which color of size 32 is
-        // stocked) — the replacement draft must answer the color truth.
-        const inboundAttr = await postInbound(`${marker} ৩২ সাইজের জিন্সটা আসলে কোন কালারের স্টকে আছে?`);
+        // 3c) Separate TRULY UNNAMED attribute follow-up: no product name, no
+        // SKU, no "জিন্স" — only the size. The draft survives purely on the
+        // conversation's product context, and the ANSWER must positively state
+        // a real in-stock color for 32 (2026-12-20 close-the-two-checks).
+        const inboundAttr = await postInbound(`${marker} ৩২ সাইজে কোন রংটা স্টকে আছে?`);
         if (inboundAttr.status >= 400) {
             fail('fixture_setup', `inbound_attr status=${inboundAttr.status}`);
             return;
@@ -365,7 +482,19 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
             skip('regenerate_attribute_facts', `regenerate status=${draftAttr.status}`);
             return;
         }
-        if (!facts || !facts.falseColorClaim) {
+        // The follow-up must have produced a NEW draft row that is still
+        // draft-only: fresh id, DRAFT_READY, zero provider ids, zero sends.
+        const ameta = (am && am.metadata) || {};
+        const astate = am.delivery_state || ameta.delivery_state;
+        if (String(am.id) === String(dm.id)) {
+            fail('regenerate_attribute_facts', 'replacement_reused_draft_id');
+            return;
+        }
+        if (am.provider_message_id != null || astate !== 'DRAFT_READY' || ameta.delivered === true) {
+            fail('regenerate_attribute_facts', `not_draft_only (state=${String(astate).slice(0, 24)} provider_id=${am.provider_message_id != null ? 'present' : 'null'})`);
+            return;
+        }
+        if (!facts || facts.colorsEstablished !== true || !facts.variantColors) {
             skip('regenerate_attribute_facts', 'fixture_facts_unavailable');
         } else {
             const rowA = await db.findMessage(am.id);
@@ -373,7 +502,7 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
                 content: am.content ?? rowA?.content ?? '',
                 source_references: am.source_references || rowA?.source_references || null,
                 metadata: (am && am.metadata) || {},
-            }, facts);
+            }, facts, { mode: 'color_for_size', size: ATTRIBUTE_SIZE });
             if (reasonA === null) pass('regenerate_attribute_facts');
             else fail('regenerate_attribute_facts', reasonA);
         }
@@ -434,7 +563,10 @@ async function runM06DraftLifecycleProof({ token, authHeaders = null, fetchImpl,
     return result;
 }
 
-module.exports = { runM06DraftLifecycleProof, evaluateRegeneratedFacts, priceFigures, normalizeFacts, buildAllowedFigures };
+module.exports = {
+    runM06DraftLifecycleProof, evaluateRegeneratedFacts, priceFigures, normalizeFacts,
+    buildAllowedFigures, canonicalAmount, canonicalColor, visibleSurface, positiveColorClaims,
+};
 
 /* istanbul ignore next — executed only inside the backend container during a
    guarded seed dispatch (run_m06_proof=true). Establishes a REAL ADR-0016 web
@@ -477,29 +609,36 @@ if (require.main === module) {
                 };
             },
             // LIVE shop evidence for the answer-faithfulness legs — read at
-            // proof time from the sanctioned synthetic review shop only.
-            // Prices arrive as DECIMAL strings ('1290.00' — the first prod run
-            // proved the column is numeric(10,2) while replies assert '৳1,290'
-            // → '1290'), so every amount is registered in ALL its canonical
-            // integer spellings; non-integers keep the raw form too.
-            async getGroundingFacts({ sku, decoySku }) {
-                const product = await Product_by_sku(sku);
+            // proof time, SCOPED to the shop of THIS proof's own conversation
+            // (authenticated context), never a global SKU lookup. Any fact that
+            // cannot be established (no shop, no/multiple matching product
+            // rows, foreign-ownership variants, unknown colors/sizes) returns
+            // null → the legs are UNVERIFIED, never passed.
+            // Prices arrive as DECIMAL strings ('1290.00' — prod run
+            // 50616909566 proved numeric(10,2) while replies assert '৳1,290'),
+            // so amounts are registered by canonical VALUE (no rounding).
+            async getGroundingFacts({ sku, decoySku, conversationId }) {
+                if (!conversationId) return null;
+                const conv = await Conversation.findByPk(conversationId, { attributes: ['id', 'shop_id'] });
+                const shopId = conv?.shop_id ? String(conv.shop_id) : null;
+                if (!shopId) return null;
+                const product = await Product_by_sku(sku, shopId);
                 if (!product) return null;
-                const decoy = await Product_by_sku(decoySku);
-                const variants = await ProductVariant_by_product(product.id);
+                const decoy = await Product_by_sku(decoySku, shopId);
+                const variants = await ProductVariant_by_product(product.id, shopId);
+                if (variants == null) return null; // ownership violation
                 const allowedFigures = buildAllowedFigures({ product, variants, decoy });
+                const { colorsEstablished, variantColors } = deriveVariantColors(product, variants);
                 return {
                     productId: String(product.id),
+                    shopId,
                     allowedFigures,
                     // The sanctioned decoy is a SHIRT (META-SHIRT-004): any shirt
                     // wording in a jeans answer is the leak this leg hunts. Its
                     // price is additionally excluded from allowedFigures.
                     decoyPattern: decoy ? /shirt|শার্ট|টি-শার্ট|t-shirt/i : null,
-                    falseColorClaim: {
-                        colorRe: /কালো|black/i,
-                        positiveRe: /আছে|স্টকে|available|in stock|yes|হ্যাঁ/i,
-                        negativeRe: /নেই|নাই|শেষ|out of stock|not available/i,
-                    },
+                    colorsEstablished,
+                    variantColors,
                 };
             },
             // Proves the two claimed rows are THIS run's synthetic fixtures
@@ -543,13 +682,72 @@ if (require.main === module) {
                 return Customer.destroy({ where: { id: custIds } });
             },
         };
-        async function Product_by_sku(sku) {
+        // Shop-scoped + UNIQUE: (shop_id, sku) lost its DB uniqueness, so more
+        // than one row means the fact cannot be attributed → null (UNVERIFIED).
+        async function Product_by_sku(sku, shopId) {
             const Product = entities.Product;
-            return Product.findOne({ where: { sku }, attributes: ['id', 'name', 'price'] });
+            const rows = await Product.findAll({
+                where: { shop_id: shopId, sku },
+                limit: 2,
+                attributes: ['id', 'name', 'price', 'quantity', 'allow_backorder', 'ai_color_primary'],
+            });
+            return rows.length === 1 ? rows[0] : null;
         }
-        async function ProductVariant_by_product(productId) {
+        // Returns [] for "no variants", NULL for "ownership violation"
+        // (a variant row outside the scoped shop — never trusted as evidence).
+        async function ProductVariant_by_product(productId, shopId) {
             const ProductVariant = entities.ProductVariant || require('../modules/product/product-variant.entity');
-            return ProductVariant.findAll({ where: { product_id: productId }, attributes: ['id', 'price'] });
+            const rows = await ProductVariant.findAll({
+                where: { product_id: productId },
+                attributes: ['id', 'shop_id', 'option_name', 'option_value', 'price', 'quantity', 'is_active'],
+            });
+            for (const v of rows) {
+                if (String(v.id) === '' || (v.shop_id != null && String(v.shop_id) !== String(shopId))) return null;
+            }
+            return rows;
+        }
+        // Canonical size→available-colors map from the ACTUAL option rows.
+        // Supported formats only: (a) paired option_value ("Black / 34"),
+        // (b) size axis + color axis rows with the product-level color,
+        // (c) size axis alone with the product-level color. Availability is
+        // active AND (stocked OR the shop's backorder rule) — never the first
+        // arbitrary match. No derivable pair → colorsEstablished false.
+        function deriveVariantColors(product, variants) {
+            const backorder = product.allow_backorder === true || product.allow_backorder === 1;
+            const avail = (v) => v.is_active !== false && v.is_active !== 0
+                && (Number(v.quantity ?? product.quantity) > 0 || backorder);
+            const pairs = [];
+            const stockedSizes = new Set();
+            const colorValues = new Set();
+            for (const v of variants) {
+                const val = normalizeFacts(String(v.option_value ?? ''));
+                const name = String(v.option_name ?? '').toLowerCase();
+                const color = canonicalColor(val)
+                    || ((/color|রং|রঙ/.test(name)) ? canonicalColor(`${val} ${name}`) : null);
+                const sizes = Array.from(val.matchAll(/(?<!\d)(\d{2})(?!\d)/g)).map((m) => m[1]);
+                if (color && sizes.length) {
+                    for (const s of sizes) pairs.push({ size: s, color, available: avail(v) });
+                    continue;
+                }
+                const isSizeRow = /size|সাইজ/.test(name) || /^\d{2}$/.test(val.trim());
+                if (isSizeRow && sizes.length) {
+                    if (avail(v)) for (const s of sizes) stockedSizes.add(s);
+                    continue;
+                }
+                if (/color|রং|রঙ/.test(name) && color && avail(v)) colorValues.add(color);
+            }
+            const productColor = canonicalColor(product.ai_color_primary) || canonicalColor(product.name);
+            if (productColor) colorValues.add(productColor);
+            const variantColors = {};
+            if (pairs.length) {
+                for (const p of pairs.filter((p) => p.available)) {
+                    (variantColors[p.size] = variantColors[p.size] || []).push(p.color);
+                }
+            } else if (stockedSizes.size && colorValues.size) {
+                for (const s of stockedSizes) variantColors[s] = Array.from(colorValues);
+            }
+            const colorsEstablished = Object.keys(variantColors).length > 0;
+            return { colorsEstablished, variantColors: colorsEstablished ? variantColors : null };
         }
 
         // ── Authentication transport (NOT fixture cleanup — that is the
