@@ -929,12 +929,15 @@ describe('production workflow branch safety', () => {
             expect(source).not.toContain('ssh-keyscan');
         }
 
-        // The restore-floor job adds the tenth appleboy site. Every per-site
+        // The restore-floor job adds the tenth appleboy site; the M06 §8
+        // draft-lifecycle proof step in seed-meta-review-merchant.yml adds the
+        // eleventh (it reuses that workflow's existing id: ssh_host fingerprint
+        // derivation, so every per-site pin above holds). Every per-site
         // pin above (pinned fingerprint derivation, known-hosts fail-closed,
         // no DO_SSH_FINGERPRINT, no ssh-keyscan) applies to the whole file,
         // and the dedicated restore-floor test below additionally pins the
         // restore site's own id: ssh_host, command_timeout, and envs literal.
-        expect(sshActionSites).toBe(10);
+        expect(sshActionSites).toBe(11);
     });
 
     test('requires an immutable image for restore-drill forward migration', () => {

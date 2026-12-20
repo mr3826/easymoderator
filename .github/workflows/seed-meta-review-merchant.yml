@@ -16,6 +16,11 @@ on:
         description: 'Retype META-REVIEW-SEED to authorize this scoped seed'
         required: true
         type: string
+      run_m06_proof:
+        description: 'After seeding, run the bounded M06 draft-lifecycle proof in the backend image'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: seed-meta-review-merchant
@@ -182,6 +187,64 @@ jobs:
             grep -Fx 'PRODUCT_GROUNDING=PASS' "$OUTPUT"
             grep -Fx 'META_DATA_SEEDED=NO' "$OUTPUT"
             echo '==> bounded Meta review seed completed'
+        env:
+          META_REVIEW_MERCHANT_PASSWORD: ${{ secrets.META_REVIEW_MERCHANT_PASSWORD }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+
+      # M06 §8: opt-in bounded draft-lifecycle proof. Runs the marker-scoped
+      # HTTP journey inside the already-deployed backend image (same digest
+      # that /version reports). Rides the public edge for authenticated HTTP
+      # and the container's own DB for run-owned cleanup. Prints no secret,
+      # never sends, never touches Meta, flips no flag or mode.
+      - name: Copy the M06 draft-lifecycle proof script to the droplet
+        if: ${{ inputs.run_m06_proof }}
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+          scp -i "$HOME/.ssh/deploy_key" \
+            EasyMod-backend/src/scripts/m06-draft-lifecycle-proof.js \
+            root@"$DEPLOY_HOST":/opt/easymod/m06-draft-lifecycle-proof.js
+
+      - name: Run the bounded M06 draft-lifecycle proof inside the backend image
+        if: ${{ inputs.run_m06_proof }}
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: root
+          key: ${{ secrets.DO_SSH_PRIVATE_KEY }}
+          fingerprint: ${{ steps.ssh_host.outputs.fingerprint }}
+          timeout: 300s
+          command_timeout: 12m
+          envs: META_REVIEW_MERCHANT_PASSWORD,EXPECTED_SHA
+          script: |
+            set -euo pipefail
+            cd /opt/easymod
+            SCRIPT=/opt/easymod/m06-draft-lifecycle-proof.js
+            OUTPUT=/tmp/m06-draft-proof-output.txt
+            trap 'rm -f "$SCRIPT" "$OUTPUT"' EXIT
+            bytes=$(wc -c < "$SCRIPT")
+            if [ "$bytes" -lt 1000 ]; then
+              echo 'ERROR: M06 proof script is missing or truncated'
+              exit 1
+            fi
+            BACKEND_IMAGE=$(docker inspect --format '{{.Config.Image}}' \
+              "$(docker ps -q --filter label=com.docker.compose.service=backend | head -n 1)")
+            printf '%s' "$BACKEND_IMAGE" | grep -Eq '@sha256:[0-9a-f]{64}$' \
+              || { echo 'ERROR: running backend image is not digest-pinned'; exit 1; }
+            GHCR_IMAGE_BACKEND="$BACKEND_IMAGE" \
+            GHCR_IMAGE_FRONTEND="$(docker inspect --format '{{.Config.Image}}' "$(docker ps -q --filter label=com.docker.compose.service=frontend | head -n 1)")" \
+            GHCR_IMAGE_GROWTH="$(docker inspect --format '{{.Config.Image}}' "$(docker ps -q --filter label=com.docker.compose.service=growth-frontend | head -n 1)")" \
+            docker compose --env-file .env.prod -f docker-compose.prod.yml \
+              run --rm --no-deps -T \
+              -v "$SCRIPT":/app/src/scripts/m06-draft-lifecycle-proof.js:ro \
+              -e NODE_ENV=production \
+              -e RUN_MIGRATIONS_ON_STARTUP=false \
+              -e META_REVIEW_MERCHANT_PASSWORD="$META_REVIEW_MERCHANT_PASSWORD" \
+              backend node /app/src/scripts/m06-draft-lifecycle-proof.js | tee "$OUTPUT"
+            test -s "$OUTPUT"
+            grep -Fxq 'M06_DRAFT_PROOF=PASS' "$OUTPUT"
+            echo '==> bounded M06 draft-lifecycle proof completed'
         env:
           META_REVIEW_MERCHANT_PASSWORD: ${{ secrets.META_REVIEW_MERCHANT_PASSWORD }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
