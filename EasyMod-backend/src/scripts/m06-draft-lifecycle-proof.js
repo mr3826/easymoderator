@@ -278,6 +278,14 @@ if (require.main === module) {
             if (!signedIn) { line(`M06_DRAFT_PROOF=FAIL (signin ${signin.status})`); process.exit(1); return; }
             line('M06_DRAFT_PROOF session=web-200');
 
+            // Signin regenerates the session (fixation guard), which invalidates the
+            // pre-login CSRF token — refetch against the authenticated session before
+            // any mutating call (the same order the web client follows).
+            const csrf2 = await sessionFetch(`${API}/api/csrf`, { headers: { Origin: APP_URL, Accept: 'application/json' } });
+            const c2 = await csrf2.json().catch(() => null);
+            csrf = c2?.csrfToken || csrf;
+            if (csrf2.status !== 200 || !csrf) { line(`M06_DRAFT_PROOF=FAIL (csrf-post-login ${csrf2.status})`); process.exit(1); return; }
+
             // runM06DraftLifecycleProof cleans up its own run-owned fixtures via
             // the injected db handle in finish(); no duplicate delete here.
             const res = await runM06DraftLifecycleProof({
