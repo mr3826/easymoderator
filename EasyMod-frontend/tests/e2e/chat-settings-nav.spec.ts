@@ -33,6 +33,11 @@ const KNOWN_PATHS = new Set([
     // M12 D8 entitlement read: default fixture keeps STOREFRONT eligible:false,
     // so the workspace rail never grows a sixth destination here.
     '/api/addons',
+    // CI-17 dashboard gate read (useDashboardData fires getPilotStatus() after
+    // the pulse resolves; S02's dashboard waits give it room on CI). The mock
+    // below answers customer_intelligence:false, so the flag-off contract also
+    // proves NO /overview follow-up — a read, never a write.
+    '/api/customer-intelligence/status',
 ]);
 const KNOWN_PATTERNS = [
     /^\/api\/conversation\/[\w-]+$/,
@@ -125,6 +130,12 @@ async function setupRoutes(page: Page, setupStatus: unknown = completeSetupStatu
             ] }) });
         }
         if (path === '/api/subscription') return route.fulfill({ json: json({ plan: 'MERCHANT', status: 'active', contract: 'DELIVERED_ORDER' }) });
+        if (path === '/api/customer-intelligence/status') {
+            // Pilot OFF: the dashboard's CI-17 gate read must stop here — no
+            // /overview follow-up, no leads tile (J9 contract, mirrors
+            // dashboard-commerce-signals.spec.ts).
+            return route.fulfill({ json: json({ customer_intelligence: false, order_confidence_mode: 'off' }) });
+        }
         if (path === '/api/commercial/claims') return route.fulfill({ json: json({ surface: 'usage-banner', locale: 'en', contractVersion: '1.0.0', registryHash: `sha256:${'a'.repeat(64)}`, decisions: [] }) });
         if (path === '/api/commercial/billing-standing' && method === 'GET') return route.fulfill({ json: json({ overdue: false, contractVersion: '1.0.0', dueDays: 7, payUrl: 'http://localhost:4273/subscription', claimId: 'billing.overdue_policy' }) });
         if (path === '/api/public/commercial-contract') return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: `sha256:${'b'.repeat(64)}` }) });
@@ -404,3 +415,4 @@ test('A5 onboarding: the Draft/Auto note points at Chat Settings, not Business S
     await expect(page.getByText(/from Business Settings/)).toHaveCount(0);
     expect(state.unexpected).toEqual([]);
 });
+

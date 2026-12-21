@@ -311,7 +311,7 @@ export default function DashboardLayout() {
       {/* min-w-0: a flex child defaults to min-width:auto, so a wide table or
           grid inside refuses to shrink and forces the whole page to scroll
           horizontally on narrow screens. */}
-      <div className={`flex-1 min-w-0 ${mainML} transition-all duration-200 flex flex-col h-screen`}>
+      <div className={`flex-1 min-w-0 ${mainML} md:transition-all md:duration-200 flex flex-col h-screen`}>
 
         {/* ─── Sticky AppBar ─────────────────────────────────────────── */}
         <header className="sticky top-0 z-20 h-14 bg-em-bg-surface border-b border-em-border flex items-center px-2 sm:px-4 gap-2 sm:gap-4 shrink-0">
