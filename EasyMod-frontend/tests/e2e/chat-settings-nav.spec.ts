@@ -372,8 +372,10 @@ test('A5 hub: Settings hub carries no chat setup actions (seven tiles, neither c
     await expect(main.getByRole('link')).toHaveCount(7);
     await expect(main.locator('a[href="/manage-shop/channels"]')).toHaveCount(0);
     await expect(main.locator('a[href="/manage-shop/automation"]')).toHaveCount(0);
-    // The storefront tile is untouched here (Task 7 owns it).
-    await expect(main.getByRole('link', { name: /Shopping page/ })).toHaveCount(1);
+    // Task 7: the storefront tile is the stateful card; with entitlement OFF
+    // (this fixture) it degrades to the passive tile — still one link.
+    await expect(main.getByRole('link', { name: /Storefront setup/ })).toHaveCount(1);
+    await expect(main.getByTestId('storefront-setup-card')).toHaveAttribute('data-state', 'passive');
     expect(state.unexpected).toEqual([]);
 });
 

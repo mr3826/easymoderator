@@ -42,6 +42,61 @@ describe("storefront API domain", () => {
     expect(post).toHaveBeenCalledWith("/api/storefront/manage/unpublish");
   });
 
+  // Task 7 (S08/S11): the manage boundary must not flatten a FAILED envelope
+  // into false absence. The generic unwrap returns `.data` whenever the key
+  // exists, so a 200 `{success:false,data:null}` used to resolve to null —
+  // identical to a real "no store yet". Hub/manager honesty requires the two
+  // to be distinguishable AT THIS BOUNDARY while keeping the raw-shape
+  // compatibility the existing lane pins above.
+  describe("getStorefrontManage envelope boundary", () => {
+    it("throws when the envelope reports failure even though data is null", async () => {
+      const storefront = await import("../storefront");
+      get.mockResolvedValueOnce({ data: { success: false, data: null } });
+      await expect(storefront.getStorefrontManage()).rejects.toBeTruthy();
+    });
+
+    it("maps a successful empty envelope to null — independently of the failure case", async () => {
+      const storefront = await import("../storefront");
+      get.mockResolvedValueOnce({ data: { success: true, data: null } });
+      await expect(storefront.getStorefrontManage()).resolves.toBeNull();
+    });
+
+    it("throws when a failed envelope still carries a record body", async () => {
+      const storefront = await import("../storefront");
+      get.mockResolvedValueOnce({ data: { success: false, data: { slug: "half-truth", title: "Half Truth" } } });
+      await expect(storefront.getStorefrontManage()).rejects.toBeTruthy();
+    });
+
+    it("surfaces the envelope error code and message on the thrown error", async () => {
+      const storefront = await import("../storefront");
+      get.mockResolvedValueOnce({
+        data: { success: false, data: null, error: { code: "STOREFRONT_GATE_ERROR", message: "Gate check failed" } },
+      });
+      const caught = await storefront.getStorefrontManage().catch((error: unknown) => error);
+      expect((caught as { code?: string }).code).toBe("STOREFRONT_GATE_ERROR");
+      expect((caught as Error).message).toBe("Gate check failed");
+    });
+
+    it("throws on a malformed envelope: success without a data property, or a non-object record", async () => {
+      const storefront = await import("../storefront");
+      get.mockResolvedValueOnce({ data: { success: true } });
+      await expect(storefront.getStorefrontManage()).rejects.toBeTruthy();
+
+      get.mockResolvedValueOnce({ data: { data: "unexpected-string" } });
+      await expect(storefront.getStorefrontManage()).rejects.toBeTruthy();
+    });
+
+    it("keeps raw-shape compatibility: an un-enveloped record and a success:true record both pass through", async () => {
+      const storefront = await import("../storefront");
+      const record = { slug: "market-one", title: "Market One", is_published: false };
+      get.mockResolvedValueOnce({ data: record });
+      await expect(storefront.getStorefrontManage()).resolves.toEqual(record);
+
+      get.mockResolvedValueOnce({ data: { success: true, data: record } });
+      await expect(storefront.getStorefrontManage()).resolves.toEqual(record);
+    });
+  });
+
   it("uses public storefront paths and sends only the checkout contract plus idempotency header", async () => {
     const storefront = await import("../storefront");
     const details = {

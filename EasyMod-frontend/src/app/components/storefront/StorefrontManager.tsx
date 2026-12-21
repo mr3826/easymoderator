@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "@/api";
+import { queryClient } from "@/app/lib/queryClient";
+import { authService } from "@/app/lib/auth";
 import type { Product } from "@/api/types/product";
 import { uploadProductImage } from "@/api/domains/product";
 import { downscaleImage } from "@/app/lib/downscaleImage";
@@ -108,6 +110,16 @@ export default function StorefrontManager() {
   useDialogFocus(previewDialogRef, previewOpen);
   // Review F10: ignore out-of-order stats responses when the window is switched.
   const statsSeqRef = useRef(0);
+
+  // Task 7 (S09): the settings hub renders a Storefront setup card backed by
+  // ["storefront-manage", shopId]. Every deliberate manager mutation that
+  // changes those facts (create/update/settings/products/publish/unpublish)
+  // invalidates the key so the card is fresh on return — never before the
+  // server call succeeds, and never on navigation.
+  const invalidateHubStorefrontCard = () => {
+    const shopId = authService.getCurrentShop()?.id;
+    if (shopId) queryClient.invalidateQueries({ queryKey: ["storefront-manage", shopId] });
+  };
 
   const activeProducts = useMemo(
     () => products.filter((product) => product.is_active ?? product.status === "active"),
@@ -250,6 +262,7 @@ export default function StorefrontManager() {
         selected_products: record?.selected_products ?? [],
       };
       await refreshRecord(fallback);
+      invalidateHubStorefrontCard();
       setSavedSnapshot((current) => ({ ...current, details: detailsKey({ title: payload.title, slug: payload.slug ?? record?.slug ?? "", description: payload.description ?? record?.description ?? null, logo_url: payload.logo_url ?? record?.logo_url ?? null }) }));
       setNotice(t("storefrontPage.profile.saved"));
     } catch (saveError) {
@@ -307,6 +320,7 @@ export default function StorefrontManager() {
     setNotice(null);
     try {
       await updateStorefrontSettings({ delivery_fee: fee, delivery_note: deliveryNote.trim() });
+      invalidateHubStorefrontCard();
       setRecord((current) => current ? {
         ...current,
         settings: { ...current.settings, delivery_fee: fee, delivery_note: deliveryNote.trim() },
@@ -350,6 +364,7 @@ export default function StorefrontManager() {
     const selected_products = selectedProducts;
     try {
       await updateStorefrontProducts({ selected_products });
+      invalidateHubStorefrontCard();
       setRecord((current) => current ? { ...current, selected_products } : current);
       setSavedSnapshot((current) => ({ ...current, products: productsKey(selected, selectedOrder) }));
       setNotice(t("storefrontPage.products.saved"));
@@ -422,6 +437,7 @@ export default function StorefrontManager() {
     try {
       if (isPublished) await unpublishStorefront();
       else await publishStorefront();
+      invalidateHubStorefrontCard();
       setRecord((current) => current ? {
         ...current,
         is_published: !isPublished,
@@ -457,7 +473,7 @@ export default function StorefrontManager() {
     { key: "exists", label: t("storefrontPage.readiness.exists", { defaultValue: "Page created" }), ok: hasStore },
     { key: "published", label: t("storefrontPage.readiness.published", { defaultValue: "Published" }), ok: isPublished },
     { key: "products", label: t("storefrontPage.readiness.products", { defaultValue: "Products ready" }), ok: readyProducts > 0 },
-    { key: "link", label: t("storefrontPage.readiness.link", { defaultValue: "Link works" }), ok: Boolean(shopUrl) && isPublished },
+    { key: "link", label: t("storefrontPage.readiness.link", { defaultValue: "Public link available" }), ok: Boolean(shopUrl) && isPublished },
     { key: "messenger", label: t("storefrontPage.readiness.messenger", { defaultValue: "Messenger available" }), ok: messenger?.available === true },
   ];
   const attentionNeeded = readiness.some((item) => !item.ok);
@@ -648,7 +664,7 @@ export default function StorefrontManager() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2"><h2 id="storefront-products-heading" className="text-base font-bold text-em-text-primary">{t("storefrontPage.products.title")}</h2><DraftStatus label={t("storefrontPage.products.title")} dirty={sectionDirty.products} /></div>
               <span className="text-xs text-em-text-secondary" data-testid="storefront-selected-count">
-                {t("storefrontPage.products.selectedCount", { defaultValue: "{{count}} selected", count: selectedCount })}
+                {t("storefrontPage.products.selectedCount", { defaultValue: "{{count}} product reference(s)", count: selectedCount })}
               </span>
             </div>
             <p className="mt-1 text-sm text-em-text-secondary">{t("storefrontPage.products.hint")}</p>

@@ -3443,17 +3443,9 @@
       "validationError": "Question and answer are required."
     },
     "hub": {
-      "automation": {
-        "desc": "Business-wide reply mode, confidence and greeting",
-        "name": "Automation defaults"
-      },
       "businessInfo": {
         "desc": "Name, address, logo and operating details",
         "name": "Business Info"
-      },
-      "channels": {
-        "desc": "Connect your Facebook Pages and set up reply automation",
-        "name": "Facebook Pages"
       },
       "deliverySettings": {
         "desc": "Configure couriers, delivery charges and zones",
@@ -3477,9 +3469,20 @@
       },
       "subtitle": "Manage your shop configuration",
       "title": "Settings",
-      "storefront": {
-        "desc": "Publish your catalog and copy the live shopping link",
-        "name": "Shopping page"
+      "storefrontSetup": {
+        "action": {
+          "continue": "Continue setup",
+          "manage": "Manage",
+          "setUp": "Set up storefront",
+          "view": "View store"
+        },
+        "desc": "Set up and manage your public store page",
+        "name": "Storefront setup",
+        "status": {
+          "badSlug": "The saved store address is invalid — open the store page to repair it.",
+          "error": "Storefront status unavailable",
+          "retry": "Retry"
+        }
       }
     },
     "notifications": {
@@ -4915,7 +4918,7 @@
       "search": "Search products…",
       "selectAll": "Select all",
       "selectNone": "Select none",
-      "selectedCount": "{{count}} selected",
+      "selectedCount": "{{count}} product reference(s)",
       "moveUp": "Move up",
       "moveDown": "Move down"
     },
@@ -4951,7 +4954,7 @@
       "exists": "Page created",
       "published": "Published",
       "products": "Products ready",
-      "link": "Link works",
+      "link": "Public link available",
       "messenger": "Messenger available",
       "attention": "Some steps need attention before buyers can order.",
       "ready": "The storefront is ready for buyers.",

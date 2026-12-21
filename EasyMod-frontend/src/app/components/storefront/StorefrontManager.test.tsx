@@ -14,7 +14,19 @@ const mocks = vi.hoisted(() => ({
   unpublish: vi.fn(),
   messagingHandoff: vi.fn(),
   getStats: vi.fn(),
+  invalidateQueries: vi.fn(),
+  getCurrentShop: vi.fn(),
 }));
+
+// Task 7: every manager mutation must invalidate the hub card's query key
+// ["storefront-manage", shopId] so the card is fresh on return-to-hub. The
+// manager reaches the shared client singleton directly (it is not a
+// react-query consumer itself), so the lane pins the singleton boundary.
+vi.mock("@/app/lib/queryClient", () => ({ queryClient: { invalidateQueries: mocks.invalidateQueries } }));
+vi.mock("@/app/lib/auth", () => ({ authService: { getCurrentShop: mocks.getCurrentShop } }));
+// Real locale files (not the key-passthrough t mock) for the copy pins below.
+import enLocale from "@/i18n/locales/en.json";
+import bnLocale from "@/i18n/locales/bn.json";
 
 vi.mock("@/api", () => ({ apiClient: { getProducts: mocks.getCatalog } }));
 vi.mock("@/api/domains/product", () => ({ uploadProductImage: vi.fn().mockResolvedValue("https://cdn.example/logo.png") }));
@@ -68,6 +80,8 @@ describe("StorefrontManager", () => {
       delivered_revenue_bdt: 2900, campaign_refs: ["night-1203"],
       campaigns: [{ campaign_ref: "night-1203", orders: 3, delivered_orders: 2, delivered_revenue_bdt: 1450 }],
     });
+    mocks.invalidateQueries.mockReset();
+    mocks.getCurrentShop.mockReset().mockReturnValue({ id: "shop-1", role: "owner" });
   });
 
   afterEach(() => cleanup());
@@ -266,5 +280,117 @@ describe("StorefrontManager", () => {
     await waitFor(() => expect(mocks.updateProducts).toHaveBeenCalled());
     expect(await screen.findByRole("status", { name: "storefrontPage.products.title: Saved" })).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "storefrontPage.products.title: Unsaved changes" })).toBeNull();
+  });
+});
+
+// Task 7 (S09): hub-card freshness contract + honest copy.
+describe("StorefrontManager hub-card invalidation (Task 7)", () => {
+  // NOTE: this describe is a sibling of the main suite, so it needs its own
+  // mock setup — without it the api mocks fall back to resolving undefined.
+  beforeEach(() => {
+    mocks.getCatalog.mockReset().mockResolvedValue([
+      {
+        id: "p-1", name: "Cotton shirt", price: 500, status: "active", is_active: true,
+        product_variants: [{ id: "v-1", option_name: "Size", option_value: "M", price: 500 }],
+      },
+    ]);
+    mocks.getManage.mockReset().mockResolvedValue(existingStore);
+    mocks.create.mockReset().mockResolvedValue(undefined);
+    mocks.update.mockReset().mockResolvedValue(undefined);
+    mocks.updateSettings.mockReset().mockResolvedValue(undefined);
+    mocks.updateProducts.mockReset().mockResolvedValue(undefined);
+    mocks.publish.mockReset().mockResolvedValue(undefined);
+    mocks.unpublish.mockReset().mockResolvedValue(undefined);
+    mocks.messagingHandoff.mockReset().mockResolvedValue({ available: true, mme_url: "https://m.me/1" });
+    mocks.getStats.mockReset().mockResolvedValue({ days: 7, since: "2026-11-26T00:00:00.000Z", visits: 0, add_to_carts: 0, handoff_copies: 0, orders: 0, unique_customers: 0, delivered_orders: 0, delivered_revenue_bdt: 0, campaign_refs: [] });
+    mocks.invalidateQueries.mockReset();
+    mocks.getCurrentShop.mockReset().mockReturnValue({ id: "shop-1", role: "owner" });
+  });
+  afterEach(() => cleanup());
+
+  it("invalidates the hub card query key after a profile update", async () => {
+    render(<StorefrontManager />);
+    await screen.findByText("storefrontPage.title");
+
+    const titleInput = screen.getByLabelText(/storefrontPage\.profile\.name/);
+    fireEvent.change(titleInput, { target: { value: "Renamed Market" } });
+    fireEvent.submit(titleInput.closest("form")!);
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["storefront-manage", "shop-1"] });
+  });
+
+  it("invalidates the hub card after a create on a shop with no store yet", async () => {
+    mocks.getManage.mockResolvedValue(null);
+    render(<StorefrontManager />);
+
+    const titleInput = await screen.findByLabelText(/storefrontPage\.profile\.name/);
+    fireEvent.change(titleInput, { target: { value: "Fresh Market" } });
+    fireEvent.submit(titleInput.closest("form")!);
+    await waitFor(() => expect(mocks.create).toHaveBeenCalled());
+
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["storefront-manage", "shop-1"] });
+  });
+
+  it("invalidates the hub card after settings and product saves", async () => {
+    render(<StorefrontManager />);
+    await screen.findByLabelText(/storefrontPage\.profile\.name/);
+
+    fireEvent.click(screen.getByRole("radio", { name: /storefrontPage\.delivery\.modeAuto\b/ }));
+    fireEvent.submit(screen.getByText("storefrontPage.delivery.save").closest("form")!);
+    await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalled());
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["storefront-manage", "shop-1"] });
+
+    mocks.invalidateQueries.mockClear();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Cotton shirt/ }));
+    fireEvent.click(screen.getByRole("button", { name: "storefrontPage.products.save" }));
+    await waitFor(() => expect(mocks.updateProducts).toHaveBeenCalled());
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["storefront-manage", "shop-1"] });
+  });
+
+  it.each([
+    ["publish", "storefrontPage.publish.publish", "publish" as const],
+    ["unpublish", "storefrontPage.publish.unpublish", "unpublish" as const],
+  ])("invalidates the hub card after %s", async (_label, buttonKey, mockName) => {
+    if (mockName === "unpublish") mocks.getManage.mockResolvedValue({ ...existingStore, is_published: true });
+    render(<StorefrontManager />);
+    await screen.findByLabelText(/storefrontPage\.profile\.name/);
+
+    fireEvent.click(await screen.findByRole("button", { name: buttonKey }));
+    await waitFor(() => expect(mocks[mockName]).toHaveBeenCalled());
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["storefront-manage", "shop-1"] });
+  });
+});
+
+// Task 7: locale copy pins — the manager lane renders through a key-passthrough
+// t(), so the honest wording itself is pinned against the locale files.
+describe("storefront locale copy (Task 7)", () => {
+  it('renames the readiness link row to "Public link available" without implying a probe', () => {
+    expect(enLocale.storefrontPage.readiness.link).toBe("Public link available");
+    expect(bnLocale.storefrontPage.readiness.link).toBe("পাবলিক লিংক আছে");
+    expect(enLocale.storefrontPage.readiness.link).not.toMatch(/works/i);
+  });
+
+  it("describes the selection count as references, not stock or buyability", () => {
+    expect(enLocale.storefrontPage.products.selectedCount.toLowerCase()).toContain("reference");
+    expect(enLocale.storefrontPage.products.selectedCount).not.toMatch(/stock|available|buyable/i);
+    expect(bnLocale.storefrontPage.products.selectedCount).toContain("রেফারেন্স");
+  });
+
+  it("ships every hub storefrontSetup key in EN and BN with the mission-bound copy", () => {
+    expect(enLocale.manageShop.hub.storefrontSetup.name).toBe("Storefront setup");
+    expect(bnLocale.manageShop.hub.storefrontSetup.name).toBe("স্টোরফ্রন্ট সেটআপ");
+    expect(enLocale.manageShop.hub.storefrontSetup.action.setUp).toBe("Set up storefront");
+    expect(bnLocale.manageShop.hub.storefrontSetup.action.setUp).toBe("স্টোরফ্রন্ট তৈরি করুন");
+    expect(enLocale.manageShop.hub.storefrontSetup.action.continue).toBe("Continue setup");
+    expect(bnLocale.manageShop.hub.storefrontSetup.action.continue).toBe("সেটআপ চালিয়ে যান");
+    expect(enLocale.manageShop.hub.storefrontSetup.action.manage).toBe("Manage");
+    expect(bnLocale.manageShop.hub.storefrontSetup.action.manage).toBe("পরিচালনা করুন");
+    expect(enLocale.manageShop.hub.storefrontSetup.action.view).toBe("View store");
+    expect(bnLocale.manageShop.hub.storefrontSetup.action.view).toBe("স্টোরফ্রন্ট দেখুন");
+    expect(enLocale.manageShop.hub.storefrontSetup.status.error).toBe("Storefront status unavailable");
+    expect(bnLocale.manageShop.hub.storefrontSetup.status.error).toBe("স্টোরফ্রন্টের অবস্থা পাওয়া যায়নি");
+    expect(enLocale.manageShop.hub.storefrontSetup.status.retry).toBe("Retry");
+    expect(bnLocale.manageShop.hub.storefrontSetup.status.retry).toBe("আবার চেষ্টা করুন");
   });
 });
