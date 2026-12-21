@@ -62,10 +62,20 @@ interface FixtureState {
   channels: ChannelFixture[];
   inboxStop: boolean;
   conversationFetches: number;
+  channelListFetches: number;
   settingsPatches: Array<{ channelId: string; body: Record<string, unknown> }>;
   conversationPatches: Array<Record<string, unknown>>;
   stopPosts: number;
   resumePosts: number;
+  /** S07: business facts are NEVER written by a chat save (Profile, social
+   *  links, policies, FAQ, storefront). Any hit here is the boundary break. */
+  nonChatWrites: string[];
+}
+
+function nonChatWrite(method: string, path: string): string | null {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return null;
+  const forbidden = /^\/api\/(shop\/business-info|shop\/business-policies|knowledge\/faqs|storefront)/;
+  return forbidden.test(path) ? `${method} ${path}` : null;
 }
 
 function iso(offsetMs = 0): string {
@@ -131,10 +141,12 @@ function freshState(role: Role = 'owner'): FixtureState {
     ],
     inboxStop: false,
     conversationFetches: 0,
+    channelListFetches: 0,
     settingsPatches: [],
     conversationPatches: [],
     stopPosts: 0,
     resumePosts: 0,
+    nonChatWrites: [],
   };
 }
 
@@ -349,7 +361,11 @@ async function setupRoutes(
   // not a negative-path assertion (unlike ai-reply-mode.spec.ts).
   await page.route(
     (url) => new URL(url).pathname.startsWith('/api/') && !knownApiPath(new URL(url).pathname),
-    (route) => route.fulfill(jsonResponse({})),
+    (route) => {
+      const hit = nonChatWrite(route.request().method(), new URL(route.request().url()).pathname);
+      if (hit) state.nonChatWrites.push(hit);
+      return route.fulfill(jsonResponse({}));
+    },
   );
 
   await page.route(
@@ -359,6 +375,8 @@ async function setupRoutes(
       const path = new URL(request.url()).pathname;
       const method = request.method();
       const shop = makeShop(state.role);
+      const nonChat = nonChatWrite(method, path);
+      if (nonChat) state.nonChatWrites.push(nonChat);
 
       if (path === '/api/csrf') return route.fulfill(jsonResponse({ csrfToken: 'csrf-test' }));
 
@@ -444,6 +462,7 @@ async function setupRoutes(
       }
 
       if (path === '/api/channels/meta' && method === 'GET') {
+        state.channelListFetches += 1;
         return route.fulfill(jsonResponse(state.channels.map((channel) => channelListRow(state, channel))));
       }
 
@@ -965,4 +984,108 @@ test('channel detail has no critical or serious axe violations', async ({ page }
   const results = await new AxeBuilder({ page }).include('.em-channels').analyze();
   const blocking = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
   expect(blocking).toEqual([]);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 8 — S07: a chat save never writes business facts (Profile, social
+// links, policies, FAQs, storefront). The fixture records every write to a
+// business-content endpoint during real save flows; any entry is the boundary.
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('S07 shop-default and Page-override saves touch ONLY chat endpoints, never Profile/policies/FAQ/storefront', async ({ page }) => {
+  const state = freshState();
+  await setupRoutes(page, state);
+  await loginAndGo(page, '/manage-shop/automation');
+
+  // Shop-wide reply-default save (PUT /api/shop/ai-settings).
+  await page.getByTestId('ai-reply-mode-manual').click();
+  const put = page.waitForRequest((request) =>
+    new URL(request.url()).pathname === '/api/shop/ai-settings' && request.method() === 'PUT');
+  await page.getByRole('button', { name: 'Save Reply Settings', exact: true }).click();
+  await put;
+
+  // Page-level override save (PATCH /api/channels/meta/:id/settings).
+  await page.goto('/manage-shop/channels/channel-inherited');
+  await page.getByRole('button', { name: 'Use a custom setting for this Page' }).click();
+  const patch = page.waitForRequest((request) =>
+    new URL(request.url()).pathname === '/api/channels/meta/channel-inherited/settings'
+    && request.method() === 'PATCH');
+  await page.getByTestId('channel-mode-override').locator('input[value="MANUAL"]').click();
+  await patch;
+
+  // Emergency stop + resume are chat safety writes — also must not leak.
+  await page.goto('/manage-shop/channels');
+  await page.getByTestId('emergency-stop-button').click();
+  await page.getByRole('dialog', { name: 'Stop all AI replies?' })
+    .getByRole('button', { name: 'Yes, stop AI replies' }).click();
+  await expect(page.getByTestId('emergency-stop-banner')).toBeVisible();
+  await page.getByTestId('emergency-resume-button').click();
+  await expect(page.getByTestId('emergency-stop-button')).toBeVisible();
+
+  expect(state.settingsPatches.length).toBeGreaterThan(0); // the writes DID happen…
+  // …and ONLY there: no Profile, no social links, no policies, no FAQ, no storefront.
+  expect(state.nonChatWrites).toEqual([]);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 8 — S05: two Pages with different modes + second-tab SSE reconcile
+// (mock-only; per-tab EventSource streams are the real production shape —
+// every connected browser gets its own shop-scoped event.)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('S05 two Pages under one DRAFT ceiling; a shop-ceiling drop reaches a second tab through its own SSE stream', async ({ browser }) => {
+  const baseURL = test.info().project.use.baseURL ?? 'http://localhost:4273';
+  const context = await browser.newContext({ baseURL });
+  try {
+    const state = freshState();
+    state.businessMode = 'DRAFT';
+    state.channels = [
+      { id: 'channel-inherited', displayName: 'Inherited Page', overrides: {} },
+      { id: 'channel-overridden', displayName: 'Overridden Page', overrides: { automation_mode: 'MANUAL' } },
+    ];
+
+    const tabA = await context.newPage();
+    const tabB = await context.newPage();
+    await setupRoutes(tabA, state);
+    const fx = await setupRoutes(tabB, state, { holdSse: true });
+    await loginAndGo(tabA, '/manage-shop/automation');
+    await loginAndGo(tabB, '/manage-shop/channels');
+
+    // Rendered truth BEFORE the ceiling change: Page A inherits DRAFT,
+    // Page B overrides to MANUAL — two Pages, two modes, one shop.
+    await expect(tabB.getByTestId(badgeFor('channel-inherited'))).toHaveText(BADGE_LABEL.inherited);
+    await expect(tabB.getByTestId(badgeFor('channel-overridden'))).toHaveText(BADGE_LABEL.overridden);
+    await expect(tabB.getByTestId('channel-card-channel-inherited')).toContainText(MODE_LABEL.DRAFT);
+    await expect(tabB.getByTestId('channel-card-channel-overridden')).toContainText(MODE_LABEL.MANUAL);
+
+    await fx.sseRequested;
+    const readsBefore = state.channelListFetches;
+
+    // The owner lowers the shop ceiling AUTO…DRAFT→MANUAL from the FIRST tab
+    // (real save flow on /manage-shop/automation).
+    await tabA.getByTestId('ai-reply-mode-manual').click();
+    const put = tabA.waitForRequest((request) =>
+      new URL(request.url()).pathname === '/api/shop/ai-settings' && request.method() === 'PUT');
+    await tabA.getByRole('button', { name: 'Save Reply Settings', exact: true }).click();
+    await put;
+    // The fixture applies the ceiling synchronously with the PUT handler; poll
+    // because waitForRequest resolves at DISPATCH, not at handler completion.
+    await expect.poll(() => state.businessMode).toBe('MANUAL');
+
+    // The SECOND tab has done nothing: no reload, no click. It learns solely
+    // through the shop-scoped event on its own held stream.
+    fx.releaseSse('event: ai_reply_mode_changed\ndata: {"automation_mode":"MANUAL"}\n\n');
+
+    await expect(tabB.getByTestId('channel-card-channel-inherited')).toContainText(MODE_LABEL.MANUAL, { timeout: 15_000 });
+    // Inheritance is preserved (still an inherited value, not a written override).
+    await expect(tabB.getByTestId(badgeFor('channel-inherited'))).toHaveText(BADGE_LABEL.inherited);
+    // The unrelated sibling keeps its Page-level setting — a default update
+    // propagates without clobbering other Pages.
+    await expect(tabB.getByTestId(badgeFor('channel-overridden'))).toHaveText(BADGE_LABEL.overridden);
+    await expect(tabB.getByTestId('channel-card-channel-overridden')).toContainText(MODE_LABEL.MANUAL);
+    // The reconcile is a server re-read, not an optimistic local rewrite.
+    expect(state.channelListFetches).toBeGreaterThan(readsBefore);
+  } finally {
+    await context.close();
+  }
 });
