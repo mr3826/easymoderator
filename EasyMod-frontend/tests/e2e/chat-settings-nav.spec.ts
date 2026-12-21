@@ -415,4 +415,3 @@ test('A5 onboarding: the Draft/Auto note points at Chat Settings, not Business S
     await expect(page.getByText(/from Business Settings/)).toHaveCount(0);
     expect(state.unexpected).toEqual([]);
 });
-
