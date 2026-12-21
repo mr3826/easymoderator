@@ -157,7 +157,7 @@ the effective capabilities endpoint, and the gated read-only history preview.
 The authoritative evidence matrix is in `04-evidence-matrix.md`; the authorized
 Meta TestApp execution packet is in `05-testapp-readiness.md`.
 
-- Local Meta security lane: **PASS**, 15 suites / 360 tests.
+- Local Meta security lane: **PASS**, 15 suites / 361 tests.
 - Test discovery: **PASS**, 603 tests assigned to explicit homes.
 - Frontend unit lane: **PASS**, 184 files / 2,249 tests.
 - Claims verification: **PASS**, 8 checks.

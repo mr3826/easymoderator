@@ -22,7 +22,7 @@ test proves code behavior only; it does not prove Meta production behavior.
 
 ## Local Receipts
 
-- Backend Meta security lane: 15 suites, 360 tests passed.
+- Backend Meta security lane: 15 suites, 361 tests passed.
 - Test discovery: 603 tests assigned to explicit execution homes.
 - Frontend unit lane: 184 files, 2,249 tests passed.
 - Frontend mock browser lane: ordinary OAuth plus Mission 02 proof, 4 tests passed.
