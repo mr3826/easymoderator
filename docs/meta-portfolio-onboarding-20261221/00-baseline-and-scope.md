@@ -8,9 +8,11 @@ Worktree: `D:/easymod/_wt-mission02-20261221`
 Baseline captured BEFORE any code change, 2026-12-21.
 
 > **Sanitized:** no access tokens, app secrets, OAuth codes, Page IDs, business IDs,
-> login-configuration IDs, merchant names or customer content appear in this packet.
-> Identifiers that already exist in older repo docs are referenced by file:line pointer
-> only. Every API example in `01-design.md` uses explicitly FICTITIOUS IDs.
+> login-configuration IDs, new merchant identifiers or customer content appear in this
+> packet. (The test-asset name quoted in `02-evidence-reconciliation.md` §R.3 is from
+> mission §8, not a new identifier.) Identifiers that already exist in older repo docs
+> are referenced by file:line pointer only. Every API example in `01-design.md` uses
+> explicitly FICTITIOUS IDs.
 >
 > **Evidence classes** (kept distinct, per mission §3): **CODE** = traced in this
 > checkout at the base SHA, file:line given. **DOC-CLAIM(dated)** = a repo document or

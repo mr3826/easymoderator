@@ -76,7 +76,7 @@ write paths. A static boundary test + runtime negative control enforce it (§11,
 | Surface | Owner (write authority) | Read | Server enforcement |
 |---|---|---|---|
 | Gate flags (`META_PORTFOLIO_DISCOVERY_ENABLED`, `META_HISTORY_PREVIEW_ENABLED`) | Platform operator (env/config; production values founder-controlled) | server only | `config.js` `=== 'true'` convention (`config.js:34-54` pattern); default false everywhere incl. `.env.example`, `render-production-env.js`, CI |
-| Portfolio Login Configuration (`META_LOGIN_PORTFOLIO_CONFIG_ID`) | Founder (Meta dashboard) + operator (env) | server only | same 6–32-digit fail-closed pattern as `META_LOGIN_CONFIG_ID`; **not** added to production-required set (no new secret needed on baseline) |
+| Portfolio Login Configuration (`META_LOGIN_CONFIG_ID_PORTFOLIO` → `config.metaLoginConfigIdPortfolio`) | Founder (Meta dashboard) + operator (env) | server only | same 6–32-digit fail-closed pattern as `META_LOGIN_CONFIG_ID`, must be distinct from it (§4 effective availability); **not** added to production-required set (no new secret needed on baseline) |
 | Connect / reconnect / disconnect | Shop **OWNER** (existing UX; server: any authenticated shop member for OAuth connect today — unchanged) | shop members | `authenticate` + `verifyShopAccess` (JWT shop only); connect-asset authorized-set + credential + eligibility checks; advisory lock |
 | Portfolio selector UI | Shop member (OWNER for the actual connect, matching existing connect UX) | shop members | capabilities endpoint tells UI whether to render; server re-checks gate at initiate/callback/connect regardless of UI |
 | History preview | Shop member (read-class, consistent with Inbox reads — decision D3 below) | shop members | gate + `assertChannelBelongsToShop` + CONNECTED + token presence; server caps; per-shop rate limit |
@@ -88,6 +88,11 @@ Decisions (recorded for controller review):
   configuration. `business_management` is a connect-time discovery aid, not a stored
   dependency; Page credentials re-mint through the existing three-permission path.
   This keeps "reconnect flow unchanged" literally true and avoids a new channel column.
+  **Accepted limitation (controller ruling):** a Page whose visibility depended on the
+  portfolio path — absent from `/me/accounts` under the three ordinary permissions —
+  may not be rediscovered by ordinary reconnect; reconnect for such portfolio-only
+  Pages is **deferred to a follow-up**, and recovery copy must NOT promise
+  portfolio-path reconnect (assumption/limitation row A5, §12).
 - **D2 — path selection is a server-validated enum, not a config ID.** The browser sends
   `connectionPath: 'portfolio'` at most; the server resolves the allowlisted config ID
   from its own env. No tenant/token/URL/version is ever client-supplied.
@@ -101,7 +106,7 @@ Decisions (recorded for controller review):
 
 | Flag | Default | Off behavior | On behavior |
 |---|---|---|---|
-| `META_PORTFOLIO_DISCOVERY_ENABLED` | `false` | `connectionPath:'portfolio'` rejected 409 `FEATURE_DISABLED`; capabilities reports false; callback never runs portfolio reads; zero new Graph calls | portfolio path available **iff** `META_LOGIN_PORTFOLIO_CONFIG_ID` is also valid; otherwise ordinary-only with honest "unavailable" state |
+| `META_PORTFOLIO_DISCOVERY_ENABLED` | `false` | `connectionPath:'portfolio'` rejected 409 `FEATURE_DISABLED`; capabilities reports false; callback never runs portfolio reads; zero new Graph calls | portfolio path available **iff** the portfolio config is also valid (effective-availability contract below); gate ON + config missing/invalid/identical ⇒ capabilities reports false + `PORTFOLIO_CONFIG_UNAVAILABLE`, initiate rejects, **no new control rendered** — ordinary-only, fail-closed |
 | `META_HISTORY_PREVIEW_ENABLED` | `false` | preview endpoint 409 `FEATURE_DISABLED` (pattern: `inbox.routes.js:24-31`); no UI section; zero Graph reads | preview endpoint live for CONNECTED owned channels, server caps |
 
 Convention: `config.js` booleans via `process.env.X === 'true'` (existing pattern
@@ -112,9 +117,33 @@ all false. **No addition to `CORE_REQUIRED`** (`production-config.validator.js:5
 the production baseline boots with zero new secrets (mission §9.2).
 
 New read endpoint (exists regardless of gates, exposes nothing when off):
-`GET /api/channels/meta/oauth/capabilities` → `{ portfolioDiscoveryEnabled, historyPreviewEnabled }`
-(authenticate + verifyShopAccess; pure config read; no provider call). Declared in the
-OAuth-first block so `/:channelId` never captures it (`meta-channel.routes.js:129` order rule).
+`GET /api/channels/meta/oauth/capabilities` (authenticate + verifyShopAccess; pure
+server-config read; no provider call). Declared in the OAuth-first block so
+`/:channelId` never captures it (`meta-channel.routes.js:129` order rule).
+
+**Capabilities contract — EFFECTIVE availability, not the raw flag (mission §6.1:
+"missing configuration … must expose no new controls or data"):**
+
+```text
+portfolioDiscoveryEnabled =
+    META_PORTFOLIO_DISCOVERY_ENABLED === 'true'
+  AND META_LOGIN_CONFIG_ID_PORTFOLIO is present
+  AND META_LOGIN_CONFIG_ID_PORTFOLIO matches /^[0-9]{6,32}$/
+  AND META_LOGIN_CONFIG_ID_PORTFOLIO !== META_LOGIN_CONFIG_ID   (distinct configuration)
+```
+
+- Response: `{ portfolioDiscoveryEnabled: boolean, portfolioReason: string|null,
+  historyPreviewEnabled: boolean }`. When the gate is ON but the config is
+  missing/invalid/identical to the standard config, the endpoint returns
+  `portfolioDiscoveryEnabled: false` + `portfolioReason: 'PORTFOLIO_CONFIG_UNAVAILABLE'`
+  (sanitized enum; never the raw config value). When the gate is OFF,
+  `portfolioReason: null`. `historyPreviewEnabled` is the raw history gate (no config
+  dependency).
+- Task 2 implements this exact predicate as `isPortfolioDiscoveryAvailable()`; the
+  capabilities endpoint, the initiate guard (§5.1) and the callback guard (§5.2) all
+  call the same helper — one predicate, three enforcement points, UI never trusted.
+- The UI renders the portfolio selector **only** when `portfolioDiscoveryEnabled === true`
+  (§5.4); gate-ON/config-missing therefore exposes no new control, fail-closed.
 
 ## 5. Workstream A — portfolio-aware Page connection
 
@@ -124,8 +153,11 @@ OAuth-first block so `/:channelId` never captures it (`meta-channel.routes.js:12
   `connectionPath: Joi.string().valid('ordinary','portfolio').default('ordinary')`.
   Old clients (no field) → ordinary, byte-identical URL.
 - `initiateOAuth` resolves the config ID **server-side**: ordinary → `config.metaLoginConfigId`;
-  portfolio → `config.metaLoginPortfolioConfigId` (gate + pattern checked; invalid →
-  409/500 fail-closed, never a silent downgrade to a different consent).
+  portfolio → `config.metaLoginConfigIdPortfolio` (env `META_LOGIN_CONFIG_ID_PORTFOLIO`).
+  Initiate re-checks `isPortfolioDiscoveryAvailable()` (§4) independently of the UI:
+  gate off → 409 `FEATURE_DISABLED`; gate on but config missing/invalid/identical →
+  409 `PORTFOLIO_CONFIG_UNAVAILABLE` — fail-closed, never a silent downgrade to a
+  different consent.
 - State payload gains `connectionPath` + the resolved `loginConfigId` (server-only audit
   binding). Existing bindings (user, shop, platform, exact redirectUri, reconnect target,
   canary) unchanged. Single-use 15-min TTL unchanged.
@@ -137,28 +169,67 @@ OAuth-first block so `/:channelId` never captures it (`meta-channel.routes.js:12
   (`useMetaChannelConnection.ts` machinery). The path rides in the server state, so the
   frontend resume flow needs no new storage key.
 - Missing grant at callback (no `business_management` in `debug_token` scopes): return
-  ordinary pages + `portfolioDiscovery:'PERMISSION_MISSING'`; UI offers ordinary
-  connection **without an automatic consent loop** (mission §6.2).
+  ordinary pages + `portfolioDiscovery: { status:'DENIED', reason:'PORTFOLIO_PERMISSION_MISSING' }`
+  (§5.2 whitelists); UI offers ordinary connection **without an automatic consent loop**
+  (mission §6.2).
 
 ### 5.2 Callback-time discovery (bounded, server-side, no durable user token)
 
 Runs inside `handleCallback` after the ordinary discovery, only when
-`stored.connectionPath==='portfolio'` and the gate is on. The exchanged `userToken` is
-in scope here and nowhere else; it is never persisted (existing contract
-`meta-oauth.service.js:207-229`).
+`stored.connectionPath==='portfolio'` and `isPortfolioDiscoveryAvailable()` (§4) is
+still true (server re-check; configuration may have changed since initiate). The
+exchanged `userToken` is in scope here and nowhere else; it is never persisted
+(existing contract `meta-oauth.service.js:207-229`).
 
 Candidate reads (mission §6.4; token/task contract = assumption A1):
-1. `GET /me/businesses?fields=id,name` — via `paginateGraphCollection` (never follows
-   `paging.next`; repeated-cursor stop already built in, `MetaMessengerProvider.js:305-343`).
+
+1. `GET /me/businesses?fields=id,name`
 2. `GET /{authorized-business-id}/owned_pages?fields=id,name` — per business,
    concurrency ≤ 2, only businesses returned by step 1 (authorized set), **owned only**;
    shared/client assets explicitly out of first release (kept distinct, mission §6.4).
 
+**Bounded traversal contract (Task 4 codes against this):** the existing
+`paginateGraphCollection` (`MetaMessengerProvider.js:305-343`) is **UNBOUNDED** — it
+loops until cursors exhaust with no traversal/elapsed cap (it does stop on a repeated
+cursor and never follows `paging.next` URLs). Portfolio discovery therefore uses a
+**bounded variant** (or a limit + early-stop wrapper around the helper) that enforces
+the budget below, stops on a repeated cursor, and never follows a returned URL. Do
+NOT assume the existing helper is already bounded. If the helper is reused, the
+wrapper adds the early-stop and records its own diagnostics stage names (e.g.
+`portfolio_businesses`, `portfolio_owned_pages`) — the existing `diagnostics.meAccounts`
+stages are `/me/accounts`-specific and must not be overloaded.
+
 Bounds (server constants, pinned in tests): ≤ 5 businesses traversed, ≤ 50 pages per
 business, ≤ 100 portfolio Pages total, ≤ 1 retry per transient failure (429/5xx/network
 only), ≤ 10 s elapsed budget for the portfolio pass. Cap hit or transient failure after
-retry ⇒ `portfolioDiscovery:'PARTIAL'` with a sanitized reason — **a partial response
+retry ⇒ `status:'PARTIAL'` with the matching reason (§5.2.1) — **a partial response
 must never become "no Pages"**; ordinary results are always preserved (FU-MD-02 doctrine).
+
+#### 5.2.1 Portfolio status + reason whitelists (single contract for server and UI)
+
+Two explicit enums; Task 4's `discoverPortfolioPages` returns exactly this shape and
+the frontend whitelist mirrors it. Reasons match the existing sanitized-reason pattern
+`/^[A-Z][A-Z0-9_]{3,63}$/` (`meta-oauth.service.js:49`); anything unexpected collapses
+to `PORTFOLIO_READ_FAILED` server-side, never a raw Graph string.
+
+**STATUS enum** (`portfolioDiscovery.status`): `COMPLETE | PARTIAL | UNAVAILABLE | DENIED`
+
+**REASON enum** (`portfolioDiscovery.reason`, nullable only on a successful COMPLETE):
+`PORTFOLIO_PERMISSION_MISSING | PORTFOLIO_DISCOVERY_PARTIAL | PORTFOLIO_NO_BUSINESSES |
+PORTFOLIO_NO_OWNED_PAGES | PORTFOLIO_READ_FAILED | PORTFOLIO_CONFIG_UNAVAILABLE`
+
+| Status | Reason(s) | Meaning |
+|---|---|---|
+| `COMPLETE` | `null` | pass finished, ≥ 1 portfolio Page discovered |
+| `COMPLETE` | `PORTFOLIO_NO_BUSINESSES` / `PORTFOLIO_NO_OWNED_PAGES` | pass finished, honestly empty (distinct from partial) |
+| `PARTIAL` | `PORTFOLIO_DISCOVERY_PARTIAL` (cap hit) / `PORTFOLIO_READ_FAILED` (a business read failed after retry while others completed) | incomplete result; what completed is shown |
+| `UNAVAILABLE` | `PORTFOLIO_CONFIG_UNAVAILABLE` (gate on, config missing/invalid/identical) / `PORTFOLIO_READ_FAILED` (technical failure before any read) | pass could not run |
+| `DENIED` | `PORTFOLIO_PERMISSION_MISSING` | consented path but `business_management` absent from `debug_token` scopes |
+
+Every status maps to at least one reason row and every reason to a defined status
+(`PORTFOLIO_READ_FAILED` is the one dual-mapping reason: `PARTIAL` when other reads
+completed, `UNAVAILABLE` when nothing could be read); §9's error table is the
+merchant-facing projection of this same whitelist.
 
 Credential minting for portfolio-discovered IDs (reuse, don't reinvent): a portfolio
 Page enters the connectable set **only** through the existing machinery — the strict
@@ -193,8 +264,12 @@ server-side callback payload).
   business selector (dropdown) filters the Page list; **direct selection stays
   available** (no forced business step). Pages deduplicated by Page ID across ordinary +
   portfolio sources; strongest eligibility evidence wins (explicit rejection preserved).
-- Capabilities-driven: the portfolio option renders only when the server says enabled;
-  gate off ⇒ pixel-identical baseline (M2-01/M2-07).
+- Capabilities-driven: the portfolio option renders **only** when capabilities returns
+  `portfolioDiscoveryEnabled === true` — the EFFECTIVE availability of §4 (gate ON AND
+  valid, distinct portfolio config). Gate ON + config missing/invalid/identical renders
+  **no new control** (fail-closed, mission §6.1); gate off ⇒ pixel-identical baseline
+  (M2-01/M2-07). The UI whitelist for `portfolioDiscovery.status`/`reason` mirrors
+  §5.2.1 exactly; unknown values collapse to the honest generic state.
 - States covered (EN + BN, evidence-bounded, no foreign shop details, no role diagnosis
   from code 100 alone): no portfolio, no owned Page, incomplete access (PARTIAL),
   missing Page tasks, unsupported token, provider timeout, revoked access, another
@@ -249,8 +324,12 @@ order rules; `validate(v.channelIdParam)`):
 8. DTO shaping (pure function): direction from `from.id === pageId`; text-only messages
    (non-text counted into an honest `partial` indicator); participant display names
    resolved **only** from existing local customers of this shop (read-only lookup),
-   else a generic label — no raw PSIDs, no credentials, no paging links in the response.
-   Dedup by provider message ID within the correct shop+Page scope.
+   else a generic label. **Opaque client keys:** Meta thread IDs can embed participant
+   IDs, so the client never receives raw provider conversation/message IDs — the DTO
+   carries per-response opaque `threadKey`/`messageKey` (random, server-generated).
+   Provider-ID dedup (stable provider message ID within the correct shop+Page scope)
+   stays **server/internal**; no raw PSIDs, no credentials, no paging links in the
+   response.
 
 ### 6.3 Zero-side-effect invariant (the core safety property)
 
@@ -310,7 +389,8 @@ POST /api/channels/meta/oauth/initiate
   "portfolios": [ { "businessId": "900000000000001", "businessName": "Fictitious Portfolio",
                     "pages": [ { "id": "100000000000001", "name": "Fictitious Page A" },
                                { "id": "100000000000002", "name": "Fictitious Page B (no task)" } ] } ],
-  "portfolioDiscovery": "COMPLETE" }   // COMPLETE | PARTIAL | PERMISSION_MISSING | UNAVAILABLE
+  "portfolioDiscovery": { "status": "COMPLETE", "reason": null } }
+  // status ∈ COMPLETE | PARTIAL | UNAVAILABLE | DENIED; reason whitelist + mapping: §5.2.1
 ```
 
 ```http
@@ -323,14 +403,15 @@ POST /api/channels/meta/oauth/connect-asset
 ```jsonc
 // GET /api/channels/meta/00000000-0000-4000-8000-0000000000aa/history-preview
 { "success": true, "data": {
-  "threads": [ { "providerConversationId": "t_100000000000001_100000000000099",
+  "threads": [ { "threadKey": "opaque-random-key-1",   // NOT the provider conversation ID
     "updatedTime": "2026-12-01T10:00:00Z", "participantLabel": "Known customer (local match)",
     "partial": false,
-    "messages": [ { "providerMessageId": "m_fictitious_001", "direction": "inbound",
+    "messages": [ { "messageKey": "opaque-random-key-2", "direction": "inbound",
                     "text": "<customer text — never logged, never committed>",
                     "createdTime": "2026-11-30T09:58:00Z" } ] } ],
   "partial": false, "reason": null } }
-// Gate off → 409 { "error": { "code": "FEATURE_DISABLED" } }; cross-tenant → 404.
+// Keys are opaque + per-response; provider conversation/message IDs stay server/internal
+// (§6.2 step 8). Gate off → 409 { "error": { "code": "FEATURE_DISABLED" } }; cross-tenant → 404.
 ```
 
 ## 8. Grant & token lifecycle (binding)
@@ -355,13 +436,17 @@ POST /api/channels/meta/oauth/connect-asset
 
 ## 9. Error states (sanitized enums → HTTP → recovery; EN+BN copy)
 
+Portfolio rows are the merchant-facing projection of the §5.2.1 whitelists — the
+status column there and the reason enum here are the SAME contract (server/UI agree).
+
 | Enum (additive unless noted) | HTTP | Merchant meaning | Recovery |
 |---|---|---|---|
 | `FEATURE_DISABLED` (existing pattern) | 409 | capability not enabled | none offered; UI hidden |
-| `PORTFOLIO_PERMISSION_MISSING` | 200 (callback) | portfolio path consented but grant absent | ordinary connection offered; no consent loop |
-| `PORTFOLIO_DISCOVERY_PARTIAL` | 200 | some business reads incomplete | show what completed + honest partial banner; retry affordance |
-| `PORTFOLIO_NO_OWNED_PAGES` / `PORTFOLIO_NO_BUSINESSES` | 200 | empty portfolio result (distinct from partial) | ordinary path; explain |
-| `PORTFOLIO_READ_FAILED` | 200 | technical failure after bounded retry | ordinary results preserved; retry |
+| `PORTFOLIO_CONFIG_UNAVAILABLE` (status `UNAVAILABLE`) | 409 at initiate; capabilities returns `portfolioDiscoveryEnabled:false` + this reason (200) | gate on but portfolio config missing/invalid/identical | no portfolio control rendered; ordinary connection only |
+| `PORTFOLIO_PERMISSION_MISSING` (status `DENIED`) | 200 (callback) | portfolio path consented but grant absent | ordinary connection offered; no consent loop |
+| `PORTFOLIO_DISCOVERY_PARTIAL` (status `PARTIAL`) | 200 | cap hit; some business reads incomplete | show what completed + honest partial banner; retry affordance |
+| `PORTFOLIO_READ_FAILED` (status `PARTIAL` when other reads completed, else `UNAVAILABLE`) | 200 | technical failure after bounded retry | ordinary results preserved; retry |
+| `PORTFOLIO_NO_BUSINESSES` / `PORTFOLIO_NO_OWNED_PAGES` (status `COMPLETE`, honestly empty) | 200 | empty portfolio result (distinct from partial) | ordinary path; explain |
 | `GRANTED_PAGE_NOT_PERSONALLY_ACCESSIBLE` (existing) | 200 | selected Page lacks personal task | existing evidence-bounded recovery steps; no role claim from code 100 |
 | `META_ASSET_ALREADY_CONNECTED` (existing) | 409 | another shop's claim | existing copy; no foreign shop details |
 | `META_RECONNECT_TARGET_MISMATCH` (existing) | 409 | reconnect drifted | reconnect from the Page card |
@@ -394,14 +479,14 @@ for race/tenant lanes; mocked Graph elsewhere; **no live scripts by default**.
 
 | Matrix ID | Coverage | Lane / new pins |
 |---|---|---|
-| M2-01 | gates off: no new provider calls, no extra permissions; ordinary connect/redirect/reconnect pass | backend `test:security:meta-pages` (URL no-scope pins extended to portfolio config path; gate-off initiate/callback pins); frontend `test:unit` (capabilities false ⇒ no selector); e2e existing `meta-oauth-contract.spec.ts` green unchanged |
+| M2-01 | gates off: no new provider calls, no extra permissions; ordinary connect/redirect/reconnect pass; **gate ON + config missing/invalid/identical exposes no control** | backend `test:security:meta-pages` (URL no-scope pins extended to portfolio config path; gate-off initiate/callback pins; `isPortfolioDiscoveryAvailable()` truth table incl. gate-ON/config-missing, invalid-pattern, identical-to-standard ⇒ capabilities false + `PORTFOLIO_CONFIG_UNAVAILABLE`, initiate 409); frontend `test:unit` (capabilities false ⇒ no selector, both gate-off and gate-ON/config-missing); e2e existing `meta-oauth-contract.spec.ts` green unchanged |
 | M2-02 | distinct truthful outcomes: missing scope / empty list / no tasks / EXPLICIT+code 100 / rich-fail+minimal-ok / portfolio-only discovery | new portfolio discovery unit suite (fixture matrix incl. PR #222/#351 shapes); `meta-activation-evidence.test.js` extended |
 | M2-03 | wrong actor/shop, foreign asset, expired attempt, replay, duplicate selection, two shops racing one Page | `test:integration` on **real isolated Postgres+Redis**: advisory-lock race, state replay (`take` single-use), cross-shop 409, callback-payload shop/user binding |
 | M2-04 | two Pages, pagination overlap, repeated cursors, 429, timeout, revoked token, failed subscription; other-app subscription never satisfies | paginator unit pins (repeat-cursor, never-follow-URL), transient-retry-once pins, app-scoped verify pins (existing + portfolio source) |
 | M2-05 | webhook fixture → queue → worker → correct Inbox; replay/echo no duplicate; DRAFT never delivers; MANUAL/stop/opt-out/takeover/stale-approval preserved | `test:meta:e2e` (existing 115-test surface) + new preview-race fixture |
 | M2-06 | history read twice, live race, cross-tenant denial, partial, deletion, disconnect; **negative control detects accidental enqueue** | new preview contract suite: static import-boundary test + queue-depth/DB-count assertions on real isolated deps (§6.3) |
 | M2-07 | desktop + 390px, EN+BN, popup/same-tab recovery, denied grants, loading/error, keyboard, return nav; Mission 01 preserved | frontend `test:unit` (`--pool=threads`), `build`, affected Playwright specs + new portfolio-selector / history-preview specs registered in the CI lane list |
-| M2-08 | redaction, callback validation, flag rollback, no stale data after logout/shop change, production config disabled by default | redaction sentinel tests (new call sites), `render-production-env` defaults test, `workflow-deploy-guard.test.js`, logout `queryClient.clear()` pin |
+| M2-08 | redaction, callback validation, flag rollback, no stale data after logout/shop change, production config disabled by default; capabilities fail-closed on gate-ON/config-missing | redaction sentinel tests (new call sites; capabilities never echoes the raw config value), `render-production-env` defaults test, `workflow-deploy-guard.test.js`, logout `queryClient.clear()` pin, capabilities gate-ON/config-missing pin (no control exposure) |
 
 Full battery (mission §8): backend `test:security:meta-pages`, `test:security`,
 `test:integration`, `test:meta:e2e`; frontend `test:unit`, `build`, Playwright CI lanes;
@@ -424,6 +509,7 @@ version drift ⇒ INCONCLUSIVE. Never revoke production access for a cleaner com
 | A2 | A distinct portfolio Login-for-Business configuration can exist (founder-created) granting the three + `business_management` (+ dependency `pages_read_engagement` if bundled) | Founder dashboard action; config ID stays server-side |
 | A3 | Meta may bundle `business_management` grants with its dependencies — the isolatable B-run may be impossible | Live comparison; document enforced dependency, keep INCONCLUSIVE honest |
 | A4 | Portfolio discovery does not fix missing personal Page tasks (PR #351) — recovery copy stays gap-naming | Already CODE-grounded; live confirmation in rehearsal |
+| A5 | **Recorded limitation (D1):** portfolio-only Pages (invisible to `/me/accounts` under the ordinary three permissions) may not be rediscovered by ordinary reconnect; their reconnect is deferred to a follow-up. Recovery copy must not promise portfolio-path reconnect | Controller-accepted limitation; follow-up scope decision owed before any portfolio-only Page is connected in production |
 | B1 | `/{page-id}/conversations` + `/messages` fields supported at **v22.0** with Page token + MESSAGING task + `pages_messaging`/`pages_read_engagement` | Meta Page Conversations reference re-read at the deployed version; TestApp rehearsal |
 | B2 | Allowed use + retention for a read-only preview fits existing privacy/deletion contracts | Founder + privacy-text reconciliation before any real history access |
 | B3 | TestApp exact redirect/webhook/login configuration (R.3 unknowns) | Founder per setup sheet |
