@@ -2912,7 +2912,7 @@
     "businessInfo": {
       "additionalInfo": "Extra shop information",
       "additionalInfoHelp": "Saved here can be used by the reply assistant when customers ask.",
-      "additionalInfoPlaceholder": "Add any shop facts, policies, sizing notes, warranty rules, or tone guidance EasyModerator should use in replies.",
+      "additionalInfoPlaceholder": "e.g. products, prices, delivery times, return and warranty policies.",
       "address": "Address",
       "city": "City",
       "email": "Email",
