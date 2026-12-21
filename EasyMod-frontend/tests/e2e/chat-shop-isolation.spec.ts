@@ -276,6 +276,44 @@ test('S03: switching shop mid slow-read leaves no stale tenant Page, control or 
     expect(state.unexpected).toEqual([]);
 });
 
+// Final review (triage-#1 pin): plain history traversal across the Chat
+// Settings surfaces must be pure reads. The overview mounts the connector-
+// aware manager, the detail mounts the editor + SSE hook; none of these mount
+// paths may fire a write. The recorder is the same one S03/S11 use — every
+// POST/PUT/PATCH on /api/channels/, /api/shop/ai or /api/storefront outside
+// auth is captured, so this assertion fails the moment a mount hook mutates.
+// Proven non-vacuous by mutation-kill (temporary ChannelDetail mount PATCH →
+// RED; see task-8-report "Final-review fix wave").
+test('T1 zero-write traversal: overview→detail→back→forward attempts no chat mutation', async ({ page }) => {
+    const state = await setupRoutes(page);
+
+    // OWNER session — the only role that COULD write from these screens, so a
+    // zero-write result is a real behavioral pin, not a permissions artifact.
+    await login(page, 'owner@shop-alpha.test');
+    await page.getByRole('link', { name: 'Chat Settings' }).first().click();
+    await expect(page.getByRole('heading', { name: 'Alpha FB Page' })).toBeVisible();
+    expect(state.mutations).toEqual([]);
+
+    // overview → detail
+    await page.getByRole('link', { name: 'Manage' }).click();
+    await expect(page).toHaveURL(/\/manage-shop\/channels\/chan-alpha$/);
+    await expect(page.getByTestId('channel-effective-mode')).toBeVisible();
+
+    // …back to the overview…
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Alpha FB Page' })).toBeVisible();
+
+    // …and forward onto the detail again — a HISTORY remount, not a click.
+    await page.goForward();
+    await expect(page).toHaveURL(/\/manage-shop\/channels\/chan-alpha$/);
+    await expect(page.getByTestId('channel-effective-mode')).toBeVisible();
+
+    // No navigation step — including the double detail mount — attempted a
+    // single chat/tenant-scoped write, and no unknown API call escaped.
+    expect(state.mutations).toEqual([]);
+    expect(state.unexpected).toEqual([]);
+});
+
 test('S11 stale-tenant control: a foreign Page id never renders an editor, even on a leaky settings read', async ({ page }) => {
     const state = await setupRoutes(page);
     state.session = 'B';

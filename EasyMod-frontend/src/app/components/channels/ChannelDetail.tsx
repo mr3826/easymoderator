@@ -294,14 +294,21 @@ export default function ChannelDetail() {
 
   const handlePurposeLabelSave = async () => {
     if (!channel) return;
+    const persisted = purposeLabel.trim() ? purposeLabel.trim().slice(0, 64) : null;
     try {
       setSavingLabel(true);
-      await updateMetaChannelPurposeLabel(
-        channel.id,
-        purposeLabel.trim() ? purposeLabel.trim().slice(0, 64) : null,
-      );
+      await updateMetaChannelPurposeLabel(channel.id, persisted);
+      // Final review (finding-2): mirror the PATCH-echo re-seed rule from
+      // mutation.onSuccess — the persisted value is server-canonical (trim +
+      // cap), so adopt it as BOTH the draft and the seed. Without this the
+      // raw draft (e.g. " hi ") never equals the stale seed: the unload
+      // guard stays pinned dirty until SSE arrives, and the clean-only rule
+      // suppresses every future legitimate re-seed of this section.
+      const settled = persisted ?? "";
+      setPurposeLabel(settled);
+      if (seedRef.current) seedRef.current.purposeLabel = settled;
       void queryClient.invalidateQueries({ queryKey: channelQueryKeys.list() });
-      toast.success(t("channels.label.updated", { label: purposeLabel.trim() }));
+      toast.success(t("channels.label.updated", { label: settled }));
     } catch (error) {
       toast.error(getErrorMessage(error, t("channels.label.updateFailed")));
     } finally {

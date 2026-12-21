@@ -798,4 +798,46 @@ describe('ChannelDetail', () => {
     const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
     expect(confidenceInput).toHaveValue(55);
   });
+
+  // Final review (finding-2): the purpose-label save must mirror the
+  // PATCH-echo re-seed — the draft adopts the PERSISTED (trimmed) value and
+  // seedRef advances with it, so the unload guard releases deterministically
+  // (no waiting on SSE) and a later legitimate refetch re-seeds instead of
+  // being suppressed by a draft that can never equal the stale seed again.
+  it('purpose-label save adopts the trimmed value, releases the guard, and stays seedable', async () => {
+    metaApi.getMetaChannelSettings
+      .mockResolvedValueOnce(makeSettings())
+      // Later SSE-style refetch after the save — must re-seed, not be suppressed.
+      .mockResolvedValueOnce(makeSettings({ purposeLabel: 'yo' }));
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+    const input = await screen.findByLabelText('Purpose label', { selector: 'input' });
+    expect(input).toHaveValue('');
+
+    fireEvent.change(input, { target: { value: ' hi ' } });
+    // Dirty: the guard is attached.
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+
+    await act(async () => {
+      // The purpose card's <label> wraps both controls, so the button's
+      // accessible name is the whole label text ("Purpose label <draft> Save").
+      fireEvent.click(screen.getByRole('button', { name: /^Purpose label/ }));
+    });
+
+    // The draft becomes the PERSISTED trimmed value and the guard is released
+    // immediately — no SSE round-trip required.
+    await waitFor(() => expect(input).toHaveValue('hi'));
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    // Future suppression is gone: the later refetch re-seeds the section.
+    await act(async () => {
+      await lastClient!.invalidateQueries({ queryKey: ['channel-settings', 'c1'] });
+    });
+    await waitFor(() => expect(input).toHaveValue('yo'));
+  });
 });
