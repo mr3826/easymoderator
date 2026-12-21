@@ -42,7 +42,7 @@ every `whatsapp_*` scope.
 
 The frontend states the same three permissions in two merchant-visible places —
 Chat Settings → *"What permissions are needed?"*
-([ChatSettings.tsx:602-613](../EasyMod-frontend/src/app/components/ChatSettings.tsx#L602-L613))
+([ChannelConnectionManager.tsx:188-195](../EasyMod-frontend/src/app/components/channels/ChannelConnectionManager.tsx#L188-L195))
 and the public Privacy Policy permissions table
 ([PrivacyPolicy.tsx:230-256](../EasyMod-frontend/src/app/components/PrivacyPolicy.tsx#L230-L256)).
 Reviewers check that the app's own disclosures match the request. They do.
@@ -164,8 +164,8 @@ incognito window with no prior state.
 
 Reviewer path, verbatim for the notes box:
 
-> `https://app.easymod.tech/signin` → sign in → left sidebar, under
-> **SETTINGS**, click **Chat** → `https://app.easymod.tech/manage-shop/chat-settings`
+> `https://app.easymod.tech/signin` → sign in → left sidebar (or mobile account
+> menu), click **Chat Settings** → `https://app.easymod.tech/manage-shop/channels`
 
 Give the clean path. `/app/...` legacy URLs still redirect
 ([routes.ts:79-87](../EasyMod-frontend/src/app/routes.ts#L79-L87)) but a
@@ -180,10 +180,11 @@ recordings of a flow that broke on camera.
 
 1. Sign in to the reviewer account in a clean browser profile.
 2. Chat Settings → **Disconnect** any connected Page and confirm the modal. The
-   video must start from zero connections; the picker greys out and badges
+   video must start from zero connections; the picker disables and badges
    already-connected Pages
-   ([ChatSettings.tsx:513-552](../EasyMod-frontend/src/app/components/ChatSettings.tsx#L513-L552)),
-   and the connect button relabels itself to *"Add another Facebook Page"*.
+   ([ChannelOAuthFlowCard.tsx:213-220,270-276](../EasyMod-frontend/src/app/components/channels/ChannelOAuthFlowCard.tsx#L213-L220)),
+   and the connect button relabels itself to *"Add another Facebook Page"*
+   ([ChannelConnectionManager.tsx:169](../EasyMod-frontend/src/app/components/channels/ChannelConnectionManager.tsx#L169)).
 3. Connect the test Page. Confirm the health grid reads **Connection: Connected**
    and **Webhook: Active**.
 4. Press **Test** on the channel card. You want the `Webhook OK (…ms)` toast, not
@@ -192,13 +193,14 @@ recordings of a flow that broke on camera.
 6. Reply from the Inbox. Confirm it arrives in Messenger.
 7. Disconnect again, so the recording can start clean.
 
-**Decide the reply mode before recording.** Settings → **Business Info** →
-*Reply Settings* is where automation mode lives
-([BusinessInfoSettings.tsx:81-85](../EasyMod-frontend/src/app/components/BusinessInfoSettings.tsx#L81-L85)),
-not Chat Settings. Default is **"Review first"** (draft), and the automated-
+**Decide the reply mode before recording.** Reply defaults live at
+**Chat Settings → Reply defaults**
+(`https://app.easymod.tech/manage-shop/automation`, hosted by
+[BusinessAutomationDefaults.tsx:316](../EasyMod-frontend/src/app/components/BusinessAutomationDefaults.tsx#L316)),
+not under Business Info. Default is **"Review first"** (draft), and the automated-
 assistant disclosure is attached **only to the first auto-sent reply** —
 the UI states plainly that *"Draft/manual suggestions do not include it"*
-([AISettingsForm.tsx:289-293](../EasyMod-frontend/src/app/components/AISettingsForm.tsx#L289-L293)).
+([AISettingsForm.tsx:376-378](../EasyMod-frontend/src/app/components/AISettingsForm.tsx#L376-L378)).
 
 So: if the narration says "the customer is told they are talking to an automated
 assistant", the account must be in **"Send automatically"** mode for that shot,
@@ -218,7 +220,8 @@ The rules that decide pass/fail:
 
 - **Capture the full desktop, not a single browser tab.** The Facebook consent
   dialog opens in a separate 600×700 popup window
-  ([ChatSettings.tsx:177-181](../EasyMod-frontend/src/app/components/ChatSettings.tsx#L177-L181)).
+  ([oauthKeys.ts:31](../EasyMod-frontend/src/app/components/channels/oauthKeys.ts#L31),
+  opened from [useMetaChannelConnection.ts:315](../EasyMod-frontend/src/app/components/channels/useMetaChannelConnection.ts#L315)).
   A tab-scoped recording misses it — and a video without the consent screen is
   the single most common rejection.
 - **One continuous unedited take.** Cuts read as "the failure is in the gap".

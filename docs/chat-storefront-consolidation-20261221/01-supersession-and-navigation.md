@@ -39,8 +39,10 @@ Receipt: `.superpowers/sdd/execute-easymoderator-business-and-chat-adaptive-kurz
   their existing chat paths — those are the *destination* surfaces, not hub clutter.
 - "Meta Business Settings" OAuth-recovery copy (`manageShop` openSettings, en/bn ~450)
   untouched.
-- `manageShop.hub.channels.*` / `hub.automation.*` locale entries left in place
-  (unused-but-harmless; translation-coverage only fails missing keys, surgical rule).
+- Correction (final review, Minor-4): `manageShop.hub.channels.*` / `hub.automation.*`
+  locale entries are **not** left in place — they were deleted together with their
+  zero hub-tile consumers during Task 7; the `hub` blocks in en.json/bn.json now
+  carry only the surviving tile entries.
 
 ## 4. Test-lane consequence (obsolete pins → absence pins)
 
