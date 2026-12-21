@@ -1738,7 +1738,7 @@
       },
       "missingPrefix": "Missing:",
       "nextStep": "Start here",
-      "noteBody": "EasyModerator starts new businesses in Manual mode. Review real customer questions and choose Draft or Auto from Business Settings only when you are ready.",
+      "noteBody": "EasyModerator starts new businesses in Manual mode. Review real customer questions and choose Draft or Auto from Chat Settings only when you are ready.",
       "noteTitle": "Manual mode is recommended",
       "progress": "{{completed}} of {{total}} complete",
       "progressAlmostReady": "Your business is almost ready.",
@@ -2912,13 +2912,8 @@
     "businessInfo": {
       "additionalInfo": "Extra shop information",
       "additionalInfoHelp": "Saved here can be used by the reply assistant when customers ask.",
-      "additionalInfoPlaceholder": "Add any shop facts, policies, sizing notes, warranty rules, or tone guidance EasyModerator should use in replies.",
+      "additionalInfoPlaceholder": "e.g. products, prices, delivery times, return and warranty policies.",
       "address": "Address",
-      "automationLink": {
-        "cta": "Open automation defaults",
-        "desc": "Reply mode and greeting now live on the business automation page.",
-        "title": "Automation defaults"
-      },
       "city": "City",
       "email": "Email",
       "emailHelp": "Customer-facing contact only. This does not change your login and is never used for sign-in.",
@@ -2990,8 +2985,9 @@
         "ceiling": "Shop-wide limit",
         "desc": "The shop-wide reply mode is the limit. A Page can be less automatic than the shop default, never more.",
         "edit": "Edit defaults",
-        "title": "Business defaults",
-        "unavailable": "Business defaults unavailable"
+        "scopeAll": "All Pages",
+        "title": "Reply defaults",
+        "unavailable": "Reply defaults unavailable"
       },
       "detail": {
         "addSlot": "Add time slot for {{day}}",
@@ -3447,17 +3443,9 @@
       "validationError": "Question and answer are required."
     },
     "hub": {
-      "automation": {
-        "desc": "Business-wide reply mode, confidence and greeting",
-        "name": "Automation defaults"
-      },
       "businessInfo": {
         "desc": "Name, address, logo and operating details",
         "name": "Business Info"
-      },
-      "channels": {
-        "desc": "Connect your Facebook Pages and set up reply automation",
-        "name": "Facebook Pages"
       },
       "deliverySettings": {
         "desc": "Configure couriers, delivery charges and zones",
@@ -3481,9 +3469,20 @@
       },
       "subtitle": "Manage your shop configuration",
       "title": "Settings",
-      "storefront": {
-        "desc": "Publish your catalog and copy the live shopping link",
-        "name": "Shopping page"
+      "storefrontSetup": {
+        "action": {
+          "continue": "Continue setup",
+          "manage": "Manage",
+          "setUp": "Set up storefront",
+          "view": "View store"
+        },
+        "desc": "Set up and manage your public store page",
+        "name": "Storefront setup",
+        "status": {
+          "badSlug": "The saved store address is invalid — open the store page to repair it.",
+          "error": "Storefront status unavailable",
+          "retry": "Retry"
+        }
       }
     },
     "notifications": {
@@ -3799,7 +3798,7 @@
     },
     "businessInfo": "Business Info",
     "categories": "Categories",
-    "chat": "Chat",
+    "chatSettings": "Chat Settings",
     "collapse": "Collapse",
     "customers": "Customers",
     "dailyWork": "Daily work",
@@ -3809,6 +3808,7 @@
     "groups": {
       "accountOps": "Account & ops",
       "businessSettings": "Business settings",
+      "chatSettings": "Chat Settings",
       "workspace": "Workspace"
     },
     "home": "Home",
@@ -4918,7 +4918,7 @@
       "search": "Search products…",
       "selectAll": "Select all",
       "selectNone": "Select none",
-      "selectedCount": "{{count}} selected",
+      "selectedCount": "{{count}} product reference(s)",
       "moveUp": "Move up",
       "moveDown": "Move down"
     },
@@ -4954,7 +4954,7 @@
       "exists": "Page created",
       "published": "Published",
       "products": "Products ready",
-      "link": "Link works",
+      "link": "Public link available",
       "messenger": "Messenger available",
       "attention": "Some steps need attention before buyers can order.",
       "ready": "The storefront is ready for buyers.",

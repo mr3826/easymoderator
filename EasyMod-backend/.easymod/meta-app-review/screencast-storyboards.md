@@ -14,7 +14,8 @@ Business Verification is complete. This recording is the remaining deliverable.
 ## Capture setup
 
 **Record the whole desktop.** The Facebook consent dialog opens as a separate
-600×700 popup window (`ChatSettings.tsx` `handleConnect`). A tab-scoped or
+600×700 popup window (`channels/useMetaChannelConnection.ts:315`; spec at
+`channels/oauthKeys.ts:31`). A tab-scoped or
 single-window capture will not contain it — and a video without the consent
 screen is the most common single cause of rejection.
 
@@ -85,8 +86,8 @@ merchant account. The dashboard shows today's sales, orders, and reply activity.
 
 ### Shot 2 — Open Chat Settings (0:20–0:35)
 
-**Screen:** Left sidebar → under **SETTINGS**, click **Chat**. Lands on
-`/manage-shop/chat-settings`. One button is visible: **Connect Facebook Page**.
+**Screen:** Left sidebar → click **Chat Settings**. Lands on
+`/manage-shop/channels`. One button is visible: **Connect Facebook Page**.
 
 > "The merchant opens Chat Settings. No Facebook Page is connected yet."
 

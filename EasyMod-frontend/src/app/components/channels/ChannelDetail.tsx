@@ -37,6 +37,7 @@ import {
   DEFAULT_HOUR_SLOT,
   MODE_LABEL_KEYS,
   MODE_SOURCE_LABEL_KEYS,
+  TOKEN_EXPIRY_WARNING_DAYS,
   allowedOverrideModes,
   deriveChannelBadge,
   editableHoursAreClosed,
@@ -49,6 +50,7 @@ import {
 import { OverrideControl } from "./OverrideControl";
 import { useChannelSettingsSSE } from "./useChannelSettingsSSE";
 import { useDialogFocus } from "../inbox/useDialogFocus";
+import { useDirtyUnloadGuard } from "@/app/lib/useDirtyUnloadGuard";
 
 type TabId = "reply" | "ai" | "orders" | "rules" | "advanced";
 
@@ -105,19 +107,6 @@ export default function ChannelDetail() {
   });
   const business = businessQuery.data;
 
-  const mutation = useMutation({
-    mutationFn: (patch: MetaChannelSettingsPatch) =>
-      updateMetaChannelSettings(channelId as string, patch),
-    onSuccess: (data) => {
-      queryClient.setQueryData(channelQueryKeys.settings(channelId ?? ""), data);
-      void queryClient.invalidateQueries({ queryKey: channelQueryKeys.list() });
-      setSaveError(null);
-    },
-    onError: (error) => {
-      setSaveError(getErrorMessage(error, t("manageShop.channels.detail.saveError")));
-    },
-  });
-
   const [purposeLabel, setPurposeLabel] = useState("");
   const [savingLabel, setSavingLabel] = useState(false);
   const [confidenceDraft, setConfidenceDraft] = useState("80");
@@ -135,22 +124,110 @@ export default function ChannelDetail() {
     setConfirmingClosedHours(false);
   }, [hours]);
 
+  // Task 6 (B4): settings change on EVERY react-query refresh — the SSE hook
+  // above invalidates this key on channel_settings_changed / emergency_stop /
+  // ceiling events. The old effect re-seeded all four drafts unconditionally
+  // and clobbered unsaved edits. Each section now re-seeds only while it is
+  // CLEAN: its draft still equals the last value seeded from the server (the
+  // AISettingsForm isDirty JSON-compare pattern, per-section). A channelId
+  // change clears everything and forces a full re-seed.
+  const seedRef = useRef<{
+    channelId: string | undefined;
+    purposeLabel: string;
+    confidence: string;
+    greeting: string;
+    hours: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!settings) return;
-    setPurposeLabel(settings.purposeLabel ?? "");
-    setConfidenceDraft(
-      String(
+    const greetingValue: ChannelAutomationGreeting =
+      settings.overrides?.greeting ??
+      settings.effective?.greeting ?? { enabled: false, custom_text: "" };
+    const hoursValue = hoursToEditable(settings.businessHours as never);
+    const next = {
+      channelId,
+      purposeLabel: settings.purposeLabel ?? "",
+      confidence: String(
         settings.overrides?.confidence_threshold ??
           settings.effective?.confidence_threshold ??
           80,
       ),
+      greeting: JSON.stringify(greetingValue),
+      hours: JSON.stringify(hoursValue),
+    };
+    const prev = seedRef.current;
+    const reseedAll = !prev || prev.channelId !== channelId;
+    setPurposeLabel((cur) => (reseedAll || cur === prev?.purposeLabel ? next.purposeLabel : cur));
+    setConfidenceDraft((cur) => (reseedAll || cur === prev?.confidence ? next.confidence : cur));
+    setGreetingDraft((cur) =>
+      reseedAll || JSON.stringify(cur) === prev?.greeting ? greetingValue : cur,
     );
-    setGreetingDraft(
-      settings.overrides?.greeting ??
-        settings.effective?.greeting ?? { enabled: false, custom_text: "" },
-    );
-    setHours(hoursToEditable(settings.businessHours as never));
-  }, [settings]);
+    setHours((cur) => (reseedAll || JSON.stringify(cur) === prev?.hours ? hoursValue : cur));
+    seedRef.current = next;
+  }, [settings, channelId]);
+
+  // Task 6 (g): house dirty-navigation pattern (PoliciesTab precedent) — the
+  // guard applies to owners only; nobody else can dirty these drafts.
+  const anyDraftDirty =
+    seedRef.current !== null &&
+    (purposeLabel !== seedRef.current.purposeLabel ||
+      confidenceDraft !== seedRef.current.confidence ||
+      JSON.stringify(greetingDraft) !== seedRef.current.greeting ||
+      JSON.stringify(hours) !== seedRef.current.hours);
+  useDirtyUnloadGuard(anyDraftDirty && isOwner);
+
+  const mutation = useMutation({
+    mutationFn: (patch: MetaChannelSettingsPatch) =>
+      updateMetaChannelSettings(channelId as string, patch),
+    onSuccess: (data, patch) => {
+      queryClient.setQueryData(channelQueryKeys.settings(channelId ?? ""), data);
+      void queryClient.invalidateQueries({ queryKey: channelQueryKeys.list() });
+      setSaveError(null);
+      // Task 6 review (Important-2): the PATCH echo is RE-FETCHED canonical
+      // server state (meta-channel.service.updateSettings merges + canonicalizes
+      // overrides, then serializeSettings reads back the row + resolution) — it
+      // can legitimately differ from what was submitted (clamping, numeric
+      // canonicalization, null-removal). With clean-only seeding, that echo
+      // would pin the saved section DIRTY forever: the input keeps a value the
+      // server rejected, the unload guard never releases, and later legitimate
+      // re-seeds are suppressed. On SUCCESS the sections this patch wrote are
+      // force-reseeded from the echo — draft := echo AND seedRef advances with
+      // it, clearing the dirty state. Other sections keep the clean-only rule.
+      const seed = seedRef.current;
+      if (seed && data) {
+        const requestOverrides = (patch.overrides ?? {}) as Record<string, unknown>;
+        const echoOverrides = (data.overrides ?? {}) as Record<string, unknown>;
+        if ("confidence_threshold" in requestOverrides) {
+          const value = String(
+            echoOverrides.confidence_threshold ??
+              data.effective?.confidence_threshold ??
+              80,
+          );
+          seed.confidence = value;
+          setConfidenceDraft(value);
+        }
+        if ("greeting" in requestOverrides) {
+          const greetingValue: ChannelAutomationGreeting =
+            (echoOverrides.greeting as ChannelAutomationGreeting | undefined) ??
+            (data.effective?.greeting as ChannelAutomationGreeting | undefined) ?? {
+              enabled: false,
+              custom_text: "",
+            };
+          seed.greeting = JSON.stringify(greetingValue);
+          setGreetingDraft(greetingValue);
+        }
+        if ("businessHours" in patch) {
+          const hoursValue = hoursToEditable(data.businessHours as never);
+          seed.hours = JSON.stringify(hoursValue);
+          setHours(hoursValue);
+        }
+      }
+    },
+    onError: (error) => {
+      setSaveError(getErrorMessage(error, t("manageShop.channels.detail.saveError")));
+    },
+  });
 
   const connection = useMetaChannelConnection();
   useDialogFocus(disconnectDialogRef, Boolean(connection.confirmDisconnect));
@@ -217,14 +294,21 @@ export default function ChannelDetail() {
 
   const handlePurposeLabelSave = async () => {
     if (!channel) return;
+    const persisted = purposeLabel.trim() ? purposeLabel.trim().slice(0, 64) : null;
     try {
       setSavingLabel(true);
-      await updateMetaChannelPurposeLabel(
-        channel.id,
-        purposeLabel.trim() ? purposeLabel.trim().slice(0, 64) : null,
-      );
+      await updateMetaChannelPurposeLabel(channel.id, persisted);
+      // Final review (finding-2): mirror the PATCH-echo re-seed rule from
+      // mutation.onSuccess — the persisted value is server-canonical (trim +
+      // cap), so adopt it as BOTH the draft and the seed. Without this the
+      // raw draft (e.g. " hi ") never equals the stale seed: the unload
+      // guard stays pinned dirty until SSE arrives, and the clean-only rule
+      // suppresses every future legitimate re-seed of this section.
+      const settled = persisted ?? "";
+      setPurposeLabel(settled);
+      if (seedRef.current) seedRef.current.purposeLabel = settled;
       void queryClient.invalidateQueries({ queryKey: channelQueryKeys.list() });
-      toast.success(t("channels.label.updated", { label: purposeLabel.trim() }));
+      toast.success(t("channels.label.updated", { label: settled }));
     } catch (error) {
       toast.error(getErrorMessage(error, t("channels.label.updateFailed")));
     } finally {
@@ -951,7 +1035,8 @@ export default function ChannelDetail() {
                     <dt className="text-em-text-secondary">{t("manageShop.channels.detail.tokenExpiryLabel")}</dt>
                     <dd className="mt-0.5 text-em-text-primary">
                       {new Date(channel.tokenExpiresAt).toLocaleDateString()}
-                      {new Date(channel.tokenExpiresAt).getTime() - Date.now() < 7 * 24 * 60 * 60 * 1000 && (
+                      {new Date(channel.tokenExpiresAt).getTime() - Date.now() <
+                        TOKEN_EXPIRY_WARNING_DAYS * 86_400_000 && (
                         <span className="ml-2 rounded bg-em-warning-100 px-1.5 py-0.5 text-[11px] font-medium text-em-warning-700">
                           {t("manageShop.channels.detail.tokenExpiringSoon")}
                         </span>

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from 'react-i18next';
-import { Link } from "react-router-dom";
-import { Bot, ChevronRight } from "lucide-react";
 import { motion, MotionConfig } from "motion/react";
 import type { BusinessInfo } from "../lib/knowledgeTypes";
 import { apiClient } from "@/api";
@@ -16,7 +14,9 @@ const ANIMATE = import.meta.env.MODE !== "test";
 
 /**
  * Business profile: identity and knowledge only. AI reply mode moved to the
- * business automation defaults page (ADR-0013 §1); this page links there.
+ * business automation defaults page (ADR-0013 §1), and since the chat
+ * consolidation (A5) even the deep-link there lives in the Chat Settings rail
+ * group — this page carries no chat affordance.
  * Legacy (unrouted — /manage-shop/business-info renders the Business & FAQ
  * workspace): kept test-compilable under header-removal C1, the page-level
  * signal header is retired here too; only the sr-only h1 landmark remains.
@@ -103,27 +103,9 @@ export default function BusinessInfoSettings() {
                 isLoading={isLoading}
               />
             </motion.div>
-
-            <motion.div variants={fadeUp} initial={ANIMATE ? 'hidden' : false} animate="visible">
-              <Link
-                to="/manage-shop/automation"
-                data-testid="business-info-automation-link"
-                className="flex items-center gap-4 rounded-xl border border-em-border bg-em-bg-surface p-4 transition-colors hover:border-em-violet-300"
-              >
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-em-violet-50 text-em-violet-700">
-                  <Bot className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-em-text-primary">
-                    {t('manageShop.businessInfo.automationLink.title')}
-                  </div>
-                  <div className="mt-0.5 text-xs text-em-text-secondary">
-                    {t('manageShop.businessInfo.automationLink.desc')}
-                  </div>
-                </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-em-text-secondary" aria-hidden="true" />
-              </Link>
-            </motion.div>
+            {/* Chat consolidation (A5): the automation bot deep-link block is
+                removed from the legacy shell as well — same shape as the live
+                ProfileTab. */}
           </>
         )}
       </div>

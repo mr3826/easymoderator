@@ -15,7 +15,7 @@ The app does not request `pages_read_engagement`, `pages_manage_engagement`, `bu
 
 **Use case:** List the Facebook Pages the merchant administers so they can select which Page(s) to connect.
 
-**User-facing screen:** Settings → Chat (`/app/manage-shop/chat-settings`), after OAuth consent.
+**User-facing screen:** Chat Settings → Facebook Pages (`/manage-shop/channels`), after OAuth consent.
 
 **Graph API call:** `GET /me/accounts`.
 
@@ -25,7 +25,7 @@ The app does not request `pages_read_engagement`, `pages_manage_engagement`, `bu
 
 **Use case:** Receive direct Messenger DMs and send AI/manual replies on behalf of the connected Facebook Page.
 
-**User-facing screen:** Shared Inbox and Settings → Chat (`/app/manage-shop/chat-settings`).
+**User-facing screen:** Shared Inbox and Chat Settings → Facebook Pages (`/manage-shop/channels`).
 
 **Graph API calls and webhook fields:**
 
@@ -38,7 +38,7 @@ The app does not request `pages_read_engagement`, `pages_manage_engagement`, `bu
 
 **Use case:** Subscribe, verify, and unsubscribe the connected Page's Messenger webhook.
 
-**User-facing screen:** Settings → Chat (`/app/manage-shop/chat-settings`) channel health card.
+**User-facing screen:** Chat Settings → Facebook Pages (`/manage-shop/channels`) channel health card.
 
 **Graph API calls:**
 

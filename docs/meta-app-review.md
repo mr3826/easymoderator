@@ -49,8 +49,8 @@ Regression tests enforce that the provider:
 
 1. Log in to the live test instance at `https://app.easymod.tech/signin` with the
    supplied tester credentials.
-2. In the left sidebar, under the **SETTINGS** heading, click **Chat**. (Direct
-   URL: `https://app.easymod.tech/manage-shop/chat-settings`.)
+2. In the left sidebar (or the mobile account menu), click **Chat Settings**.
+   (Direct URL: `https://app.easymod.tech/manage-shop/channels`.)
 3. Click **Connect Facebook Page**.
 4. Grant the three requested permissions.
 5. Select the test Page in the Page picker and connect it.
@@ -63,7 +63,8 @@ Regression tests enforce that the provider:
    automated-assistant disclosure because nothing was auto-sent. In
    **"Send automatically"** mode the reply is delivered by the app, and the first
    automated reply of each conversation carries the automated-assistant
-   disclosure. Reply mode is set at **Settings → Business Info → Reply Settings**.
+   disclosure. Reply defaults are set at **Chat Settings → Reply defaults**
+   (`https://app.easymod.tech/manage-shop/automation`).
 10. Send a manual reply from the inbox to confirm the human reply path.
 
 Development-mode caveat: while the Meta app is in Development mode, webhook events only arrive for users who have an app role. Use the supplied App Roles tester account for the inbound DM.

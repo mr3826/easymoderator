@@ -176,11 +176,41 @@ function unwrap<T>(body: ApiResponse<T> | T): T {
   return body as T;
 }
 
+/** Task 7: a 200 that the server itself marked failed must not flatten into
+ *  null absence at this boundary — null would read downstream as "no store
+ *  yet" and offer Create on an unverified state (S08/S11). */
+function storefrontEnvelopeError(message: string, code?: string): Error & { code?: string } {
+  const error = new Error(message) as Error & { code?: string };
+  if (code) error.code = code;
+  return error;
+}
+
 export async function getStorefrontManage(): Promise<StorefrontManageRecord | null> {
   const response = await httpClient.get<ApiResponse<StorefrontManageRecord | null> | StorefrontManageRecord | null>(
     "/api/storefront/manage",
   );
-  return unwrap(response.data);
+  const body = response.data as ApiResponse<StorefrontManageRecord | null> | StorefrontManageRecord | null;
+  if (body !== null && typeof body === "object") {
+    const success = (body as { success?: unknown }).success;
+    if (success === false) {
+      const detail = (body as { error?: { code?: string; message?: string }; message?: string }).error;
+      throw storefrontEnvelopeError(
+        detail?.message ?? (body as { message?: string }).message ?? "Storefront management read failed.",
+        detail?.code,
+      );
+    }
+    // success === true must actually carry the data property; an envelope
+    // without it is malformed, and "unknown" is not "no store".
+    if (success === true && !("data" in body)) {
+      throw storefrontEnvelopeError("Malformed storefront management response: success envelope without data.");
+    }
+  }
+  const record = unwrap(body);
+  if (record === undefined) return null;
+  if (record !== null && (typeof record !== "object" || Array.isArray(record))) {
+    throw storefrontEnvelopeError("Malformed storefront management response: record is not an object.");
+  }
+  return record as StorefrontManageRecord | null;
 }
 
 export async function createStorefront(payload: {

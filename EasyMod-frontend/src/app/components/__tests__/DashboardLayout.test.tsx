@@ -17,7 +17,7 @@ vi.mock('react-i18next', async (importOriginal) => {
         'nav.customers': 'Customers',
         'nav.products': 'Products',
         'nav.businessInfo': 'Business info',
-        'nav.chat': 'Chat settings',
+        'nav.chatSettings': 'Chat settings',
         'nav.delivery': 'Delivery settings',
         'nav.payment': 'Payment settings',
         'nav.notifications': 'Notifications',
@@ -30,6 +30,7 @@ vi.mock('react-i18next', async (importOriginal) => {
         'nav.workspaceNavigation': 'Workspace navigation',
         'nav.groups.workspace': 'Workspace',
         'nav.groups.businessSettings': 'Business settings',
+        'nav.groups.chatSettings': 'Chat settings group',
         'nav.groups.accountOps': 'Account & ops',
         'nav.badges.products': '{{count}} products have stock exceptions',
         'nav.aiStatus.unavailable.label': 'Status unavailable',
@@ -106,20 +107,42 @@ describe('DashboardLayout navigation', () => {
     expect(within(mobileNavigation).getByRole('link', { name: 'Products' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('highlights Chat on the channels overview, a channel detail, and automation (defect 4)', () => {
+  it('highlights Chat Settings on the channels overview, a channel detail, and automation (defect 4)', () => {
     for (const route of ['/manage-shop/channels', '/manage-shop/channels/c-1', '/manage-shop/automation']) {
       const { unmount } = renderLayout(route)
-      const chat = screen.getByRole('link', { name: /Chat settings/i })
+      const chat = screen.getByRole('link', { name: 'Chat settings', exact: true })
       expect(chat).toHaveAttribute('aria-current', 'page')
       expect(chat).toHaveAttribute('href', '/manage-shop/channels')
       unmount()
     }
   })
 
-  it('does not highlight Chat outside the channels/automation group', () => {
+  it('renders Chat Settings in its own rail group, not inside Business settings (A1)', () => {
+    renderLayout('/manage-shop/channels')
+    const rail = screen.getAllByRole('navigation', { name: 'Workspace navigation' })[0]
+    const chatHeader = within(rail).getByText('Chat settings group')
+    const chatItem = within(rail).getByRole('link', { name: 'Chat settings', exact: true })
+    // The item lives inside the Chat Settings group container (header + items
+    // share one wrapper div), and the Business settings container excludes it.
+    expect(chatHeader.parentElement).toContainElement(chatItem)
+    const businessHeader = within(rail).getByText('Business settings')
+    expect(businessHeader.parentElement).not.toContainElement(chatItem)
+    expect(within(businessHeader.parentElement as HTMLElement).getAllByRole('link')).toHaveLength(5)
+  })
+
+  it('does not highlight Chat Settings outside the channels/automation group', () => {
     const { unmount } = renderLayout('/manage-shop/business-info')
-    expect(screen.getByRole('link', { name: /Chat settings/i })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: 'Chat settings', exact: true })).not.toHaveAttribute('aria-current')
     unmount()
+  })
+
+  it('offers Chat Settings immediately after Shop settings in the account menu (A1)', () => {
+    renderLayout('/dashboard')
+    fireEvent.click(screen.getByRole('button', { name: /Shop A/i }))
+    const shopRow = screen.getByRole('button', { name: /Shop settings/i })
+    const chatRow = screen.getByRole('button', { name: 'Chat settings', exact: true })
+    expect(chatRow).toBeInTheDocument()
+    expect(shopRow.nextElementSibling).toBe(chatRow)
   })
 
   it('promotes Audit logs to the Account & ops rail group (D9) and titles the page', () => {

@@ -37,7 +37,7 @@ Set the valid OAuth redirect URI to the production `META_OAUTH_REDIRECT_URI`.
 The reviewer flow is:
 
 1. Merchant logs in to EasyModerator.
-2. Merchant opens **Settings → Chat** (`/app/manage-shop/chat-settings`).
+2. Merchant opens **Chat Settings** (`/manage-shop/channels`).
 3. Merchant clicks **Connect Facebook Page**.
 4. Facebook Login requests the three permissions above.
 5. EasyModerator lists Pages via `GET /me/accounts`.

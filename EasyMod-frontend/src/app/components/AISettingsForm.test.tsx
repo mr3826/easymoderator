@@ -341,7 +341,12 @@ describe('AISettingsForm', () => {
     expect(screen.getByTestId('ai-reply-mode-auto')).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('invalidates the inbox conversations after a successful save', async () => {
+  // Task 5 (B1): the conversations-only pin was intentionally widened to the
+  // full shop-ai cache set. Saving the business ceiling changes what the
+  // channels overview, every channel detail and the inbox may honestly show;
+  // leaving ["shop-ai-settings"] uninvalidated kept those readers stale for up
+  // to the 5-minute queryClient default (the ceiling bug this mission fixes).
+  it('invalidates the shop-ai cache keys after a successful save', async () => {
     mockOnSave.mockResolvedValue({});
     const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
 
@@ -351,8 +356,37 @@ describe('AISettingsForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
 
     await waitFor(() => {
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['shop-ai-settings'] });
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['channels'] });
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['channel-settings'] });
       expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['conversations'] });
     });
+  });
+
+  // Task 5 (B1) failure half: a rejected PUT must not claim success, must not
+  // touch the caches, and must keep the merchant's edits for retry.
+  it('retains edits and skips every invalidation when the save fails', async () => {
+    mockOnSave.mockRejectedValue({
+      type: 'VALIDATION_ERROR',
+      statusCode: 400,
+      message: 'Failed to save',
+      timestamp: '2026-08-02T00:00:00.000Z',
+    });
+    const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
+
+    render(<AISettingsForm {...defaultProps} initialData={defaultSettings} />);
+
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Failed to save')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Reply settings saved.')).not.toBeInTheDocument();
+    // The dirty edit survives so the merchant can retry without re-entering it.
+    expect(screen.getByText('80%')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Save Reply Settings/i })).not.toBeDisabled();
+    expect(invalidateQueries).not.toHaveBeenCalled();
   });
 
   it('preserves stored required_fields and legacy ask_email untouched on save', async () => {
@@ -379,6 +413,86 @@ describe('AISettingsForm', () => {
         required_fields: partialData.required_fields,
       }));
     });
+  });
+
+  // Task 6 (B2): the host page re-reads server truth after the emergency-stop
+  // card settles. A CLEAN editor must adopt the new initialData (the MANUAL
+  // belt / resumed ceiling must surface)…
+  it('adopts new server data while the editor is clean', () => {
+    const v1 = { ...defaultSettings, automation_mode: 'DRAFT' } as ShopAISettings;
+    const v2 = {
+      ...defaultSettings,
+      automation_mode: 'AUTO',
+      auto_reply_enabled: true,
+    } as ShopAISettings;
+    const { rerender } = render(<AISettingsForm initialData={v1} onSave={mockOnSave} />);
+    expect(screen.getByTestId('ai-reply-mode-draft')).toHaveAttribute('aria-checked', 'true');
+
+    rerender(<AISettingsForm initialData={v2} onSave={mockOnSave} />);
+    expect(screen.getByTestId('ai-reply-mode-auto')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  // …while a DIRTY editor keeps every merchant field untouched (B4 half of the
+  // same bug: a background re-read must never clobber live edits).
+  it('never clobbers a dirty draft when new server data arrives', () => {
+    const v1 = { ...defaultSettings, automation_mode: 'DRAFT' } as ShopAISettings;
+    const { rerender } = render(<AISettingsForm initialData={v1} onSave={mockOnSave} />);
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '90' } });
+    fireEvent.click(screen.getByTestId('ai-reply-mode-draft'));
+
+    const v2 = {
+      ...defaultSettings,
+      automation_mode: 'MANUAL',
+      confidence_threshold: 60,
+    } as ShopAISettings;
+    rerender(<AISettingsForm initialData={v2} onSave={mockOnSave} />);
+
+    expect(screen.getByText('90%')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-reply-mode-draft')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  // Task 6 review Minor (a): a server copy HELD at a dirty arrival is adopted
+  // once the editor returns to clean (ref must only advance on actual
+  // adoption, so the pending truth is not silently dropped).
+  it('adopts the held server copy once the editor returns to clean', () => {
+    const v1 = { ...defaultSettings, automation_mode: 'DRAFT' } as ShopAISettings;
+    const v2 = { ...defaultSettings, automation_mode: 'MANUAL' } as ShopAISettings;
+    const { rerender } = render(<AISettingsForm initialData={v1} onSave={mockOnSave} />);
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '90' } }); // dirty
+
+    rerender(<AISettingsForm initialData={v2} onSave={mockOnSave} />);
+    // Held: the dirty editor is untouched and still shows v1's mode.
+    expect(screen.getByTestId('ai-reply-mode-draft')).toHaveAttribute('aria-checked', 'true');
+
+    // Undo the edit → clean → the pending server copy adopts.
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '75' } });
+    expect(screen.getByTestId('ai-reply-mode-manual')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  // Task 6 (g): house dirty-navigation pattern (PoliciesTab / DeliverySettings
+  // precedent) — beforeunload is attached iff the editor holds unsaved edits.
+  it('attaches the unload guard only while the editor is dirty', () => {
+    render(<AISettingsForm initialData={defaultSettings} onSave={mockOnSave} />);
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '85' } });
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+
+  it('detaches the unload guard after a successful save', async () => {
+    mockOnSave.mockResolvedValue({ ...defaultSettings, confidence_threshold: 85 });
+    render(<AISettingsForm initialData={defaultSettings} onSave={mockOnSave} />);
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '85' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Reply Settings/i }));
+    await waitFor(() => expect(screen.getByText('Reply settings saved.')).toBeInTheDocument());
+
+    const after = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
   });
 
   it('updates cooldown minutes in handoff settings', async () => {

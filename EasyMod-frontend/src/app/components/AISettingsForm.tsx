@@ -1,5 +1,6 @@
-import { useId, useState, useRef } from "react";
+import { useEffect, useId, useState, useRef } from "react";
 import { useTranslation } from 'react-i18next';
+import { useDirtyUnloadGuard } from "@/app/lib/useDirtyUnloadGuard";
 import { Plus, X, ChevronDown, ChevronUp } from "lucide-react";
 import type { ShopAISettings } from "@/api/types/dashboard";
 import { DEFAULT_AI_REPLY_MODE, normalizeAiReplyMode, type AiReplyMode } from "@/api/types/conversation";
@@ -157,6 +158,32 @@ export default function AISettingsForm({ initialData, onSave, telegramStatus = n
   };
 
   const isDirty = JSON.stringify(aiSettings) !== JSON.stringify(savedAISettings);
+
+  // Task 6 (B2/B4): the host page re-reads server truth when the emergency-stop
+  // card settles (or a save lands). A CLEAN editor adopts that copy — the
+  // MANUAL belt / resumed ceiling must surface without a remount — while a
+  // DIRTY editor is never clobbered: the merchant's fields stay untouched and
+  // the page-level state (disabled fieldset, pill, stop notice) carries the
+  // server truth instead. Keyed on object identity: only an actual re-seed by
+  // the host (new object) triggers adoption. The pending copy is HELD while
+  // dirty (ref advances only on adoption), so a server change that landed
+  // mid-edit surfaces the moment the editor returns to clean — it is never
+  // silently dropped.
+  const lastSeededInitialRef = useRef(initialData);
+  useEffect(() => {
+    if (initialData === lastSeededInitialRef.current) return;
+    if (JSON.stringify(aiSettings) !== JSON.stringify(savedAISettings)) return;
+    lastSeededInitialRef.current = initialData;
+    const next = mergeAISettings(initialData);
+    setAISettings(next);
+    setSavedAISettings(next);
+  }, [initialData, aiSettings, savedAISettings]);
+
+  // Task 6 (g): house dirty-navigation pattern (PoliciesTab precedent). A
+  // non-owner cannot dirty this form (the automation page disables the whole
+  // fieldset), so the dirty flag alone gates the guard.
+  useDirtyUnloadGuard(isDirty);
+
   const telegramConnected = Boolean(telegramStatus?.connected || telegramStatus?.status === 'connected');
   const handleAutomationModeChange = (value: string) => {
     const automationMode = normalizeAiReplyMode(value);
@@ -179,7 +206,18 @@ export default function AISettingsForm({ initialData, onSave, telegramStatus = n
       };
       const persistedSettings = await onSave(settingsForSave);
       try {
-        await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+        // Task 5 (B1): the business ceiling feeds every shop-scoped reader —
+        // the defaults card, channels list, per-channel settings and the inbox.
+        // Invalidating only ["conversations"] left the others serving a cached
+        // ceiling for up to the 5-min queryClient staleTime. This is the single
+        // invalidation owner for the save flow; the parent owns the state
+        // re-read (B3).
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["shop-ai-settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["channels"] }),
+          queryClient.invalidateQueries({ queryKey: ["channel-settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["conversations"] }),
+        ]);
       } catch {
         // A cache refresh failure must not turn a successful settings write into an error.
       }

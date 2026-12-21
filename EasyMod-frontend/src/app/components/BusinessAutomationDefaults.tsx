@@ -11,6 +11,7 @@ import { fadeUp } from "@/lib/motion";
 import { authService } from "../lib/auth";
 import AISettingsForm from "./AISettingsForm";
 import EmergencyStopCard from "./channels/EmergencyStopCard";
+import { useChannelSettingsSSE } from "./channels/useChannelSettingsSSE";
 import { MODE_LABEL_KEYS } from "./channels/channelAutomation";
 import { Claim } from "./claims/Claim";
 import { ClaimProvider } from "./claims/ClaimProvider";
@@ -110,19 +111,64 @@ export default function BusinessAutomationDefaults() {
   }, [load]);
 
   // Adopt the persisted settings so the header pills never describe a mode the
-  // server has already replaced. The form keeps its own copy. The PUT echo
-  // carries no billing fields — keep the last known values so the AI-status
-  // notice never flips to a guessed state on every save.
+  // server has already replaced. The form keeps its own copy (and owns the
+  // cache invalidation, B1). Task 5 (B3): the PUT echo is not the persisted
+  // truth — it carries no billing fields — so after a successful write the
+  // page RE-READS GET /shop/ai-settings and adopts the server copy. If the
+  // re-read fails, keep the echo-adopted state: a refresh failure must never
+  // turn a successful write into a visible failure. Either way, preserve the
+  // last-known billing_ai_active/billing_ai_state when the adopted payload
+  // lacks them, so the AI-status notice never flips to a guessed state.
   const handleSaveAISettings = async (data: ShopAISettings) => {
-    const persisted = await apiClient.updateShopAISettings(data);
-    const next: ShopAISettings = persisted && Object.keys(persisted).length > 0 ? persisted : data;
-    setAiSettings({
-      ...next,
-      billing_ai_active: next.billing_ai_active ?? aiSettings?.billing_ai_active,
-      billing_ai_state: next.billing_ai_state ?? aiSettings?.billing_ai_state,
-    });
+    const echo = await apiClient.updateShopAISettings(data);
+    let persisted: ShopAISettings = echo && Object.keys(echo).length > 0 ? echo : data;
+    try {
+      const serverCopy = await apiClient.getShopAISettings();
+      if (serverCopy && Object.keys(serverCopy).length > 0) persisted = serverCopy;
+    } catch {
+      // Re-read failed — the echo fallback above already reflects the write.
+    }
+    if (!abortControllerRef.current?.signal.aborted) {
+      setAiSettings({
+        ...persisted,
+        billing_ai_active: persisted.billing_ai_active ?? aiSettings?.billing_ai_active,
+        billing_ai_state: persisted.billing_ai_state ?? aiSettings?.billing_ai_state,
+      });
+    }
     return persisted;
   };
+
+  // Task 6 (B2) — single stop-state source, card→page half. Chosen design:
+  // the card's optional onChanged callback triggers a SILENT re-read of the
+  // page's local copy (the page already owns the guarded GET). This keeps one
+  // authority per consumer instead of re-plumbing the whole page onto a
+  // react-query observer: load()/handleSaveAISettings keep their abort-guarded
+  // local state, the card keeps its invalidation, and the SSE hook above covers
+  // every query-backed reader. Deliberately NOT load(): flipping isLoading
+  // would unmount the editor and clobber the merchant's in-flight draft. A
+  // failed reconcile is best-effort: the card's own success toast already
+  // reflects the write, and the server remains the authority on next save.
+  const reconcileAISettings = useCallback(async () => {
+    try {
+      const serverCopy = await apiClient.getShopAISettings();
+      if (!serverCopy || Object.keys(serverCopy).length === 0) return;
+      if (abortControllerRef.current?.signal.aborted) return;
+      setAiSettings((prev) => ({
+        ...serverCopy,
+        billing_ai_active: serverCopy.billing_ai_active ?? prev?.billing_ai_active,
+        billing_ai_state: serverCopy.billing_ai_state ?? prev?.billing_ai_state,
+      }));
+    } catch {
+      // Best-effort — see comment above.
+    }
+  }, []);
+
+  // Task 6 (B2) + review (Important-1): shop-scoped SSE events keep every
+  // react-query reader live; onShopCeilingChanged additionally reconciles the
+  // page's LOCAL copy on emergency_stop_changed / ai_reply_mode_changed, so a
+  // stop engaged on ANOTHER tab re-disables this editor without a card click
+  // and without waiting for a save to 409.
+  useChannelSettingsSSE({ onShopCeilingChanged: reconcileAISettings });
 
   // Write controls are OWNER-only (ADR-0013 §9, matches the server's
   // requireOwner). The server stays the authority; this is UX only.
@@ -277,9 +323,11 @@ export default function BusinessAutomationDefaults() {
                 </>
               )}
 
-              {/* Business-wide emergency stop (ADR-0013 §6) — same card as the channels overview. */}
+              {/* Business-wide emergency stop (ADR-0013 §6) — same card as the
+                  channels overview. Task 6 (B2): onChanged keeps the page's
+                  local stop copy in sync the moment a stop/resume settles. */}
               <div data-testid="emergency-stop-slot">
-                <EmergencyStopCard />
+                <EmergencyStopCard onChanged={reconcileAISettings} />
               </div>
             </div>
           </ClaimProvider>

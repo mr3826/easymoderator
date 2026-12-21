@@ -1,5 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { editableHoursAreClosed, editableToHours, hoursToEditable } from '../channelAutomation';
+import {
+  TOKEN_EXPIRY_WARNING_DAYS,
+  editableHoursAreClosed,
+  editableToHours,
+  hoursToEditable,
+} from '../channelAutomation';
+
+describe('channelAutomation token-expiry threshold (display-truth B5)', () => {
+  // One constant drives the warning in ChannelsOverview, ChannelDetail and the
+  // connector list (they previously disagreed: 14d vs 7d vs 14d).
+  it('is the single 14-day threshold shared by all channel surfaces', () => {
+    expect(TOKEN_EXPIRY_WARNING_DAYS).toBe(14);
+  });
+});
 
 describe('channelAutomation business hours', () => {
   it('round-trips a multi-slot day without dropping slots or the timezone', () => {

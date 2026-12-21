@@ -140,11 +140,12 @@ describe('save flow', () => {
   });
 });
 
-describe('ADR-0013 §1 boundary', () => {
-  it('links to automation defaults and carries no AI control, radiogroup or range', async () => {
+describe('ADR-0013 §1 boundary (chat affordances consolidated to the Chat Settings rail group)', () => {
+  it('renders no automation deep-link and no AI control, radiogroup or range', async () => {
     await renderPage();
-    const link = screen.getByTestId('business-info-automation-link');
-    expect(link).toHaveAttribute('href', '/manage-shop/automation');
+    // Task 3 absence pin: the bot deep-link moved out of Business Info entirely.
+    expect(screen.queryByTestId('business-info-automation-link')).toBeNull();
+    expect(document.querySelector('a[href="/manage-shop/automation"]')).toBeNull();
     expect(screen.queryByTestId('ai-reply-mode')).toBeNull();
     expect(screen.queryByRole('radiogroup')).toBeNull();
     expect(document.querySelector('input[type="range"]')).toBeNull();

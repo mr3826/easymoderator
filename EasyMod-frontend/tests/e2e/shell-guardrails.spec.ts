@@ -319,6 +319,12 @@ test('W2 rail IA: three labelled groups, geometry 14.75rem/4rem, promoted Audit 
     await expect(rail.getByText('Workspace', { exact: true })).toBeVisible();
     await expect(rail.getByText('Business settings', { exact: true })).toBeVisible();
     await expect(rail.getByText('Account & ops', { exact: true })).toBeVisible();
+    // A1: a fourth group header, and the Chat Settings item is NOT inside the
+    // Business settings container. Expanded text appears twice (header + item).
+    await expect(rail.getByText('Chat Settings', { exact: true })).toHaveCount(2);
+    const businessGroup = rail.getByText('Business settings', { exact: true }).locator('xpath=..');
+    await expect(businessGroup.getByRole('link', { name: 'Chat Settings' })).toHaveCount(0);
+    await expect(rail.getByRole('link', { name: 'Chat Settings' })).toHaveAttribute('href', '/manage-shop/channels');
     // Audit logs is a visible rail entry now (D9 promotion), not just a menu row.
     const audit = rail.getByRole('link', { name: 'Audit Logs' });
     await expect(audit).toHaveAttribute('href', '/audit-logs');
@@ -338,7 +344,9 @@ test('W2 rail IA: three labelled groups, geometry 14.75rem/4rem, promoted Audit 
     expect(collapsedVar).toBe('4rem');
     // Collapsed rail hides the group headers but keeps icon links + tooltips.
     await expect(rail.getByText('Workspace', { exact: true })).toBeHidden();
+    await expect(rail.getByText('Chat Settings', { exact: true })).toHaveCount(0);
     await expect(rail.getByRole('link', { name: 'Inbox' })).toBeVisible();
+    await expect(rail.getByRole('link', { name: 'Chat Settings' })).toBeVisible();
     expect(state.unexpected).toEqual([]);
 });
 

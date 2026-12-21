@@ -29,8 +29,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
-import { Bot, ChevronRight } from "lucide-react";
 import { motion, MotionConfig } from "motion/react";
 import { apiClient } from "@/api";
 import { authService } from "@/app/lib/auth";
@@ -623,25 +621,9 @@ export function ProfileTab({ initialData, loading = false, onPersisted }: Profil
                   {isSaving ? t("manageShop.businessInfo.saving") : t("manageShop.businessInfo.saveChanges")}
                 </EmButton>
               </div>
-
-              <Link
-                to="/manage-shop/automation"
-                data-testid="business-info-automation-link"
-                className="flex items-center gap-4 rounded-xl border border-em-border bg-em-bg-surface p-4 transition-colors hover:border-em-violet-300"
-              >
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-em-violet-50 text-em-violet-700">
-                  <Bot className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-em-text-primary">
-                    {t("manageShop.businessInfo.automationLink.title")}
-                  </div>
-                  <div className="mt-0.5 text-xs text-em-text-secondary">
-                    {t("manageShop.businessInfo.automationLink.desc")}
-                  </div>
-                </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-em-text-secondary" aria-hidden="true" />
-              </Link>
+              {/* Chat consolidation (A5): the automation bot deep-link block is
+                  gone — chat setup now lives entirely in the standalone Chat
+                  Settings rail group; Profile is business facts only. */}
             </div>
           </motion.div>
         )}

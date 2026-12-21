@@ -211,9 +211,11 @@ describe('ProfileTab', () => {
     expect(mockRefreshShops).not.toHaveBeenCalled();
   });
 
-  it('keeps the automation deep-link', async () => {
+  it('renders no automation deep-link (chat affordances moved to the Chat Settings rail group)', async () => {
     renderTab();
     await waitFor(() => expect(screen.getByLabelText('manageShop.businessInfo.shopName')).toBeInTheDocument());
-    expect(screen.getByTestId('business-info-automation-link')).toHaveAttribute('href', '/manage-shop/automation');
+    // Task 3 absence pin (consolidation A5): Profile carries no chat setup action.
+    expect(screen.queryByTestId('business-info-automation-link')).toBeNull();
+    expect(document.querySelector('a[href="/manage-shop/automation"]')).toBeNull();
   });
 });

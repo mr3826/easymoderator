@@ -135,12 +135,20 @@ describe('shell chrome', () => {
     ])
   })
 
-  it('groups the rail into Workspace / Business settings / Account & ops with Audit logs promoted (D9)', () => {
+  it('groups the rail into Workspace / Chat Settings / Business settings / Account & ops with Audit logs promoted (D9 + A1)', () => {
     renderLayout('/audit-logs')
     const sidebar = rail()
     expect(within(sidebar).getByText('Workspace')).toBeInTheDocument()
     expect(within(sidebar).getByText('Business settings')).toBeInTheDocument()
     expect(within(sidebar).getByText('Account & ops')).toBeInTheDocument()
+    // A1: Chat Settings is its own group between Workspace and Business settings.
+    const chatItem = within(sidebar).getByRole('link', { name: 'Chat Settings' })
+    expect(chatItem).toHaveAttribute('href', '/manage-shop/channels')
+    const chatTexts = within(sidebar).getAllByText('Chat Settings')
+    const chatHeader = chatTexts.find((el) => !el.closest('a'))
+    expect(chatHeader).toBeTruthy()
+    expect(chatHeader!.parentElement).toContainElement(chatItem)
+    expect(within(sidebar).getByText('Business settings').parentElement).not.toContainElement(chatItem)
     const audit = within(sidebar).getByRole('link', { name: 'Audit Logs' })
     expect(audit).toHaveAttribute('href', '/audit-logs')
     expect(audit).toHaveAttribute('aria-current', 'page')
@@ -172,6 +180,8 @@ describe('shell chrome', () => {
     // Group headers disappear while collapsed; icons + tooltips + aria stay.
     const sidebar = rail()
     expect(within(sidebar).queryByText('Business settings')).not.toBeInTheDocument()
+    expect(within(sidebar).queryByText('Chat Settings')).not.toBeInTheDocument()
+    expect(within(sidebar).getByRole('link', { name: 'Chat Settings' })).toBeInTheDocument()
     expect(within(sidebar).getByRole('link', { name: 'Inbox' })).toBeInTheDocument()
     unmount()
     renderLayout()

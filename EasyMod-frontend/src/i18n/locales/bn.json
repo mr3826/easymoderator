@@ -1738,7 +1738,7 @@
       },
       "missingPrefix": "বাকি:",
       "nextStep": "এখান থেকে শুরু করুন",
-      "noteBody": "নতুন ব্যবসায় EasyModerator ম্যানুয়াল মোডে শুরু হয়। আসল কাস্টমার প্রশ্ন পর্যালোচনা করার পর Business Settings থেকে Draft বা Auto বেছে নিন।",
+      "noteBody": "নতুন ব্যবসায় EasyModerator ম্যানুয়াল মোডে শুরু হয়। আসল কাস্টমার প্রশ্ন পর্যালোচনা করার পর চ্যাট সেটিংস থেকে Draft বা Auto বেছে নিন।",
       "noteTitle": "ম্যানুয়াল মোডে শুরু করা নিরাপদ",
       "progress": "{{total}}টির মধ্যে {{completed}}টি সম্পন্ন",
       "progressAlmostReady": "আপনার ব্যবসা প্রায় প্রস্তুত।",
@@ -2912,13 +2912,8 @@
     "businessInfo": {
       "additionalInfo": "Extra shop information",
       "additionalInfoHelp": "Customer ask করলে reply assistant এই তথ্য ব্যবহার করতে পারে।",
-      "additionalInfoPlaceholder": "EasyModerator reply-তে ব্যবহার করবে এমন shop facts, policy, sizing note, warranty rule বা tone guidance লিখুন।",
+      "additionalInfoPlaceholder": "যেমন: পণ্য, দাম, ডেলিভারির সময়, রিটার্ন ও ওয়ারেন্টির নিয়ম।",
       "address": "ঠিকানা",
-      "automationLink": {
-        "cta": "Automation defaults খুলুন",
-        "desc": "Reply mode ও greeting এখন ব্যবসার automation পেজে।",
-        "title": "অটোমেশন ডিফল্ট"
-      },
       "city": "শহর",
       "email": "ইমেইল",
       "emailHelp": "শুধু ক্রেতার যোগাযোগের জন্য। এটি আপনার লগইন পরিবর্তন করে না এবং সাইন-ইনে ব্যবহৃত হয় না।",
@@ -2990,8 +2985,9 @@
         "ceiling": "শপ-জুড়ে সীমা",
         "desc": "পুরো শপের রিপ্লাই মোডই সীমা। পেজ শপের ডিফল্টের চেয়ে কম স্বয়ংক্রিয় হতে পারে, বেশি নয়।",
         "edit": "ডিফল্ট সম্পাদনা",
-        "title": "ব্যবসার ডিফল্ট",
-        "unavailable": "ব্যবসার ডিফল্ট পাওয়া যায়নি"
+        "scopeAll": "সব পেজ",
+        "title": "রিপ্লাইয়ের ডিফল্ট সেটিংস",
+        "unavailable": "রিপ্লাইয়ের ডিফল্ট সেটিংস পাওয়া যায়নি"
       },
       "detail": {
         "addSlot": "{{day}} দিনের জন্য সময় যোগ করুন",
@@ -3447,17 +3443,9 @@
       "validationError": "প্রশ্ন ও উত্তর আবশ্যিক।"
     },
     "hub": {
-      "automation": {
-        "desc": "ব্যবসাজুড়ে reply mode, confidence ও greeting",
-        "name": "অটোমেশন ডিফল্ট"
-      },
       "businessInfo": {
         "desc": "নাম, ঠিকানা, লোগো ও ব্যবসার বিবরণ",
         "name": "ব্যবসার তথ্য"
-      },
-      "channels": {
-        "desc": "আপনার Facebook পেজ সংযুক্ত করুন ও উত্তরের অটোমেশন সেট করুন",
-        "name": "Facebook পেজ"
       },
       "deliverySettings": {
         "desc": "কুরিয়ার, ডেলিভারি চার্জ ও জোন কনফিগার করুন",
@@ -3481,9 +3469,20 @@
       },
       "subtitle": "দোকানের কনফিগারেশন ম্যানেজ করুন",
       "title": "সেটিংস",
-      "storefront": {
-        "desc": "পণ্যের ক্যাটালগ প্রকাশ করুন এবং লাইভ কেনার লিংক কপি করুন",
-        "name": "কেনার পেজ"
+      "storefrontSetup": {
+        "action": {
+          "continue": "সেটআপ চালিয়ে যান",
+          "manage": "পরিচালনা করুন",
+          "setUp": "স্টোরফ্রন্ট তৈরি করুন",
+          "view": "স্টোরফ্রন্ট দেখুন"
+        },
+        "desc": "আপনার পাবলিক স্টোর পেজ তৈরি ও পরিচালনা করুন",
+        "name": "স্টোরফ্রন্ট সেটআপ",
+        "status": {
+          "badSlug": "সংরক্ষিত স্টোর ঠিকানাটি অবৈধ — মেরামত করতে স্টোর পেজে যান",
+          "error": "স্টোরফ্রন্টের অবস্থা পাওয়া যায়নি",
+          "retry": "আবার চেষ্টা করুন"
+        }
       }
     },
     "notifications": {
@@ -3799,7 +3798,7 @@
     },
     "businessInfo": "ব্যবসার তথ্য",
     "categories": "ক্যাটাগরি",
-    "chat": "চ্যাট",
+    "chatSettings": "চ্যাট সেটিংস",
     "collapse": "ছোট করুন",
     "customers": "কাস্টমার",
     "dailyWork": "দৈনন্দিন কাজ",
@@ -3809,6 +3808,7 @@
     "groups": {
       "accountOps": "অ্যাকাউন্ট ও কার্যক্রম",
       "businessSettings": "ব্যবসার সেটিংস",
+      "chatSettings": "চ্যাট সেটিংস",
       "workspace": "কর্মক্ষেত্র"
     },
     "home": "আজকের অবস্থা",
@@ -4918,7 +4918,7 @@
       "search": "পণ্য খুঁজুন…",
       "selectAll": "সব নির্বাচন",
       "selectNone": "সব বাদ",
-      "selectedCount": "{{count}}টি নির্বাচিত",
+      "selectedCount": "{{count}}টি পণ্যের রেফারেন্স",
       "moveUp": "উপরে নিন",
       "moveDown": "নিচে নিন"
     },
@@ -4954,7 +4954,7 @@
       "exists": "পেজ তৈরি",
       "published": "প্রকাশিত",
       "products": "পণ্য প্রস্তুত",
-      "link": "লিংক কাজ করে",
+      "link": "পাবলিক লিংক আছে",
       "messenger": "মেসেঞ্জার আছে",
       "attention": "ক্রেতারা অর্ডার করার আগে কিছু ধাপে মনোযোগ দরকার।",
       "ready": "দোকানটি ক্রেতাদের জন্য প্রস্তুত।",

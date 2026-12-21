@@ -30,6 +30,7 @@ import type {
 import { useDialogFocus } from "../inbox/useDialogFocus";
 import { useMetaChannelConnection } from "./useMetaChannelConnection";
 import ChannelOAuthFlowCard, { FB_BRAND, FacebookIcon } from "./ChannelOAuthFlowCard";
+import { TOKEN_EXPIRY_WARNING_DAYS } from "./channelAutomation";
 
 // OAuth leaf components moved into ChannelOAuthFlowCard (shared with the detail
 // page); re-exported here so existing import sites stay unchanged.
@@ -277,7 +278,7 @@ export default function ChannelConnectionManager({ embedded = false }: { embedde
                   (() => {
                     const expiresMs = new Date(channel.tokenExpiresAt).getTime() - Date.now();
                     const dayMs = 86_400_000;
-                    if (expiresMs > 14 * dayMs) return null;
+                    if (expiresMs > TOKEN_EXPIRY_WARNING_DAYS * dayMs) return null;
                     const label =
                       expiresMs < 0
                         ? t("channels.tokenExpired")

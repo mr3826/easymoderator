@@ -1,9 +1,11 @@
 import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import ChannelDetail from '@/app/components/channels/ChannelDetail';
+import { TOKEN_EXPIRY_WARNING_DAYS } from '@/app/components/channels/channelAutomation';
 import type { MetaChannel } from '@/api/domains/meta-channels';
 
 const metaApi = vi.hoisted(() => ({
@@ -107,8 +109,13 @@ const makeSettings = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+// Task 6: the harness keeps a handle on the QueryClient so tests can drive a
+// refetch exactly the way the SSE invalidation hook does.
+let lastClient: QueryClient | null = null;
+
 const renderDetail = () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  lastClient = client;
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/manage-shop/channels/c1']}>
@@ -118,6 +125,25 @@ const renderDetail = () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+};
+
+// Routed variant so a test can NAVIGATE to a different channelId while the
+// component stays mounted (the param-change re-seed branch).
+const renderDetailRouted = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  lastClient = client;
+  const router = createMemoryRouter(
+    [{ path: '/manage-shop/channels/:channelId', element: <ChannelDetail /> }],
+    { initialEntries: ['/manage-shop/channels/c1'] },
+  );
+  return {
+    router,
+    ...render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  };
 };
 
 describe('ChannelDetail', () => {
@@ -456,6 +482,40 @@ describe('ChannelDetail', () => {
     expect(screen.queryByTestId('channel-mme-link-helper')).not.toBeInTheDocument();
   });
 
+  // Task 4 (A2): the detail header names the selected Page, so the merchant
+  // never confuses it with the shop-wide "All Pages" Reply-defaults scope.
+  it('names the selected Page in the header', async () => {
+    renderDetail();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Page One' })).toBeInTheDocument();
+  });
+
+  // Task 4 (B5): the detail chip shares the single TOKEN_EXPIRY_WARNING_DAYS
+  // threshold with the overview (it used to hide inside 7d while the overview
+  // warned inside 14d).
+  it('shows the expiring-soon chip 10 days out — the shared 14-day threshold', async () => {
+    metaApi.listMetaChannels.mockResolvedValue([
+      { ...channel, tokenExpiresAt: new Date(Date.now() + 10 * 86_400_000).toISOString() },
+    ]);
+    expect(TOKEN_EXPIRY_WARNING_DAYS).toBe(14);
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+
+    expect(screen.getByTestId('channel-connection-diagnostics')).toHaveTextContent('Expiring soon');
+  });
+
+  it('does not show the expiring-soon chip 20 days out', async () => {
+    metaApi.listMetaChannels.mockResolvedValue([
+      { ...channel, tokenExpiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() },
+    ]);
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+
+    await screen.findByTestId('channel-connection-diagnostics');
+    expect(screen.getByTestId('channel-connection-diagnostics')).not.toHaveTextContent('Expiring soon');
+  });
+
   it('shows sanitized m.me referral helper on Advanced tab only when interaction_choices is true', async () => {
     metaApi.getMetaChannelSettings.mockResolvedValue(
       makeSettings({ interaction_choices: true }),
@@ -468,5 +528,316 @@ describe('ChannelDetail', () => {
     const input = helper.querySelector('input')!;
     fireEvent.change(input, { target: { value: 'eid campaign 2026!' } });
     expect(helper).toHaveTextContent('https://m.me/page-1?ref=eidcampaign2026');
+  });
+
+  // Task 6 (B4): an SSE-triggered refetch (any new server copy) must NOT
+  // clobber a section the merchant is editing; clean sections DO re-seed.
+  it('preserves a dirty greeting draft across a settings refetch and re-seeds clean sections', async () => {
+    // The AI-tab editors render only for stored overrides — seed both so the
+    // draft inputs exist before the dirty/refetch dance.
+    const initial = makeSettings({
+      overrides: {
+        automation_mode: 'DRAFT',
+        confidence_threshold: 80,
+        greeting: { enabled: false, custom_text: '' },
+      },
+    });
+    const refetched = makeSettings({
+      overrides: {
+        automation_mode: 'DRAFT',
+        confidence_threshold: 65,
+        greeting: { enabled: true, custom_text: 'SERVER PUSHED GREETING' },
+      },
+      effective: {
+        ...makeSettings().effective,
+        confidence_threshold: 65,
+        greeting: { enabled: true, custom_text: 'SERVER PUSHED GREETING' },
+      },
+      purposeLabel: 'Koru flagship',
+    });
+    metaApi.getMetaChannelSettings
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(refetched);
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const textarea = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+    fireEvent.change(textarea, { target: { value: 'MY UNSAVED DRAFT' } });
+
+    // Exactly what useChannelSettingsSSE does on channel_settings_changed.
+    await act(async () => {
+      await lastClient!.invalidateQueries({ queryKey: ['channel-settings', 'c1'] });
+    });
+
+    // The dirty section survives…
+    expect(textarea).toHaveValue('MY UNSAVED DRAFT');
+    // …while the untouched confidence and purpose sections adopt the server
+    // copy (waitFor: the invalidate→refetch→re-seed chain settles on the next
+    // event-loop tick, as react-query notifies outside the act scope).
+    const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
+    await waitFor(() => expect(confidenceInput).toHaveValue(65));
+    expect(textarea).toHaveValue('MY UNSAVED DRAFT');
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+    expect(await screen.findByLabelText('Purpose label', { selector: 'input' })).toHaveValue('Koru flagship');
+  });
+
+  // Task 6 (d): a real i18n language switch re-renders through the actual
+  // react-i18next subscription; local draft state must survive the round-trip.
+  it('preserves dirty drafts across a changeLanguage round-trip (en → bn → en)', async () => {
+    const i18n = (await import('@/i18n')).default;
+    try {
+      metaApi.getMetaChannelSettings.mockResolvedValueOnce(
+        makeSettings({
+          overrides: {
+            automation_mode: 'DRAFT',
+            confidence_threshold: 80,
+            greeting: { enabled: false, custom_text: '' },
+          },
+        }),
+      );
+      renderDetail();
+      await screen.findByTestId('channel-effective-mode');
+      fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+      const textarea = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+      fireEvent.change(textarea, { target: { value: 'KEEP ACROSS LOCALES' } });
+
+      await act(async () => {
+        await i18n.changeLanguage('bn');
+      });
+      expect(i18n.language).toBe('bn');
+      expect(textarea).toHaveValue('KEEP ACROSS LOCALES');
+
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+      expect(textarea).toHaveValue('KEEP ACROSS LOCALES');
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
+  });
+
+  // Task 6 (e): a failed PATCH already keeps drafts + shows the error — pin
+  // it: no success path may fire and the draft must stay intact for retry.
+  it('retains drafts and shows an error (never a success) when the settings PATCH fails', async () => {
+    metaApi.updateMetaChannelSettings.mockRejectedValue({
+      type: 'CONFLICT',
+      statusCode: 409,
+      message: 'Only narrower modes are allowed.',
+      timestamp: new Date().toISOString(),
+    });
+    metaApi.getMetaChannelSettings.mockResolvedValueOnce(
+      makeSettings({
+        overrides: {
+          automation_mode: 'DRAFT',
+          confidence_threshold: 80,
+          greeting: { enabled: false, custom_text: '' },
+        },
+      }),
+    );
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+
+    const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
+    fireEvent.change(confidenceInput, { target: { value: '95' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').some((el) => el.textContent?.includes('Only narrower modes are allowed.'))).toBe(true);
+    });
+    // The draft stays for a retry, and no success toast is claimed.
+    expect(confidenceInput).toHaveValue(95);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  // Task 6 (g): house dirty-navigation pattern (PoliciesTab / DeliverySettings
+  // precedent): the beforeunload guard is attached iff an owner has live edits.
+  it('attaches the unload guard only while a section draft is dirty', async () => {
+    metaApi.getMetaChannelSettings.mockResolvedValueOnce(
+      makeSettings({
+        overrides: {
+          automation_mode: 'DRAFT',
+          confidence_threshold: 80,
+          greeting: { enabled: false, custom_text: '' },
+        },
+      }),
+    );
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const textarea = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+    fireEvent.change(textarea, { target: { value: 'dirty draft' } });
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+
+  // Task 6 review (Important-2): the PATCH echo is RE-FETCHED canonical server
+  // state (overrides merged + canonicalized in updateSettings, then
+  // getSettings→serializeSettings) — it can legitimately differ from the
+  // submitted draft. The saved section must adopt the echo (input shows the
+  // server value, dirty state clears, the unload guard releases) while the
+  // clean-only rule keeps protecting the OTHER sections afterwards.
+  it('adopts a normalized PATCH echo for the saved section and stays seedable afterwards', async () => {
+    metaApi.getMetaChannelSettings
+      .mockResolvedValueOnce(
+        makeSettings({
+          overrides: {
+            automation_mode: 'DRAFT',
+            confidence_threshold: 80,
+            greeting: { enabled: false, custom_text: '' },
+          },
+        }),
+      )
+      // Later legitimate refetch — must re-seed normally once clean.
+      .mockResolvedValueOnce(
+        makeSettings({
+          overrides: {
+            automation_mode: 'DRAFT',
+            confidence_threshold: 60,
+            greeting: { enabled: false, custom_text: '' },
+          },
+        }),
+      );
+    metaApi.updateMetaChannelSettings.mockImplementation((_id: string, patch: Record<string, unknown>) => {
+      const ov = (patch.overrides ?? {}) as Record<string, unknown>;
+      // The server CANONICALIZES the submitted confidence (submitted 95 →
+      // persisted/echoed 70 — e.g. clamped to a business-side bound).
+      return Promise.resolve(
+        makeSettings({
+          overrides: {
+            ...ov,
+            confidence_threshold: 'confidence_threshold' in ov ? 70 : undefined,
+          },
+        }),
+      );
+    });
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
+    expect(confidenceInput).toHaveValue(80);
+
+    fireEvent.change(confidenceInput, { target: { value: '95' } });
+    // Dirty: the guard is attached.
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    // The input shows the ECHO value, not the submitted draft.
+    await waitFor(() => expect(confidenceInput).toHaveValue(70));
+    // The section is CLEAN again: the unload guard released.
+    const afterSave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(afterSave);
+    expect(afterSave.defaultPrevented).toBe(false);
+
+    // A later refetch (SSE-style) re-seeds normally.
+    await act(async () => {
+      await lastClient!.invalidateQueries({ queryKey: ['channel-settings', 'c1'] });
+    });
+    await waitFor(() => expect(confidenceInput).toHaveValue(60));
+  });
+
+  // Task 6 review Minor (b): the full-re-seed-on-channel-change branch —
+  // navigating to another Page must CLEAR pending drafts, not carry them over.
+  it('clears dirty drafts and fully re-seeds when navigating to a different channel', async () => {
+    const channel2: MetaChannel = { ...channel, id: 'c2', displayName: 'Page Two' };
+    metaApi.listMetaChannels.mockResolvedValue([channel, channel2]);
+    const settings2 = makeSettings({
+      purposeLabel: 'Support inbox',
+      overrides: {
+        automation_mode: 'DRAFT',
+        confidence_threshold: 55,
+        greeting: { enabled: true, custom_text: 'Hello from two' },
+      },
+      effective: {
+        ...makeSettings().effective,
+        confidence_threshold: 55,
+        greeting: { enabled: true, custom_text: 'Hello from two' },
+      },
+    });
+    metaApi.getMetaChannelSettings.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === 'c2'
+          ? settings2
+          : makeSettings({
+              overrides: {
+                automation_mode: 'DRAFT',
+                confidence_threshold: 80,
+                greeting: { enabled: false, custom_text: '' },
+              },
+            }),
+      ),
+    );
+    const { router } = renderDetailRouted();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const textarea = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+    fireEvent.change(textarea, { target: { value: 'STALE C1 DRAFT' } });
+
+    act(() => {
+      router.navigate('/manage-shop/channels/c2');
+    });
+
+    // The header follows the new Page and the AI drafts show ITS server copy —
+    // the stale c1 edit is gone (full re-seed). Fresh queries: the loading
+    // gate during the param-change unmounts/remounts the tab content.
+    expect(await screen.findByRole('heading', { level: 1, name: 'Page Two' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'AI behavior' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('tab', { name: 'AI behavior' }));
+    const ta2 = await screen.findByPlaceholderText('Optional greeting text (max 500 characters)');
+    expect(ta2).toHaveValue('Hello from two');
+    const confidenceInput = document.querySelector('#channel-panel-ai input[type="number"]') as HTMLInputElement;
+    expect(confidenceInput).toHaveValue(55);
+  });
+
+  // Final review (finding-2): the purpose-label save must mirror the
+  // PATCH-echo re-seed — the draft adopts the PERSISTED (trimmed) value and
+  // seedRef advances with it, so the unload guard releases deterministically
+  // (no waiting on SSE) and a later legitimate refetch re-seeds instead of
+  // being suppressed by a draft that can never equal the stale seed again.
+  it('purpose-label save adopts the trimmed value, releases the guard, and stays seedable', async () => {
+    metaApi.getMetaChannelSettings
+      .mockResolvedValueOnce(makeSettings())
+      // Later SSE-style refetch after the save — must re-seed, not be suppressed.
+      .mockResolvedValueOnce(makeSettings({ purposeLabel: 'yo' }));
+    renderDetail();
+    await screen.findByTestId('channel-effective-mode');
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+    const input = await screen.findByLabelText('Purpose label', { selector: 'input' });
+    expect(input).toHaveValue('');
+
+    fireEvent.change(input, { target: { value: ' hi ' } });
+    // Dirty: the guard is attached.
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+
+    await act(async () => {
+      // The purpose card's <label> wraps both controls, so the button's
+      // accessible name is the whole label text ("Purpose label <draft> Save").
+      fireEvent.click(screen.getByRole('button', { name: /^Purpose label/ }));
+    });
+
+    // The draft becomes the PERSISTED trimmed value and the guard is released
+    // immediately — no SSE round-trip required.
+    await waitFor(() => expect(input).toHaveValue('hi'));
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    // Future suppression is gone: the later refetch re-seeds the section.
+    await act(async () => {
+      await lastClient!.invalidateQueries({ queryKey: ['channel-settings', 'c1'] });
+    });
+    await waitFor(() => expect(input).toHaveValue('yo'));
   });
 });
