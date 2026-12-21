@@ -28,6 +28,7 @@ const {
     intersectPageGrants,
     grantAllowsPage,
     createGrant,
+    debugTokenValidation,
 } = require('../meta-page-grants');
 const PAGE_TASK_AVAILABILITY = Object.freeze({ PRESENT: 'PRESENT', UNAVAILABLE: 'UNAVAILABLE' });
 
@@ -157,6 +158,94 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
                         ? 'DEBUG_TOKEN_UNAVAILABLE'
                         : 'STRICT_PROBE_TECHNICAL',
             );
+        }
+    }
+
+    /**
+     * M02 Task 4 (design §5.2): ONE debug_token read that produces the
+     * callback's portfolio grant evidence — does this user token prove the
+     * business_management grant, and what is the strict three-grant
+     * intersection for hydration reuse? Same app-token authentication and
+     * fail-closed classification as getStrictGrantedPageIds; never throws and
+     * never returns raw Graph data.
+     *
+     * tokenStatus:
+     *   VALID   — is_valid:true AND app_id matches THIS app (debugTokenValidation)
+     *   INVALID — proven dead: HTTP-200 is_valid:false, or Graph 190/463 /
+     *             token-invalid subcodes on the throw path (DENIED fail-closed)
+     *   UNKNOWN — technical failure / app-id mismatch: the grant is not
+     *             provable, so the caller must fail closed without guessing
+     *
+     * @returns {Promise<{ tokenStatus: 'VALID'|'INVALID'|'UNKNOWN',
+     *   businessManagementGranted: boolean, strictPageGrant: object }>}
+     */
+    async getPortfolioGrantSnapshot({ userToken, diagnostics = null }) {
+        const appId = config.metaAppId || process.env.META_APP_ID;
+        const appSecret = config.metaAppSecret || process.env.META_APP_SECRET;
+        const appAccessToken = `${appId}|${appSecret}`;
+        const invalid = (reason) => ({
+            tokenStatus: 'INVALID',
+            businessManagementGranted: false,
+            strictPageGrant: createGrant(PAGE_GRANT_MODE.UNKNOWN, [], reason),
+        });
+        const unknown = (reason) => ({
+            tokenStatus: 'UNKNOWN',
+            businessManagementGranted: false,
+            strictPageGrant: createGrant(PAGE_GRANT_MODE.UNKNOWN, [], reason),
+        });
+
+        try {
+            const response = await axios.get(`${GRAPH_BASE}/debug_token`, {
+                params: {
+                    input_token: userToken,
+                    access_token: appAccessToken,
+                    appsecret_proof: appsecretProof(appAccessToken),
+                },
+            });
+            const debugData = response.data?.data || {};
+            // Same F3 shape as getStrictGrantedPageIds: a revoked/expired input
+            // token arrives as HTTP 200 with is_valid:false — no exception.
+            if (debugData?.is_valid === false) {
+                if (diagnostics) diagnostics.portfolioGrantTokenStatus = 'INVALID';
+                return invalid('STRICT_PROBE_TOKEN_INVALID');
+            }
+            const validation = debugTokenValidation(debugData, appId);
+            if (!validation.valid) {
+                // App-id mismatch / missing expected app: not a proven
+                // revocation, but the grant is not provable for THIS app.
+                if (diagnostics) diagnostics.portfolioGrantTokenStatus = 'UNKNOWN';
+                return unknown(validation.reason);
+            }
+            const scopes = Array.isArray(debugData.scopes) ? debugData.scopes : [];
+            const businessManagementGranted = scopes.includes('business_management');
+            const pageGrants = interpretPageGrants(debugData, appId);
+            const strictPageGrant = intersectPageGrants(
+                intersectPageGrants(pageGrants.pages_messaging, pageGrants.pages_manage_metadata),
+                pageGrants.pages_show_list,
+            );
+            if (diagnostics) {
+                diagnostics.portfolioGrantTokenStatus = 'VALID';
+                diagnostics.portfolioBusinessManagementGranted = businessManagementGranted ? 'YES' : 'NO';
+                diagnostics.portfolioStrictGrantMode = strictPageGrant.mode;
+            }
+            return { tokenStatus: 'VALID', businessManagementGranted, strictPageGrant };
+        } catch (err) {
+            if (diagnostics) recordGraphError(diagnostics, 'portfolio_grant_snapshot', err);
+            const tokenInvalid = isStrictProbeTokenInvalid(err);
+            if (diagnostics) diagnostics.portfolioGrantTokenStatus = tokenInvalid ? 'INVALID' : 'UNKNOWN';
+            logger.warn('metaPortfolioGrantSnapshotFailed', {
+                ...graphErrorSummary(err, [
+                    userToken,
+                    appAccessToken,
+                    appsecretProof(appAccessToken),
+                    appSecret,
+                    config.metaAppSecret,
+                ]),
+                token_invalid: tokenInvalid,
+            });
+            return tokenInvalid
+                ? invalid('STRICT_PROBE_TOKEN_INVALID')
+                : unknown('DEBUG_TOKEN_UNAVAILABLE');
         }
     }
 

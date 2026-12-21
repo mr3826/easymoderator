@@ -166,6 +166,14 @@ describe('MetaMessengerProvider', () => {
             ]);
         });
 
+        // M02 Task 4 path-scoping note: this absence pin covers the STANDARD
+        // permission surface (the configuration-owned three Page permissions
+        // and the authorization URL) for EVERY path — buildAuthUrl never
+        // negotiates scopes, portfolio included (Task 3 pins the override).
+        // Portfolio business edges are read ONLY by
+        // meta-portfolio-discovery.service under gate + a debug_token-proven
+        // business_management grant; that grant comes from the portfolio
+        // Login configuration, never from this declared surface.
         test('declares no Instagram, business_management, engagement or ads permission', () => {
             const declared = CONFIGURATION_OWNED_PERMISSIONS.join(',');
             expect(declared).not.toMatch(/instagram_/);
@@ -2390,6 +2398,14 @@ describe('MetaMessengerProvider', () => {
             jest.resetAllMocks();
         });
 
+        // M02 Task 4 path-scoping note: this pin is scoped to the STANDARD
+        // discovery path (listManagedAssets) — it must keep making ZERO
+        // business-edge calls on every ordinary callback. The portfolio path
+        // reads /me/businesses + owned_pages ONLY inside
+        // meta-portfolio-discovery.service, ONLY under gate + proven
+        // business_management grant (pinned in
+        // meta-portfolio-discovery.service.test.js and
+        // meta-oauth.service.portfolio.test.js). Never delete this pin.
         test('ignores the legacy includeBusinessPortfolio flag and never queries /me/businesses', async () => {
             configureGraph({
                 accountPages: [{ data: { data: [page('P1', { name: 'Page 1' })], paging: {} } }],

@@ -85,6 +85,12 @@ describe('initiateOAuth (facebook) permission surface', () => {
     // It still passes an empty `scopes` to keep the ChannelProvider contract;
     // what matters is that it never populates it. See
     // docs/incidents/2026-09-22-meta-login-unavailable.md.
+    // M02 Task 4 path-scoping note: this absence pin covers the STANDARD
+    // initiate surface — no runtime scope negotiation on ANY path (the
+    // portfolio consent rides a distinct server-resolved config_id, pinned
+    // in the connectionPath describe below). Portfolio business-edge reads
+    // happen only in the callback under gate + proven grant, never here.
+    // Never delete this pin.
     test('requests no runtime permissions and never injects business_management or Instagram', async () => {
         await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook');
         const { scopes } = mockBuildAuthUrl.mock.calls[0][0];

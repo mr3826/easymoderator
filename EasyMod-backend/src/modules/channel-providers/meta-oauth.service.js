@@ -34,7 +34,14 @@ const {
     snapshotDiagnostics,
     safeRequestId,
 } = require('./meta-discovery-canary');
-const { isPortfolioDiscoveryAvailable } = require('./meta-portfolio-discovery.service');
+const {
+    isPortfolioDiscoveryAvailable,
+    discoverPortfolioPages,
+    hydratePortfolioOwnedPages,
+    PORTFOLIO_DISCOVERY_STATUS,
+    PORTFOLIO_DISCOVERY_REASON,
+    PORTFOLIO_ELAPSED_BUDGET_MS,
+} = require('./meta-portfolio-discovery.service');
 
 const logger = createLogger('MetaOAuthService');
 
@@ -98,8 +105,155 @@ function sanitizeManagedAssets(pages) {
             if (['PRESENT', 'UNAVAILABLE'].includes(page.taskAvailability)) {
                 sanitized.taskAvailability = page.taskAvailability;
             }
+            // M02 §5.2: portfolio-discovered Pages carry this discovery
+            // provenance (whitelisted value only — never a raw Graph string).
+            if (page.source === 'PORTFOLIO_DISCOVERY') {
+                sanitized.source = 'PORTFOLIO_DISCOVERY';
+            }
             return sanitized;
         });
+}
+
+// ---------------------------------------------------------------------------
+// M02 Task 4 — callback-time portfolio discovery wiring (design §5.2/§5.2.1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Whitelist guard for the discovery result: only §5.2.1 enum values may be
+ * emitted (reason null only on COMPLETE). Anything unexpected collapses to
+ * UNAVAILABLE/PORTFOLIO_READ_FAILED — never a raw Graph string.
+ */
+function sanitizePortfolioDiscovery(result) {
+    const status = result?.status;
+    const reason = result?.reason;
+    const statusOk = Object.values(PORTFOLIO_DISCOVERY_STATUS).includes(status);
+    const reasonOk = reason === null
+        ? status === PORTFOLIO_DISCOVERY_STATUS.COMPLETE
+        : Object.values(PORTFOLIO_DISCOVERY_REASON).includes(reason);
+    if (statusOk && reasonOk) return { status, reason: reason ?? null };
+    return {
+        status: PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE,
+        reason: PORTFOLIO_DISCOVERY_REASON.READ_FAILED,
+    };
+}
+
+/** Sanitized payload projection: business/page {id,name} only. */
+function sanitizePortfolioMappings(businesses) {
+    return (Array.isArray(businesses) ? businesses : [])
+        .filter((business) => business && business.id !== null && business.id !== undefined)
+        .map((business) => ({
+            businessId: String(business.id),
+            businessName: typeof business.name === 'string' ? business.name : '',
+            pages: (Array.isArray(business.pages) ? business.pages : [])
+                .filter((page) => page && page.id !== null && page.id !== undefined)
+                .map((page) => ({
+                    id: String(page.id),
+                    name: typeof page.name === 'string' ? page.name : '',
+                })),
+        }));
+}
+
+/**
+ * Merge hydrated portfolio assets into the authorized Page set. Hydration only
+ * returns assets for IDs that were absent from base discovery or lacked
+ * explicit evidence, so overwriting those entries mirrors the existing
+ * strict-fallback byId semantics; explicit base evidence is never replaced.
+ */
+function mergePortfolioPages(basePages, portfolioAssets) {
+    if (!Array.isArray(portfolioAssets) || portfolioAssets.length === 0) return basePages;
+    const byId = new Map(basePages.map((page) => [String(page.id), page]));
+    for (const asset of portfolioAssets) byId.set(String(asset.id), asset);
+    return [...byId.values()];
+}
+
+/**
+ * The portfolio pass, invoked ONLY when stored.connectionPath==='portfolio'.
+ * The stored loginConfigId is audit binding, NOT authorization: effective
+ * availability is RE-CHECKED here (configuration may have changed since
+ * initiate), then the debug_token grant snapshot must prove
+ * business_management before any business edge is read. Fail-closed outcomes
+ * are recorded as sanitized status/reason; ordinary results are always
+ * preserved (FU-MD-02). The raw user token stays inside this call chain —
+ * never stored, never logged, never returned.
+ */
+async function runPortfolioDiscovery({ provider, userToken, pages, pageCredentials, diagnostics }) {
+    const failClosed = (status, reason) => ({ mappings: [], discovery: { status, reason }, pages });
+    try {
+        const availability = isPortfolioDiscoveryAvailable();
+        if (!availability.available) {
+            // Gate OFF or config missing/invalid/identical at callback time:
+            // zero discovery calls, sanitized UNAVAILABLE record (§5.2).
+            return failClosed(
+                PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE,
+                PORTFOLIO_DISCOVERY_REASON.CONFIG_UNAVAILABLE,
+            );
+        }
+
+        const grantSnapshot = await provider.getPortfolioGrantSnapshot({ userToken, diagnostics });
+        if (grantSnapshot?.tokenStatus === 'INVALID') {
+            // Revoked/expired token (190/463, HTTP-200 is_valid:false) —
+            // DENIED fail-closed, zero business Graph calls.
+            return failClosed(
+                PORTFOLIO_DISCOVERY_STATUS.DENIED,
+                PORTFOLIO_DISCOVERY_REASON.PERMISSION_MISSING,
+            );
+        }
+        if (grantSnapshot?.tokenStatus !== 'VALID') {
+            // Technical probe failure before any read — never a guessed grant.
+            return failClosed(
+                PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE,
+                PORTFOLIO_DISCOVERY_REASON.READ_FAILED,
+            );
+        }
+        if (grantSnapshot.businessManagementGranted !== true) {
+            // Consented path but the grant is absent from debug_token scopes:
+            // UNAVAILABLE/PORTFOLIO_PERMISSION_MISSING, zero business calls.
+            return failClosed(
+                PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE,
+                PORTFOLIO_DISCOVERY_REASON.PERMISSION_MISSING,
+            );
+        }
+
+        // One shared elapsed budget for reads + credential hydration.
+        const deadlineMs = Date.now() + PORTFOLIO_ELAPSED_BUDGET_MS;
+        const result = await discoverPortfolioPages(userToken, { grantSnapshot, diagnostics, deadlineMs });
+        const discovery = sanitizePortfolioDiscovery(result);
+        if (discovery.status === PORTFOLIO_DISCOVERY_STATUS.DENIED
+            || discovery.status === PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE) {
+            return { mappings: [], discovery, pages };
+        }
+        const mappings = sanitizePortfolioMappings(result?.businesses);
+        const hydration = await hydratePortfolioOwnedPages({
+            provider,
+            userToken,
+            businesses: Array.isArray(result?.businesses) ? result.businesses : [],
+            basePages: pages,
+            pageCredentials,
+            strictPageGrant: grantSnapshot.strictPageGrant,
+            diagnostics,
+            deadlineMs,
+        });
+        const finalPages = mergePortfolioPages(pages, sanitizeManagedAssets(hydration.assets));
+        const finalDiscovery = hydration.budgetExhausted
+            && discovery.status === PORTFOLIO_DISCOVERY_STATUS.COMPLETE
+            ? {
+                status: PORTFOLIO_DISCOVERY_STATUS.PARTIAL,
+                reason: PORTFOLIO_DISCOVERY_REASON.DISCOVERY_PARTIAL,
+            }
+            : discovery;
+        return { mappings, discovery: finalDiscovery, pages: finalPages };
+    } catch (err) {
+        // An unexpected portfolio failure must never destroy the ordinary
+        // callback result. Numeric-only log: the raw error can embed the user
+        // token or provider paging URLs, so it is never serialized.
+        logger.warn('metaPortfolioDiscoveryFailed', {
+            httpStatus: Number.isInteger(err?.response?.status) ? err.response.status : null,
+        });
+        return failClosed(
+            PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE,
+            PORTFOLIO_DISCOVERY_REASON.READ_FAILED,
+        );
+    }
 }
 
 /**
@@ -244,6 +398,33 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
             diagnostics.callbackConnectablePageCount = pages.filter((page) => page.connectable === true).length;
         }
 
+        // M02 §5.2 — portfolio path ONLY (the ordinary/legacy path makes zero
+        // new provider calls and its payload/response shape is unchanged).
+        // The raw userToken is in scope here and nowhere else; the portfolio
+        // pass retains only sanitized mappings + status/reason.
+        let finalPages = pages;
+        let portfolioMappings = null;
+        let portfolioDiscovery = null;
+        if (stored.connectionPath === 'portfolio') {
+            const portfolioOutcome = await runPortfolioDiscovery({
+                provider, userToken, pages, pageCredentials, diagnostics,
+            });
+            portfolioMappings = portfolioOutcome.mappings;
+            portfolioDiscovery = portfolioOutcome.discovery;
+            finalPages = portfolioOutcome.pages;
+            if (diagnostics) {
+                diagnostics.callbackPageCount = finalPages.length;
+                diagnostics.callbackConnectablePageCount = finalPages.filter((page) => page.connectable === true).length;
+            }
+            logger.info('metaPortfolioCallbackRecorded', {
+                shopId,
+                status: portfolioDiscovery.status,
+                reason: portfolioDiscovery.reason,
+                businessCount: portfolioMappings.length,
+                portfolioPageCount: portfolioMappings.reduce((count, business) => count + business.pages.length, 0),
+            });
+        }
+
         // Store the user token server-side for the subsequent connectPage calls.
         // The returned tempToken is intentionally opaque: the frontend should never
         // need to hold a raw Meta user token, and connectPage validates assetId
@@ -251,11 +432,16 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
         const tempToken = crypto.randomBytes(32).toString('hex');
         await stateStore.put(callbackKey(shopId, platform, tempToken), {
             platform,
-            pages,
+            pages: finalPages,
             pageCredentials,
             metaIdentity,
             userId,
             shopId,
+            // M02 §5.2 — portfolio path only: sanitized business→Page
+            // mappings ({id,name} only) + the §5.2.1 status/reason pair.
+            // This existing short-lived entry IS the protected continuation;
+            // no new store, no raw user token, no paging URLs.
+            ...(portfolioDiscovery ? { portfolioMappings, portfolioDiscovery } : {}),
             // Informational-only for now: the long-lived USER token's expiry.
             // Deliberately NOT written as the Page credential's
             // token_expires_at (long-lived Page tokens have no scheduled
@@ -281,10 +467,13 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
             logger.info('metaDiscoveryCanaryCompleted', snapshotDiagnostics(diagnostics));
         }
         return {
-            pages,
+            pages: finalPages,
             tempToken,
             reconnectChannelId: stored.reconnectChannelId || null,
             reconnectAssetId: stored.reconnectAssetId || null,
+            // M02 §5.2 additive portfolio fields — present ONLY on the
+            // portfolio path (id/name + enum status/reason; never tokens).
+            ...(portfolioDiscovery ? { portfolioMappings, portfolioDiscovery } : {}),
             // Sanitized stage classification (enum names only — never Graph
             // payloads) so the UI distinguishes "nothing listed" from "read
             // refused" from "permission missing" instead of guessing.
