@@ -902,6 +902,12 @@ jobs:
           AI_PAYMENT_ACCEPTANCE_ENABLED: ${{ vars.AI_PAYMENT_ACCEPTANCE_ENABLED || 'false' }}
           AI_SUPPORT_CASE_ENABLED: ${{ vars.AI_SUPPORT_CASE_ENABLED || 'false' }}
           META_ECHO_COEXISTENCE_ENABLED: ${{ vars.META_ECHO_COEXISTENCE_ENABLED || 'false' }}
+          # M02 portfolio gates (design 01-design.md §4): unset repo variables
+          # render strict false / empty, so a deploy without founder-configured
+          # portfolio values is byte-identical to pre-M02 behavior.
+          META_PORTFOLIO_DISCOVERY_ENABLED: ${{ vars.META_PORTFOLIO_DISCOVERY_ENABLED || 'false' }}
+          META_HISTORY_PREVIEW_ENABLED: ${{ vars.META_HISTORY_PREVIEW_ENABLED || 'false' }}
+          META_LOGIN_CONFIG_ID_PORTFOLIO: ${{ vars.META_LOGIN_CONFIG_ID_PORTFOLIO || '' }}
           GEMINI_EMBEDDING_MODEL: ${{ secrets.GEMINI_EMBEDDING_MODEL }}
           EMBEDDING_PROVIDER: ${{ secrets.EMBEDDING_PROVIDER }}
           EMBEDDING_MODEL: ${{ secrets.EMBEDDING_MODEL }}
@@ -1894,6 +1900,12 @@ jobs:
           AI_PAYMENT_ACCEPTANCE_ENABLED: ${{ vars.AI_PAYMENT_ACCEPTANCE_ENABLED || 'false' }}
           AI_SUPPORT_CASE_ENABLED: ${{ vars.AI_SUPPORT_CASE_ENABLED || 'false' }}
           META_ECHO_COEXISTENCE_ENABLED: ${{ vars.META_ECHO_COEXISTENCE_ENABLED || 'false' }}
+          # M02 portfolio gates (design 01-design.md §4): unset repo variables
+          # render strict false / empty, so a deploy without founder-configured
+          # portfolio values is byte-identical to pre-M02 behavior.
+          META_PORTFOLIO_DISCOVERY_ENABLED: ${{ vars.META_PORTFOLIO_DISCOVERY_ENABLED || 'false' }}
+          META_HISTORY_PREVIEW_ENABLED: ${{ vars.META_HISTORY_PREVIEW_ENABLED || 'false' }}
+          META_LOGIN_CONFIG_ID_PORTFOLIO: ${{ vars.META_LOGIN_CONFIG_ID_PORTFOLIO || '' }}
           GEMINI_EMBEDDING_MODEL: ${{ secrets.GEMINI_EMBEDDING_MODEL }}
           EMBEDDING_PROVIDER: ${{ secrets.EMBEDDING_PROVIDER }}
           EMBEDDING_MODEL: ${{ secrets.EMBEDDING_MODEL }}

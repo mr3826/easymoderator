@@ -81,6 +81,17 @@ module.exports = {
     // specific: production must not inherit a developer's configuration.
     // Production boot refuses to start without it, so it is never defaulted here.
     metaLoginConfigId: process.env.META_LOGIN_CONFIG_ID,
+    // M02 (design docs/meta-portfolio-onboarding-20261221/01-design.md §4): the
+    // only two new switches. Both default OFF — a missing env exposes no new
+    // control or data (fail-closed). Pattern A reads, same as the mobile flags.
+    metaPortfolioDiscoveryEnabled: String(process.env.META_PORTFOLIO_DISCOVERY_ENABLED ?? 'false') === 'true',
+    metaHistoryPreviewEnabled: String(process.env.META_HISTORY_PREVIEW_ENABLED ?? 'false') === 'true',
+    // Distinct, allowlisted Facebook Login for Business configuration used ONLY
+    // for portfolio-path Page discovery. Not a secret (it travels in the
+    // authorization URL) and deliberately NOT required on the production
+    // baseline (mission §9.2): gate ON + missing/invalid/identical config must
+    // resolve to unavailable through isPortfolioDiscoveryAvailable(), never boot.
+    metaLoginConfigIdPortfolio: process.env.META_LOGIN_CONFIG_ID_PORTFOLIO || null,
     metaOAuthRedirectUri: process.env.META_OAUTH_REDIRECT_URI
         || (process.env.FRONTEND_URL && `${process.env.FRONTEND_URL}/channels/oauth-callback`),
     origins: getOrigins(process.env),

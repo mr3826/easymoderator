@@ -219,6 +219,13 @@ function buildRenderedEnv(source = process.env) {
         // and stores external Page replies (Business Suite / Page inbox) while
         // pausing the AI. Off = byte-identical legacy behavior.
         META_ECHO_COEXISTENCE_ENABLED: source.META_ECHO_COEXISTENCE_ENABLED || 'false',
+        // M02 portfolio gates (design 01-design.md §4). Both default false and
+        // the portfolio Login configuration id defaults empty: the production
+        // baseline boots with zero new secrets, and a missing/invalid id keeps
+        // the portfolio path fail-closed at runtime (never at boot).
+        META_PORTFOLIO_DISCOVERY_ENABLED: source.META_PORTFOLIO_DISCOVERY_ENABLED || 'false',
+        META_HISTORY_PREVIEW_ENABLED: source.META_HISTORY_PREVIEW_ENABLED || 'false',
+        META_LOGIN_CONFIG_ID_PORTFOLIO: source.META_LOGIN_CONFIG_ID_PORTFOLIO || '',
         ...bkashSection,
         ...telegramSection,
         OPENAI_API_KEY: source.OPENAI_API_KEY || '',
