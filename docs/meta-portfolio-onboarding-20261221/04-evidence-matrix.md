@@ -28,6 +28,7 @@ test proves code behavior only; it does not prove Meta production behavior.
 - Backend syntax check: `npm run build` passed.
 - Backend integration suite: unavailable in this environment; the disposable PostgreSQL service at `127.0.0.1:55432` and Redis service were not running, so integration tests failed at infrastructure connection setup rather than feature assertions.
 - The broader backend `test:security` command did not finish within the 20-minute local window because the suite includes external-service retry paths; its timeout is not counted as a pass.
+- Deployment preflight: not executable without operator-supplied candidate/floor/window arguments; `06-deployment-receipt.md` records the unchanged production state.
 
 ## Evidence Rules
 
