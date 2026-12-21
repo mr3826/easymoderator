@@ -18,6 +18,7 @@ test proves code behavior only; it does not prove Meta production behavior.
 | E-11 | Test registration and claims remain complete | `npm run test:discovery`; root `npm run verify:claims` | PASS | Claims verifier reports 8/8 checks passed |
 | E-12 | Production Graph contract for `business_management` + `owned_pages` and history edges | Authorized Meta TestApp run with fixed Graph version | UNVERIFIED | No authorized Meta credentials, TestApp, or `meta_devtools` session was available |
 | E-13 | Mock browser journey covers gate-off, portfolio path/body, partial/non-connectable rendering, and read-only history at 390px Bangla | `npm run test:e2e -- tests/e2e/meta-oauth-contract.spec.ts tests/e2e/meta-portfolio-connect.spec.ts --workers=1` | PASS, 4 tests | This is a synthetic browser proof, not live Meta proof |
+| E-14 | Meta-shaped backend E2E through the real queue/provider boundary | `npm run test:meta:e2e` | INFRASTRUCTURE BLOCKED, 7 suites / 115 tests could not connect to PostgreSQL `127.0.0.1:55433` | No feature assertion or production state was reached |
 
 ## Local Receipts
 
@@ -29,6 +30,7 @@ test proves code behavior only; it does not prove Meta production behavior.
 - Frontend TypeScript check: existing baseline errors remain in unrelated test/customer/order files; no new error was reported in the changed feature files.
 - Backend syntax check: `npm run build` passed.
 - Backend integration suite: unavailable in this environment; the disposable PostgreSQL service at `127.0.0.1:55432` and Redis service were not running, so integration tests failed at infrastructure connection setup rather than feature assertions.
+- Dedicated Meta-shaped E2E suite: infrastructure blocked; all 7 suites / 115 tests failed during PostgreSQL connection setup at `127.0.0.1:55433`.
 - The broader backend `test:security` command did not finish within the 20-minute local window because the suite includes external-service retry paths; its timeout is not counted as a pass.
 - Deployment preflight: not executable without operator-supplied candidate/floor/window arguments; `06-deployment-receipt.md` records the unchanged production state.
 
