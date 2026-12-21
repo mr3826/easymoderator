@@ -28,6 +28,7 @@ connect authorization, webhook ingestion, or live Inbox state.
 - `npm run test:security:meta-pages`: 15 suites / 360 tests PASS.
 - `npm run test:discovery`: 603 tracked tests, every test has exactly one home.
 - Frontend `npm run test:unit`: 184 files / 2,249 tests PASS.
+- Frontend mock browser proof: 4 tests PASS (`meta-oauth-contract.spec.ts` and `meta-portfolio-connect.spec.ts`).
 - Frontend `npm run build`: PASS.
 - Root `npm run verify:claims`: 8/8 checks PASS.
 - Backend `npm run build`: PASS.

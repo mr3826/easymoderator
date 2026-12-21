@@ -17,12 +17,14 @@ test proves code behavior only; it does not prove Meta production behavior.
 | E-10 | Portfolio and history controls are capability-driven; history UI has no send/reply affordance | 184 frontend files / 2,249 tests, including feature tests | PASS | Browser/device visual proof is not included |
 | E-11 | Test registration and claims remain complete | `npm run test:discovery`; root `npm run verify:claims` | PASS | Claims verifier reports 8/8 checks passed |
 | E-12 | Production Graph contract for `business_management` + `owned_pages` and history edges | Authorized Meta TestApp run with fixed Graph version | UNVERIFIED | No authorized Meta credentials, TestApp, or `meta_devtools` session was available |
+| E-13 | Mock browser journey covers gate-off, portfolio path/body, partial/non-connectable rendering, and read-only history at 390px Bangla | `npm run test:e2e -- tests/e2e/meta-oauth-contract.spec.ts tests/e2e/meta-portfolio-connect.spec.ts --workers=1` | PASS, 4 tests | This is a synthetic browser proof, not live Meta proof |
 
 ## Local Receipts
 
 - Backend Meta security lane: 15 suites, 360 tests passed.
 - Test discovery: 603 tests assigned to explicit execution homes.
 - Frontend unit lane: 184 files, 2,249 tests passed.
+- Frontend mock browser lane: ordinary OAuth plus Mission 02 proof, 4 tests passed.
 - Claims verification: 8 checks passed, including forbidden-token scan and evidence resolvability.
 - Frontend TypeScript check: existing baseline errors remain in unrelated test/customer/order files; no new error was reported in the changed feature files.
 - Backend syntax check: `npm run build` passed.
