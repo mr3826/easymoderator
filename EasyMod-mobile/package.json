@@ -63,12 +63,15 @@
   "overrides": {
     "decode-uri-component": "0.5.1",
     "shell-quote": "1.12.0",
-    "node-forge": "1.4.3",
+    "node-forge": "1.4.5",
+    "parse5": "8.1.1",
+    "plist": "5.2.2",
+    "css-what": "8.1.0",
     "@expo/fingerprint": {
-      "minimatch": "11.0.8"
+      "minimatch": "11.0.21"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.8"
+      "minimatch": "11.0.21"
     }
   },
   "private": true
