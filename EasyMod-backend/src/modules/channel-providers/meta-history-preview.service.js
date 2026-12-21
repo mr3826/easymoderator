@@ -4,7 +4,6 @@ const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { AppError } = require('../../utils/AppError');
 const { getProvider } = require('./provider.registry');
-const Customer = require('../customer/customer.entity');
 
 const HISTORY_PREVIEW_BUDGET_MS = 10_000;
 const MAX_THREADS = 10;
@@ -35,6 +34,9 @@ function safeIsoTime(value) {
 
 async function loadParticipantLabels(shopId, channelId, participantIds) {
     if (participantIds.size === 0) return new Map();
+    // Load the model only when the read path is used. This keeps route/service
+    // contract tests that replace Sequelize with a narrow mock isolated.
+    const Customer = require('../customer/customer.entity');
     let customers;
     try {
         customers = await Customer.findAll({
