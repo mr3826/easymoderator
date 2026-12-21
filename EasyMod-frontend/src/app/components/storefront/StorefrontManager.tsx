@@ -29,6 +29,7 @@ import {
   getStorefrontErrorCode,
   getStorefrontErrorMessage,
   getStorefrontErrorStatus,
+  isStorefrontPublished,
 } from "./storefrontUtils";
 import { useDialogFocus } from "../inbox/useDialogFocus";
 
@@ -42,10 +43,6 @@ function selectedProductMap(record: StorefrontManageRecord | null): Record<strin
 
 function selectedOrderFromRecord(record: StorefrontManageRecord | null): string[] {
   return (record?.selected_products ?? []).map((item) => item.product_id);
-}
-
-function publishedState(record: StorefrontManageRecord | null): boolean {
-  return Boolean(record?.is_published ?? record?.published ?? record?.published_at ?? record?.status === "published");
 }
 
 function optionalValue(value: string): string | undefined {
@@ -126,7 +123,7 @@ export default function StorefrontManager() {
     [products],
   );
   const hasStore = record !== null;
-  const isPublished = publishedState(record);
+  const isPublished = isStorefrontPublished(record);
   const managementDenied = managementError !== null && isManagementGateError(managementError);
 
   // M12 D6 (SF-08): copy/share/open ALWAYS use the PERSISTED slug, never the

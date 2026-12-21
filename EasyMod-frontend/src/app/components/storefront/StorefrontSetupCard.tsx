@@ -22,10 +22,11 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { ShoppingBag, ChevronRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { getStorefrontManage, type StorefrontManageRecord } from "@/api/domains/storefront";
+import { getStorefrontManage } from "@/api/domains/storefront";
 import { authService } from "@/app/lib/auth";
 import { queryClient } from "@/app/lib/queryClient";
 import { useStorefrontEntitlement } from "../shell/useStorefrontEntitlement";
+import { isStorefrontPublished } from "./storefrontUtils";
 
 const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
@@ -35,12 +36,6 @@ const FOCUS_RING =
 const SAFE_SLUG = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 const MANAGER_PATH = "/manage-shop/storefront";
-
-/** Same truth sources the manager row uses: any persisted publication signal
- *  counts; absence of all signals is NOT treated as published. */
-function isPublishedRecord(record: StorefrontManageRecord): boolean {
-  return Boolean(record.is_published ?? record.published ?? record.published_at ?? record.status === "published");
-}
 
 export default function StorefrontSetupCard() {
   const { t } = useTranslation();
@@ -147,7 +142,7 @@ export default function StorefrontSetupCard() {
   }
 
   const recordTitle = record.title || record.slug;
-  if (!isPublishedRecord(record)) {
+  if (!isStorefrontPublished(record)) {
     return shell("unpublished", (
       <div className="mt-0.5">
         <p className="text-xs text-em-text-secondary truncate">{recordTitle}</p>

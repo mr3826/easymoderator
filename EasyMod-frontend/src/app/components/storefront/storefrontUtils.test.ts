@@ -8,6 +8,7 @@ import {
   getStorefrontErrorMessage,
   getStorefrontErrorStatus,
   hashCheckoutPayload,
+  isStorefrontPublished,
   loadPendingCheckout,
   loadStoredCart,
   localizedProductText,
@@ -214,5 +215,33 @@ describe("storefront buyer helpers", () => {
     for (const [input, expected] of corpus) {
       expect(normalizeBuyerPhone(input)).toBe(expected);
     }
+  });
+});
+
+// Task 7 review (folded minor): ONE published-truth chain for hub card and
+// manager; this is it. Any persisted signal counts; absence is never published.
+describe("isStorefrontPublished", () => {
+  it.each([
+    ["is_published", { is_published: true }],
+    ["published", { published: true }],
+    ["published_at", { published_at: "2026-12-01T00:00:00Z" }],
+    ["status", { status: "published" }],
+  ] as const)("treats the persisted %s signal as published", (_source, fields) => {
+    expect(isStorefrontPublished({ slug: "night-live", title: "Night Live", ...fields })).toBe(true);
+  });
+
+  it("never treats null/absent/draft records as published", () => {
+    expect(isStorefrontPublished(null)).toBe(false);
+    expect(isStorefrontPublished(undefined)).toBe(false);
+    expect(isStorefrontPublished({ slug: "night-live", title: "Night Live" })).toBe(false);
+    expect(isStorefrontPublished({ slug: "night-live", title: "Night Live", is_published: false })).toBe(false);
+    expect(isStorefrontPublished({ slug: "night-live", title: "Night Live", status: "draft" })).toBe(false);
+    expect(isStorefrontPublished({ slug: "night-live", title: "Night Live", published_at: null })).toBe(false);
+  });
+
+  it("keeps is_published:false authoritative over a stale published_at (chain order pin)", () => {
+    expect(isStorefrontPublished({
+      slug: "night-live", title: "Night Live", is_published: false, published_at: "2026-12-01T00:00:00Z",
+    })).toBe(false);
   });
 });

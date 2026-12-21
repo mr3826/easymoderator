@@ -129,6 +129,83 @@ describe('entitled owner: read lifecycle', () => {
     await screen.findByText('Set up storefront');
     expect(h.getManage).toHaveBeenCalledTimes(2);
   });
+
+  // Review Important-1 (brief checklist "stale-entitlement"): the passive gate
+  // must be checked BEFORE any query state is rendered, so an entitlement that
+  // lapses mid-flight cannot leave the tile stranded in loading/error, and a
+  // shop that was never entitled must not keep an owner action from a race.
+  it('drops to the passive tile when entitlement lapses while a read is in flight', async () => {
+    h.getManage.mockReturnValue(new Promise(() => {}));
+    const view = render(
+      <MemoryRouter initialEntries={['/manage-shop']}>
+        <StorefrontSetupCard />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(h.getManage).toHaveBeenCalledTimes(1));
+    expect(view.getByTestId('storefront-setup-card')).toHaveAttribute('data-state', 'loading');
+
+    h.entitled.mockReturnValue(false);
+    view.rerender(
+      <MemoryRouter initialEntries={['/manage-shop']}>
+        <StorefrontSetupCard />
+      </MemoryRouter>,
+    );
+
+    const tile = view.getByTestId('storefront-setup-card');
+    expect(tile).toHaveAttribute('data-state', 'passive');
+    expect(tile).toHaveAttribute('href', '/manage-shop/storefront');
+    // No error state, no owner actions, and the in-flight read is neither
+    // re-issued nor duplicated by the flip.
+    expect(screen.queryByText('Storefront status unavailable')).toBeNull();
+    expect(screen.queryByText('Set up storefront')).toBeNull();
+    expect(screen.queryByText('Continue setup')).toBeNull();
+    expect(view.queryByRole('button')).toBeNull();
+    expect(h.getManage).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Review Important-2: mirror half of the e2e return-to-card pin (which covers
+// unpublished→published only). A cached published record must NOT survive a
+// manager-side unpublish: the remount refetch (staleTime 0) has to flip the
+// card back to "Continue setup" with the View store link gone.
+describe('publish-state flips across remount', () => {
+  it('published record that was unpublished meanwhile re-renders as unpublished on remount', async () => {
+    h.getManage.mockResolvedValue({
+      slug: 'night-live', title: 'Night Live', is_published: true, published_at: '2026-12-01T00:00:00Z',
+    });
+    renderCard();
+    await screen.findByRole('link', { name: 'View store' });
+    expect(card()).toHaveAttribute('data-state', 'published');
+
+    // Manager-side truth changed: the page is unpublished now.
+    h.getManage.mockResolvedValue({ slug: 'night-live', title: 'Night Live', is_published: false });
+
+    cleanup();
+    renderCard();
+    await screen.findByRole('link', { name: 'Continue setup' });
+    expect(card()).toHaveAttribute('data-state', 'unpublished');
+    expect(screen.queryByRole('link', { name: 'View store' })).toBeNull();
+    expect(screen.getByText('Night Live')).toBeInTheDocument();
+    expect(h.getManage).toHaveBeenCalledTimes(2);
+  });
+
+  it('unpublished record that got published meanwhile re-renders as published on remount', async () => {
+    h.getManage.mockResolvedValue({ slug: 'night-live', title: 'Night Live', is_published: false });
+    renderCard();
+    await screen.findByRole('link', { name: 'Continue setup' });
+    expect(screen.queryByRole('link', { name: 'View store' })).toBeNull();
+
+    h.getManage.mockResolvedValue({
+      slug: 'night-live', title: 'Night Live', is_published: true, published_at: '2026-12-01T00:00:00Z',
+    });
+
+    cleanup();
+    renderCard();
+    await screen.findByRole('link', { name: 'View store' });
+    expect(card()).toHaveAttribute('data-state', 'published');
+    expect(screen.getByRole('link', { name: 'View store' })).toHaveAttribute('href', '/store/night-live');
+    expect(h.getManage).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('manage read failure: unavailable + retry, NEVER create', () => {

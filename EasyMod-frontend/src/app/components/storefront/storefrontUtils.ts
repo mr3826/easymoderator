@@ -1,5 +1,5 @@
 import type { Product } from "@/api/types/product";
-import type { StorefrontPublicProduct, StorefrontVariant } from "@/api/domains/storefront";
+import type { StorefrontManageRecord, StorefrontPublicProduct, StorefrontVariant } from "@/api/domains/storefront";
 
 export interface SelectableCatalogVariant {
   id: string;
@@ -12,6 +12,16 @@ export interface DisplayStorefrontProduct extends StorefrontPublicProduct {
   variants: StorefrontVariant[];
   hasUnsupportedVariants: boolean;
   available?: boolean | null;
+}
+
+/**
+ * Single source of truth for "the storefront page is published" (Task 7
+ * review): the hub card and the manager previously kept duplicate chains and
+ * could drift. Any persisted publication signal counts; a null record or the
+ * absence of every signal is NOT published.
+ */
+export function isStorefrontPublished(record: StorefrontManageRecord | null | undefined): boolean {
+  return Boolean(record?.is_published ?? record?.published ?? record?.published_at ?? record?.status === "published");
 }
 
 export function productHasSoldOutVariants(product: DisplayStorefrontProduct): boolean {
