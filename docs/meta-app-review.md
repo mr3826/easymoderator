@@ -12,6 +12,16 @@
 **Preserved future configuration:** `35885387384409543` (Business Integration
 System User; not the production merchant login path)
 
+> **Supersession note — 2026-12-21 (Mission 02).** The "Access Verification:
+> submitted/in review; deadline 2026-11-21" line above is **superseded**: Meta's
+> [October 9, 2026 announcement](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/)
+> retired the separate Tech Provider Access Verification process. The line is preserved
+> as the historical record. Business Verification, App Review, privacy obligations and
+> all internal safety gates (pilot envelope, ADR-0013 narrow-only, founder-owned
+> AUTO/`PILOT_GO`) remain binding — this retirement does **not** enable AUTO.
+> External-merchant access remains UNVERIFIED. See
+> [meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md](meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md) §R.1.
+
 EasyModerator launches as a Facebook Page Messenger inbox with AI-assisted replies and order support. Customers must message the Page directly. The app does not read, process, reply to, or trigger workflows from Facebook post comments.
 
 ## Requested Permissions

@@ -16,6 +16,21 @@ doc is wrong.
 > The login product is confirmed as **Facebook Login for Business**, driven by the **User access token** Login Configuration `1685388446490514`. The configuration — not the runtime `scope` parameter — owns the Page permissions, and the login dialog now carries `config_id`. The system-user configuration `35885387384409543` is preserved but **not** the production login path. This resolved the "Feature unavailable" login outage.
 >
 > **Tech Provider Access Verification is submitted and in review** (deadline 2026-11-21). That is a separate external-merchant gate: until it clears, merchants with no role on the app may still be restricted, independently of the OAuth implementation. Details: [incident record](incidents/2026-09-22-meta-login-unavailable.md).
+>
+> **Supersession note — 2026-12-21 (Mission 02).** Meta's
+> [October 9, 2026 announcement](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/)
+> **retired the separate Tech Provider Access Verification process**. Every instruction
+> in this guide to start or await that review — including the header status, the 2026-10-19
+> and 2026-11-21 deadlines, running-order rows 1 and 8, §1a, and the §7 checklist item —
+> is **superseded**; the original text is preserved below as the historical record.
+> **Still binding:** Business Verification, App Review, privacy obligations, Data Use
+> Checkup, and all distinct internal safety gates (pilot envelope DRAFT/manual,
+> ADR-0013 narrow-only ceiling, founder-owned automation-mode activation and `PILOT_GO`).
+> **Retiring this Meta checklist item does NOT enable AUTO or any automation mode.**
+> Whether external (no-app-role) merchants can now connect remains **UNVERIFIED** — that
+> question is answered by App Review / Advanced Access state and actual token grants,
+> not by the retired process. Reconciliation:
+> [meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md](meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md) §R.1.
 
 This is the single runbook from opening the App Dashboard to pressing Submit.
 Paste-ready field values live in [meta-app-review-submission.md](meta-app-review-submission.md).
@@ -74,6 +89,11 @@ start row 1 today, because it has the only external deadline in the list.
 ---
 
 ## 1a. Access Verification (Tech Provider) — start this first
+
+> **SUPERSEDED 2026-12-21:** Meta retired this separate process on 2026-10-09 (see the
+> supersession note at the top of this guide). This section is preserved as the historical
+> procedure only — do not start or await this verification. Business Verification, App
+> Review and the internal safety gates are unaffected; nothing here enables AUTO.
 
 Confirmed in the dashboard 2026-08-20 and previously undocumented in this guide.
 
@@ -279,8 +299,12 @@ The rules that decide pass/fail:
 Verification gates
 
 - [x] Business Verification — HexaByte Technologies, ID `1268762121859445`, Verified (2026-08-20)
-- [ ] **Access Verification (Tech Provider) — NOT STARTED, deadline 2026-10-19** (§1a).
-      Blocks going Live independently of App Review.
+- [ ] ~~**Access Verification (Tech Provider) — NOT STARTED, deadline 2026-10-19** (§1a).
+      Blocks going Live independently of App Review.~~
+      **SUPERSEDED 2026-12-21** — Meta retired this separate process on 2026-10-09
+      (supersession note at top; §1a). Item preserved as history; it is no longer a gate.
+      Business Verification, App Review and internal safety gates remain binding; this
+      retirement does not enable AUTO.
 
 Configuration
 
