@@ -64,6 +64,19 @@ describe('MetaMessengerProvider.previewHistory', () => {
         expect(axios.get).toHaveBeenCalledTimes(2);
     });
 
+    test('never exceeds eleven Graph calls even when ten threads are returned', async () => {
+        axios.get.mockImplementation(async (url) => {
+            if (String(url).endsWith('/conversations')) {
+                return { data: { data: Array.from({ length: 10 }, (_, index) => ({ id: `thread-${index}` })) } };
+            }
+            return { data: { data: [] } };
+        });
+
+        await provider.previewHistory({ channel });
+
+        expect(axios.get).toHaveBeenCalledTimes(11);
+    });
+
     test('maps a Graph refusal to the sanitized unavailable error', async () => {
         axios.get.mockRejectedValue(new Error('token page-secret-token leaked'));
 

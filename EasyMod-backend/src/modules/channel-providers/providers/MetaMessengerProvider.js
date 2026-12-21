@@ -45,6 +45,7 @@ const logger = createLogger('MetaMessengerProvider');
 
 const GRAPH_VERSION = process.env.META_GRAPH_API_VERSION || 'v22.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
+const HISTORY_MAX_GRAPH_CALLS = 11;
 
 // The permissions this integration runs on. Under Facebook Login for Business
 // these are OWNED BY THE META LOGIN CONFIGURATION (META_LOGIN_CONFIG_ID), not
@@ -973,6 +974,7 @@ class MetaMessengerProvider extends ChannelProvider {
         }
 
         const deadline = Date.now() + Math.max(1, Number(timeoutMs) || 10_000);
+        let graphCallCount = 0;
         const request = async (path, params) => {
             let attempt = 0;
             while (true) {
@@ -980,7 +982,11 @@ class MetaMessengerProvider extends ChannelProvider {
                 if (remaining <= 0) {
                     throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
                 }
+                if (graphCallCount >= HISTORY_MAX_GRAPH_CALLS) {
+                    throw new AppError('History preview reached its read bound', 502, 'HISTORY_PREVIEW_CALL_CAP');
+                }
                 try {
+                    graphCallCount += 1;
                     return await axios.get(`${GRAPH_BASE}/${path}`, {
                         params: {
                             ...params,
@@ -1010,10 +1016,18 @@ class MetaMessengerProvider extends ChannelProvider {
             const threads = [];
             for (const conversation of conversationRows) {
                 if (!conversation?.id) continue;
-                const messages = await request(`${encodeURIComponent(String(conversation.id))}/messages`, {
-                    fields: 'id,from,to,message,created_time',
-                    limit: maxMessages,
-                });
+                let messages;
+                try {
+                    messages = await request(`${encodeURIComponent(String(conversation.id))}/messages`, {
+                        fields: 'id,from,to,message,created_time',
+                        limit: maxMessages,
+                    });
+                } catch (err) {
+                    if (err?.code === 'HISTORY_PREVIEW_CALL_CAP') {
+                        return { threads, hasMoreThreads: true };
+                    }
+                    throw err;
+                }
                 threads.push({
                     id: String(conversation.id),
                     updated_time: conversation.updated_time || null,
