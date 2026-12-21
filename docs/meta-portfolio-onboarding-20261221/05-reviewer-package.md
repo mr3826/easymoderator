@@ -33,8 +33,8 @@ connect authorization, webhook ingestion, or live Inbox state.
 - Frontend `npm run build`: PASS.
 - Root `npm run verify:claims`: 8/8 checks PASS.
 - Backend `npm run build`: PASS.
-- Integration suite: NOT RUN SUCCESSFULLY because local PostgreSQL/Redis test
-  services were unavailable; this is recorded as infrastructure-unavailable.
+- Backend integration: 58 suites / 539 tests PASS against isolated PostgreSQL 16 and Redis 7 services after explicit `REDIS_URL`/`REDIS_PORT` injection and a clean database reset.
+- Dedicated backend Meta-shaped E2E: 7 suites / 115 tests PASS against a separate isolated PostgreSQL 16 and Redis 7 service pair.
 - Live Meta Graph/TestApp behavior: UNVERIFIED.
 
 ## Short Recording Scripts
