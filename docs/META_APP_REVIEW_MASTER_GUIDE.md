@@ -3,9 +3,9 @@
 **App:** EasyModerator · **App ID:** `2040799330176198` (Dashboard display name still reads `saas-easymod`; rename before recording)
 **Legal entity:** Hexabyte Technologies (Bangladesh)
 **Business Verification:** ✅ **Verified** — HexaByte Technologies, ID `1268762121859445`.
-**Access Verification (Tech Provider):** ⛔ **NOT STARTED — deadline 2026-10-19.** This is a
-*second, separate* Meta gate, confirmed in the dashboard on 2026-08-20. App Review does not
-satisfy it and it does not satisfy App Review. See §1a.
+**Access Verification (Tech Provider):** **RETIRED HISTORICAL RECORD — DO NOT START OR AWAIT.**
+Meta retired this separate process on 2026-10-09. The former deadline and §1a procedure are
+preserved below only for audit history; they are not an active launch gate.
 **Last updated:** 2026-08-20
 **Source of truth for this document:** the shipped frontend
 (`EasyMod-frontend/src`). Where a doc and the UI disagree, the UI wins and the
@@ -15,7 +15,7 @@ doc is wrong.
 >
 > The login product is confirmed as **Facebook Login for Business**, driven by the **User access token** Login Configuration `1685388446490514`. The configuration — not the runtime `scope` parameter — owns the Page permissions, and the login dialog now carries `config_id`. The system-user configuration `35885387384409543` is preserved but **not** the production login path. This resolved the "Feature unavailable" login outage.
 >
-> **Tech Provider Access Verification is submitted and in review** (deadline 2026-11-21). That is a separate external-merchant gate: until it clears, merchants with no role on the app may still be restricted, independently of the OAuth implementation. Details: [incident record](incidents/2026-09-22-meta-login-unavailable.md).
+> **Historical only:** the former Tech Provider Access Verification submission/deadline is retired. External-merchant access remains UNVERIFIED until current App Review/Advanced Access and token-grant evidence proves it; do not start or await the retired process.
 >
 > **Supersession note — 2026-12-21 (Mission 02).** Meta's
 > [October 9, 2026 announcement](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/)
@@ -72,23 +72,24 @@ of Service says so explicitly
 
 ## 1. Running order
 
-Business Verification is done. Two gates remain, and they run **in parallel** —
-start row 1 today, because it has the only external deadline in the list.
+Business Verification is done. App Review, privacy/compliance obligations, and
+the internal safety gates remain binding. The former Tech Provider verification
+row is retired and must not be started or awaited.
 
 | # | Step | Gate |
 |---|---|---|
-| 1 | **Start Access Verification (Tech Provider) — §1a. Do this first; it runs in the background while you do everything else.** | ~5 days · **deadline 2026-10-19** |
+| 1 | **RETIRED: Access Verification (Tech Provider) — historical §1a only; do not start or await.** | Retired 2026-10-09 |
 | 2 | Confirm Dashboard config matches §2 | 30 min |
 | 3 | Set up reviewer merchant account + test Page + tester customer (§3) | 1 hour |
 | 4 | Run the pre-flight dry run (§4) | 30 min — **do not skip** |
 | 5 | Record the screencast (§5 + storyboard doc) | 1 hour |
 | 6 | Fill permission justifications + upload video + submit (§6) | 30 min |
 | 7 | Answer a Data Protection Assessment if one arrives | days |
-| 8 | Switch the app to **Live** mode after approval **and** Tech Provider verification | — |
+| 8 | Switch the app to **Live** mode only after current App Review/Advanced Access and internal release gates qualify | — |
 
 ---
 
-## 1a. Access Verification (Tech Provider) — start this first
+## 1a. RETIRED HISTORICAL PROCEDURE — Access Verification (Tech Provider)
 
 > **SUPERSEDED 2026-12-21:** Meta retired this separate process on 2026-10-09 (see the
 > supersession note at the top of this guide). This section is preserved as the historical

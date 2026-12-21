@@ -282,7 +282,7 @@ describe('discoverPortfolioPages — happy path and sanitization', () => {
             expect(call.url.startsWith(GRAPH_BASE)).toBe(true);
             expect(call.url).not.toContain('access_token=');
             expect(call.params.fields).toBe('id,name');
-            expect(call.params.limit).toBe(PORTFOLIO_PAGE_SIZE);
+            expect(call.params.limit).toBe(call.url.endsWith('/me/businesses') ? 5 : PORTFOLIO_PAGE_SIZE);
             expect(call.params.access_token).toBe(USER_TOKEN);
             expect(typeof call.params.appsecret_proof).toBe('string');
         }
@@ -505,7 +505,9 @@ describe('discoverPortfolioPages — bounds and concurrency', () => {
         expect(result.reason).toBe('PORTFOLIO_DISCOVERY_PARTIAL');
         // Third batch is never requested — the cap stops traversal early.
         expect(graph.calls.filter((c) => c.url === businessUrl('111111'))).toHaveLength(2);
-        for (const call of graph.calls) expect(call.params.limit).toBe(25);
+        for (const call of graph.calls.filter((entry) => entry.url === businessUrl('111111'))) {
+            expect(call.params.limit).toBe(25);
+        }
     });
 
     test('>100 unique pages total are capped at 100 across businesses', async () => {
@@ -677,7 +679,13 @@ describe('hydratePortfolioOwnedPages — reuse of the existing minimal-hydration
         });
 
         expect(provider.hydrateStrictGrantedPage).toHaveBeenCalledTimes(2);
-        expect(provider.hydrateStrictGrantedPage).toHaveBeenCalledWith('333333', USER_TOKEN, pageCredentials, null);
+        expect(provider.hydrateStrictGrantedPage).toHaveBeenCalledWith(
+            '333333',
+            USER_TOKEN,
+            pageCredentials,
+            null,
+            expect.any(Number),
+        );
         expect(result.assets.map((a) => a.id)).toEqual(['333333', '444444']);
         for (const asset of result.assets) {
             expect(asset).toMatchObject({

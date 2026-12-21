@@ -98,7 +98,7 @@ describe('meta-history-preview.service', () => {
         }));
     });
 
-    test('returns a generic participant label without querying or exposing an unknown ID', async () => {
+    test('drops messages whose participant is not a tenant-scoped local customer', async () => {
         Customer.findAll.mockResolvedValue([]);
         mockProvider.previewHistory.mockResolvedValue({
             threads: [{
@@ -115,7 +115,7 @@ describe('meta-history-preview.service', () => {
 
         const result = await service.previewHistory({ channel, shopId: 'shop-1' });
 
-        expect(result.threads[0].participantLabel).toBe('Customer');
+        expect(result.threads).toEqual([]);
         expect(JSON.stringify(result)).not.toContain('unknown-user');
     });
 

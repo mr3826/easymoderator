@@ -22,6 +22,12 @@ function referenceId(reference) {
     return null;
 }
 
+function isPageScopedUserReference(reference, participantId, pageId) {
+    if (!validProviderId(participantId) || participantId === pageId) return false;
+    const type = typeof reference?.type === 'string' ? reference.type.toLowerCase() : null;
+    return !type || ['user', 'person', 'customer', 'page_scoped_user'].includes(type);
+}
+
 function validProviderId(value) {
     return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/\s/.test(value);
 }
@@ -116,6 +122,12 @@ async function previewHistory({ channel, shopId }) {
                 || !validProviderId(fromId)
                 || !validProviderId(toId)
                 || (fromId !== pageId && toId !== pageId)
+                || !isPageScopedUserReference(
+                    fromId === pageId ? rawMessage?.to : rawMessage?.from,
+                    fromId === pageId ? toId : fromId,
+                    pageId,
+                )
+                || !participantLabels.has(fromId === pageId ? toId : fromId)
                 || seenMessageIds.has(providerMessageId)) {
                 partial = true;
                 continue;
@@ -142,6 +154,7 @@ async function previewHistory({ channel, shopId }) {
 
         messages.sort((a, b) => a.createdTime.localeCompare(b.createdTime));
         const updatedTime = safeIsoTime(rawThread.updated_time) || messages.at(-1)?.createdTime || null;
+        if (messages.length === 0) continue;
         threads.push({
             threadKey: opaqueKey(),
             updatedTime,
@@ -165,5 +178,6 @@ module.exports = {
         referenceId,
         safeIsoTime,
         validProviderId,
+        isPageScopedUserReference,
     },
 };

@@ -363,6 +363,8 @@
       "pageVerificationFailed": "এই Page-এর অ্যাক্সেস যাচাই করা যায়নি",
       "pageTaskRequired": "এই Page-এ Messaging ও Page management access প্রয়োজন",
       "portfolioPartial": "কিছু portfolio Page যাচাই করা যায়নি। শুধু যাচাইকৃত Page সংযুক্ত করা যাবে।",
+      "portfolioDenied": "Business Portfolio access দেওয়া হয়নি। প্রয়োজনীয় Business permission দিয়ে আবার চেষ্টা করুন।",
+      "portfolioUnavailable": "Business Portfolio discovery এখন পাওয়া যাচ্ছে না। বিদ্যমান Page সংযোগ না বদলে আবার চেষ্টা করুন।",
       "reconnectHint": "আবার লগ ইন করলে এই পেজের অনুমতি নতুন হয়ে যাবে। শুধু এই পেজটিই বেছে নেওয়া যাবে।",
       "selectPagesHint": "যে Page-গুলো সংযুক্ত করতে চান, সেগুলো নির্বাচন করুন (এক বা একাধিক)",
       "title": "Facebook Page সংযুক্ত করুন"

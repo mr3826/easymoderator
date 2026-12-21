@@ -10,7 +10,12 @@ const metaApi = vi.hoisted(() => ({
   listMetaChannels: vi.fn(),
   getMetaHistoryPreview: vi.fn(),
 }));
-vi.mock("@/api/domains/meta-channels", () => metaApi);
+vi.mock("@/api/domains/meta-channels", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/domains/meta-channels")>()),
+  getMetaCapabilities: metaApi.getMetaCapabilities,
+  listMetaChannels: metaApi.listMetaChannels,
+  getMetaHistoryPreview: metaApi.getMetaHistoryPreview,
+}));
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

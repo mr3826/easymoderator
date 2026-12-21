@@ -7,7 +7,7 @@
 
 **Active Login Configuration:** `1685388446490514` (User access token)
 
-**Access Verification:** submitted/in review; deadline `2026-11-21`
+**Access Verification:** **RETIRED HISTORICAL RECORD — do not start or await** (Meta retired the separate Tech Provider process on 2026-10-09).
 
 **Preserved future configuration:** `35885387384409543` (Business Integration
 System User; not the production merchant login path)

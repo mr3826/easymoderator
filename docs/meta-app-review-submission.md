@@ -10,7 +10,7 @@
 >
 > The login product is confirmed as **Facebook Login for Business**, driven by the **User access token** Login Configuration `1685388446490514`. The configuration — not the runtime `scope` parameter — owns the Page permissions, and the login dialog now carries `config_id`. The system-user configuration `35885387384409543` is preserved but **not** the production login path. This resolved the "Feature unavailable" login outage.
 >
-> **Tech Provider Access Verification is submitted and in review** (deadline 2026-11-21). That is a separate external-merchant gate: until it clears, merchants with no role on the app may still be restricted, independently of the OAuth implementation. Details: [incident record](incidents/2026-09-22-meta-login-unavailable.md).
+> **Historical only:** Tech Provider Access Verification was previously described as submitted/in review. Meta retired that separate process on 2026-10-09; do not start or await it. External-merchant access remains UNVERIFIED until current App Review/Advanced Access and token-grant evidence proves it.
 >
 > **Supersession note — 2026-12-21 (Mission 02).** Meta's
 > [October 9, 2026 announcement](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/)

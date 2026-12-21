@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Clock3, EyeOff, Loader2 } from "lucide-react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { authService } from "@/app/lib/auth";
 import {
   getMetaCapabilities,
   getMetaHistoryPreview,
   listMetaChannels,
+  type MetaCapabilities,
   type MetaChannel,
+  type MetaHistoryPreview,
 } from "@/api/domains/meta-channels";
 
 const formatPreviewTime = (value: string | null): string => {
@@ -17,32 +19,82 @@ const formatPreviewTime = (value: string | null): string => {
     : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
 
-function HistoryPreviewContent() {
+export function HistoryPreviewPanel() {
   const { t } = useTranslation();
+  const [shopScope, setShopScope] = useState(() => authService.getCurrentShopId() ?? "");
+  const [capabilities, setCapabilities] = useState<MetaCapabilities | null>(null);
+  const [connectedChannels, setConnectedChannels] = useState<MetaChannel[]>([]);
+  const [channelsLoading, setChannelsLoading] = useState(false);
   const [selectedChannelId, setSelectedChannelId] = useState("");
   const [open, setOpen] = useState(false);
-  const capabilitiesQuery = useQuery({
-    queryKey: ["channel-capabilities"],
-    queryFn: getMetaCapabilities,
-    retry: false,
-  });
-  const enabled = capabilitiesQuery.data?.historyPreviewEnabled === true;
-  const channelsQuery = useQuery<MetaChannel[]>({
-    queryKey: ["channels", "history-preview"],
-    queryFn: listMetaChannels,
-    enabled,
-    retry: false,
-  });
-  const connectedChannels = (channelsQuery.data ?? []).filter(
-    (channel) => channel.platform === "facebook" && channel.status === "CONNECTED",
-  );
+  const [history, setHistory] = useState<MetaHistoryPreview | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+
+  // Clear every preview value when the authenticated shop changes. This panel
+  // deliberately uses request-local state instead of a private query cache so
+  // auth.ts can never invalidate one tenant while retaining another tenant's
+  // messages in memory.
+  useEffect(() => authService.subscribe((state) => {
+    const nextShopScope = state.currentShop?.id ?? "";
+    setShopScope((previous) => {
+      if (previous === nextShopScope) return previous;
+      setCapabilities(null);
+      setConnectedChannels([]);
+      setSelectedChannelId("");
+      setOpen(false);
+      setHistory(null);
+      setHistoryError(false);
+      return nextShopScope;
+    });
+  }), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCapabilities(null);
+    getMetaCapabilities()
+      .then((value) => { if (!cancelled) setCapabilities(value); })
+      .catch(() => { if (!cancelled) setCapabilities(null); });
+    return () => { cancelled = true; };
+  }, [shopScope]);
+
+  const enabled = capabilities?.historyPreviewEnabled === true;
+  useEffect(() => {
+    if (!enabled) {
+      setConnectedChannels([]);
+      setChannelsLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setChannelsLoading(true);
+    listMetaChannels()
+      .then((channels) => {
+        if (cancelled) return;
+        setConnectedChannels(channels.filter(
+          (channel) => channel.platform === "facebook" && channel.status === "CONNECTED",
+        ));
+      })
+      .catch(() => { if (!cancelled) setConnectedChannels([]); })
+      .finally(() => { if (!cancelled) setChannelsLoading(false); });
+    return () => { cancelled = true; };
+  }, [enabled, shopScope]);
+
   const channelId = selectedChannelId || connectedChannels[0]?.id || "";
-  const historyQuery = useQuery({
-    queryKey: ["meta-history-preview", channelId],
-    queryFn: () => getMetaHistoryPreview(channelId),
-    enabled: open && enabled && Boolean(channelId),
-    retry: false,
-  });
+  useEffect(() => {
+    let cancelled = false;
+    setHistory(null);
+    setHistoryError(false);
+    if (!open || !enabled || !channelId) {
+      setHistoryLoading(false);
+      return undefined;
+    }
+    setHistoryLoading(true);
+    getMetaHistoryPreview(channelId)
+      .then((value) => { if (!cancelled) setHistory(value); })
+      .catch(() => { if (!cancelled) setHistoryError(true); })
+      .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    return () => { cancelled = true; };
+  }, [channelId, enabled, open, shopScope]);
 
   if (!enabled) return null;
 
@@ -75,20 +127,18 @@ function HistoryPreviewContent() {
               setSelectedChannelId(event.target.value);
               setOpen(false);
             }}
-            disabled={channelsQuery.isLoading || connectedChannels.length === 0}
+            disabled={channelsLoading || connectedChannels.length === 0}
             className="min-h-11 rounded-lg border border-em-border-strong bg-em-bg-surface px-3 text-sm text-em-text-primary"
           >
             {connectedChannels.length === 0 && <option value="">{t("inbox.historyPreview.noPages")}</option>}
             {connectedChannels.map((channel) => (
-              <option key={channel.id} value={channel.id}>
-                {channel.displayName}
-              </option>
+              <option key={channel.id} value={channel.id}>{channel.displayName}</option>
             ))}
           </select>
           <button
             type="button"
             onClick={() => setOpen((current) => !current)}
-            disabled={!channelId || channelsQuery.isLoading}
+            disabled={!channelId || channelsLoading}
             className="min-h-11 rounded-lg border border-em-border-strong bg-em-bg-muted px-4 text-sm font-semibold text-em-text-primary hover:bg-em-bg-surface disabled:cursor-not-allowed disabled:opacity-50"
           >
             {open ? t("inbox.historyPreview.hide") : t("inbox.historyPreview.open")}
@@ -98,27 +148,27 @@ function HistoryPreviewContent() {
 
       {open && (
         <div className="mt-4 border-t border-em-border pt-4" data-testid="history-preview-results">
-          {historyQuery.isLoading && (
+          {historyLoading && (
             <div className="flex items-center gap-2 text-sm text-em-text-secondary" role="status">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               {t("inbox.historyPreview.loading")}
             </div>
           )}
-          {historyQuery.isError && (
+          {historyError && (
             <p role="alert" className="text-sm text-em-danger-700">{t("inbox.historyPreview.unavailable")}</p>
           )}
-          {historyQuery.data && (
+          {history && (
             <>
               <div className="mb-3 flex items-center gap-2 text-xs text-em-text-secondary">
                 <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("inbox.historyPreview.readOnly")}</span>
-                {historyQuery.data.partial && <span className="font-semibold text-em-warning-700">{t("inbox.historyPreview.partial")}</span>}
+                {history.partial && <span className="font-semibold text-em-warning-700">{t("inbox.historyPreview.partial")}</span>}
               </div>
-              {historyQuery.data.threads.length === 0 ? (
+              {history.threads.length === 0 ? (
                 <p className="text-sm text-em-text-secondary">{t("inbox.historyPreview.empty")}</p>
               ) : (
                 <div className="grid gap-3 lg:grid-cols-2">
-                  {historyQuery.data.threads.map((thread) => (
+                  {history.threads.map((thread) => (
                     <article key={thread.threadKey} className="rounded-lg border border-em-border bg-em-bg-muted p-3">
                       <header className="mb-2 flex items-center justify-between gap-3">
                         <h3 className="text-sm font-semibold text-em-text-primary">{thread.participantLabel}</h3>
@@ -143,17 +193,5 @@ function HistoryPreviewContent() {
         </div>
       )}
     </section>
-  );
-}
-
-export function HistoryPreviewPanel() {
-  const [queryClient] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-  );
-
-  return (
-    <QueryClientProvider client={queryClient}>
-      <HistoryPreviewContent />
-    </QueryClientProvider>
   );
 }

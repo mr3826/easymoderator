@@ -210,7 +210,7 @@ exist (NXDOMAIN) and must not be used in any production URL.
 | Verify Namecheap auto-renew | Registration expires **2027-01-22**, 19 days before the certificates (2027-02-11). Registered 2026-01-22, never renewed, auto-renew unverified. | Namecheap panel; only `clientTransferProhibited` status |
 | ~~Add CAA record~~ **Done** | `0 issue "letsencrypt.org"` + `0 issuewild "letsencrypt.org"` live (verified via DoH 2026-11-14, alongside Cloudflare's edge-managed Universal-SSL CAA records). | Cloudflare DNS |
 | Consider DNSSEC + registry lock | Zone is not DNSSEC-signed; transfer lock is only `clientTransferProhibited`. | Cloudflare / Namecheap |
-| Meta Tech Provider Access Verification | Deadline **2026-11-21**. | Meta dashboard |
+| ~~Meta Tech Provider Access Verification~~ **Retired** | Meta retired the separate process on 2026-10-09; do not start or await it. External-merchant access remains UNVERIFIED pending current App Review/Advanced Access and token-grant evidence. | `docs/meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md` §R.1 |
 | Close the DigitalOcean account | All DO resources are deleted (droplet, Spaces bucket + key, `DO_TOKEN`, and the 4 orphaned weekly backups via convert→snapshot→delete on 2026-11-14). Only account closure remains. | DO dashboard |
 
 ## Receipts

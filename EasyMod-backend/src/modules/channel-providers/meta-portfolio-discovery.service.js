@@ -293,8 +293,9 @@ async function paginateBoundedCollection(url, params, ctx) {
             truncated = items.length > limit || !complete;
             break;
         }
+        const baseParams = typeof params === 'function' ? params() : params;
         const requestConfig = {
-            params: after !== null ? { ...params, after } : { ...params },
+            params: after !== null ? { ...baseParams, after } : { ...baseParams },
             timeout: Math.max(1, deadlineMs - now()),
         };
         const outcome = await graphRequest(url, requestConfig, ctx);
@@ -308,7 +309,9 @@ async function paginateBoundedCollection(url, params, ctx) {
         const response = outcome.response;
         lastHttpStatus = Number.isInteger(response.status) ? response.status : 200;
         const batch = Array.isArray(response.data?.data) ? response.data.data : [];
-        items.push(...batch);
+        const remaining = Math.max(0, cap() - items.length);
+        if (batch.length > remaining) truncated = true;
+        items.push(...batch.slice(0, remaining));
 
         // Collect returned paging URLs/cursors as redaction secrets only —
         // they are NEVER followed (Meta embeds the user token in paging.next).
@@ -453,24 +456,29 @@ async function discoverPortfolioPages(userToken, options = {}) {
     const ctx = { now, sleep, retryBackoffMs, deadlineMs: deadline, secrets, diagnostics };
 
     // Stage 1 — GET /me/businesses?fields=id,name (authorized set only).
-    const businessesRead = await paginateBoundedCollection(`${GRAPH_BASE}/me/businesses`, {
+    const businessesRead = await paginateBoundedCollection(`${GRAPH_BASE}/me/businesses`, () => ({
         fields: 'id,name',
-        limit: PORTFOLIO_PAGE_SIZE,
+        limit: Math.min(PORTFOLIO_PAGE_SIZE, PORTFOLIO_MAX_BUSINESSES),
         access_token: userToken,
         appsecret_proof: appsecretProof(userToken),
-    }, { ...ctx, stage: 'portfolio_businesses', maxItems: PORTFOLIO_MAX_BUSINESSES });
+    }), { ...ctx, stage: 'portfolio_businesses', maxItems: PORTFOLIO_MAX_BUSINESSES });
 
     if (businessesRead.failure) {
         // Transient failure after retry ⇒ PARTIAL (never empty-as-complete);
         // a permanent failure — including a token-invalid (190/463) error,
         // which means nothing could be read — ⇒ UNAVAILABLE (§5.2.1: the only
         // DENIED row is absent-scopes on a VALID token, not a dead token).
-        return empty(
-            businessesRead.failure.kind === 'transient'
+        const partialBusinesses = businessesRead.items
+            .map(sanitizeEntity)
+            .filter(Boolean)
+            .map((business) => ({ ...business, pages: [], partial: true }));
+        return {
+            status: businessesRead.failure.kind === 'transient' || partialBusinesses.length > 0
                 ? PORTFOLIO_DISCOVERY_STATUS.PARTIAL
                 : PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE,
-            PORTFOLIO_DISCOVERY_REASON.READ_FAILED,
-        );
+            reason: PORTFOLIO_DISCOVERY_REASON.READ_FAILED,
+            businesses: partialBusinesses,
+        };
     }
 
     const businessesById = new Map();
@@ -514,12 +522,16 @@ async function discoverPortfolioPages(userToken, options = {}) {
             }
             const read = await paginateBoundedCollection(
                 `${GRAPH_BASE}/${encodeURIComponent(business.id)}/owned_pages`,
-                {
+                () => ({
                     fields: 'id,name',
-                    limit: PORTFOLIO_PAGE_SIZE,
+                    limit: Math.min(
+                        PORTFOLIO_PAGE_SIZE,
+                        PORTFOLIO_MAX_PAGES_PER_BUSINESS,
+                        Math.max(1, PORTFOLIO_MAX_TOTAL_PAGES - uniquePages.size),
+                    ),
                     access_token: userToken,
                     appsecret_proof: appsecretProof(userToken),
-                },
+                }),
                 {
                     ...ctx,
                     stage: 'portfolio_owned_pages',
@@ -684,7 +696,13 @@ async function hydratePortfolioOwnedPages(options = {}) {
             try {
                 // The existing mechanism validates ID match + non-empty token
                 // and retains the credential in the server-only sink itself.
-                asset = await provider.hydrateStrictGrantedPage(pageId, userToken, pageCredentials, diagnostics);
+                asset = await provider.hydrateStrictGrantedPage(
+                    pageId,
+                    userToken,
+                    pageCredentials,
+                    diagnostics,
+                    Math.max(1, deadline - now()),
+                );
             } catch (_) {
                 asset = null;
             }

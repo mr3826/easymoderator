@@ -34,7 +34,7 @@ export function FacebookIcon({ color = FB_BRAND, size = 22 }: { color?: string; 
  * Unknown/absent reasons fall to the honest generic state: authorization
  * completed, connection could not be established.
  */
-const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "tokenInvalid" | "noPages" | "notAssigned"> = {
+const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "tokenInvalid" | "noPages" | "notAssigned" | "generic"> = {
   SHOW_LIST_PERMISSION_MISSING_OR_AMBIGUOUS: "permission",
   REQUIRED_PAGE_GRANTS_HAVE_NO_INTERSECTION: "permission",
   PAGE_GRANT_MISSING_OR_AMBIGUOUS: "permission",
@@ -49,6 +49,11 @@ const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "t
   NO_DISCOVERABLE_AUTHORIZED_PAGES: "noPages",
   ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES: "noPages",
   LISTED_PAGES_OUTSIDE_GRANT_SCOPE: "noPages",
+  PORTFOLIO_PERMISSION_MISSING: "permission",
+  PORTFOLIO_READ_FAILED: "readRefused",
+  PORTFOLIO_NO_BUSINESSES: "noPages",
+  PORTFOLIO_NO_OWNED_PAGES: "noPages",
+  PORTFOLIO_CONFIG_UNAVAILABLE: "generic",
 };
 
 export function NoMetaAssetsFound({
@@ -235,9 +240,19 @@ export default function ChannelOAuthFlowCard({
               {t("channels.connectCard.portfolioPartial")}
             </p>
           )}
+          {activeOAuth.portfolioDiscovery?.status === "DENIED" && (
+            <p className="mb-3 rounded-lg bg-em-warning-100 px-3 py-2 text-xs text-em-warning-700">
+              {t("channels.connectCard.portfolioDenied")}
+            </p>
+          )}
+          {activeOAuth.portfolioDiscovery?.status === "UNAVAILABLE" && (
+            <p className="mb-3 rounded-lg bg-em-warning-100 px-3 py-2 text-xs text-em-warning-700">
+              {t("channels.connectCard.portfolioUnavailable")}
+            </p>
+          )}
           {availablePages.length === 0 ? (
             <NoMetaAssetsFound
-              reason={activeOAuth.discoveryReason}
+              reason={activeOAuth.portfolioDiscovery?.reason ?? activeOAuth.discoveryReason}
               supportRef={activeOAuth.supportRef}
               onRetry={onRetryAssetLookup}
               onCancel={onCancel}

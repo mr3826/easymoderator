@@ -7,9 +7,9 @@
 > **Status — 2026-08-20: business verification is COMPLETE.** App settings →
 > Basic → Business portfolio shows **HexaByte Technologies**, ID
 > `1268762121859445`, ● Verified. Sections 0–4 below are kept as the procedure
-> record; you do not need to run them again. The remaining verification gate is
-> **Access Verification (Tech Provider)** — section 6 — which is *not started*
-> and carries a hard deadline of **2026-10-19**.
+> record; you do not need to run them again. There is no remaining Tech Provider
+> verification gate. Section 6 is a retired historical procedure and must not be
+> started or awaited.
 >
 > **Supersession note — 2026-12-21 (Mission 02).** Meta's
 > [October 9, 2026 announcement](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/)
@@ -159,7 +159,7 @@ being a surprise mid-launch.
 |---|---|---|
 | **Data Protection Assessment (DPA)** | A questionnaire about how you store, share and secure Platform data. Apps handling Page/messaging data are routinely selected. | Usually after App Review approval; you get a deadline. Missing it suspends the app. |
 | **Data Use Checkup** | Annual re-attestation that your permission use is still accurate. | Annually, from the App Dashboard. |
-| **Access Verification (Tech Provider)** | **Confirmed required, not started.** `pages_show_list` sits in the dashboard's Tech-Provider-gated section. Merchants without a role on the app cannot grant it until HexaByte is verified as a Tech Provider. Separate from, and not satisfied by, App Review. | **Deadline 2026-10-19** — the dashboard warns of app restrictions past that date. Full procedure in section 6. |
+| **Access Verification (Tech Provider)** | **RETIRED HISTORICAL RECORD.** Meta retired the separate process on 2026-10-09; do not start or await it. | External-merchant access remains UNVERIFIED pending current App Review/Advanced Access and token-grant evidence. |
 
 For the DPA, the answers are already documented — `permissions-justification.md`
 (what each scope does and its retention) and `data-deletion-flow.md` (deletion
@@ -168,7 +168,7 @@ story matches what App Review was told.
 
 ---
 
-## 6. Access Verification (Tech Provider) — OPEN
+## 6. RETIRED HISTORICAL PROCEDURE — Access Verification (Tech Provider)
 
 > **SUPERSEDED 2026-12-21 (Mission 02):** Meta retired this separate process on
 > 2026-10-09 (supersession note at the top of this file). This section is preserved

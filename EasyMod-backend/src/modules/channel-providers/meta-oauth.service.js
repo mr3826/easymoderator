@@ -241,11 +241,16 @@ async function runPortfolioDiscovery({ provider, userToken, pages, pageCredentia
             pages,
             sanitizeManagedAssets([...(hydration.assets || []), ...(hydration.unconnectable || [])]),
         );
-        const finalDiscovery = hydration.budgetExhausted
+        const hydrationFailed = hydration.budgetExhausted
+            || Number(hydration.failed) > 0
+            || (Array.isArray(hydration.unconnectable) && hydration.unconnectable.length > 0);
+        const finalDiscovery = hydrationFailed
             && discovery.status === PORTFOLIO_DISCOVERY_STATUS.COMPLETE
             ? {
                 status: PORTFOLIO_DISCOVERY_STATUS.PARTIAL,
-                reason: PORTFOLIO_DISCOVERY_REASON.DISCOVERY_PARTIAL,
+                reason: hydration.budgetExhausted
+                    ? PORTFOLIO_DISCOVERY_REASON.DISCOVERY_PARTIAL
+                    : PORTFOLIO_DISCOVERY_REASON.READ_FAILED,
             }
             : discovery;
         return { portfolios, discovery: finalDiscovery, pages: finalPages };

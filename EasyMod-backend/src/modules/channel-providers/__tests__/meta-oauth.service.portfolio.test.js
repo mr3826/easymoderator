@@ -330,6 +330,33 @@ describe('handleCallback — discovery wiring and sanitized retention', () => {
         expect(result.portfolioDiscovery).toEqual({ status: 'PARTIAL', reason: 'PORTFOLIO_DISCOVERY_PARTIAL' });
     });
 
+    test('minimal hydration failure downgrades COMPLETE and retains a non-connectable Page', async () => {
+        mockHydratePortfolioOwnedPages.mockResolvedValue({
+            assets: [],
+            unconnectable: [{
+                id: '333333',
+                name: 'Page A',
+                connectable: false,
+                reason: 'AUTHORIZED_PAGE_HYDRATION_FAILED',
+                source: 'PORTFOLIO_DISCOVERY',
+            }],
+            attempted: 1,
+            succeeded: 0,
+            failed: 1,
+            skipped: 0,
+            budgetExhausted: false,
+        });
+
+        const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
+
+        expect(result.portfolioDiscovery).toEqual({ status: 'PARTIAL', reason: 'PORTFOLIO_READ_FAILED' });
+        expect(result.pages).toEqual([expect.objectContaining({
+            id: '333333',
+            connectable: false,
+            reason: 'AUTHORIZED_PAGE_HYDRATION_FAILED',
+        })]);
+    });
+
     test('an unexpected portfolio failure never destroys the ordinary callback result', async () => {
         mockListManagedAssets.mockResolvedValue([BASE_PAGE]);
         mockDiscoverPortfolioPages.mockRejectedValue(new Error(`boom ${USER_TOKEN} ${PAGING_URL_SENTINEL}`));

@@ -264,14 +264,16 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
         }
     }
 
-    async hydrateStrictGrantedPage(pageId, userToken, pageCredentials, diagnostics = null) {
+    async hydrateStrictGrantedPage(pageId, userToken, pageCredentials, diagnostics = null, timeoutMs = null) {
         try {
+            const requestTimeout = Number.isFinite(timeoutMs) ? Math.max(1, Math.floor(timeoutMs)) : null;
             const response = await axios.get(`${GRAPH_BASE}/${encodeURIComponent(pageId)}`, {
                 params: {
                     fields: 'id,name,access_token',
                     access_token: userToken,
                     appsecret_proof: appsecretProof(userToken),
                 },
+                ...(requestTimeout ? { timeout: requestTimeout } : {}),
             });
             const page = response.data || {};
             if (String(page.id || '') !== String(pageId)) {
