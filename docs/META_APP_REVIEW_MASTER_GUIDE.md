@@ -145,10 +145,6 @@ incognito window with no prior state.
 - [ ] Subscription active (Shuru, Growth, or Partner). A `suspended` / `trial_expired` /
       `past_due` state paints a billing banner on the Subscription page
       ([Subscription.tsx:542](../EasyMod-frontend/src/app/components/Subscription.tsx#L542)).
-- [ ] Conversation usage **below 75%** — at or above that the app shows an
-      upgrade banner across every dashboard page
-      ([ConversationAlertBanner.tsx:40-42](../EasyMod-frontend/src/app/components/ConversationAlertBanner.tsx#L40-L42)).
-      An upsell banner in a review video invites questions you do not want.
 - [ ] Shop has ≥3 active products and business info filled — otherwise
       `/dashboard` renders the first-run setup checklist instead of the real
       dashboard ([Dashboard.tsx](../EasyMod-frontend/src/app/components/Dashboard.tsx)),
