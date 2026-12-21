@@ -1018,3 +1018,219 @@ describe('shop-scoped Meta discovery canary', () => {
         expect(stateStore.put.mock.calls[0][1].canaryAttempt).toBeUndefined();
     });
 });
+
+// M02 Task 3 — path-bound OAuth initiate (design
+// docs/meta-portfolio-onboarding-20261221/01-design.md §5.1). The browser may
+// only choose `connectionPath` ('ordinary'|'portfolio'); the server resolves
+// the Login configuration ID, re-checks isPortfolioDiscoveryAvailable()
+// independently of the UI, and fails closed with 409 rather than silently
+// downgrading to a different consent. Reconnect always stays ordinary (D1).
+// All configuration IDs here are fictitious.
+describe('initiateOAuth connectionPath (M02 §5.1 — intentional consent)', () => {
+    const config = require('../../../config/config');
+    const STANDARD_CONFIG_ID = '123456';
+    const PORTFOLIO_CONFIG_ID = '654321';
+    const REDIRECT = 'https://app.easymod.tech/channels/oauth-callback';
+    let saved;
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        saved = {
+            standard: config.metaLoginConfigId,
+            portfolio: config.metaLoginConfigIdPortfolio,
+            gate: config.metaPortfolioDiscoveryEnabled,
+            redirect: config.metaOAuthRedirectUri,
+        };
+        config.metaLoginConfigId = STANDARD_CONFIG_ID;
+        config.metaLoginConfigIdPortfolio = PORTFOLIO_CONFIG_ID;
+        config.metaPortfolioDiscoveryEnabled = false;
+        config.metaOAuthRedirectUri = REDIRECT;
+    });
+
+    afterEach(() => {
+        config.metaLoginConfigId = saved.standard;
+        config.metaLoginConfigIdPortfolio = saved.portfolio;
+        config.metaPortfolioDiscoveryEnabled = saved.gate;
+        config.metaOAuthRedirectUri = saved.redirect;
+    });
+
+    test('old clients (no connectionPath) resolve the standard config and bind ordinary into state', async () => {
+        const { state } = await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook');
+
+        expect(mockBuildAuthUrl).toHaveBeenCalledWith(expect.objectContaining({
+            configId: STANDARD_CONFIG_ID,
+            scopes: [],
+            redirectUri: REDIRECT,
+            state,
+        }));
+        expect(stateStore.put).toHaveBeenCalledWith(state, expect.objectContaining({
+            connectionPath: 'ordinary',
+            loginConfigId: STANDARD_CONFIG_ID,
+            userId: 'user-1',
+            shopId: 'shop-1',
+            platform: 'facebook',
+            redirectUri: REDIRECT,
+        }));
+    });
+
+    test('gate ON with a valid portfolio config does not change the ordinary path', async () => {
+        config.metaPortfolioDiscoveryEnabled = true;
+
+        await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook');
+        await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook', null, null, 'ordinary');
+
+        for (const call of mockBuildAuthUrl.mock.calls) {
+            expect(call[0].configId).toBe(STANDARD_CONFIG_ID);
+            expect(call[0].scopes).toEqual([]);
+        }
+        for (const call of stateStore.put.mock.calls) {
+            expect(call[1].connectionPath).toBe('ordinary');
+            expect(call[1].loginConfigId).toBe(STANDARD_CONFIG_ID);
+        }
+    });
+
+    test('gate ON with an invalid portfolio config still serves the ordinary path unchanged', async () => {
+        config.metaPortfolioDiscoveryEnabled = true;
+        config.metaLoginConfigIdPortfolio = '12345'; // fails the 6–32-digit pattern
+
+        await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook', null, null, 'ordinary');
+
+        expect(mockBuildAuthUrl).toHaveBeenCalledWith(expect.objectContaining({
+            configId: STANDARD_CONFIG_ID,
+        }));
+        expect(stateStore.put.mock.calls[0][1].connectionPath).toBe('ordinary');
+    });
+
+    test('portfolio initiate fails closed with 409 FEATURE_DISABLED when the gate is OFF', async () => {
+        // Gate OFF wins even though a valid, distinct portfolio config exists.
+        await expect(
+            oauthService.initiateOAuth('user-1', 'shop-1', 'facebook', null, null, 'portfolio'),
+        ).rejects.toMatchObject({ status: 409, code: 'FEATURE_DISABLED' });
+
+        expect(stateStore.put).not.toHaveBeenCalled();
+        expect(mockBuildAuthUrl).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ['missing', null],
+        ['empty', ''],
+        ['too short', '12345'],
+        ['non-numeric', 'abcdef'],
+        ['injection-shaped', '654321&scope=business_management'],
+        ['identical to the standard config', STANDARD_CONFIG_ID],
+    ])('portfolio initiate fails closed with 409 PORTFOLIO_CONFIG_UNAVAILABLE when the gate is ON but the config is %s', async (_label, portfolioValue) => {
+        config.metaPortfolioDiscoveryEnabled = true;
+        config.metaLoginConfigIdPortfolio = portfolioValue;
+
+        await expect(
+            oauthService.initiateOAuth('user-1', 'shop-1', 'facebook', null, null, 'portfolio'),
+        ).rejects.toMatchObject({ status: 409, code: 'PORTFOLIO_CONFIG_UNAVAILABLE' });
+
+        // Never a silent downgrade: no state, no dialog, no ordinary fallback.
+        expect(stateStore.put).not.toHaveBeenCalled();
+        expect(mockBuildAuthUrl).not.toHaveBeenCalled();
+    });
+
+    test('fail-closed 409 copy never echoes the raw configuration value', async () => {
+        config.metaPortfolioDiscoveryEnabled = true;
+        config.metaLoginConfigIdPortfolio = STANDARD_CONFIG_ID; // identical ⇒ unavailable
+
+        const err = await oauthService
+            .initiateOAuth('user-1', 'shop-1', 'facebook', null, null, 'portfolio')
+            .then(() => null, (e) => e);
+
+        expect(err).toMatchObject({ status: 409, code: 'PORTFOLIO_CONFIG_UNAVAILABLE' });
+        expect(err.message).not.toContain(STANDARD_CONFIG_ID);
+        expect(err.message).not.toContain(PORTFOLIO_CONFIG_ID);
+    });
+
+    test('portfolio initiate uses the portfolio config ONLY when gate ON + valid + distinct, with no scope injection', async () => {
+        config.metaPortfolioDiscoveryEnabled = true;
+
+        const { state } = await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook', null, null, 'portfolio');
+
+        expect(mockBuildAuthUrl).toHaveBeenCalledTimes(1);
+        expect(mockBuildAuthUrl).toHaveBeenCalledWith(expect.objectContaining({
+            configId: PORTFOLIO_CONFIG_ID,
+            scopes: [],
+            redirectUri: REDIRECT,
+            state,
+        }));
+        expect(stateStore.put).toHaveBeenCalledTimes(1);
+        expect(stateStore.put).toHaveBeenCalledWith(state, expect.objectContaining({
+            connectionPath: 'portfolio',
+            loginConfigId: PORTFOLIO_CONFIG_ID,
+            userId: 'user-1',
+            shopId: 'shop-1',
+            platform: 'facebook',
+            redirectUri: REDIRECT,
+            reconnectChannelId: null,
+            reconnectAssetId: null,
+        }));
+    });
+
+    test('portfolio state keeps the single-use store mechanics (one put, no read/consume)', async () => {
+        config.metaPortfolioDiscoveryEnabled = true;
+
+        await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook', null, null, 'portfolio');
+
+        expect(stateStore.put).toHaveBeenCalledTimes(1);
+        expect(stateStore.take).not.toHaveBeenCalled();
+        expect(stateStore.get).not.toHaveBeenCalled();
+    });
+
+    test('reconnect with a target stays ordinary even when portfolio is requested (D1)', async () => {
+        config.metaPortfolioDiscoveryEnabled = true;
+
+        await oauthService.initiateOAuth(
+            'user-1',
+            'shop-1',
+            'facebook',
+            { targetChannelId: 'channel-1', targetAssetId: 'PAGE_1' },
+            null,
+            'portfolio',
+        );
+
+        expect(mockBuildAuthUrl).toHaveBeenCalledWith(expect.objectContaining({
+            configId: STANDARD_CONFIG_ID,
+            scopes: [],
+        }));
+        expect(stateStore.put).toHaveBeenCalledWith(expect.stringMatching(/^facebook:/), expect.objectContaining({
+            connectionPath: 'ordinary',
+            loginConfigId: STANDARD_CONFIG_ID,
+            reconnectChannelId: 'channel-1',
+            reconnectAssetId: 'PAGE_1',
+        }));
+    });
+
+    test('reconnect with the gate OFF never hits the portfolio guard', async () => {
+        await oauthService.initiateOAuth(
+            'user-1',
+            'shop-1',
+            'facebook',
+            { targetChannelId: 'channel-1', targetAssetId: 'PAGE_1' },
+        );
+
+        expect(mockBuildAuthUrl).toHaveBeenCalledWith(expect.objectContaining({
+            configId: STANDARD_CONFIG_ID,
+        }));
+        expect(stateStore.put.mock.calls[0][1].connectionPath).toBe('ordinary');
+    });
+
+    test.each([
+        ['the superseded brief value', 'standard'],
+        ['wrong case', 'PORTFOLIO'],
+        ['empty string', ''],
+        ['null', null],
+        ['a non-string', { path: 'portfolio' }],
+    ])('an unrecognized connectionPath (%s) never selects the portfolio config', async (_label, value) => {
+        config.metaPortfolioDiscoveryEnabled = true;
+
+        await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook', null, null, value);
+
+        expect(mockBuildAuthUrl).toHaveBeenCalledWith(expect.objectContaining({
+            configId: STANDARD_CONFIG_ID,
+        }));
+        expect(stateStore.put.mock.calls[0][1].connectionPath).toBe('ordinary');
+    });
+});

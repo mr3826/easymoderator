@@ -42,7 +42,8 @@ describe('meta-oauth.controller', () => {
 
             await controller.initiate(req, res, next);
 
-            expect(oauthService.initiateOAuth).toHaveBeenCalledWith('u1', 's1', 'facebook');
+            // M02 §5.1: connectionPath defaults to 'ordinary' for old clients.
+            expect(oauthService.initiateOAuth).toHaveBeenCalledWith('u1', 's1', 'facebook', null, null, 'ordinary');
             expect(res.json).toHaveBeenCalledWith({
                 success: true,
                 data: { redirectUrl: 'https://x', state: 'st' },
@@ -81,9 +82,94 @@ describe('meta-oauth.controller', () => {
                 'facebook',
                 null,
                 'init-request-1',
+                'ordinary',
             );
         });
 
+        // M02 §5.1: the validated body's connectionPath is the ONLY consent
+        // selector the browser controls; the server resolves the config ID.
+        test('forwards connectionPath portfolio from the validated body', async () => {
+            oauthService.initiateOAuth.mockResolvedValue({ redirectUrl: 'https://x', state: 'st' });
+            const req = {
+                user: { userId: 'u1', shopId: 's1' },
+                body: { platform: 'facebook', connectionPath: 'portfolio' },
+            };
+            const res = mkRes();
+            const next = jest.fn();
+
+            await controller.initiate(req, res, next);
+
+            expect(oauthService.initiateOAuth).toHaveBeenCalledWith('u1', 's1', 'facebook', null, null, 'portfolio');
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            ['FEATURE_DISABLED'],
+            ['PORTFOLIO_CONFIG_UNAVAILABLE'],
+        ])('surfaces the fail-closed 409 %s to the error middleware unchanged', async (code) => {
+            const err = Object.assign(new Error('Portfolio connection is unavailable.'), { status: 409, code });
+            oauthService.initiateOAuth.mockRejectedValue(err);
+            const req = {
+                user: { userId: 'u1', shopId: 's1' },
+                body: { platform: 'facebook', connectionPath: 'portfolio' },
+            };
+            const res = mkRes();
+            const next = jest.fn();
+
+            await controller.initiate(req, res, next);
+
+            expect(next).toHaveBeenCalledWith(err);
+            expect(res.json).not.toHaveBeenCalled();
+        });
+
+    });
+
+    // M02 §5.1 initiate body contract: optional connectionPath enum with an
+    // ordinary default; every other unknown key (browser-supplied configId,
+    // scope, tenant, token, provider URL, Graph version, the superseded `path`
+    // field) is rejected by Joi's closed object schema.
+    describe('initiate validator connectionPath (M02 §5.1)', () => {
+        const { initiate } = require('../meta-oauth.validator');
+        const validateBody = (body) => initiate.body.validate(body, { abortEarly: false });
+
+        test('defaults connectionPath to ordinary when the field is absent (old clients)', () => {
+            const { error, value } = validateBody({ platform: 'facebook' });
+            expect(error).toBeUndefined();
+            expect(value).toEqual({ platform: 'facebook', connectionPath: 'ordinary' });
+        });
+
+        test.each(['ordinary', 'portfolio'])('accepts connectionPath %s', (connectionPath) => {
+            const { error, value } = validateBody({ platform: 'facebook', connectionPath });
+            expect(error).toBeUndefined();
+            expect(value.connectionPath).toBe(connectionPath);
+        });
+
+        test.each([
+            ['the superseded brief value', 'standard'],
+            ['wrong case', 'PORTFOLIO'],
+            ['empty string', ''],
+            ['a number', 1],
+        ])('rejects connectionPath %s', (_label, connectionPath) => {
+            const { error } = validateBody({ platform: 'facebook', connectionPath });
+            expect(error).toBeDefined();
+        });
+
+        test.each([
+            ['configId', '654321'],
+            ['loginConfigId', '654321'],
+            ['scope', 'business_management'],
+            ['scopes', ['business_management']],
+            ['tenant', 'evil-tenant'],
+            ['token', 'evil-token'],
+            ['redirectUri', 'https://evil.example/callback'],
+            ['providerUrl', 'https://evil.example/dialog/oauth'],
+            ['graphVersion', 'v1.0'],
+            ['path', 'portfolio'],
+        ])('rejects a browser-supplied %s field outright', (key, value) => {
+            const { error } = validateBody({ platform: 'facebook', [key]: value });
+            expect(error).toBeDefined();
+            expect(error.details.some((detail) => detail.type === 'object.unknown')).toBe(true);
+        });
     });
 
     describe('callback', () => {

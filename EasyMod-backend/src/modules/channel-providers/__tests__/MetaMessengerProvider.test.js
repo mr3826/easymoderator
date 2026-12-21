@@ -487,6 +487,160 @@ describe('MetaMessengerProvider', () => {
         });
     });
 
+    // M02 Task 3 (design docs/meta-portfolio-onboarding-20261221/01-design.md
+    // §5.1): the initiate service resolves the Login configuration server-side
+    // (ordinary vs portfolio) and passes it as an optional `configId`. The
+    // override is pattern-checked exactly like the standard config (fail
+    // closed, never a fallback), `scopes` stays ignored, and the ordinary URL
+    // must remain BYTE-IDENTICAL to the pre-M02 contract. Fictitious IDs only.
+    describe('buildAuthUrl() server-resolved configId override (M02 §5.1)', () => {
+        const config = require('../../../config/config');
+        const APP_ID = '1234567890';
+        const REDIRECT = 'https://app.example.test/channels/oauth-callback';
+        const STANDARD_CONFIG_ID = '123456';
+        const PORTFOLIO_CONFIG_ID = '654321';
+        const STATE = 'facebook:shop-1:user-1:nonce-fixture';
+        const VERSION = process.env.META_GRAPH_API_VERSION || 'v22.0';
+        let saved;
+
+        beforeEach(() => {
+            saved = {
+                id: config.metaAppId,
+                redirect: config.metaOAuthRedirectUri,
+                configId: config.metaLoginConfigId,
+                portfolio: config.metaLoginConfigIdPortfolio,
+                gate: config.metaPortfolioDiscoveryEnabled,
+            };
+            config.metaAppId = APP_ID;
+            config.metaOAuthRedirectUri = REDIRECT;
+            config.metaLoginConfigId = STANDARD_CONFIG_ID;
+            config.metaLoginConfigIdPortfolio = PORTFOLIO_CONFIG_ID;
+            config.metaPortfolioDiscoveryEnabled = false;
+        });
+
+        afterEach(() => {
+            config.metaAppId = saved.id;
+            config.metaOAuthRedirectUri = saved.redirect;
+            config.metaLoginConfigId = saved.configId;
+            config.metaLoginConfigIdPortfolio = saved.portfolio;
+            config.metaPortfolioDiscoveryEnabled = saved.gate;
+        });
+
+        // Snapshot pin: the exact parameter set and order the pre-M02 provider
+        // emitted (URLSearchParams insertion order is part of the byte pin).
+        const expectedUrl = (configId) => `https://www.facebook.com/${VERSION}/dialog/oauth?${new URLSearchParams({
+            client_id: APP_ID,
+            redirect_uri: REDIRECT,
+            config_id: configId,
+            response_type: 'code',
+            state: STATE,
+        })}`;
+
+        const build = (args = {}) => provider.buildAuthUrl({ state: STATE, scopes: [], ...args });
+
+        test('ordinary URL is byte-identical to the snapshot with gates OFF and ON', async () => {
+            for (const gate of [false, true]) {
+                config.metaPortfolioDiscoveryEnabled = gate;
+                expect(await build()).toBe(expectedUrl(STANDARD_CONFIG_ID));
+                expect(await build({ configId: undefined })).toBe(expectedUrl(STANDARD_CONFIG_ID));
+                expect(await build({ configId: STANDARD_CONFIG_ID })).toBe(expectedUrl(STANDARD_CONFIG_ID));
+            }
+        });
+
+        test('a null override means absent and falls back to the standard config', async () => {
+            expect(await build({ configId: null })).toBe(expectedUrl(STANDARD_CONFIG_ID));
+        });
+
+        test('a valid portfolio override changes ONLY config_id — no scope, no response-type override', async () => {
+            config.metaPortfolioDiscoveryEnabled = true;
+            const url = await build({ configId: PORTFOLIO_CONFIG_ID });
+
+            expect(url).toBe(expectedUrl(PORTFOLIO_CONFIG_ID));
+            const parsed = new URL(url);
+            expect([...parsed.searchParams.keys()].sort()).toEqual([
+                'client_id',
+                'config_id',
+                'redirect_uri',
+                'response_type',
+                'state',
+            ]);
+            expect(parsed.searchParams.has('scope')).toBe(false);
+            expect(parsed.searchParams.has('override_default_response_type')).toBe(false);
+        });
+
+        test('hostile scopes stay ignored when a portfolio override is supplied', async () => {
+            const url = await build({
+                configId: PORTFOLIO_CONFIG_ID,
+                scopes: [
+                    'business_management',
+                    'instagram_basic',
+                    'instagram_manage_messages',
+                    'pages_read_engagement',
+                ],
+            });
+            expect(url).toBe(expectedUrl(PORTFOLIO_CONFIG_ID));
+            expect(url).not.toContain('scope');
+            expect(url).not.toContain('business_management');
+        });
+
+        test.each([
+            ['empty', ''],
+            ['too short', '12345'],
+            ['too long', '123456789012345678901234567890123'],
+            ['non-numeric', 'not-a-config-id'],
+            ['quoted', '"654321"'],
+            ['signed', '+654321'],
+            ['decimal', '654321.0'],
+            ['scope injection', '654321&scope=business_management'],
+            ['config_id injection', '654321&config_id=999999'],
+            ['comma-joined pair', '654321,123456'],
+        ])('an override that is %s fails closed instead of falling back to the standard config', async (_label, value) => {
+            await expect(build({ configId: value })).rejects.toMatchObject({
+                status: 500,
+                code: 'META_LOGIN_CONFIG_ID_INVALID',
+            });
+        });
+
+        test('browser-shaped extra fields (tenant/token/provider URL/Graph version/scope) are ignored entirely', async () => {
+            const hostileExtras = {
+                tenant: 'evil-tenant',
+                token: 'evil-token',
+                providerUrl: 'https://evil.example/dialog/oauth',
+                graphVersion: 'v1.0',
+                scope: 'business_management',
+                config_id: '999999',
+                loginConfigId: '999999',
+            };
+            expect(await build({ configId: PORTFOLIO_CONFIG_ID, ...hostileExtras }))
+                .toBe(expectedUrl(PORTFOLIO_CONFIG_ID));
+            expect(await build({ ...hostileExtras }))
+                .toBe(expectedUrl(STANDARD_CONFIG_ID));
+        });
+
+        test('hostile state and redirect_uri stay inside their own encoded parameters with an override', async () => {
+            const hostileState = `${STATE}&scope=business_management&config_id=999#frag`;
+            const hostileRedirect = `${REDIRECT}&scope=instagram_basic&client_id=1`;
+            const url = new URL(await build({
+                configId: PORTFOLIO_CONFIG_ID,
+                state: hostileState,
+                redirectUri: hostileRedirect,
+            }));
+
+            expect([...url.searchParams.keys()].sort()).toEqual([
+                'client_id',
+                'config_id',
+                'redirect_uri',
+                'response_type',
+                'state',
+            ]);
+            expect(url.searchParams.get('state')).toBe(hostileState);
+            expect(url.searchParams.get('redirect_uri')).toBe(hostileRedirect);
+            expect(url.searchParams.get('client_id')).toBe(APP_ID);
+            expect(url.searchParams.get('config_id')).toBe(PORTFOLIO_CONFIG_ID);
+            expect(url.searchParams.has('scope')).toBe(false);
+        });
+    });
+
     describe('webhookFields()', () => {
         test('includes only Messenger messages', () => {
             const fields = provider.webhookFields();

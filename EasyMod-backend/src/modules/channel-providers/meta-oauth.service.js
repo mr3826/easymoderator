@@ -34,6 +34,7 @@ const {
     snapshotDiagnostics,
     safeRequestId,
 } = require('./meta-discovery-canary');
+const { isPortfolioDiscoveryAvailable } = require('./meta-portfolio-discovery.service');
 
 const logger = createLogger('MetaOAuthService');
 
@@ -109,9 +110,43 @@ function sanitizeManagedAssets(pages) {
  * @param {string} shopId
  * @param {'facebook'} platform
  * @param {{ targetChannelId?: string, targetAssetId?: string }|null} [reconnectTarget]
+ * @param {string|null} [requestId]
+ * @param {'ordinary'|'portfolio'} [connectionPath] — M02 §5.1 consent selector;
+ *   the browser never supplies a configuration ID. Reconnect always resolves
+ *   the ordinary configuration (D1 ruling), regardless of this argument.
  * @returns {{ redirectUrl: string, state: string }}
  */
-async function initiateOAuth(userId, shopId, platform, reconnectTarget = null, requestId = null) {
+async function initiateOAuth(userId, shopId, platform, reconnectTarget = null, requestId = null, connectionPath = 'ordinary') {
+    // M02 §5.1: resolve the Login configuration ID server-side. Reconnect is
+    // pinned to the ordinary consent (D1); only an explicit, recognized
+    // 'portfolio' selector can reach the portfolio configuration, and only
+    // after the SAME effective-availability predicate the UI uses passes —
+    // re-checked here independently of the UI. Fail closed with 409 rather
+    // than silently downgrading to a different consent (never a consent loop).
+    const effectiveConnectionPath = !reconnectTarget && connectionPath === 'portfolio'
+        ? 'portfolio'
+        : 'ordinary';
+    let loginConfigId;
+    if (effectiveConnectionPath === 'portfolio') {
+        const availability = isPortfolioDiscoveryAvailable();
+        if (!availability.available) {
+            throw availability.reason === 'PORTFOLIO_CONFIG_UNAVAILABLE'
+                ? new AppError(
+                    'Portfolio connection is not available right now. Please connect your Page the usual way.',
+                    409,
+                    'PORTFOLIO_CONFIG_UNAVAILABLE',
+                )
+                : new AppError(
+                    'Portfolio connection is not enabled. Please connect your Page the usual way.',
+                    409,
+                    'FEATURE_DISABLED',
+                );
+        }
+        loginConfigId = config.metaLoginConfigIdPortfolio;
+    } else {
+        loginConfigId = config.metaLoginConfigId;
+    }
+
     const nonce = crypto.randomBytes(16).toString('hex');
     const state = `${platform}:${shopId}:${userId}:${nonce}`;
 
@@ -130,12 +165,17 @@ async function initiateOAuth(userId, shopId, platform, reconnectTarget = null, r
         redirectUri,
         reconnectChannelId: reconnectTarget?.targetChannelId || null,
         reconnectAssetId: reconnectTarget?.targetAssetId || null,
+        // M02 §5.1 server-only audit binding: which consent path was initiated
+        // and the exact configuration ID the server resolved for it. Consumed
+        // by the callback guard (Task 4); never returned to the browser.
+        connectionPath: effectiveConnectionPath,
+        loginConfigId: loginConfigId ?? null,
     };
     if (canaryAttempt) statePayload.canaryAttempt = canaryAttempt;
     await stateStore.put(state, statePayload);
 
     const provider = getProvider('facebook');
-    const redirectUrl = await provider.buildAuthUrl({ state, scopes: [], redirectUri });
+    const redirectUrl = await provider.buildAuthUrl({ state, scopes: [], redirectUri, configId: loginConfigId });
 
     logger.info('OAuth initiated', { shopId, platform });
     return { redirectUrl, state };

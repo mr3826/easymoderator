@@ -481,7 +481,7 @@ class MetaMessengerProvider extends ChannelProvider {
 
     get platform() { return 'facebook'; }
 
-    async buildAuthUrl({ state, scopes, redirectUri }) {
+    async buildAuthUrl({ state, scopes, redirectUri, configId: serverResolvedConfigId }) {
         // Facebook Login for Business is configuration-driven: the dashboard
         // Login Configuration owns the permission set, and `config_id` selects
         // it. The legacy classic-Login contract (scope=..., no config_id) is
@@ -491,10 +491,16 @@ class MetaMessengerProvider extends ChannelProvider {
         // the authorization contract. Production boot also refuses to start
         // without META_LOGIN_CONFIG_ID (production-config.validator.js).
         //
+        // M02 §5.1: `configId` is an OPTIONAL server-resolved override (the
+        // initiate service picks ordinary vs portfolio; the browser never
+        // supplies it). Absent/null keeps the standard configuration and a
+        // byte-identical URL. An override is held to the SAME fail-closed
+        // pattern — an invalid override throws, it never falls back.
+        //
         // The base provider contract's `scopes` argument is intentionally
         // ignored: permissions are not negotiable at runtime under this product,
         // so a caller can neither broaden nor narrow the consent request.
-        const configId = String(config.metaLoginConfigId || '').trim();
+        const configId = String((serverResolvedConfigId ?? config.metaLoginConfigId) || '').trim();
         if (!LOGIN_CONFIG_ID_PATTERN.test(configId)) {
             // Operational detail stays in logs; the merchant sees only a safe line.
             logger.error('META_LOGIN_CONFIG_ID missing or malformed — Login-for-Business dialog cannot be built');
