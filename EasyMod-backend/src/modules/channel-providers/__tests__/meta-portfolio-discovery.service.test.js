@@ -12,8 +12,10 @@
  *   - the §5.2.1 status/reason whitelists — a partial pass is NEVER an
  *     empty-as-complete claim and never collapses into NO_BUSINESSES /
  *     NO_OWNED_PAGES;
- *   - fail-closed grant gate: no proven business_management grant ⇒ ZERO
- *     Graph calls; revoked token (190/463, HTTP-200 is_valid:false) ⇒ DENIED;
+ *   - fail-closed grant gate: VALID token without the business_management
+ *     grant ⇒ DENIED/PERMISSION_MISSING with ZERO Graph calls; dead token
+ *     (190/463, HTTP-200 is_valid:false) ⇒ UNAVAILABLE/READ_FAILED (§5.2.1:
+ *     the only DENIED row is absent-scopes, not a revoked token);
  *   - redaction: the raw user token and provider paging URLs appear nowhere
  *     in the result, logs or error surfaces;
  *   - hydration reuses provider.hydrateStrictGrantedPage (GRANULAR_PERMISSIONS
@@ -32,6 +34,7 @@ const {
     hydratePortfolioOwnedPages,
     PORTFOLIO_DISCOVERY_STATUS,
     PORTFOLIO_DISCOVERY_REASON,
+    PORTFOLIO_DISCOVERY_STATUS_REASONS,
     PORTFOLIO_MAX_BUSINESSES,
     PORTFOLIO_MAX_PAGES_PER_BUSINESS,
     PORTFOLIO_MAX_TOTAL_PAGES,
@@ -167,6 +170,30 @@ describe('§5.2.1 whitelists + named bounds', () => {
         }
     });
 
+    test('status→reason matrix is EXACTLY the §5.2.1 table (design lines 221–232)', () => {
+        expect(PORTFOLIO_DISCOVERY_STATUS_REASONS).toEqual({
+            COMPLETE: [null, 'PORTFOLIO_NO_BUSINESSES', 'PORTFOLIO_NO_OWNED_PAGES'],
+            PARTIAL: ['PORTFOLIO_DISCOVERY_PARTIAL', 'PORTFOLIO_READ_FAILED'],
+            UNAVAILABLE: ['PORTFOLIO_CONFIG_UNAVAILABLE', 'PORTFOLIO_READ_FAILED'],
+            DENIED: ['PORTFOLIO_PERMISSION_MISSING'],
+        });
+        // PERMISSION_MISSING maps ONLY to DENIED — never dual-mapped.
+        const statusesForReason = (reason) => Object.entries(PORTFOLIO_DISCOVERY_STATUS_REASONS)
+            .filter(([, reasons]) => reasons.includes(reason))
+            .map(([status]) => status);
+        expect(statusesForReason('PORTFOLIO_PERMISSION_MISSING')).toEqual(['DENIED']);
+        // READ_FAILED is the ONE dual-mapping reason.
+        expect(statusesForReason('PORTFOLIO_READ_FAILED').sort()).toEqual(['PARTIAL', 'UNAVAILABLE']);
+        for (const reason of REASON_VALUES.filter((r) => r !== 'PORTFOLIO_READ_FAILED')) {
+            expect(statusesForReason(reason)).toHaveLength(1);
+        }
+        // Every status has at least one reason row; null only on COMPLETE.
+        for (const status of STATUS_VALUES) {
+            expect(PORTFOLIO_DISCOVERY_STATUS_REASONS[status].length).toBeGreaterThan(0);
+        }
+        expect(statusesForReason(null)).toEqual(['COMPLETE']);
+    });
+
     test('bounds are the controller-ruled design values (not the superseded brief)', () => {
         expect(PORTFOLIO_MAX_BUSINESSES).toBe(5);
         expect(PORTFOLIO_MAX_PAGES_PER_BUSINESS).toBe(50);
@@ -180,7 +207,7 @@ describe('§5.2.1 whitelists + named bounds', () => {
 });
 
 describe('discoverPortfolioPages — grant gate (fail-closed negative controls)', () => {
-    test('missing business_management grant ⇒ UNAVAILABLE/PORTFOLIO_PERMISSION_MISSING with ZERO HTTP calls', async () => {
+    test('missing business_management grant on a VALID token ⇒ DENIED/PORTFOLIO_PERMISSION_MISSING with ZERO HTTP calls (§5.2.1)', async () => {
         routeGraph({ businessBatches: [batch([biz('111111')])] });
 
         const result = await discoverPortfolioPages(USER_TOKEN, {
@@ -188,32 +215,32 @@ describe('discoverPortfolioPages — grant gate (fail-closed negative controls)'
             sleep: noopSleep,
         });
 
-        expect(result.status).toBe('UNAVAILABLE');
+        expect(result.status).toBe('DENIED');
         expect(result.reason).toBe('PORTFOLIO_PERMISSION_MISSING');
         expect(result.businesses).toEqual([]);
         expect(axios.get).not.toHaveBeenCalled();
     });
 
-    test('absent or UNKNOWN grant snapshot ⇒ fail-closed, ZERO HTTP calls', async () => {
+    test('absent or UNKNOWN grant snapshot ⇒ UNAVAILABLE/READ_FAILED (technical, before any read), ZERO HTTP calls', async () => {
         routeGraph({});
         for (const snapshot of [undefined, null, grantedSnapshot({ tokenStatus: 'UNKNOWN' })]) {
             axios.get.mockClear();
             const result = await discoverPortfolioPages(USER_TOKEN, { grantSnapshot: snapshot, sleep: noopSleep });
             expect(result.status).toBe('UNAVAILABLE');
-            expect(REASON_VALUES).toContain(result.reason);
+            expect(result.reason).toBe('PORTFOLIO_READ_FAILED');
             expect(result.businesses).toEqual([]);
             expect(axios.get).not.toHaveBeenCalled();
         }
     });
 
-    test('revoked token snapshot (HTTP-200 is_valid:false shape) ⇒ DENIED, ZERO HTTP calls', async () => {
+    test('revoked token snapshot (HTTP-200 is_valid:false shape) ⇒ UNAVAILABLE/READ_FAILED (dead token is NOT the absent-scopes DENIED row), ZERO HTTP calls', async () => {
         routeGraph({});
         const result = await discoverPortfolioPages(USER_TOKEN, {
             grantSnapshot: grantedSnapshot({ tokenStatus: 'INVALID', businessManagementGranted: false }),
             sleep: noopSleep,
         });
-        expect(result.status).toBe('DENIED');
-        expect(REASON_VALUES).toContain(result.reason);
+        expect(result.status).toBe('UNAVAILABLE');
+        expect(result.reason).toBe('PORTFOLIO_READ_FAILED');
         expect(result.businesses).toEqual([]);
         expect(axios.get).not.toHaveBeenCalled();
     });
@@ -515,12 +542,12 @@ describe('discoverPortfolioPages — bounds and concurrency', () => {
     });
 });
 
-describe('discoverPortfolioPages — revoked token fail-closed (DENIED)', () => {
+describe('discoverPortfolioPages — revoked token fail-closed (UNAVAILABLE/READ_FAILED per §5.2.1)', () => {
     test.each([
         ['code 190', graphError(400, 190)],
         ['code 463', graphError(400, 463)],
         ['subcode 460', graphError(400, 100, 460)],
-    ])('Graph %s during the businesses read ⇒ DENIED, no owned_pages reads', async (_label, err) => {
+    ])('Graph %s during the businesses read ⇒ UNAVAILABLE/READ_FAILED, no owned_pages reads', async (_label, err) => {
         const graph = routeGraph({
             businessBatches: [batch([biz('111111')])],
             ownedBatches: { 111111: [batch([ownedPage('333333')])] },
@@ -529,15 +556,15 @@ describe('discoverPortfolioPages — revoked token fail-closed (DENIED)', () => 
 
         const result = await discoverPortfolioPages(USER_TOKEN, { grantSnapshot: grantedSnapshot(), sleep: noopSleep });
 
-        expect(result.status).toBe('DENIED');
-        expect(REASON_VALUES).toContain(result.reason);
+        expect(result.status).toBe('UNAVAILABLE');
+        expect(result.reason).toBe('PORTFOLIO_READ_FAILED');
         expect(result.businesses).toEqual([]);
         expect(graph.calls.some((c) => c.url.endsWith('/owned_pages'))).toBe(false);
         // A revoked token is NOT retried as transient.
         expect(graph.attemptCounts.get(`${GRAPH_BASE}/me/businesses`)).toBe(1);
     });
 
-    test('Graph 190 during an owned_pages read ⇒ DENIED fail-closed', async () => {
+    test('Graph 190 during an owned_pages read ⇒ UNAVAILABLE/READ_FAILED fail-closed (authorization died mid-pass)', async () => {
         routeGraph({
             businessBatches: [batch([biz('111111'), biz('222222')])],
             ownedBatches: { 111111: [batch([ownedPage('333333')])], 222222: [batch([])] },
@@ -546,7 +573,8 @@ describe('discoverPortfolioPages — revoked token fail-closed (DENIED)', () => 
 
         const result = await discoverPortfolioPages(USER_TOKEN, { grantSnapshot: grantedSnapshot(), sleep: noopSleep });
 
-        expect(result.status).toBe('DENIED');
+        expect(result.status).toBe('UNAVAILABLE');
+        expect(result.reason).toBe('PORTFOLIO_READ_FAILED');
         expect(result.businesses).toEqual([]);
     });
 });

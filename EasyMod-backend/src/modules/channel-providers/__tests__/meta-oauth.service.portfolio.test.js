@@ -10,10 +10,11 @@
  *     and records UNAVAILABLE/PORTFOLIO_CONFIG_UNAVAILABLE with zero
  *     discovery calls when the gate/config changed since initiate;
  *   - discovery runs ONLY under gate + a debug_token-proven
- *     business_management grant; missing grant ⇒ UNAVAILABLE/
- *     PORTFOLIO_PERMISSION_MISSING with zero business Graph calls;
- *   - revoked token ⇒ DENIED fail-closed;
- *   - the payload gains SANITIZED portfolioMappings + portfolioDiscovery;
+ *     business_management grant; missing grant on a VALID token ⇒ DENIED/
+ *     PORTFOLIO_PERMISSION_MISSING with zero business Graph calls (§5.2.1);
+ *   - revoked/dead token ⇒ UNAVAILABLE/PORTFOLIO_READ_FAILED fail-closed
+ *     (the only DENIED row is absent-scopes, not a dead token);
+ *   - the payload gains SANITIZED portfolios + portfolioDiscovery;
  *     the raw user token exists only inside handleCallback — never stored,
  *     never logged, never returned (redaction sentinel);
  *   - M2-01: the ordinary/legacy callback makes ZERO new provider calls and
@@ -177,9 +178,9 @@ describe('handleCallback — portfolio re-check (stored loginConfigId is audit b
         const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
 
         expect(result.portfolioDiscovery).toEqual({ status: 'UNAVAILABLE', reason: 'PORTFOLIO_CONFIG_UNAVAILABLE' });
-        expect(result.portfolioMappings).toEqual([]);
+        expect(result.portfolios).toEqual([]);
         expect(callbackPayload().portfolioDiscovery).toEqual({ status: 'UNAVAILABLE', reason: 'PORTFOLIO_CONFIG_UNAVAILABLE' });
-        expect(callbackPayload().portfolioMappings).toEqual([]);
+        expect(callbackPayload().portfolios).toEqual([]);
         expect(mockGetPortfolioGrantSnapshot).not.toHaveBeenCalled();
         expect(mockDiscoverPortfolioPages).not.toHaveBeenCalled();
         expect(mockHydratePortfolioOwnedPages).not.toHaveBeenCalled();
@@ -211,19 +212,19 @@ describe('handleCallback — portfolio re-check (stored loginConfigId is audit b
 });
 
 describe('handleCallback — grant gate (debug_token proof required)', () => {
-    test('missing business_management grant ⇒ UNAVAILABLE/PORTFOLIO_PERMISSION_MISSING with ZERO business Graph calls', async () => {
+    test('missing business_management grant on a VALID token ⇒ DENIED/PORTFOLIO_PERMISSION_MISSING with ZERO business Graph calls (§5.2.1)', async () => {
         mockGetPortfolioGrantSnapshot.mockResolvedValue({ ...VALID_SNAPSHOT, businessManagementGranted: false });
 
         const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
 
-        expect(result.portfolioDiscovery).toEqual({ status: 'UNAVAILABLE', reason: 'PORTFOLIO_PERMISSION_MISSING' });
-        expect(result.portfolioMappings).toEqual([]);
+        expect(result.portfolioDiscovery).toEqual({ status: 'DENIED', reason: 'PORTFOLIO_PERMISSION_MISSING' });
+        expect(result.portfolios).toEqual([]);
         expect(mockDiscoverPortfolioPages).not.toHaveBeenCalled();
         expect(mockHydratePortfolioOwnedPages).not.toHaveBeenCalled();
         expect(mockHydrateStrictGrantedPage).not.toHaveBeenCalled();
     });
 
-    test('revoked token snapshot (is_valid:false / 190 / 463) ⇒ DENIED fail-closed, zero discovery calls', async () => {
+    test('revoked token snapshot (is_valid:false / 190 / 463) ⇒ UNAVAILABLE/READ_FAILED fail-closed, zero discovery calls', async () => {
         mockGetPortfolioGrantSnapshot.mockResolvedValue({
             tokenStatus: 'INVALID',
             businessManagementGranted: false,
@@ -232,8 +233,8 @@ describe('handleCallback — grant gate (debug_token proof required)', () => {
 
         const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
 
-        expect(result.portfolioDiscovery.status).toBe('DENIED');
-        expect(result.portfolioMappings).toEqual([]);
+        expect(result.portfolioDiscovery).toEqual({ status: 'UNAVAILABLE', reason: 'PORTFOLIO_READ_FAILED' });
+        expect(result.portfolios).toEqual([]);
         expect(mockDiscoverPortfolioPages).not.toHaveBeenCalled();
     });
 
@@ -252,7 +253,7 @@ describe('handleCallback — grant gate (debug_token proof required)', () => {
 });
 
 describe('handleCallback — discovery wiring and sanitized retention', () => {
-    test('gate + grant ⇒ discovery runs with the snapshot; payload gains sanitized portfolioMappings + portfolioDiscovery', async () => {
+    test('gate + grant ⇒ discovery runs with the snapshot; payload gains sanitized portfolios + portfolioDiscovery', async () => {
         mockListManagedAssets.mockResolvedValue([BASE_PAGE]);
         mockHydratePortfolioOwnedPages.mockResolvedValue({
             assets: [HYDRATED_ASSET], attempted: 1, succeeded: 1, failed: 0, skipped: 1, budgetExhausted: false,
@@ -274,11 +275,11 @@ describe('handleCallback — discovery wiring and sanitized retention', () => {
             { businessId: '111111', businessName: 'Biz A', pages: [{ id: '333333', name: 'Page A' }] },
             { businessId: '222222', businessName: 'Biz B', pages: [{ id: '444444', name: 'Page B' }] },
         ];
-        expect(result.portfolioMappings).toEqual(expectedMappings);
+        expect(result.portfolios).toEqual(expectedMappings);
         expect(result.portfolioDiscovery).toEqual({ status: 'COMPLETE', reason: null });
 
         const payload = callbackPayload();
-        expect(payload.portfolioMappings).toEqual(expectedMappings);
+        expect(payload.portfolios).toEqual(expectedMappings);
         expect(payload.portfolioDiscovery).toEqual({ status: 'COMPLETE', reason: null });
         // Hydrated portfolio Page joins the server-side authorized set with
         // verified provenance; the base Page is untouched.
@@ -311,7 +312,7 @@ describe('handleCallback — discovery wiring and sanitized retention', () => {
         const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
 
         expect(result.portfolioDiscovery).toEqual({ status: 'PARTIAL', reason: 'PORTFOLIO_READ_FAILED' });
-        expect(result.portfolioMappings[0].pages).toEqual([{ id: '333333', name: 'Page A' }]);
+        expect(result.portfolios[0].pages).toEqual([{ id: '333333', name: 'Page A' }]);
         expect(result.portfolioDiscovery.reason).not.toBe('PORTFOLIO_NO_OWNED_PAGES');
         expect(result.portfolioDiscovery.reason).not.toBe('PORTFOLIO_NO_BUSINESSES');
     });
@@ -336,7 +337,7 @@ describe('handleCallback — discovery wiring and sanitized retention', () => {
             const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
             expect(result.pages).toEqual([expect.objectContaining({ id: '333333' })]);
             expect(result.portfolioDiscovery).toEqual({ status: 'UNAVAILABLE', reason: 'PORTFOLIO_READ_FAILED' });
-            expect(result.portfolioMappings).toEqual([]);
+            expect(result.portfolios).toEqual([]);
             const serializedLogs = JSON.stringify([...warnSpy.mock.calls, ...logSpy.mock.calls]);
             expect(serializedLogs).not.toContain(USER_TOKEN);
             expect(serializedLogs).not.toContain(PAGING_URL_SENTINEL);
@@ -358,6 +359,24 @@ describe('handleCallback — discovery wiring and sanitized retention', () => {
         expect(['COMPLETE', 'PARTIAL', 'UNAVAILABLE', 'DENIED']).toContain(result.portfolioDiscovery.status);
         expect(result.portfolioDiscovery.status).toBe('UNAVAILABLE');
         expect(result.portfolioDiscovery.reason).toBe('PORTFOLIO_READ_FAILED');
+    });
+
+    test.each([
+        ['COMPLETE with a failure reason', 'COMPLETE', 'PORTFOLIO_READ_FAILED'],
+        ['DENIED with a non-permission reason', 'DENIED', 'PORTFOLIO_READ_FAILED'],
+        ['UNAVAILABLE with the DENIED-only reason', 'UNAVAILABLE', 'PORTFOLIO_PERMISSION_MISSING'],
+        ['PARTIAL with an empty-collection reason', 'PARTIAL', 'PORTFOLIO_NO_OWNED_PAGES'],
+    ])('a whitelisted but mispaired status/reason (%s) collapses to UNAVAILABLE/READ_FAILED (§5.2.1 matrix)', async (_label, status, reason) => {
+        mockDiscoverPortfolioPages.mockResolvedValue({
+            status,
+            reason,
+            businesses: [{ id: '111111', name: 'Biz', pages: [], partial: false }],
+        });
+
+        const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
+
+        expect(result.portfolioDiscovery).toEqual({ status: 'UNAVAILABLE', reason: 'PORTFOLIO_READ_FAILED' });
+        expect(result.portfolios).toEqual([]);
     });
 });
 
@@ -424,9 +443,9 @@ describe('M2-01 — standard-path callback makes ZERO new provider/discovery cal
         expect(mockGetOAuthIdentity).toHaveBeenCalledTimes(1);
 
         const payload = callbackPayload();
-        expect(payload).not.toHaveProperty('portfolioMappings');
+        expect(payload).not.toHaveProperty('portfolios');
         expect(payload).not.toHaveProperty('portfolioDiscovery');
-        expect(result).not.toHaveProperty('portfolioMappings');
+        expect(result).not.toHaveProperty('portfolios');
         expect(result).not.toHaveProperty('portfolioDiscovery');
         expect(result.pages).toEqual([expect.objectContaining({ id: '333333' })]);
     });

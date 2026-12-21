@@ -77,6 +77,30 @@ const PORTFOLIO_DISCOVERY_REASON = Object.freeze({
     READ_FAILED: 'PORTFOLIO_READ_FAILED',
 });
 
+// §5.2.1 status→reason matrix — the single contract (design lines 221–232).
+// PORTFOLIO_PERMISSION_MISSING maps ONLY to DENIED (consented path but
+// business_management absent from debug_token scopes); PORTFOLIO_READ_FAILED
+// is the ONE dual-mapping reason (PARTIAL when other reads completed,
+// UNAVAILABLE when nothing could be read). null is valid only on COMPLETE.
+const PORTFOLIO_DISCOVERY_STATUS_REASONS = Object.freeze({
+    COMPLETE: Object.freeze([
+        null,
+        PORTFOLIO_DISCOVERY_REASON.NO_BUSINESSES,
+        PORTFOLIO_DISCOVERY_REASON.NO_OWNED_PAGES,
+    ]),
+    PARTIAL: Object.freeze([
+        PORTFOLIO_DISCOVERY_REASON.DISCOVERY_PARTIAL,
+        PORTFOLIO_DISCOVERY_REASON.READ_FAILED,
+    ]),
+    UNAVAILABLE: Object.freeze([
+        PORTFOLIO_DISCOVERY_REASON.CONFIG_UNAVAILABLE,
+        PORTFOLIO_DISCOVERY_REASON.READ_FAILED,
+    ]),
+    DENIED: Object.freeze([
+        PORTFOLIO_DISCOVERY_REASON.PERMISSION_MISSING,
+    ]),
+});
+
 // Named bounds (§5.2, pinned in tests).
 const PORTFOLIO_MAX_BUSINESSES = 5;
 const PORTFOLIO_MAX_PAGES_PER_BUSINESS = 50;
@@ -368,20 +392,22 @@ async function mapWithBoundedConcurrency(values, concurrency, mapper) {
  * debug_token-proven business_management grant — the callback is the primary
  * gate; this defensive re-gate guarantees ZERO Graph calls without proof.
  *
- * Status/reason mapping (§5.2.1 + controller rulings):
- *   - grant snapshot INVALID (revoked/expired)      ⇒ DENIED / PERMISSION_MISSING
- *   - grant not proven (absent/UNKNOWN/not granted) ⇒ UNAVAILABLE / PERMISSION_MISSING
- *     (UNKNOWN probe ⇒ UNAVAILABLE / READ_FAILED — technical, before any read)
- *   - token-invalid Graph error during a read       ⇒ DENIED / PERMISSION_MISSING
- *   - businesses read failed after retry            ⇒ PARTIAL / READ_FAILED
+ * Status/reason mapping (§5.2.1 table — the single contract):
+ *   - VALID token whose scopes lack business_management ⇒ DENIED / PERMISSION_MISSING
+ *   - grant unprovable (snapshot INVALID/UNKNOWN/absent — dead token or
+ *     technical probe failure before any read)    ⇒ UNAVAILABLE / READ_FAILED
+ *   - token-invalid Graph error during a read     ⇒ UNAVAILABLE / READ_FAILED
+ *     (authorization died mid-pass; nothing can be read — fail-closed, empty)
+ *   - businesses read failed after retry          ⇒ PARTIAL / READ_FAILED
  *   - businesses read failed permanently (no retry) ⇒ UNAVAILABLE / READ_FAILED
  *   - a business read failed while others completed ⇒ PARTIAL / READ_FAILED
- *   - cap/budget/repeated-cursor early stop         ⇒ PARTIAL / DISCOVERY_PARTIAL
- *   - finished, honestly empty                      ⇒ COMPLETE / NO_BUSINESSES
- *                                                     or NO_OWNED_PAGES
- *   - finished with ≥1 page                         ⇒ COMPLETE / null
+ *   - cap/budget/repeated-cursor early stop       ⇒ PARTIAL / DISCOVERY_PARTIAL
+ *   - finished, honestly empty                    ⇒ COMPLETE / NO_BUSINESSES
+ *                                                   or NO_OWNED_PAGES
+ *   - finished with ≥1 page                       ⇒ COMPLETE / null
  * A PARTIAL pass is NEVER an empty-as-complete claim and never collapses into
- * the honestly-empty reasons.
+ * the honestly-empty reasons. PERMISSION_MISSING maps ONLY to DENIED;
+ * READ_FAILED is the only dual-mapping reason (PORTFOLIO_DISCOVERY_STATUS_REASONS).
  *
  * @param {string} userToken — raw short-lived User token; never stored/logged
  * @param {{ grantSnapshot: object, diagnostics?: object|null,
@@ -403,16 +429,15 @@ async function discoverPortfolioPages(userToken, options = {}) {
     const empty = (status, reason) => ({ status, reason, businesses: [] });
 
     // Defensive grant gate — the callback must have proven the grant already.
-    if (grantSnapshot?.tokenStatus === 'INVALID') {
+    // §5.2.1: DENIED/PERMISSION_MISSING is reserved for a VALID token whose
+    // debug_token scopes lack business_management. A dead token (INVALID) or
+    // an unprovable probe (UNKNOWN/absent) is a technical failure before any
+    // read → UNAVAILABLE/READ_FAILED. Every branch makes ZERO Graph calls.
+    if (grantSnapshot?.tokenStatus === 'VALID' && grantSnapshot.businessManagementGranted !== true) {
         return empty(PORTFOLIO_DISCOVERY_STATUS.DENIED, PORTFOLIO_DISCOVERY_REASON.PERMISSION_MISSING);
     }
-    if (grantSnapshot?.tokenStatus !== 'VALID' || grantSnapshot.businessManagementGranted !== true) {
-        return empty(
-            PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE,
-            grantSnapshot?.tokenStatus === 'UNKNOWN'
-                ? PORTFOLIO_DISCOVERY_REASON.READ_FAILED
-                : PORTFOLIO_DISCOVERY_REASON.PERMISSION_MISSING,
-        );
+    if (grantSnapshot?.tokenStatus !== 'VALID') {
+        return empty(PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE, PORTFOLIO_DISCOVERY_REASON.READ_FAILED);
     }
     if (typeof userToken !== 'string' || userToken.trim() === '') {
         return empty(PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE, PORTFOLIO_DISCOVERY_REASON.READ_FAILED);
@@ -433,12 +458,11 @@ async function discoverPortfolioPages(userToken, options = {}) {
         appsecret_proof: appsecretProof(userToken),
     }, { ...ctx, stage: 'portfolio_businesses', maxItems: PORTFOLIO_MAX_BUSINESSES });
 
-    if (businessesRead.failure?.kind === 'token-invalid') {
-        return empty(PORTFOLIO_DISCOVERY_STATUS.DENIED, PORTFOLIO_DISCOVERY_REASON.PERMISSION_MISSING);
-    }
     if (businessesRead.failure) {
         // Transient failure after retry ⇒ PARTIAL (never empty-as-complete);
-        // a permanent failure before any read ⇒ UNAVAILABLE.
+        // a permanent failure — including a token-invalid (190/463) error,
+        // which means nothing could be read — ⇒ UNAVAILABLE (§5.2.1: the only
+        // DENIED row is absent-scopes on a VALID token, not a dead token).
         return empty(
             businessesRead.failure.kind === 'transient'
                 ? PORTFOLIO_DISCOVERY_STATUS.PARTIAL
@@ -537,8 +561,10 @@ async function discoverPortfolioPages(userToken, options = {}) {
     );
 
     if (tokenInvalid) {
-        // Authorization is gone — fail closed with nothing surfaced.
-        return empty(PORTFOLIO_DISCOVERY_STATUS.DENIED, PORTFOLIO_DISCOVERY_REASON.PERMISSION_MISSING);
+        // Authorization died mid-pass — nothing can be read any more. Fail
+        // closed with nothing surfaced: UNAVAILABLE/READ_FAILED (§5.2.1 —
+        // a dead token is not the absent-scopes DENIED row).
+        return empty(PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE, PORTFOLIO_DISCOVERY_REASON.READ_FAILED);
     }
 
     const resultBusinesses = ownedReads.map(({ business, pages, partial }) => ({
@@ -673,6 +699,7 @@ module.exports = {
     LOGIN_CONFIG_ID_PATTERN,
     PORTFOLIO_DISCOVERY_REASON,
     PORTFOLIO_DISCOVERY_STATUS,
+    PORTFOLIO_DISCOVERY_STATUS_REASONS,
     PORTFOLIO_MAX_BUSINESSES,
     PORTFOLIO_MAX_PAGES_PER_BUSINESS,
     PORTFOLIO_MAX_TOTAL_PAGES,
