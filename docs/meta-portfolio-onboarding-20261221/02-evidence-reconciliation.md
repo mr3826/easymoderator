@@ -149,3 +149,16 @@ may ask about ads or posts. Consequences for the reviewer package (later tasks):
 - Current runtime verdicts stand until live proof: `business_management` = **HOLD**,
   `pages_read_engagement` = **NOT JUSTIFIED today** (appendix §C.2 rows 1, 5). The
   mission's two candidates are exactly these; the design adds no other permission.
+
+## R.6 Mission 02 local implementation receipt
+
+The local implementation now includes the path-bound portfolio callback flow,
+the effective capabilities endpoint, and the gated read-only history preview.
+The authoritative evidence matrix is in `04-evidence-matrix.md`; the authorized
+Meta TestApp execution packet is in `05-testapp-readiness.md`.
+
+- Local Meta security lane: **PASS**, 15 suites / 359 tests.
+- Test discovery: **PASS**, 603 tests assigned to explicit homes.
+- Frontend unit lane: **PASS**, 184 files / 2,249 tests.
+- Claims verification: **PASS**, 8 checks.
+- Live Graph contract and permission review: **UNVERIFIED**, pending an authorized TestApp run at a fixed Graph version.
