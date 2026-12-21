@@ -111,7 +111,7 @@ async function previewHistory({ channel, shopId }) {
     for (const rawThread of rawThreads) {
         if (!validProviderId(String(rawThread?.id || ''))) continue;
         const messages = [];
-        let participantId = null;
+        const threadParticipantIds = new Set();
         if (rawThread.hasMore === true) partial = true;
 
         for (const rawMessage of Array.isArray(rawThread.messages) ? rawThread.messages.slice(0, MAX_MESSAGES) : []) {
@@ -133,7 +133,7 @@ async function previewHistory({ channel, shopId }) {
                 continue;
             }
             seenMessageIds.add(providerMessageId);
-            participantId = fromId === pageId ? toId : fromId;
+            threadParticipantIds.add(fromId === pageId ? toId : fromId);
 
             if (typeof rawMessage.message !== 'string' || rawMessage.message.length === 0) {
                 partial = true;
@@ -153,6 +153,11 @@ async function previewHistory({ channel, shopId }) {
         }
 
         messages.sort((a, b) => a.createdTime.localeCompare(b.createdTime));
+        if (threadParticipantIds.size !== 1) {
+            partial = true;
+            continue;
+        }
+        const participantId = [...threadParticipantIds][0];
         const updatedTime = safeIsoTime(rawThread.updated_time) || messages.at(-1)?.createdTime || null;
         if (messages.length === 0) continue;
         threads.push({

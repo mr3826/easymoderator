@@ -1958,13 +1958,13 @@
     "active": "{{count}} active",
     "historyPreview": {
       "channel": "Connected Page",
-      "description": "Read a small, read-only sample of earlier Messenger conversations without changing the live inbox.",
-      "empty": "No text messages were available for this preview.",
+      "description": "Read a small, read-only sample of earlier Messenger conversations for eligible known customers in this shop. This is not a full-history import.",
+      "empty": "No eligible known-customer text messages were available for this preview.",
       "hide": "Hide preview",
       "loading": "Loading earlier conversations...",
       "noPages": "No connected Pages",
       "open": "Open preview",
-      "partial": "Preview is partial",
+      "partial": "Preview is partial; only eligible known conversations are shown.",
       "readOnly": "Read-only preview. Nothing here can send or reply.",
       "title": "Earlier conversation preview",
       "unavailable": "Earlier conversations are temporarily unavailable."

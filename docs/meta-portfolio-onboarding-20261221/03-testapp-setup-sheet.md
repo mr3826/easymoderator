@@ -3,17 +3,24 @@
 Status: **READY TO EXECUTE, NOT RUN**. This sheet records known repository
 values and separates unresolved Meta Dashboard values from facts proven locally.
 
-## Known Callback Values
+## Isolated Callback Values
 
-| Setting | Value | Authority |
+**Registration status: BLOCKED until dedicated non-production HTTPS origins,
+routing, app identity, session state, queues/workers, PostgreSQL, Redis, and
+credential injection are independently verified. Do not register production
+hosts from this document.**
+
+| Setting | Non-operational placeholder | Authority |
 | --- | --- | --- |
-| OAuth redirect URI | `https://app.easymod.tech/channels/oauth-callback` | production-config validator and OAuth state tests |
-| Public Meta webhook URL | `https://api.easymod.tech/webhooks/meta` | `src/app.js` and bootstrap script |
+| OAuth redirect URI | `https://<ISOLATED_TESTAPP_WEB_HOST>/channels/oauth-callback` | production route contract; host must be TestApp-only |
+| Public Meta webhook URL | `https://<ISOLATED_TESTAPP_API_HOST>/webhooks/meta` | public route shape; host must be TestApp-only |
 | Internal webhook route | `/api/webhooks/meta` | `src/app.js` |
-| Development webhook URL | `https://<your-tunnel>/api/webhooks/meta` | bootstrap script; replace only for a disposable tunnel |
+| Development webhook URL | `https://<ISOLATED_HTTPS_TUNNEL>/api/webhooks/meta` | disposable tunnel only |
 
-Do not register `/app/channels/oauth-callback`; the production validator rejects
-that obsolete path.
+Replace placeholders only after verifying that DNS, TLS, routing, session state,
+queues/workers, PostgreSQL, Redis, and credentials are isolated from
+production. Do not register `app.easymod.tech`, `api.easymod.tech`, or
+`/app/channels/oauth-callback` for a TestApp.
 
 ## Dashboard Values Still Required
 

@@ -119,6 +119,47 @@ describe('meta-history-preview.service', () => {
         expect(JSON.stringify(result)).not.toContain('unknown-user');
     });
 
+    test('drops an ambiguous thread instead of assigning its label from the last message', async () => {
+        Customer.findAll.mockResolvedValue([
+            { channel_user_id: 'user-1', name: 'Known buyer' },
+            { channel_user_id: 'user-2', name: 'Another buyer' },
+        ]);
+        mockProvider.previewHistory.mockResolvedValue({
+            threads: [{
+                id: 'thread-mixed',
+                messages: [
+                    { id: 'message-a', from: { id: 'user-1' }, to: { id: 'page-1' }, message: 'A', created_time: '2026-12-01T09:58:00Z' },
+                    { id: 'message-b', from: { id: 'user-2' }, to: { id: 'page-1' }, message: 'B', created_time: '2026-12-01T09:59:00Z' },
+                ],
+            }],
+        });
+
+        const result = await service.previewHistory({ channel, shopId: 'shop-1' });
+
+        expect(result.partial).toBe(true);
+        expect(result.threads).toEqual([]);
+    });
+
+    test('rejects a provider reference explicitly typed as another Page', async () => {
+        mockProvider.previewHistory.mockResolvedValue({
+            threads: [{
+                id: 'thread-other-page',
+                messages: [{
+                    id: 'message-other-page',
+                    from: { id: 'page-2', type: 'page' },
+                    to: { id: 'page-1', type: 'page' },
+                    message: 'foreign page message',
+                    created_time: '2026-12-01T09:58:00Z',
+                }],
+            }],
+        });
+
+        const result = await service.previewHistory({ channel, shopId: 'shop-1' });
+
+        expect(result.threads).toEqual([]);
+        expect(JSON.stringify(result)).not.toContain('page-2');
+    });
+
     test('fails closed when the provider adapter is unavailable', async () => {
         mockProvider.previewHistory = undefined;
 

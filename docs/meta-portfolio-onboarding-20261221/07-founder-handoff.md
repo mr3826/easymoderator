@@ -20,17 +20,20 @@ Fill these from the isolated TestApp dashboard and record the retrieval time:
 Do not copy production App ID, App Secret, Page tokens, or real merchant assets
 into this packet.
 
-## 2. Exact Callback Values
+## 2. Isolated Callback Values
 
-Register these values in the isolated TestApp after confirming the host:
+Registration is **BLOCKED** until the dedicated non-production origins and
+handler ownership are verified. Never copy production hosts into TestApp
+settings.
 
-- OAuth redirect URI: `https://app.easymod.tech/channels/oauth-callback`
-- Isolated webhook callback URL: `https://api.easymod.tech/webhooks/meta`
+- OAuth redirect URI: `https://<ISOLATED_TESTAPP_WEB_HOST>/channels/oauth-callback`
+- Isolated webhook callback URL: `https://<ISOLATED_TESTAPP_API_HOST>/webhooks/meta`
 - Internal webhook route represented by that public URL: `/api/webhooks/meta`
 
-For a disposable local tunnel only, replace the public webhook host with the
-approved HTTPS tunnel and keep the `/api/webhooks/meta` path. Never register an
-HTTP callback or the obsolete `/app/channels/oauth-callback` path.
+For a disposable local tunnel only, replace the API host with
+`<ISOLATED_HTTPS_TUNNEL>` after verifying that it cannot route to production.
+Never register `app.easymod.tech`, `api.easymod.tech`, an HTTP callback, or the
+obsolete `/app/channels/oauth-callback` path for a TestApp.
 
 ## 3. Roles and Login Configuration
 

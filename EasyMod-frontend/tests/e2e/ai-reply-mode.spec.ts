@@ -180,6 +180,7 @@ function isKnownApiPath(path: string): boolean {
     '/api/templates',
     '/api/inbox/actions',
     '/api/channels/meta',
+    '/api/channels/meta/oauth/capabilities',
     '/api/audit',
     '/api/commercial/claims',
     '/api/commercial/billing-standing',
@@ -296,6 +297,9 @@ async function setupRoutes(page: Page, options: RouteOptions = {}): Promise<Rout
 
       if (path === '/api/csrf' && method === 'GET') {
         return route.fulfill(jsonResponse({ csrfToken: 'csrf-test' }));
+      }
+      if (path === '/api/channels/meta/oauth/capabilities' && method === 'GET') {
+        return route.fulfill(jsonResponse({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }));
       }
 
       if (path === '/api/auth/signin' && method === 'POST') {
