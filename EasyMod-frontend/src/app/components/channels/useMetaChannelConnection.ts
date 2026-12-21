@@ -364,10 +364,9 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     try {
       sessionStorage.removeItem("easymod_oauth_channel_id");
       sessionStorage.removeItem(OAUTH_PENDING_KEY);
-      const { redirectUrl } = await initiateMetaOAuth(
-        "facebook",
-        connectionPath === "portfolio" ? { connectionPath } : {},
-      );
+      const { redirectUrl } = connectionPath === "portfolio"
+        ? await initiateMetaOAuth("facebook", { connectionPath })
+        : await initiateMetaOAuth("facebook");
 
       try {
         const urlState = new URL(redirectUrl).searchParams.get("state");

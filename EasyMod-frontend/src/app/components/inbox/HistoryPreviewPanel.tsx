@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Clock3, EyeOff, Loader2 } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   getMetaCapabilities,
@@ -17,7 +17,7 @@ const formatPreviewTime = (value: string | null): string => {
     : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
 
-export function HistoryPreviewPanel() {
+function HistoryPreviewContent() {
   const { t } = useTranslation();
   const [selectedChannelId, setSelectedChannelId] = useState("");
   const [open, setOpen] = useState(false);
@@ -143,5 +143,17 @@ export function HistoryPreviewPanel() {
         </div>
       )}
     </section>
+  );
+}
+
+export function HistoryPreviewPanel() {
+  const [queryClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <HistoryPreviewContent />
+    </QueryClientProvider>
   );
 }
