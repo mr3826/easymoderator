@@ -328,6 +328,19 @@ describe('getPortfolioGrantSnapshot() — M02 portfolio grant gate', () => {
         expect(JSON.stringify(snapshot)).not.toContain('FAKE_USER_TOKEN_SENTINEL');
     });
 
+    test('portfolio grant probe receives the caller remaining-budget timeout', async () => {
+        axios.get.mockResolvedValueOnce(snapshotDebug({
+            scopes: [...THREE_PAGE_SCOPES, 'business_management'],
+        }));
+
+        await provider.getPortfolioGrantSnapshot({
+            userToken: 'FAKE_USER_TOKEN_SENTINEL',
+            timeoutMs: 1234,
+        });
+
+        expect(axios.get.mock.calls[0][1].timeout).toBe(1234);
+    });
+
     test('valid token WITHOUT business_management ⇒ VALID + not granted (zero business edges read)', async () => {
         axios.get.mockResolvedValueOnce(snapshotDebug({
             scopes: THREE_PAGE_SCOPES,

@@ -29,6 +29,7 @@ const {
 
 vi.mock('@/api/domains/meta-channels', () => ({
   listMetaChannels: mockListMetaChannels,
+  getMetaCapabilities: vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }),
   initiateMetaOAuth: vi.fn(),
   handleMetaOAuthCallback: mockHandleMetaOAuthCallback,
   connectMetaAsset: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock('@/api/domains/meta-channels', () => ({
   updateMetaChannelPurposeLabel: vi.fn(),
   getMetaChannelSettings: vi.fn().mockResolvedValue({}),
   updateMetaChannelSettings: vi.fn(),
-  channelQueryKeys: { list: () => ['channels'], settings: (id: string) => ['channel-settings', id] },
+  channelQueryKeys: { list: () => ['channels'], capabilities: () => ['channel-capabilities'], settings: (id: string) => ['channel-settings', id] },
 }));
 vi.mock('@/api/domains/shop', () => ({
   getShopAISettings: vi.fn().mockResolvedValue({

@@ -144,6 +144,16 @@ function metaError(err, context) {
     return appError;
 }
 
+function isTransientHistoryError(err) {
+    const status = Number(err?.response?.status);
+    const graphCode = Number(err?.response?.data?.error?.code);
+    return status === 429
+        || status >= 500
+        || err?.response?.data?.error?.is_transient === true
+        || [1, 2, 4, 17].includes(graphCode)
+        || ['ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET', 'ENOTFOUND'].includes(err?.code);
+}
+
 function isOptionalTasksFieldError(err) {
     const graphError = err?.response?.data?.error || {};
     const message = String(graphError.message || err?.message || '');
@@ -948,6 +958,77 @@ class MetaMessengerProvider extends ChannelProvider {
         }
 
         return { appScopedUserId, pageScopedIdentities };
+    }
+
+    /**
+     * Read-only history adapter. It deliberately returns provider identifiers
+     * only to the isolated history service; the HTTP DTO replaces them with
+     * per-response opaque keys before anything reaches a client.
+     */
+    async previewHistory({ channel, timeoutMs = 10_000, maxThreads = 10, maxMessages = 20 }) {
+        const pageId = channel?.meta_asset_id ? String(channel.meta_asset_id) : null;
+        const pageToken = channel?.page_access_token_ct;
+        if (!pageId || !pageToken) {
+            throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+        }
+
+        const deadline = Date.now() + Math.max(1, Number(timeoutMs) || 10_000);
+        const request = async (path, params) => {
+            let attempt = 0;
+            while (true) {
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) {
+                    throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+                }
+                try {
+                    return await axios.get(`${GRAPH_BASE}/${path}`, {
+                        params: {
+                            ...params,
+                            access_token: pageToken,
+                            appsecret_proof: appsecretProof(pageToken),
+                        },
+                        timeout: Math.max(1, remaining),
+                    });
+                } catch (err) {
+                    if (attempt === 0 && isTransientHistoryError(err) && deadline - Date.now() > 0) {
+                        attempt += 1;
+                        continue;
+                    }
+                    throw err;
+                }
+            }
+        };
+
+        try {
+            const conversations = await request(`${encodeURIComponent(pageId)}/conversations`, {
+                fields: 'id,updated_time',
+                limit: maxThreads,
+            });
+            const conversationRows = Array.isArray(conversations.data?.data)
+                ? conversations.data.data.slice(0, maxThreads)
+                : [];
+            const threads = [];
+            for (const conversation of conversationRows) {
+                if (!conversation?.id) continue;
+                const messages = await request(`${encodeURIComponent(String(conversation.id))}/messages`, {
+                    fields: 'id,from,to,message,created_time',
+                    limit: maxMessages,
+                });
+                threads.push({
+                    id: String(conversation.id),
+                    updated_time: conversation.updated_time || null,
+                    messages: Array.isArray(messages.data?.data) ? messages.data.data.slice(0, maxMessages) : [],
+                    hasMore: Boolean(messages.data?.paging?.next),
+                });
+            }
+            return {
+                threads,
+                hasMoreThreads: Boolean(conversations.data?.paging?.next),
+            };
+        } catch (err) {
+            if (err?.code === 'HISTORY_PREVIEW_UNAVAILABLE') throw err;
+            throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+        }
     }
 
     async refreshAssetToken({ channel }) {

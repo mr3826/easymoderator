@@ -63,6 +63,7 @@ export default function ChannelConnectionManager({ embedded = false }: { embedde
     handleTestPipeline,
     handleDisconnect,
     handleReconnect,
+    portfolioDiscoveryEnabled,
     consentByChannelId,
     expandedConsentChannelId,
     setExpandedConsentChannelId,
@@ -156,19 +157,31 @@ export default function ChannelConnectionManager({ embedded = false }: { embedde
 
       {!isLoading && !loadError && !activeOAuth && (
         <div className="space-y-3">
-          <button
-            onClick={handleConnect}
-            className={`w-full min-h-11 rounded-xl border-2 border-em-violet-300 bg-em-violet-50 hover:bg-em-violet-100 p-4 flex items-center justify-center gap-3 transition-colors ${FOCUS_RING}`}
-          >
-            <div className="w-7 h-7 rounded-full bg-em-bg-surface border-2 border-em-violet-300 flex items-center justify-center">
-              <MessageSquare className="w-3.5 h-3.5" style={{ color: FB_BRAND }} />
-            </div>
-            <span className="font-semibold text-em-text-primary text-sm">
-              {channels.length === 0
-                ? t("channels.connectCard.title")
-                : t("channels.connectCard.addAnother")}
-            </span>
-          </button>
+          <div className={portfolioDiscoveryEnabled ? "grid gap-2 sm:grid-cols-2" : undefined}>
+            <button
+              onClick={() => handleConnect("ordinary")}
+              className={`w-full min-h-11 rounded-xl border-2 border-em-violet-300 bg-em-violet-50 hover:bg-em-violet-100 p-4 flex items-center justify-center gap-3 transition-colors ${FOCUS_RING}`}
+            >
+              <div className="w-7 h-7 rounded-full bg-em-bg-surface border-2 border-em-violet-300 flex items-center justify-center">
+                <MessageSquare className="w-3.5 h-3.5" style={{ color: FB_BRAND }} />
+              </div>
+              <span className="font-semibold text-em-text-primary text-sm">
+                {channels.length === 0
+                  ? t("channels.connectCard.title")
+                  : t("channels.connectCard.addAnother")}
+              </span>
+            </button>
+            {portfolioDiscoveryEnabled && (
+              <button
+                onClick={() => handleConnect("portfolio")}
+                className={`w-full min-h-11 rounded-xl border border-em-border bg-em-bg-surface hover:bg-em-bg-muted p-4 flex items-center justify-center gap-3 transition-colors ${FOCUS_RING}`}
+              >
+                <span className="font-semibold text-em-text-primary text-sm">
+                  {t("channels.connectCard.findPortfolioPages")}
+                </span>
+              </button>
+            )}
+          </div>
 
           <button
             onClick={() => setPermissionsExpanded((v) => !v)}

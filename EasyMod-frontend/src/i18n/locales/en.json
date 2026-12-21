@@ -355,9 +355,14 @@
     },
     "connectCard": {
       "addAnother": "Add another Facebook Page",
+      "allPortfolioPages": "All discovered Pages",
+      "businessPortfolio": "Business Portfolio",
       "connectCount": "Connect ({{count}})",
+      "findPortfolioPages": "Find Pages in a Business Portfolio",
       "loginPopup": "Continue in the Facebook window that opened...",
+      "pageVerificationFailed": "We could not verify access for this Page",
       "pageTaskRequired": "Messaging and Page management access are required on this Page",
+      "portfolioPartial": "Some portfolio Pages could not be verified. Only verified Pages can be connected.",
       "reconnectHint": "Sign in to Facebook again to renew this Page’s access. Only this Page can be chosen.",
       "selectPagesHint": "Select the Pages you want to connect (one or more)",
       "title": "Connect Facebook Page"
@@ -1949,6 +1954,19 @@
       }
     },
     "active": "{{count}} active",
+    "historyPreview": {
+      "channel": "Connected Page",
+      "description": "Read a small, read-only sample of earlier Messenger conversations without changing the live inbox.",
+      "empty": "No text messages were available for this preview.",
+      "hide": "Hide preview",
+      "loading": "Loading earlier conversations...",
+      "noPages": "No connected Pages",
+      "open": "Open preview",
+      "partial": "Preview is partial",
+      "readOnly": "Read-only preview. Nothing here can send or reply.",
+      "title": "Earlier conversation preview",
+      "unavailable": "Earlier conversations are temporarily unavailable."
+    },
     "agentBanner": "You're replying yourself — AI is paused for this conversation.",
     "agentHandling": "You're replying",
     "aiActive": "AI is replying",

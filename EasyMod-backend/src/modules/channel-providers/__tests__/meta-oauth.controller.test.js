@@ -19,7 +19,13 @@ jest.mock('src/modules/channel-providers/meta-oauth.service', () => ({
     connectPage: jest.fn(),
 }));
 
+jest.mock('src/modules/channel-providers/meta-portfolio-discovery.service', () => ({
+    isPortfolioDiscoveryAvailable: jest.fn(),
+    isHistoryPreviewGateEnabled: jest.fn(),
+}));
+
 const oauthService = require('src/modules/channel-providers/meta-oauth.service');
+const portfolioDiscovery = require('src/modules/channel-providers/meta-portfolio-discovery.service');
 const controller = require('src/modules/channel-providers/meta-oauth.controller');
 const { serializeChannel } = require('../meta-channel.serializer');
 
@@ -33,6 +39,60 @@ function mkRes() {
 beforeEach(() => jest.clearAllMocks());
 
 describe('meta-oauth.controller', () => {
+    describe('capabilities', () => {
+        test('returns effective flags and never exposes the raw portfolio configuration', async () => {
+            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockReturnValue({
+                available: false,
+                reason: 'PORTFOLIO_CONFIG_UNAVAILABLE',
+            });
+            portfolioDiscovery.isHistoryPreviewGateEnabled.mockReturnValue(true);
+            const res = mkRes();
+            const next = jest.fn();
+
+            await controller.capabilities({}, res, next);
+
+            expect(res.json).toHaveBeenCalledWith({
+                success: true,
+                data: {
+                    portfolioDiscoveryEnabled: false,
+                    portfolioReason: 'PORTFOLIO_CONFIG_UNAVAILABLE',
+                    historyPreviewEnabled: true,
+                },
+            });
+            expect(JSON.stringify(res.json.mock.calls[0][0])).not.toContain('654321');
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        test('returns null portfolioReason when the portfolio gate is off', async () => {
+            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockReturnValue({ available: false, reason: null });
+            portfolioDiscovery.isHistoryPreviewGateEnabled.mockReturnValue(false);
+            const res = mkRes();
+
+            await controller.capabilities({}, res, jest.fn());
+
+            expect(res.json).toHaveBeenCalledWith({
+                success: true,
+                data: {
+                    portfolioDiscoveryEnabled: false,
+                    portfolioReason: null,
+                    historyPreviewEnabled: false,
+                },
+            });
+        });
+
+        test('forwards unexpected configuration failures to next()', async () => {
+            const err = new Error('configuration unavailable');
+            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockImplementation(() => { throw err; });
+            const res = mkRes();
+            const next = jest.fn();
+
+            await controller.capabilities({}, res, next);
+
+            expect(next).toHaveBeenCalledWith(err);
+            expect(res.json).not.toHaveBeenCalled();
+        });
+    });
+
     describe('initiate', () => {
         test('forwards (userId, shopId, platform) and returns redirectUrl/state', async () => {
             oauthService.initiateOAuth.mockResolvedValue({ redirectUrl: 'https://x', state: 'st' });

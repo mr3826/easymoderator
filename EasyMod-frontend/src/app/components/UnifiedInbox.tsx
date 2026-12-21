@@ -44,6 +44,7 @@ import {
 import { formatRelative } from "./customers/customerDisplay";
 import { EmButton } from "./dashboard/EmButton";
 import { useDialogFocus } from "./inbox/useDialogFocus";
+import { HistoryPreviewPanel } from "./inbox/HistoryPreviewPanel";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -1785,6 +1786,8 @@ export default function UnifiedInbox() {
           }
         />
       </div>
+
+      <HistoryPreviewPanel />
 
       {/* Offline banner */}
       {!sseConnected && (

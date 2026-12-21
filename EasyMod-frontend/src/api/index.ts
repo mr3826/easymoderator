@@ -52,6 +52,8 @@ import * as orderDomain from './domains/order';
 import * as customerDomain from './domains/customer';
 import {
   listMetaChannels,
+  getMetaCapabilities,
+  getMetaHistoryPreview,
   initiateMetaOAuth,
   handleMetaOAuthCallback,
   connectMetaAsset,
@@ -157,6 +159,8 @@ export const apiClient = {
 
   // Meta channel methods (Phase 5 — canonical)
   listMetaChannels,
+  getMetaCapabilities,
+  getMetaHistoryPreview,
   initiateMetaOAuth,
   handleMetaOAuthCallback,
   connectMetaAsset,

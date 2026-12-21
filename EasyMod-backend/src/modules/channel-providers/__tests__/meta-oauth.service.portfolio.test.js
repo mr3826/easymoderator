@@ -262,6 +262,9 @@ describe('handleCallback — discovery wiring and sanitized retention', () => {
         const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
 
         expect(mockGetPortfolioGrantSnapshot).toHaveBeenCalledWith(expect.objectContaining({ userToken: USER_TOKEN }));
+        const grantProbeOptions = mockGetPortfolioGrantSnapshot.mock.calls[0][0];
+        expect(grantProbeOptions.timeoutMs).toBeGreaterThan(0);
+        expect(grantProbeOptions.timeoutMs).toBeLessThanOrEqual(10_000);
         expect(mockDiscoverPortfolioPages).toHaveBeenCalledWith(USER_TOKEN, expect.objectContaining({
             grantSnapshot: VALID_SNAPSHOT,
         }));

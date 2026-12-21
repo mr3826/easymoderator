@@ -116,8 +116,10 @@ const PORTFOLIO_RETRY_BACKOFF_MS = 250;
 const NUMERIC_ID_PATTERN = /^\d{1,32}$/;
 
 // Same token-invalid classification as the strict probe in
-// MetaPortfolioMessengerProvider — a revoked/expired token is DENIED
-// fail-closed, never retried as transient.
+// MetaPortfolioMessengerProvider — a revoked/expired token fails closed as
+// UNAVAILABLE/PORTFOLIO_READ_FAILED (§5.2.1: DENIED/PERMISSION_MISSING is
+// reserved for a VALID token whose scopes lack business_management), and is
+// never retried as transient.
 const TOKEN_INVALID_CODES = new Set([190, 463]);
 const TOKEN_INVALID_SUBCODES = new Set([458, 460, 462, 463, 464, 467]);
 const NETWORK_ERROR_CODES = new Set([
@@ -609,8 +611,8 @@ async function discoverPortfolioPages(userToken, options = {}) {
  * connectable, or carries PRESENT task evidence (including an explicit
  * rejection), is skipped (preservePageTaskEvidence doctrine).
  *
- * @returns {Promise<{ assets: object[], attempted: number, succeeded: number,
- *   failed: number, skipped: number, budgetExhausted: boolean }>}
+ * @returns {Promise<{ assets: object[], unconnectable: object[], attempted: number,
+ *   succeeded: number, failed: number, skipped: number, budgetExhausted: boolean }>}
  */
 async function hydratePortfolioOwnedPages(options = {}) {
     const {
@@ -624,7 +626,15 @@ async function hydratePortfolioOwnedPages(options = {}) {
         deadlineMs = null,
         now = Date.now,
     } = options;
-    const result = { assets: [], attempted: 0, succeeded: 0, failed: 0, skipped: 0, budgetExhausted: false };
+    const result = {
+        assets: [],
+        unconnectable: [],
+        attempted: 0,
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        budgetExhausted: false,
+    };
     if (!provider || typeof provider.hydrateStrictGrantedPage !== 'function') return result;
 
     const deadline = Number.isFinite(deadlineMs) ? deadlineMs : now() + PORTFOLIO_ELAPSED_BUDGET_MS;
@@ -639,6 +649,12 @@ async function hydratePortfolioOwnedPages(options = {}) {
             .map((page) => (page && page.id !== null && page.id !== undefined ? String(page.id) : null))
             .filter((id) => id !== null && NUMERIC_ID_PATTERN.test(id)),
     )];
+    const candidateNames = new Map(
+        (Array.isArray(businesses) ? businesses : [])
+            .flatMap((business) => (Array.isArray(business?.pages) ? business.pages : []))
+            .filter((page) => page && page.id !== null && page.id !== undefined)
+            .map((page) => [String(page.id), typeof page.name === 'string' ? page.name : '']),
+    );
 
     const candidates = [];
     for (const pageId of uniqueIds) {
@@ -673,9 +689,33 @@ async function hydratePortfolioOwnedPages(options = {}) {
                 asset = null;
             }
             if (asset && String(asset.id) === pageId) {
-                result.assets.push({ ...asset, source: 'PORTFOLIO_DISCOVERY' });
-                result.succeeded += 1;
+                if (asset.connectable === true) {
+                    result.assets.push({ ...asset, source: 'PORTFOLIO_DISCOVERY' });
+                    result.succeeded += 1;
+                } else {
+                    result.unconnectable.push({
+                        ...asset,
+                        id: pageId,
+                        name: typeof asset.name === 'string' ? asset.name : (candidateNames.get(pageId) || ''),
+                        connectable: false,
+                        reason: typeof asset.reason === 'string' ? asset.reason : 'AUTHORIZED_PAGE_HYDRATION_FAILED',
+                        source: 'PORTFOLIO_DISCOVERY',
+                    });
+                    result.failed += 1;
+                }
             } else {
+                result.unconnectable.push({
+                    id: pageId,
+                    name: candidateNames.get(pageId) || '',
+                    category: null,
+                    pictureUrl: null,
+                    tasks: [],
+                    connectable: false,
+                    reason: 'AUTHORIZED_PAGE_HYDRATION_FAILED',
+                    eligibilitySource: 'GRANULAR_PERMISSIONS',
+                    taskAvailability: 'UNAVAILABLE',
+                    source: 'PORTFOLIO_DISCOVERY',
+                });
                 result.failed += 1;
             }
         }

@@ -12,8 +12,35 @@
 const oauthService = require('./meta-oauth.service');
 const { createLogger } = require('../../utils/structured-logger');
 const { serializeChannel } = require('./meta-channel.serializer');
+const {
+    isPortfolioDiscoveryAvailable,
+    isHistoryPreviewGateEnabled,
+} = require('./meta-portfolio-discovery.service');
 
 const logger = createLogger('MetaOAuthController');
+
+/**
+ * GET /api/channels/meta/oauth/capabilities
+ *
+ * Returns only effective, server-derived feature flags. The portfolio Login
+ * configuration value is intentionally never exposed; gate-on/config-invalid
+ * is represented by the sanitized whitelist reason instead.
+ */
+exports.capabilities = async (_req, res, next) => {
+    try {
+        const portfolio = isPortfolioDiscoveryAvailable();
+        res.json({
+            success: true,
+            data: {
+                portfolioDiscoveryEnabled: portfolio.available === true,
+                portfolioReason: portfolio.reason || null,
+                historyPreviewEnabled: isHistoryPreviewGateEnabled() === true,
+            },
+        });
+    } catch (err) {
+        next(err);
+    }
+};
 
 /**
  * POST /api/channels/meta/oauth/initiate

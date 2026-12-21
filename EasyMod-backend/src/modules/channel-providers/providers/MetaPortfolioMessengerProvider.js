@@ -30,6 +30,10 @@ const {
     createGrant,
     debugTokenValidation,
 } = require('../meta-page-grants');
+// §5.2 portfolio-pass elapsed budget — the grant probe is part of that pass
+// and must never outlive it. Single source of truth (no cycle: the discovery
+// service requires no provider).
+const { PORTFOLIO_ELAPSED_BUDGET_MS } = require('../meta-portfolio-discovery.service');
 const PAGE_TASK_AVAILABILITY = Object.freeze({ PRESENT: 'PRESENT', UNAVAILABLE: 'UNAVAILABLE' });
 
 const logger = createLogger('MetaPortfolioMessengerProvider');
@@ -169,20 +173,30 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
      * fail-closed classification as getStrictGrantedPageIds; never throws and
      * never returns raw Graph data.
      *
-     * tokenStatus:
-     *   VALID   — is_valid:true AND app_id matches THIS app (debugTokenValidation)
+     * tokenStatus (downstream §5.2.1 mapping):
+     *   VALID   — is_valid:true AND app_id matches THIS app (debugTokenValidation);
+     *             VALID without business_management ⇒ DENIED/PERMISSION_MISSING
      *   INVALID — proven dead: HTTP-200 is_valid:false, or Graph 190/463 /
-     *             token-invalid subcodes on the throw path (DENIED fail-closed)
+     *             token-invalid subcodes on the throw path (⇒ UNAVAILABLE/READ_FAILED)
      *   UNKNOWN — technical failure / app-id mismatch: the grant is not
      *             provable, so the caller must fail closed without guessing
+     *             (⇒ UNAVAILABLE/READ_FAILED)
+     *
+     * The probe is part of the bounded portfolio pass (§5.2): it always carries
+     * a request timeout — the caller's remaining shared budget, defaulting to
+     * the full PORTFOLIO_ELAPSED_BUDGET_MS — so a hung debug_token connection
+     * can never stall the merchant's callback.
      *
      * @returns {Promise<{ tokenStatus: 'VALID'|'INVALID'|'UNKNOWN',
      *   businessManagementGranted: boolean, strictPageGrant: object }>}
      */
-    async getPortfolioGrantSnapshot({ userToken, diagnostics = null }) {
+    async getPortfolioGrantSnapshot({ userToken, diagnostics = null, timeoutMs = PORTFOLIO_ELAPSED_BUDGET_MS }) {
         const appId = config.metaAppId || process.env.META_APP_ID;
         const appSecret = config.metaAppSecret || process.env.META_APP_SECRET;
         const appAccessToken = `${appId}|${appSecret}`;
+        const probeTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0
+            ? timeoutMs
+            : PORTFOLIO_ELAPSED_BUDGET_MS;
         const invalid = (reason) => ({
             tokenStatus: 'INVALID',
             businessManagementGranted: false,
@@ -201,6 +215,7 @@ class MetaPortfolioMessengerProvider extends MetaMessengerProvider {
                     access_token: appAccessToken,
                     appsecret_proof: appsecretProof(appAccessToken),
                 },
+                timeout: probeTimeoutMs,
             });
             const debugData = response.data?.data || {};
             // Same F3 shape as getStrictGrantedPageIds: a revoked/expired input

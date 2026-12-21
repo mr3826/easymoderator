@@ -773,6 +773,14 @@ describe('hydratePortfolioOwnedPages — reuse of the existing minimal-hydration
         });
 
         expect(result.assets).toEqual([]);
+        expect(result.unconnectable).toEqual(expect.arrayContaining([
+            expect.objectContaining({
+                id: '333333',
+                connectable: false,
+                reason: 'AUTHORIZED_PAGE_HYDRATION_FAILED',
+                source: 'PORTFOLIO_DISCOVERY',
+            }),
+        ]));
         expect(result.failed).toBe(2);
         expect(Object.keys(pageCredentials)).toHaveLength(0);
     });

@@ -189,7 +189,16 @@ async function runPortfolioDiscovery({ provider, userToken, pages, pageCredentia
             );
         }
 
-        const grantSnapshot = await provider.getPortfolioGrantSnapshot({ userToken, diagnostics });
+        // One shared elapsed budget for the WHOLE portfolio pass (§5.2 ≤10s):
+        // established BEFORE the grant probe so the probe, the discovery reads
+        // and credential hydration all inherit the same deadline — a hung
+        // debug_token connection can never stall the callback past the budget.
+        const deadlineMs = Date.now() + PORTFOLIO_ELAPSED_BUDGET_MS;
+        const grantSnapshot = await provider.getPortfolioGrantSnapshot({
+            userToken,
+            diagnostics,
+            timeoutMs: Math.max(1, deadlineMs - Date.now()),
+        });
         if (grantSnapshot?.tokenStatus === 'VALID' && grantSnapshot.businessManagementGranted !== true) {
             // §5.2.1 DENIED row: consented path but business_management is
             // absent from the debug_token scopes of a VALID token. Zero
@@ -210,8 +219,7 @@ async function runPortfolioDiscovery({ provider, userToken, pages, pageCredentia
             );
         }
 
-        // One shared elapsed budget for reads + credential hydration.
-        const deadlineMs = Date.now() + PORTFOLIO_ELAPSED_BUDGET_MS;
+        // Discovery reads + hydration inherit the remaining shared budget.
         const result = await discoverPortfolioPages(userToken, { grantSnapshot, diagnostics, deadlineMs });
         const discovery = sanitizePortfolioDiscovery(result);
         if (discovery.status === PORTFOLIO_DISCOVERY_STATUS.DENIED
@@ -229,7 +237,10 @@ async function runPortfolioDiscovery({ provider, userToken, pages, pageCredentia
             diagnostics,
             deadlineMs,
         });
-        const finalPages = mergePortfolioPages(pages, sanitizeManagedAssets(hydration.assets));
+        const finalPages = mergePortfolioPages(
+            pages,
+            sanitizeManagedAssets([...(hydration.assets || []), ...(hydration.unconnectable || [])]),
+        );
         const finalDiscovery = hydration.budgetExhausted
             && discovery.status === PORTFOLIO_DISCOVERY_STATUS.COMPLETE
             ? {

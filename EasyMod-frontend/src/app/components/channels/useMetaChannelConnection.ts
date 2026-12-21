@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   listMetaChannels,
+  getMetaCapabilities,
   initiateMetaOAuth,
   handleMetaOAuthCallback,
   connectMetaAsset,
@@ -24,6 +25,9 @@ import {
   updateMetaChannelPurposeLabel,
   channelQueryKeys,
   type MetaChannel,
+  type MetaCapabilities,
+  type MetaConnectionPath,
+  type MetaOAuthCallbackResult,
   type MetaOAuthAsset,
   type MetaChannelConsentSummary,
 } from "@/api/domains/meta-channels";
@@ -49,6 +53,8 @@ export interface ActiveOAuth {
   discoveryReason?: string | null;
   /** Correlation id safe to surface to the merchant for support. */
   supportRef?: string | null;
+  portfolios?: MetaOAuthCallbackResult["portfolios"];
+  portfolioDiscovery?: MetaOAuthCallbackResult["portfolioDiscovery"];
 }
 
 /** postMessage / BroadcastChannel payload from the OAuth callback page. */
@@ -69,7 +75,9 @@ export interface UseMetaChannelConnectionResult {
   availablePages: MetaOAuthAsset[];
   selectedPageIds: Set<string>;
   isConnectingPage: boolean;
-  handleConnect: () => Promise<void>;
+  handleConnect: (connectionPath?: MetaConnectionPath) => Promise<void>;
+  portfolioDiscoveryEnabled: boolean;
+  historyPreviewEnabled: boolean;
   handleCancelOAuth: () => void;
   handleRetryOAuthAssetLookup: () => void;
   togglePageSelection: (pageId: string) => void;
@@ -146,6 +154,26 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       )
     : null;
 
+  // Capabilities are server-derived and fail closed while loading or when the
+  // endpoint is unavailable. The fallback keeps legacy test doubles and older
+  // clients safe without exposing a new control.
+  const capabilitiesQueryKey = typeof channelQueryKeys.capabilities === "function"
+    ? channelQueryKeys.capabilities()
+    : (["channel-capabilities"] as const);
+  const capabilitiesQueryFn = typeof getMetaCapabilities === "function"
+    ? getMetaCapabilities
+    : async (): Promise<MetaCapabilities> => ({
+        portfolioDiscoveryEnabled: false,
+        portfolioReason: null,
+        historyPreviewEnabled: false,
+      });
+  const capabilitiesQuery = useQuery({
+    queryKey: capabilitiesQueryKey,
+    queryFn: capabilitiesQueryFn,
+  });
+  const portfolioDiscoveryEnabled = capabilitiesQuery.data?.portfolioDiscoveryEnabled === true;
+  const historyPreviewEnabled = capabilitiesQuery.data?.historyPreviewEnabled === true;
+
   const [activeOAuth, setActiveOAuth] = useState<ActiveOAuth | null>(null);
   const [availablePages, setAvailablePages] = useState<MetaOAuthAsset[]>([]);
   const [selectedPageIds, setSelectedPageIds] = useState<Set<string>>(new Set());
@@ -165,6 +193,39 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
   const [loadingConsentId, setLoadingConsentId] = useState<string | null>(null);
   const [permissionsExpanded, setPermissionsExpanded] = useState(false);
   const [savingLabelId, setSavingLabelId] = useState<string | null>(null);
+
+  const mergeAssetsById = (pages: MetaOAuthAsset[]): MetaOAuthAsset[] => {
+    const byId = new Map<string, MetaOAuthAsset>();
+    for (const page of pages) {
+      const existing = byId.get(page.id);
+      if (!existing || (page.connectable && !existing.connectable)) byId.set(page.id, page);
+    }
+    return [...byId.values()];
+  };
+
+  const applyOAuthCallbackResult = (
+    result: MetaOAuthCallbackResult,
+    reconnectChannelId?: string,
+    reconnectAssetFallback?: string | null,
+  ) => {
+    const pages = mergeAssetsById(result.pages ?? []);
+    const reconnectAssetId = result.reconnectAssetId || reconnectAssetFallback || null;
+    const reconnectPage = reconnectAssetId
+      ? pages.find((page) => page.id === reconnectAssetId)
+      : undefined;
+    setAvailablePages(pages);
+    setSelectedPageIds(reconnectPage ? new Set([reconnectPage.id]) : new Set());
+    setTempToken(result.tempToken);
+    setActiveOAuth({
+      step: "page-select",
+      reconnectChannelId,
+      reconnectAssetId,
+      discoveryReason: result.discoveryReason ?? null,
+      supportRef: result.supportRef ?? null,
+      portfolios: result.portfolios ?? [],
+      portfolioDiscovery: result.portfolioDiscovery,
+    });
+  };
 
   const handleSavePurposeLabel = async (
     channelId: string,
@@ -254,24 +315,11 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
       return;
     }
 
-    oauthInProgressRef.current = true;
-    setActiveOAuth({ step: "connecting", reconnectChannelId: channelId });
-    handleMetaOAuthCallback(code, state)
+      oauthInProgressRef.current = true;
+      setActiveOAuth({ step: "connecting", reconnectChannelId: channelId });
+      handleMetaOAuthCallback(code, state)
       .then((result) => {
-        setAvailablePages(result.pages);
-        const reconnectAssetId = result.reconnectAssetId || null;
-        const reconnectPage = reconnectAssetId
-          ? result.pages.find((page) => page.id === reconnectAssetId)
-          : undefined;
-        setSelectedPageIds(reconnectPage ? new Set([reconnectPage.id]) : new Set());
-        setTempToken(result.tempToken);
-        setActiveOAuth({
-          step: "page-select",
-          reconnectChannelId: channelId,
-          reconnectAssetId,
-          discoveryReason: result.discoveryReason ?? null,
-          supportRef: result.supportRef ?? null,
-        });
+        applyOAuthCallbackResult(result, channelId);
       })
       .catch((err) => {
         reportConnectError("OAuth callback", err);
@@ -302,7 +350,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
 
   // Single Facebook connect flow — one popup, then a multi-select page picker so
   // the merchant can connect one OR several Facebook Pages at once.
-  const handleConnect = async () => {
+  const handleConnect = async (connectionPath: MetaConnectionPath = "ordinary") => {
     if (oauthInProgressRef.current) {
       toast.error(t("channels.errors.oauthInProgress"));
       return;
@@ -316,7 +364,10 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     try {
       sessionStorage.removeItem("easymod_oauth_channel_id");
       sessionStorage.removeItem(OAUTH_PENDING_KEY);
-      const { redirectUrl } = await initiateMetaOAuth("facebook");
+      const { redirectUrl } = await initiateMetaOAuth(
+        "facebook",
+        connectionPath === "portfolio" ? { connectionPath } : {},
+      );
 
       try {
         const urlState = new URL(redirectUrl).searchParams.get("state");
@@ -379,14 +430,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
 
           handleMetaOAuthCallback(data.code, data.state)
             .then((result) => {
-              setAvailablePages(result.pages);
-              setSelectedPageIds(new Set());
-              setTempToken(result.tempToken);
-              setActiveOAuth({
-                step: "page-select",
-                discoveryReason: result.discoveryReason ?? null,
-                supportRef: result.supportRef ?? null,
-              });
+              applyOAuthCallbackResult(result);
             })
             .catch((err) => {
               reportConnectError("OAuth callback", err);
@@ -629,18 +673,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
 
           handleMetaOAuthCallback(data.code, data.state)
             .then((result) => {
-              setAvailablePages(result.pages);
-              const reconnectAssetId = result.reconnectAssetId || channel.metaAssetId;
-              const reconnectPage = result.pages.find((page) => page.id === reconnectAssetId);
-              setSelectedPageIds(reconnectPage ? new Set([reconnectPage.id]) : new Set());
-              setTempToken(result.tempToken);
-              setActiveOAuth({
-                step: "page-select",
-                reconnectChannelId,
-                reconnectAssetId,
-                discoveryReason: result.discoveryReason ?? null,
-                supportRef: result.supportRef ?? null,
-              });
+              applyOAuthCallbackResult(result, reconnectChannelId, channel.metaAssetId);
             })
             .catch((err) => {
               reportConnectError("OAuth callback", err);
@@ -705,6 +738,8 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     selectedPageIds,
     isConnectingPage,
     handleConnect,
+    portfolioDiscoveryEnabled,
+    historyPreviewEnabled,
     handleCancelOAuth,
     handleRetryOAuthAssetLookup,
     togglePageSelection,
