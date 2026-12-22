@@ -4,9 +4,9 @@
   "evidenceSource": "live",
   "label": "",
   "declaredVerdict": "META_REVIEW_BLOCKED",
-  "checkedAt": "2026-12-22T22:39:00.000Z",
-  "expiresAt": "2026-12-29T22:39:00.000Z",
-  "testedSha": "dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9",
+  "checkedAt": "2026-12-22T23:45:00.000Z",
+  "expiresAt": "2026-12-30T23:45:00.000Z",
+  "testedSha": "b443c05838283e4f68e1d655c8383cf13c966ac5",
   "submissionApp": {
     "alias": "saas-easymod",
     "parentAppAlias": "saas-easymod",
@@ -165,7 +165,7 @@
     "unresolvedFindings": 0,
     "noUiDiff": true,
     "reviewedSha": null,
-    "note": "PRs #442/#443/#444 open at snapshot; #437 finding fix in #442; CI pending/resolving. See 07-verification.md."
+    "note": "Engineering PRs #442/#443/#444/#445/#446 are merged on main b443c058 with required CI green (packet freshness update in follow-up docs PR). No accessible reviewer build/deployment exists for the portfolio flow, so review-candidate CI is NOT VERIFIED. See 07-verification.md."
   },
   "evidence": {
     "privateVerificationProcess": "not-approved",

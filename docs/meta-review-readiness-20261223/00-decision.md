@@ -1,8 +1,8 @@
 # M03 Meta permission submission readiness — decision
 
-**Checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka
-**Packet freshness:** evidence valid through **2026-12-29 22:30 UTC** (recheck all time-sensitive Meta requirements immediately before founder submission)
-**Main baseline inspected:** `dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9` (origin/main fetched 2026-12-22)
+**Checked:** 2026-12-22 23:45 UTC / 2026-12-23 05:45 Asia/Dhaka (initial inspection 22:39 UTC / 04:39 Dhaka)
+**Packet freshness:** evidence valid through **2026-12-30 23:45 UTC** (recheck all time-sensitive Meta requirements immediately before founder submission)
+**Main baseline inspected:** `dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9`; merged M03 state at final verification: `b443c05838283e4f68e1d655c8383cf13c966ac5`
 **Public backend from prior snapshot (not re-verified live):** `456faeb6` with 92 migrations
 
 ## Overall verdict
@@ -40,11 +40,12 @@ This is not a conditional GO. Meta alone approves permissions.
 
 ## Current completion state
 
-- **Engineering PRs (open at snapshot):**
-  - [#442](https://github.com/mr3826/easymoderator/pull/442) — #437 trailing-dot hostname fix + bounded live verifier + Redis DB binding plumbing. Head `9fd6850b`. CI rerun pending after test env fix; Security Scan waits on #444.
-  - [#443](https://github.com/mr3826/easymoderator/pull/443) — T-04 mapping, malformed-200 handling, history caps, M2-06 controls, T-05/T-11 tests. Head `777115d4`. CI running; needs main update after #444.
-  - [#444](https://github.com/mr3826/easymoderator/pull/444) — narrow axios 1.23.0 high-advisory patch required for Security Scan. Head `ec9f971e`. CI running.
-  - This docs/checker PR — packet + deterministic `meta-review-readiness.js`; tests included.
+- **Engineering PRs (all required checks green; merged):**
+  - [#444](https://github.com/mr3826/easymoderator/pull/444) — narrow axios 1.23.0 high-advisory patch required for Security Scan; merged as `602789ae7905151cce707cfb3df3e79ac0aa15da`.
+  - [#443](https://github.com/mr3826/easymoderator/pull/443) — T-04 mapping, malformed-200 handling, history caps, M2-06 controls, T-05/T-11 tests; merged as `736386bb66e348fe1f7f5519207a419307406fbb`.
+  - [#442](https://github.com/mr3826/easymoderator/pull/442) — #437 trailing-dot hostname fix + bounded live verifier + Redis DB binding plumbing; merged as `a66fa1cc284c5bb59f67251c9b82a8df08ef040f`; #437 finding reply posted at [discussion r5025327022](https://github.com/mr3826/easymoderator/pull/437#discussion_r5025327022).
+  - [#445](https://github.com/mr3826/easymoderator/pull/445) — this packet + deterministic `meta-review-readiness.js`; merged as `5928d38a53e94a3364876c11ba8c3cc0c84accfc`.
+  - [#446](https://github.com/mr3826/easymoderator/pull/446) — separate secondary P1 Bangla product-switch fix (not part of the Meta review candidate); merged as `b443c05838283e4f68e1d655c8383cf13c966ac5`.
 - **Dashboard draft:** not inspected; treat as **incomplete/unpopulated**. No attestation, transfer or submission was performed. **Submission by this agent: NO.**
 - **Founder UAT:** DEFERRED. **PILOT_GO:** RESERVED FOR FOUNDER. **Meta approval for new permissions:** not requested — observed status: N/A / none.
 

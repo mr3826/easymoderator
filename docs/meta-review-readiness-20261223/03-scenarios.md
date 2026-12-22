@@ -1,12 +1,13 @@
 # 03 — Scenario matrix T-01..T-11 + M2-06 (synthetic vs live)
 
-**Checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka
+**Checked:** 2026-12-22 23:45 UTC / 2026-12-23 05:45 Asia/Dhaka
 **Live column rule:** no live providers, TestApp hosts, parent app calls or recordings existed in this session. Every live row is **NOT RUN** and requires the founder/operator steps in `00-decision.md`. Values below are **synthetic CI/local Jest evidence only** — not Meta proof.
 
-**Evidence source SHAs (snapshot):**
-- Main: `dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9`
-- PR [#442](https://github.com/mr3826/easymoderator/pull/442) (isolation/verifier/Redis bindings): `9fd6850b4e81382d694f42ac356babdd06d2add5`
-- PR [#443](https://github.com/mr3826/easymoderator/pull/443) (provider contracts/M2-06 controls): `777115d40a59c0c33d2615225f53eae0cc624e80`
+**Evidence source SHAs (merged):**
+- Baseline main before M03: `dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9`
+- PR [#443](https://github.com/mr3826/easymoderator/pull/443) (provider contracts/M2-06 controls): merge commit `736386bb66e348fe1f7f5519207a419307406fbb` (tested head `777115d4`)
+- PR [#442](https://github.com/mr3826/easymoderator/pull/442) (isolation/verifier/Redis bindings): merge commit `a66fa1cc284c5bb59f67251c9b82a8df08ef040f` (tested head `8aebe660`)
+- Final merged M03 main after docs + P1: `b443c05838283e4f68e1d655c8383cf13c966ac5` (P1 branch tested head `c28b52e4`)
 
 ## T-01..T-11
 
