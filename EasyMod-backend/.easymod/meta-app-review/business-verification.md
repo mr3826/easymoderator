@@ -7,9 +7,20 @@
 > **Status — 2026-08-20: business verification is COMPLETE.** App settings →
 > Basic → Business portfolio shows **HexaByte Technologies**, ID
 > `1268762121859445`, ● Verified. Sections 0–4 below are kept as the procedure
-> record; you do not need to run them again. The remaining verification gate is
-> **Access Verification (Tech Provider)** — section 6 — which is *not started*
-> and carries a hard deadline of **2026-10-19**.
+> record; you do not need to run them again. There is no remaining Tech Provider
+> verification gate. Section 6 is a retired historical procedure and must not be
+> started or awaited.
+>
+> **Supersession note — 2026-12-21 (Mission 02).** Meta's
+> [October 9, 2026 announcement](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/)
+> **retired the separate Tech Provider Access Verification process**. The
+> "remaining gate … section 6" statement above, the 2026-10-19 deadline, §6 and the
+> §-checklist access-verification lines are **superseded** and preserved as history.
+> Business verification itself (sections 0–4) remains complete and valid; App Review,
+> privacy obligations and all internal safety gates remain binding — this retirement
+> does **not** enable AUTO or any automation mode. External-merchant access remains
+> UNVERIFIED. Reconciliation:
+> [../../../docs/meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md](../../../docs/meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md) §R.1.
 
 This is the step that gates everything else. **App Review cannot grant Advanced
 Access to `pages_messaging` until the business portfolio that owns the app is
@@ -148,7 +159,7 @@ being a surprise mid-launch.
 |---|---|---|
 | **Data Protection Assessment (DPA)** | A questionnaire about how you store, share and secure Platform data. Apps handling Page/messaging data are routinely selected. | Usually after App Review approval; you get a deadline. Missing it suspends the app. |
 | **Data Use Checkup** | Annual re-attestation that your permission use is still accurate. | Annually, from the App Dashboard. |
-| **Access Verification (Tech Provider)** | **Confirmed required, not started.** `pages_show_list` sits in the dashboard's Tech-Provider-gated section. Merchants without a role on the app cannot grant it until HexaByte is verified as a Tech Provider. Separate from, and not satisfied by, App Review. | **Deadline 2026-10-19** — the dashboard warns of app restrictions past that date. Full procedure in section 6. |
+| **Access Verification (Tech Provider)** | **RETIRED HISTORICAL RECORD.** Meta retired the separate process on 2026-10-09; do not start or await it. | External-merchant access remains UNVERIFIED pending current App Review/Advanced Access and token-grant evidence. |
 
 For the DPA, the answers are already documented — `permissions-justification.md`
 (what each scope does and its retention) and `data-deletion-flow.md` (deletion
@@ -157,7 +168,13 @@ story matches what App Review was told.
 
 ---
 
-## 6. Access Verification (Tech Provider) — OPEN
+## 6. RETIRED HISTORICAL PROCEDURE — Access Verification (Tech Provider)
+
+> **SUPERSEDED 2026-12-21 (Mission 02):** Meta retired this separate process on
+> 2026-10-09 (supersession note at the top of this file). This section is preserved
+> as the historical procedure only — do not start or await this verification.
+> Business Verification, App Review and the internal safety gates are unaffected;
+> nothing here enables AUTO.
 
 **Confirmed in the dashboard on 2026-08-20. This is the only verification gate
 still outstanding, and the only one with a deadline.**
@@ -232,7 +249,10 @@ Submitting App Review before verification completes is fine and saves a week.
 - [ ] Business phone reachable for SMS/call
 - [x] Verification submitted
 - [x] Verified — HexaByte Technologies, ID `1268762121859445` (confirmed 2026-08-20)
-- [ ] **Access verification (Tech Provider) submitted — date: ____________**
-- [ ] **Tech Provider approved — date: ____________**  ← deadline 2026-10-19
+- [ ] ~~**Access verification (Tech Provider) submitted — date: ____________**~~
+- [ ] ~~**Tech Provider approved — date: ____________**  ← deadline 2026-10-19~~
+      **SUPERSEDED 2026-12-21** — Meta retired the separate Tech Provider Access
+      Verification process on 2026-10-09 (note at top; §6). Items preserved as
+      history; no longer gates. Internal safety gates remain binding; no AUTO enablement.
 
 See also: `compliance-checklist.md`, `dashboard-setup-walkthrough.md`.

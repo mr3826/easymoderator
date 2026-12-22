@@ -104,6 +104,9 @@ async function setupRoutes(page: Page): Promise<FixtureState> {
         const dataset = state.shop === 'A' ? SHOP_A : SHOP_B;
 
         if (path === '/api/csrf') return route.fulfill({ json: json({ csrfToken: 'csrf-test' }) });
+        if (path === '/api/channels/meta/oauth/capabilities' && method === 'GET') {
+            return route.fulfill({ json: json({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }) });
+        }
         if (path === '/api/auth/me') {
             if (!state.signedIn) return route.fulfill({ status: 401, json: { success: false } });
             const shop = state.shop === 'A' ? mockShopA : mockShopB;
@@ -223,7 +226,7 @@ const KNOWN_PATHS = new Set([
     '/api/public/commercial-contract', '/api/audit', '/api/customer/tags',
 
     // A6 W3: Phase 1 shell/dashboard read sources (D1 badges, D6 chip, D7 readiness).
-    '/api/conversation/needs-reply-count', '/api/product/stock-exceptions', '/api/shop/delivery/readiness', '/api/channels/meta',
+    '/api/conversation/needs-reply-count', '/api/product/stock-exceptions', '/api/shop/delivery/readiness', '/api/channels/meta', '/api/channels/meta/oauth/capabilities',
 ]);
 const KNOWN_PATTERNS = [
     /^\/api\/customer-intelligence\/customers\/[^/]+$/,

@@ -17,7 +17,8 @@ import { getShopAISettings } from '@/api/domains/shop';
 
 vi.mock('@/api/domains/meta-channels', () => ({
   listMetaChannels: vi.fn(),
-  channelQueryKeys: { list: () => ['channels'], settings: (id: string) => ['channel-settings', id] },
+  getMetaCapabilities: vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }),
+  channelQueryKeys: { list: () => ['channels'], capabilities: () => ['channel-capabilities'], settings: (id: string) => ['channel-settings', id] },
 }));
 
 vi.mock('@/api/domains/shop', () => ({

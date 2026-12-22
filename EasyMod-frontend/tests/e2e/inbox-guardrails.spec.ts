@@ -73,7 +73,7 @@ const KNOWN_PATHS = new Set([
     '/api/dashboard/metrics', '/api/dashboard/queue', '/api/order', '/api/subscription',
     '/api/notifications/in-app', '/api/notifications/telegram', '/api/shop/business-info',
     '/api/shop/ai-settings', '/api/conversation', '/api/conversation/events', '/api/templates',
-    '/api/inbox/actions', '/api/channels/meta', '/api/audit', '/api/commercial/claims',
+    '/api/inbox/actions', '/api/channels/meta', '/api/channels/meta/oauth/capabilities', '/api/audit', '/api/commercial/claims',
     '/api/commercial/billing-standing',
     '/api/public/commercial-contract',
     '/api/order/counts', '/api/conversation/needs-reply-count',
@@ -134,6 +134,9 @@ async function setupRoutes(page: Page, options: FixtureOptions = {}) {
             if (path === mockPath) return route.fulfill({ json: json(body) });
         }
         if (path === '/api/csrf') return route.fulfill({ json: json({ csrfToken: 'csrf-test' }) });
+        if (path === '/api/channels/meta/oauth/capabilities' && method === 'GET') {
+            return route.fulfill({ json: json({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }) });
+        }
         if (path === '/api/auth/me') {
             if (!state.signedIn) return route.fulfill({ status: 401, json: { success: false } });
             return route.fulfill({ json: json({ user: mockUser, currentShop: mockShop, allShops: [mockShop] }) });

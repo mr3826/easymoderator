@@ -30,7 +30,7 @@ const KNOWN_PATHS = new Set([
     '/api/dashboard/metrics', '/api/dashboard/queue', '/api/order', '/api/subscription',
     '/api/notifications/in-app', '/api/notifications/telegram', '/api/shop/business-info',
     '/api/shop/ai-settings', '/api/conversation', '/api/conversation/events', '/api/templates',
-    '/api/inbox/actions', '/api/channels/meta', '/api/audit', '/api/commercial/claims',
+    '/api/inbox/actions', '/api/channels/meta', '/api/channels/meta/oauth/capabilities', '/api/audit', '/api/commercial/claims',
     '/api/commercial/billing-standing',
     '/api/public/commercial-contract',
     // Phase 1 shell read-sources (D1 badges, D6 chip, D7 readiness).
@@ -127,6 +127,9 @@ async function setupRoutes(page: Page, initial: BadgeFixture = {}) {
         if (path === '/api/shop/delivery/readiness' && method === 'GET') return route.fulfill({ json: json(READINESS_NONE) });
         if (path === '/api/channels/meta' && method === 'GET') return route.fulfill({ json: json([]) });
         if (path === '/api/csrf') return route.fulfill({ json: json({ csrfToken: 'csrf-test' }) });
+        if (path === '/api/channels/meta/oauth/capabilities' && method === 'GET') {
+            return route.fulfill({ json: json({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }) });
+        }
         if (path === '/api/auth/me') {
             if (!state.signedIn) return route.fulfill({ status: 401, json: { success: false } });
             return route.fulfill({ json: json({ user: mockUser, currentShop: mockShop, allShops: [mockShop] }) });

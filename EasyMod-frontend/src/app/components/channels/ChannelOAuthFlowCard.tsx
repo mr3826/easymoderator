@@ -9,6 +9,7 @@
  * Presentational only — all state and side effects live in
  * `useMetaChannelConnection`; callers pass the hook fields through.
  */
+import { useState } from "react";
 import { MessageSquare, AlertCircle, Loader2, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { MetaChannel, MetaOAuthAsset } from "@/api/domains/meta-channels";
@@ -33,7 +34,7 @@ export function FacebookIcon({ color = FB_BRAND, size = 22 }: { color?: string; 
  * Unknown/absent reasons fall to the honest generic state: authorization
  * completed, connection could not be established.
  */
-const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "tokenInvalid" | "noPages" | "notAssigned"> = {
+const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "tokenInvalid" | "noPages" | "notAssigned" | "generic"> = {
   SHOW_LIST_PERMISSION_MISSING_OR_AMBIGUOUS: "permission",
   REQUIRED_PAGE_GRANTS_HAVE_NO_INTERSECTION: "permission",
   PAGE_GRANT_MISSING_OR_AMBIGUOUS: "permission",
@@ -48,6 +49,11 @@ const DISCOVERY_REASON_VARIANT: Record<string, "permission" | "readRefused" | "t
   NO_DISCOVERABLE_AUTHORIZED_PAGES: "noPages",
   ALL_PAGES_GRANT_NO_DISCOVERABLE_PAGES: "noPages",
   LISTED_PAGES_OUTSIDE_GRANT_SCOPE: "noPages",
+  PORTFOLIO_PERMISSION_MISSING: "permission",
+  PORTFOLIO_READ_FAILED: "readRefused",
+  PORTFOLIO_NO_BUSINESSES: "noPages",
+  PORTFOLIO_NO_OWNED_PAGES: "noPages",
+  PORTFOLIO_CONFIG_UNAVAILABLE: "generic",
 };
 
 export function NoMetaAssetsFound({
@@ -145,6 +151,7 @@ export default function ChannelOAuthFlowCard({
   onConnectPages,
 }: ChannelOAuthFlowCardProps) {
   const { t } = useTranslation();
+  const [selectedBusinessId, setSelectedBusinessId] = useState("all");
   if (!activeOAuth) return null;
 
   // Only healthy channels block adding the SAME Page again. Reconnect-required
@@ -159,7 +166,17 @@ export default function ChannelOAuthFlowCard({
     channels.filter((channel) => channel.needsReconnect).map((channel) => channel.metaAssetId),
   );
   const reconnectTargetId = activeOAuth.reconnectAssetId ?? null;
-  const selectedPageCount = availablePages.filter(
+  const portfolioMappings = activeOAuth.portfolios ?? [];
+  const visiblePages = selectedBusinessId === "all"
+    ? availablePages
+    : availablePages.filter((page) =>
+        portfolioMappings.some(
+          (portfolio) =>
+            portfolio.businessId === selectedBusinessId &&
+            portfolio.pages.some((candidate) => candidate.id === page.id),
+        ),
+      );
+  const selectedPageCount = visiblePages.filter(
     (page) =>
       page.connectable === true &&
       selectedPageIds.has(page.id) &&
@@ -194,23 +211,55 @@ export default function ChannelOAuthFlowCard({
 
       {activeOAuth.step === "page-select" && (
         <div>
-          {availablePages.length > 0 && (
-            <p className="text-xs text-em-text-secondary mb-3">
-              {isReconnectMode
-                ? t("channels.connectCard.reconnectHint")
-                : t("channels.connectCard.selectPagesHint")}
+           {availablePages.length > 0 && (
+             <p className="text-xs text-em-text-secondary mb-3">
+               {isReconnectMode
+                 ? t("channels.connectCard.reconnectHint")
+                 : t("channels.connectCard.selectPagesHint")}
+             </p>
+           )}
+          {portfolioMappings.length > 0 && !isReconnectMode && (
+            <label className="mb-3 block text-xs font-medium text-em-text-secondary">
+              <span className="mb-1 block">{t("channels.connectCard.businessPortfolio")}</span>
+              <select
+                value={selectedBusinessId}
+                onChange={(event) => setSelectedBusinessId(event.target.value)}
+                className={`min-h-11 w-full rounded-lg border border-em-border-strong bg-em-bg-surface px-3 text-sm text-em-text-primary ${FOCUS_RING}`}
+              >
+                <option value="all">{t("channels.connectCard.allPortfolioPages")}</option>
+                {portfolioMappings.map((portfolio) => (
+                  <option key={portfolio.businessId} value={portfolio.businessId}>
+                    {portfolio.businessName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {activeOAuth.portfolioDiscovery?.status === "PARTIAL" && (
+            <p className="mb-3 rounded-lg bg-em-warning-100 px-3 py-2 text-xs text-em-warning-700">
+              {t("channels.connectCard.portfolioPartial")}
+            </p>
+          )}
+          {activeOAuth.portfolioDiscovery?.status === "DENIED" && (
+            <p className="mb-3 rounded-lg bg-em-warning-100 px-3 py-2 text-xs text-em-warning-700">
+              {t("channels.connectCard.portfolioDenied")}
+            </p>
+          )}
+          {activeOAuth.portfolioDiscovery?.status === "UNAVAILABLE" && (
+            <p className="mb-3 rounded-lg bg-em-warning-100 px-3 py-2 text-xs text-em-warning-700">
+              {t("channels.connectCard.portfolioUnavailable")}
             </p>
           )}
           {availablePages.length === 0 ? (
             <NoMetaAssetsFound
-              reason={activeOAuth.discoveryReason}
+              reason={activeOAuth.portfolioDiscovery?.reason ?? activeOAuth.discoveryReason}
               supportRef={activeOAuth.supportRef}
               onRetry={onRetryAssetLookup}
               onCancel={onCancel}
             />
           ) : (
             <div className="space-y-2 max-h-72 overflow-y-auto">
-              {availablePages.map((page) => {
+              {visiblePages.map((page) => {
                 const isAlreadyConnected = alreadyConnectedAssetIds.has(page.id);
                 const needsReconnect =
                   !isAlreadyConnected && reconnectRequiredAssetIds.has(page.id);
@@ -263,7 +312,9 @@ export default function ChannelOAuthFlowCard({
                           id={`page-task-reason-${page.id}`}
                           className="text-[10px] text-em-warning-700"
                         >
-                          {t("channels.connectCard.pageTaskRequired")}
+                          {page.reason === "AUTHORIZED_PAGE_HYDRATION_FAILED"
+                            ? t("channels.connectCard.pageVerificationFailed")
+                            : t("channels.connectCard.pageTaskRequired")}
                         </p>
                       )}
                     </div>

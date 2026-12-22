@@ -12,21 +12,53 @@
 const oauthService = require('./meta-oauth.service');
 const { createLogger } = require('../../utils/structured-logger');
 const { serializeChannel } = require('./meta-channel.serializer');
+const {
+    isPortfolioDiscoveryAvailable,
+    isHistoryPreviewGateEnabled,
+} = require('./meta-portfolio-discovery.service');
 
 const logger = createLogger('MetaOAuthController');
 
 /**
+ * GET /api/channels/meta/oauth/capabilities
+ *
+ * Returns only effective, server-derived feature flags. The portfolio Login
+ * configuration value is intentionally never exposed; gate-on/config-invalid
+ * is represented by the sanitized whitelist reason instead.
+ */
+exports.capabilities = async (_req, res, next) => {
+    try {
+        const portfolio = isPortfolioDiscoveryAvailable();
+        res.json({
+            success: true,
+            data: {
+                portfolioDiscoveryEnabled: portfolio.available === true,
+                portfolioReason: portfolio.reason || null,
+                historyPreviewEnabled: isHistoryPreviewGateEnabled() === true,
+            },
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
+/**
  * POST /api/channels/meta/oauth/initiate
- * body: { platform: 'facebook' }
+ * body: { platform: 'facebook', connectionPath?: 'ordinary'|'portfolio' }
  * returns: { redirectUrl, state }
+ *
+ * M02 §5.1: connectionPath is validated (and defaulted to 'ordinary') by
+ * meta-oauth.validator; the service resolves the configuration ID server-side
+ * and fails closed with 409 FEATURE_DISABLED / PORTFOLIO_CONFIG_UNAVAILABLE,
+ * which flow to the error middleware unchanged via next(err).
  */
 exports.initiate = async (req, res, next) => {
     try {
-        const { platform } = req.body;
+        const { platform, connectionPath = 'ordinary' } = req.body;
         const { userId, shopId } = req.user;
         const result = req.requestId
-            ? await oauthService.initiateOAuth(userId, shopId, platform, null, req.requestId)
-            : await oauthService.initiateOAuth(userId, shopId, platform);
+            ? await oauthService.initiateOAuth(userId, shopId, platform, null, req.requestId, connectionPath)
+            : await oauthService.initiateOAuth(userId, shopId, platform, null, null, connectionPath);
         logger.info('OAuth initiated', { shopId, platform });
         res.json({ success: true, data: result });
     } catch (err) {

@@ -25,6 +25,8 @@ const {
 } = require('./channel-automation.resolver');
 const metaChannelService = require('./meta-channel.service');
 const oauthService = require('./meta-oauth.service');
+const historyPreviewService = require('./meta-history-preview.service');
+const { isHistoryPreviewGateEnabled } = require('./meta-portfolio-discovery.service');
 const { getProvider } = require('./provider.registry');
 const { AppError } = require('../../utils/AppError');
 const { createLogger } = require('../../utils/structured-logger');
@@ -103,6 +105,32 @@ exports.list = async (req, res, next) => {
             };
         });
 
+        res.json({ success: true, data });
+    } catch (err) {
+        next(err);
+    }
+};
+
+/**
+ * GET /api/channels/meta/:channelId/history-preview
+ * Read-only, non-persistent preview of earlier conversations for one connected
+ * Page. Gate and tenant checks intentionally happen before any provider call.
+ */
+exports.historyPreview = async (req, res, next) => {
+    try {
+        if (!isHistoryPreviewGateEnabled()) {
+            throw new AppError('History preview is not enabled', 409, 'FEATURE_DISABLED');
+        }
+        const { channelId } = req.params;
+        const { shopId } = req.user;
+        const channel = await assertChannelBelongsToShop(channelId, shopId);
+        if (channel.platform !== 'facebook'
+            || channel.status !== 'CONNECTED'
+            || !channel.page_access_token_ct) {
+            throw new AppError('This Page is not connected', 409, 'CHANNEL_NOT_CONNECTED');
+        }
+
+        const data = await historyPreviewService.previewHistory({ channel, shopId });
         res.json({ success: true, data });
     } catch (err) {
         next(err);

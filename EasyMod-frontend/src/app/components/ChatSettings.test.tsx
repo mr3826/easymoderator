@@ -63,6 +63,7 @@ const {
 // ── Mock meta-channels client ─────────────────────────────────────────────
 vi.mock('@/api/domains/meta-channels', () => ({
   listMetaChannels:           mockListMetaChannels,
+  getMetaCapabilities:        vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }),
   disconnectMetaChannel:      mockDisconnectMetaChannel,
   reconnectMetaChannel:       mockReconnectMetaChannel,
   pingMetaChannel:            mockPingMetaChannel,
@@ -71,7 +72,7 @@ vi.mock('@/api/domains/meta-channels', () => ({
   initiateMetaOAuth:          mockInitiateMetaOAuth,
   handleMetaOAuthCallback:    mockHandleMetaOAuthCallback,
   connectMetaAsset:           mockConnectMetaAsset,
-  channelQueryKeys: { list: () => ['channels'], settings: (id: string) => ['channel-settings', id] },
+  channelQueryKeys: { list: () => ['channels'], capabilities: () => ['channel-capabilities'], settings: (id: string) => ['channel-settings', id] },
 }));
 
 vi.mock('sonner', () => ({

@@ -128,6 +128,12 @@ const latestSSECallbacks = (): InboxSSECallbacks => {
   return calls[calls.length - 1]?.[0] as InboxSSECallbacks
 }
 
+const expectInboxMode = async (text: string) => {
+  const badge = await screen.findByTestId('inbox-ai-reply-mode')
+  await waitFor(() => expect(badge).toHaveTextContent(text))
+  return badge
+}
+
 describe('UnifiedInbox 24h window behavior', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -482,7 +488,7 @@ describe('UnifiedInbox 24h window behavior', () => {
 
     render(<UnifiedInbox />)
 
-    expect(await screen.findByTestId('inbox-ai-reply-mode')).toHaveTextContent('AI reply mode: Automatic replies')
+    await expectInboxMode('AI reply mode: Automatic replies')
     expect(await screen.findByRole('status')).toHaveTextContent(/AI is replying/i)
     expect(screen.getByTestId('inbox-reply-status')).toHaveTextContent('AI is preparing a reply')
   })
@@ -553,7 +559,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     setInboxData('DRAFT')
     render(<UnifiedInbox />)
 
-    expect(await screen.findByTestId('inbox-ai-reply-mode')).toHaveTextContent('Drafts for review')
+    await expectInboxMode('Drafts for review')
     expect(screen.queryByText('Draft ready for review')).not.toBeInTheDocument()
   })
 
@@ -584,7 +590,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     setInboxData('DRAFT', [customerMessage, heldMessage, agentMessage])
     render(<UnifiedInbox />)
 
-    expect(await screen.findByTestId('inbox-ai-reply-mode')).toHaveTextContent('Drafts for review')
+    await expectInboxMode('Drafts for review')
     expect(screen.queryByText('Draft ready for review')).not.toBeInTheDocument()
   })
 
@@ -593,7 +599,7 @@ describe('UnifiedInbox 24h window behavior', () => {
 
     render(<UnifiedInbox />)
 
-    expect(await screen.findByTestId('inbox-ai-reply-mode')).toHaveTextContent('AI reply mode: Manual replies only')
+    await expectInboxMode('AI reply mode: Manual replies only')
     expect(await screen.findByPlaceholderText(/Type your reply here/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Take over/i })).toBeInTheDocument()
     expect(screen.queryByText('AI is replying')).not.toBeInTheDocument()

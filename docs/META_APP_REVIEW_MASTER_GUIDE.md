@@ -3,9 +3,9 @@
 **App:** EasyModerator · **App ID:** `2040799330176198` (Dashboard display name still reads `saas-easymod`; rename before recording)
 **Legal entity:** Hexabyte Technologies (Bangladesh)
 **Business Verification:** ✅ **Verified** — HexaByte Technologies, ID `1268762121859445`.
-**Access Verification (Tech Provider):** ⛔ **NOT STARTED — deadline 2026-10-19.** This is a
-*second, separate* Meta gate, confirmed in the dashboard on 2026-08-20. App Review does not
-satisfy it and it does not satisfy App Review. See §1a.
+**Access Verification (Tech Provider):** **RETIRED HISTORICAL RECORD — DO NOT START OR AWAIT.**
+Meta retired this separate process on 2026-10-09. The former deadline and §1a procedure are
+preserved below only for audit history; they are not an active launch gate.
 **Last updated:** 2026-08-20
 **Source of truth for this document:** the shipped frontend
 (`EasyMod-frontend/src`). Where a doc and the UI disagree, the UI wins and the
@@ -15,7 +15,22 @@ doc is wrong.
 >
 > The login product is confirmed as **Facebook Login for Business**, driven by the **User access token** Login Configuration `1685388446490514`. The configuration — not the runtime `scope` parameter — owns the Page permissions, and the login dialog now carries `config_id`. The system-user configuration `35885387384409543` is preserved but **not** the production login path. This resolved the "Feature unavailable" login outage.
 >
-> **Tech Provider Access Verification is submitted and in review** (deadline 2026-11-21). That is a separate external-merchant gate: until it clears, merchants with no role on the app may still be restricted, independently of the OAuth implementation. Details: [incident record](incidents/2026-09-22-meta-login-unavailable.md).
+> **Historical only:** the former Tech Provider Access Verification submission/deadline is retired. External-merchant access remains UNVERIFIED until current App Review/Advanced Access and token-grant evidence proves it; do not start or await the retired process.
+>
+> **Supersession note — 2026-12-21 (Mission 02).** Meta's
+> [October 9, 2026 announcement](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/)
+> **retired the separate Tech Provider Access Verification process**. Every instruction
+> in this guide to start or await that review — including the header status, the 2026-10-19
+> and 2026-11-21 deadlines, running-order rows 1 and 8, §1a, and the §7 checklist item —
+> is **superseded**; the original text is preserved below as the historical record.
+> **Still binding:** Business Verification, App Review, privacy obligations, Data Use
+> Checkup, and all distinct internal safety gates (pilot envelope DRAFT/manual,
+> ADR-0013 narrow-only ceiling, founder-owned automation-mode activation and `PILOT_GO`).
+> **Retiring this Meta checklist item does NOT enable AUTO or any automation mode.**
+> Whether external (no-app-role) merchants can now connect remains **UNVERIFIED** — that
+> question is answered by App Review / Advanced Access state and actual token grants,
+> not by the retired process. Reconciliation:
+> [meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md](meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md) §R.1.
 
 This is the single runbook from opening the App Dashboard to pressing Submit.
 Paste-ready field values live in [meta-app-review-submission.md](meta-app-review-submission.md).
@@ -57,23 +72,29 @@ of Service says so explicitly
 
 ## 1. Running order
 
-Business Verification is done. Two gates remain, and they run **in parallel** —
-start row 1 today, because it has the only external deadline in the list.
+Business Verification is done. App Review, privacy/compliance obligations, and
+the internal safety gates remain binding. The former Tech Provider verification
+row is retired and must not be started or awaited.
 
 | # | Step | Gate |
 |---|---|---|
-| 1 | **Start Access Verification (Tech Provider) — §1a. Do this first; it runs in the background while you do everything else.** | ~5 days · **deadline 2026-10-19** |
+| 1 | **RETIRED: Access Verification (Tech Provider) — historical §1a only; do not start or await.** | Retired 2026-10-09 |
 | 2 | Confirm Dashboard config matches §2 | 30 min |
 | 3 | Set up reviewer merchant account + test Page + tester customer (§3) | 1 hour |
 | 4 | Run the pre-flight dry run (§4) | 30 min — **do not skip** |
 | 5 | Record the screencast (§5 + storyboard doc) | 1 hour |
 | 6 | Fill permission justifications + upload video + submit (§6) | 30 min |
 | 7 | Answer a Data Protection Assessment if one arrives | days |
-| 8 | Switch the app to **Live** mode after approval **and** Tech Provider verification | — |
+| 8 | Switch the app to **Live** mode only after current App Review/Advanced Access and internal release gates qualify | — |
 
 ---
 
-## 1a. Access Verification (Tech Provider) — start this first
+## 1a. RETIRED HISTORICAL PROCEDURE — Access Verification (Tech Provider)
+
+> **SUPERSEDED 2026-12-21:** Meta retired this separate process on 2026-10-09 (see the
+> supersession note at the top of this guide). This section is preserved as the historical
+> procedure only — do not start or await this verification. Business Verification, App
+> Review and the internal safety gates are unaffected; nothing here enables AUTO.
 
 Confirmed in the dashboard 2026-08-20 and previously undocumented in this guide.
 
@@ -279,8 +300,12 @@ The rules that decide pass/fail:
 Verification gates
 
 - [x] Business Verification — HexaByte Technologies, ID `1268762121859445`, Verified (2026-08-20)
-- [ ] **Access Verification (Tech Provider) — NOT STARTED, deadline 2026-10-19** (§1a).
-      Blocks going Live independently of App Review.
+- [ ] ~~**Access Verification (Tech Provider) — NOT STARTED, deadline 2026-10-19** (§1a).
+      Blocks going Live independently of App Review.~~
+      **SUPERSEDED 2026-12-21** — Meta retired this separate process on 2026-10-09
+      (supersession note at top; §1a). Item preserved as history; it is no longer a gate.
+      Business Verification, App Review and internal safety gates remain binding; this
+      retirement does not enable AUTO.
 
 Configuration
 

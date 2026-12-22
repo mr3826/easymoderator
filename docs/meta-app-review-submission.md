@@ -10,7 +10,17 @@
 >
 > The login product is confirmed as **Facebook Login for Business**, driven by the **User access token** Login Configuration `1685388446490514`. The configuration — not the runtime `scope` parameter — owns the Page permissions, and the login dialog now carries `config_id`. The system-user configuration `35885387384409543` is preserved but **not** the production login path. This resolved the "Feature unavailable" login outage.
 >
-> **Tech Provider Access Verification is submitted and in review** (deadline 2026-11-21). That is a separate external-merchant gate: until it clears, merchants with no role on the app may still be restricted, independently of the OAuth implementation. Details: [incident record](incidents/2026-09-22-meta-login-unavailable.md).
+> **Historical only:** Tech Provider Access Verification was previously described as submitted/in review. Meta retired that separate process on 2026-10-09; do not start or await it. External-merchant access remains UNVERIFIED until current App Review/Advanced Access and token-grant evidence proves it.
+>
+> **Supersession note — 2026-12-21 (Mission 02).** Meta's
+> [October 9, 2026 announcement](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/)
+> **retired the separate Tech Provider Access Verification process**. The in-review
+> status above and pre-submit checklist item 12 (NOT STARTED / deadline 2026-10-19) are
+> **superseded** and preserved as history. Business Verification, App Review, privacy
+> obligations, Data Use Checkup and all internal safety gates remain binding; this
+> retirement does **not** enable AUTO or any automation mode. External-merchant access
+> remains UNVERIFIED. Reconciliation:
+> [meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md](meta-portfolio-onboarding-20261221/02-evidence-reconciliation.md) §R.1.
 
 Paste-ready values for the Meta App Dashboard. Process and video script live in
 [META_APP_REVIEW_MASTER_GUIDE.md](META_APP_REVIEW_MASTER_GUIDE.md).
@@ -79,7 +89,8 @@ and Save" fail with no useful error.
 9. Reviewer credentials entered in the Dashboard's test-credentials fields, not just in the notes box — and **2FA is disabled** on that account.
 10. Reviewer account has an active subscription, conversation usage under 75%, and populated products/business info, so no setup checklist or upgrade banner greets the reviewer.
 11. ✅ Business Verification complete — **HexaByte Technologies**, ID `1268762121859445`, Verified (confirmed 2026-08-20).
-12. ⛔ **Access Verification (Tech Provider) — NOT STARTED. Deadline 2026-10-19.** Separate gate from App Review and not satisfied by it. `pages_show_list` sits in the dashboard's Tech-Provider-gated section, so without it every merchant who lacks a role on the app fails with error 100 once the app goes Live. Only a Business admin can complete it; ~5-day decision. Procedure: `.easymod/meta-app-review/business-verification.md` §6.
+12. ⛔ ~~**Access Verification (Tech Provider) — NOT STARTED. Deadline 2026-10-19.** Separate gate from App Review and not satisfied by it. `pages_show_list` sits in the dashboard's Tech-Provider-gated section, so without it every merchant who lacks a role on the app fails with error 100 once the app goes Live. Only a Business admin can complete it; ~5-day decision. Procedure: `.easymod/meta-app-review/business-verification.md` §6.~~
+    **SUPERSEDED 2026-12-21 (Mission 02):** Meta retired the separate Tech Provider Access Verification process on 2026-10-09 (supersession note at top of this sheet). Item preserved as history; it is no longer a gate. Business Verification, App Review, privacy obligations and internal safety gates remain binding; this retirement does not enable AUTO. External-merchant access remains UNVERIFIED.
 13. ⬜ App Mode is still **Development**. Advanced Access to `pages_messaging` goes live for non-testers only after App Review approves *and* the app is switched to Live.
 
 ### Known drift from this sheet (2026-08-20)

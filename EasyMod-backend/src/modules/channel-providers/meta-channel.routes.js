@@ -19,7 +19,10 @@
 'use strict';
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { RedisStore } = require('rate-limit-redis');
 const Joi = require('joi');
+const config = require('../../config/config');
 const oauthController = require('./meta-oauth.controller');
 const channelController = require('./meta-channel.controller');
 const v = require('./meta-oauth.validator');
@@ -29,6 +32,30 @@ const { verifyShopAccess } = require('../../middleware/shop-access.middleware');
 const { requireOwner } = require('../../middleware/shop-permission.middleware');
 
 const router = express.Router();
+
+function buildHistoryPreviewStore() {
+    if (config.env === 'test' || config.env === 'development') return undefined;
+    try {
+        const { rateLimitRedis } = require('../../config/redis');
+        if (!rateLimitRedis || rateLimitRedis._isMemoryFallback === true
+            || typeof rateLimitRedis.call !== 'function') return undefined;
+        return new RedisStore({
+            prefix: 'rl:meta-history-preview:',
+            sendCommand: (...args) => rateLimitRedis.call(...args),
+        });
+    } catch (_) {
+        return undefined;
+    }
+}
+
+const historyPreviewRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: buildHistoryPreviewStore(),
+    keyGenerator: (req) => String(req.user?.shopId || req.user?.shop_id || req.ip),
+});
 
 const unsupportedPageSetting = (key) => Joi.any().forbidden().messages({
     'any.unknown': `${key} is not supported for Page settings; configure the business AI reply mode instead`,
@@ -127,12 +154,19 @@ router.use(authenticate);
 router.use(verifyShopAccess);
 
 // ── OAuth (declared first to avoid /:channelId collision) ──────────────────
+router.get('/oauth/capabilities', oauthController.capabilities);
 router.post('/oauth/initiate', validate(v.initiate), oauthController.initiate);
 router.post('/oauth/callback', validate(v.callback), oauthController.callback);
 router.post('/oauth/connect-asset', validate(v.connectAsset), oauthController.connectAsset);
 
 // ── Channel lifecycle ─────────────────────────────────────────────────────
 router.get('/', channelController.list);
+router.get(
+    '/:channelId/history-preview',
+    historyPreviewRateLimiter,
+    validate(v.channelIdParam),
+    channelController.historyPreview,
+);
 router.post(
     '/:channelId/disconnect',
     validate(v.channelIdParam),

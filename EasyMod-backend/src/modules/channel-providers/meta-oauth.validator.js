@@ -21,6 +21,15 @@ exports.initiate = {
             'any.only': 'Only Facebook Pages can be connected here.',
             'any.required': 'Choose which service to connect.',
         }),
+        // M02 §5.1 (docs/meta-portfolio-onboarding-20261221/01-design.md):
+        // the ONLY consent selector the browser controls. The server resolves
+        // the Login configuration ID from this enum; old clients (no field)
+        // stay ordinary with a byte-identical authorization URL. The closed
+        // Joi object rejects any browser-supplied configId/scope/tenant/
+        // token/provider-URL/Graph-version field outright.
+        connectionPath: Joi.string().valid('ordinary', 'portfolio').default('ordinary').messages({
+            'any.only': 'Choose a supported connection option.',
+        }),
     }),
 };
 

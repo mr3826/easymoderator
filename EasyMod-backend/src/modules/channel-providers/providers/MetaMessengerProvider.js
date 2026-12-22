@@ -45,6 +45,7 @@ const logger = createLogger('MetaMessengerProvider');
 
 const GRAPH_VERSION = process.env.META_GRAPH_API_VERSION || 'v22.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
+const HISTORY_MAX_GRAPH_CALLS = 11;
 
 // The permissions this integration runs on. Under Facebook Login for Business
 // these are OWNED BY THE META LOGIN CONFIGURATION (META_LOGIN_CONFIG_ID), not
@@ -142,6 +143,16 @@ function metaError(err, context) {
         isTransient: meta.is_transient === true,
     };
     return appError;
+}
+
+function isTransientHistoryError(err) {
+    const status = Number(err?.response?.status);
+    const graphCode = Number(err?.response?.data?.error?.code);
+    return status === 429
+        || status >= 500
+        || err?.response?.data?.error?.is_transient === true
+        || [1, 2, 4, 17].includes(graphCode)
+        || ['ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET', 'ENOTFOUND'].includes(err?.code);
 }
 
 function isOptionalTasksFieldError(err) {
@@ -481,7 +492,7 @@ class MetaMessengerProvider extends ChannelProvider {
 
     get platform() { return 'facebook'; }
 
-    async buildAuthUrl({ state, scopes, redirectUri }) {
+    async buildAuthUrl({ state, scopes, redirectUri, configId: serverResolvedConfigId }) {
         // Facebook Login for Business is configuration-driven: the dashboard
         // Login Configuration owns the permission set, and `config_id` selects
         // it. The legacy classic-Login contract (scope=..., no config_id) is
@@ -491,10 +502,16 @@ class MetaMessengerProvider extends ChannelProvider {
         // the authorization contract. Production boot also refuses to start
         // without META_LOGIN_CONFIG_ID (production-config.validator.js).
         //
+        // M02 §5.1: `configId` is an OPTIONAL server-resolved override (the
+        // initiate service picks ordinary vs portfolio; the browser never
+        // supplies it). Absent/null keeps the standard configuration and a
+        // byte-identical URL. An override is held to the SAME fail-closed
+        // pattern — an invalid override throws, it never falls back.
+        //
         // The base provider contract's `scopes` argument is intentionally
         // ignored: permissions are not negotiable at runtime under this product,
         // so a caller can neither broaden nor narrow the consent request.
-        const configId = String(config.metaLoginConfigId || '').trim();
+        const configId = String((serverResolvedConfigId ?? config.metaLoginConfigId) || '').trim();
         if (!LOGIN_CONFIG_ID_PATTERN.test(configId)) {
             // Operational detail stays in logs; the merchant sees only a safe line.
             logger.error('META_LOGIN_CONFIG_ID missing or malformed — Login-for-Business dialog cannot be built');
@@ -942,6 +959,90 @@ class MetaMessengerProvider extends ChannelProvider {
         }
 
         return { appScopedUserId, pageScopedIdentities };
+    }
+
+    /**
+     * Read-only history adapter. It deliberately returns provider identifiers
+     * only to the isolated history service; the HTTP DTO replaces them with
+     * per-response opaque keys before anything reaches a client.
+     */
+    async previewHistory({ channel, timeoutMs = 10_000, maxThreads = 10, maxMessages = 20 }) {
+        const pageId = channel?.meta_asset_id ? String(channel.meta_asset_id) : null;
+        const pageToken = channel?.page_access_token_ct;
+        if (!pageId || !pageToken) {
+            throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+        }
+
+        const deadline = Date.now() + Math.max(1, Number(timeoutMs) || 10_000);
+        let graphCallCount = 0;
+        const request = async (path, params) => {
+            let attempt = 0;
+            while (true) {
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) {
+                    throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+                }
+                if (graphCallCount >= HISTORY_MAX_GRAPH_CALLS) {
+                    throw new AppError('History preview reached its read bound', 502, 'HISTORY_PREVIEW_CALL_CAP');
+                }
+                try {
+                    graphCallCount += 1;
+                    return await axios.get(`${GRAPH_BASE}/${path}`, {
+                        params: {
+                            ...params,
+                            access_token: pageToken,
+                            appsecret_proof: appsecretProof(pageToken),
+                        },
+                        timeout: Math.max(1, remaining),
+                    });
+                } catch (err) {
+                    if (attempt === 0 && isTransientHistoryError(err) && deadline - Date.now() > 0) {
+                        attempt += 1;
+                        continue;
+                    }
+                    throw err;
+                }
+            }
+        };
+
+        try {
+            const conversations = await request(`${encodeURIComponent(pageId)}/conversations`, {
+                fields: 'id,updated_time',
+                limit: maxThreads,
+            });
+            const conversationRows = Array.isArray(conversations.data?.data)
+                ? conversations.data.data.slice(0, maxThreads)
+                : [];
+            const threads = [];
+            for (const conversation of conversationRows) {
+                if (!conversation?.id) continue;
+                let messages;
+                try {
+                    messages = await request(`${encodeURIComponent(String(conversation.id))}/messages`, {
+                        fields: 'id,from,to,message,created_time',
+                        limit: maxMessages,
+                    });
+                } catch (err) {
+                    if (err?.code === 'HISTORY_PREVIEW_CALL_CAP') {
+                        return { threads, hasMoreThreads: true };
+                    }
+                    throw err;
+                }
+                threads.push({
+                    id: String(conversation.id),
+                    updated_time: conversation.updated_time || null,
+                    messages: Array.isArray(messages.data?.data) ? messages.data.data.slice(0, maxMessages) : [],
+                    hasMore: Boolean(messages.data?.paging?.next),
+                });
+            }
+            return {
+                threads,
+                hasMoreThreads: Boolean(conversations.data?.paging?.next),
+            };
+        } catch (err) {
+            if (err?.code === 'HISTORY_PREVIEW_UNAVAILABLE') throw err;
+            throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+        }
     }
 
     async refreshAssetToken({ channel }) {

@@ -355,9 +355,16 @@
     },
     "connectCard": {
       "addAnother": "আরেকটি Facebook Page যোগ করুন",
+      "allPortfolioPages": "আবিষ্কৃত সব Page",
+      "businessPortfolio": "Business Portfolio",
       "connectCount": "সংযুক্ত করুন ({{count}})",
+      "findPortfolioPages": "Business Portfolio থেকে Page খুঁজুন",
       "loginPopup": "যে Facebook উইন্ডোটি খুলেছে সেখানে চালিয়ে যান...",
+      "pageVerificationFailed": "এই Page-এর অ্যাক্সেস যাচাই করা যায়নি",
       "pageTaskRequired": "এই Page-এ Messaging ও Page management access প্রয়োজন",
+      "portfolioPartial": "কিছু portfolio Page যাচাই করা যায়নি। শুধু যাচাইকৃত Page সংযুক্ত করা যাবে।",
+      "portfolioDenied": "Business Portfolio access দেওয়া হয়নি। প্রয়োজনীয় Business permission দিয়ে আবার চেষ্টা করুন।",
+      "portfolioUnavailable": "Business Portfolio discovery এখন পাওয়া যাচ্ছে না। বিদ্যমান Page সংযোগ না বদলে আবার চেষ্টা করুন।",
       "reconnectHint": "আবার লগ ইন করলে এই পেজের অনুমতি নতুন হয়ে যাবে। শুধু এই পেজটিই বেছে নেওয়া যাবে।",
       "selectPagesHint": "যে Page-গুলো সংযুক্ত করতে চান, সেগুলো নির্বাচন করুন (এক বা একাধিক)",
       "title": "Facebook Page সংযুক্ত করুন"
@@ -1949,6 +1956,19 @@
       }
     },
     "active": "{{count}} টি চালু",
+    "historyPreview": {
+      "channel": "সংযুক্ত Page",
+      "description": "এই Shop-এর যাচাইযোগ্য পরিচিত Customer-এর Messenger কথোপকথনের ছোট, শুধু-পড়ার নমুনা দেখুন। এটি সম্পূর্ণ ইতিহাস আমদানি নয়।",
+      "empty": "এই প্রিভিউতে কোনো যাচাইযোগ্য পরিচিত Customer-এর টেক্সট বার্তা পাওয়া যায়নি।",
+      "hide": "প্রিভিউ লুকান",
+      "loading": "আগের কথোপকথন লোড হচ্ছে...",
+      "noPages": "কোনো সংযুক্ত Page নেই",
+      "open": "প্রিভিউ খুলুন",
+      "partial": "প্রিভিউ আংশিক; শুধু যাচাইযোগ্য পরিচিত কথোপকথন দেখানো হচ্ছে।",
+      "readOnly": "শুধু-পড়ার প্রিভিউ। এখান থেকে পাঠানো বা উত্তর দেওয়া যাবে না।",
+      "title": "আগের কথোপকথনের প্রিভিউ",
+      "unavailable": "আগের কথোপকথন এখন সাময়িকভাবে পাওয়া যাচ্ছে না।"
+    },
     "agentBanner": "আপনি নিজে উত্তর দিচ্ছেন — এই কথোপকথনে AI বন্ধ আছে।",
     "agentHandling": "আপনি উত্তর দিচ্ছেন",
     "aiActive": "AI উত্তর দিচ্ছে",

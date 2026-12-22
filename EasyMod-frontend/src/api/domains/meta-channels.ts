@@ -8,7 +8,8 @@
  *
  * Surface:
  *   listMetaChannels()                         — GET    /api/channels/meta
- *   initiateMetaOAuth(platform)                — POST   /api/channels/meta/oauth/initiate
+ *   getMetaCapabilities()                      — GET    /api/channels/meta/oauth/capabilities
+ *   initiateMetaOAuth(platform, options?)      — POST   /api/channels/meta/oauth/initiate
  *   handleMetaOAuthCallback(code, state)       — POST   /api/channels/meta/oauth/callback
  *   connectMetaAsset({assetId, displayName, tempToken})
  *                                              — POST   /api/channels/meta/oauth/connect-asset
@@ -29,6 +30,7 @@ import type {
 import type { AxiosResponse } from 'axios';
 
 export type MetaPlatform = 'facebook';
+export type MetaConnectionPath = 'ordinary' | 'portfolio';
 
 export type MetaChannelStatus =
   | 'CONNECTED'
@@ -81,6 +83,55 @@ export interface MetaOAuthAsset {
   eligibilitySource?: 'META_TASKS' | 'GRANULAR_PERMISSIONS' | null;
   /** Whether Meta returned the Page's tasks or omitted the optional field. */
   taskAvailability?: 'PRESENT' | 'UNAVAILABLE';
+  /** Discovery provenance for portfolio-only assets. */
+  source?: 'PORTFOLIO_DISCOVERY' | null;
+}
+
+export type MetaPortfolioDiscoveryStatus = 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE' | 'DENIED';
+export type MetaPortfolioDiscoveryReason =
+  | 'PORTFOLIO_PERMISSION_MISSING'
+  | 'PORTFOLIO_DISCOVERY_PARTIAL'
+  | 'PORTFOLIO_NO_BUSINESSES'
+  | 'PORTFOLIO_NO_OWNED_PAGES'
+  | 'PORTFOLIO_READ_FAILED'
+  | 'PORTFOLIO_CONFIG_UNAVAILABLE';
+
+export interface MetaPortfolioMapping {
+  businessId: string;
+  businessName: string;
+  pages: Array<{ id: string; name: string }>;
+}
+
+export interface MetaPortfolioDiscovery {
+  status: MetaPortfolioDiscoveryStatus;
+  reason: MetaPortfolioDiscoveryReason | null;
+}
+
+export interface MetaCapabilities {
+  portfolioDiscoveryEnabled: boolean;
+  portfolioReason: 'PORTFOLIO_CONFIG_UNAVAILABLE' | null;
+  historyPreviewEnabled: boolean;
+}
+
+export interface MetaHistoryPreviewMessage {
+  messageKey: string;
+  direction: 'inbound' | 'outbound';
+  text: string;
+  createdTime: string;
+}
+
+export interface MetaHistoryPreviewThread {
+  threadKey: string;
+  updatedTime: string | null;
+  participantLabel: string;
+  partial: boolean;
+  messages: MetaHistoryPreviewMessage[];
+}
+
+export interface MetaHistoryPreview {
+  threads: MetaHistoryPreviewThread[];
+  partial: boolean;
+  reason: 'HISTORY_PREVIEW_PARTIAL' | null;
 }
 
 /**
@@ -112,6 +163,8 @@ export interface MetaOAuthCallbackResult {
   discoveryReason?: MetaDiscoveryReason | null;
   /** Correlation id the merchant can give support; safe to show. */
   supportRef?: string | null;
+  portfolios?: MetaPortfolioMapping[];
+  portfolioDiscovery?: MetaPortfolioDiscovery;
 }
 
 export interface MetaConnectAssetResult extends MetaChannel {
@@ -170,11 +223,29 @@ export async function listMetaChannels(): Promise<MetaChannel[]> {
   return res.data.data;
 }
 
+export async function getMetaCapabilities(): Promise<MetaCapabilities> {
+  const res: AxiosResponse<ApiResponse<MetaCapabilities>> = await httpClient.get(
+    `${BASE}/oauth/capabilities`,
+  );
+  return res.data.data;
+}
+
+export async function getMetaHistoryPreview(channelId: string): Promise<MetaHistoryPreview> {
+  const res: AxiosResponse<ApiResponse<MetaHistoryPreview>> = await httpClient.get(
+    `${BASE}/${encodeURIComponent(channelId)}/history-preview`,
+  );
+  return res.data.data;
+}
+
 export async function initiateMetaOAuth(
   platform: MetaPlatform,
+  options: { connectionPath?: MetaConnectionPath } = {},
 ): Promise<{ redirectUrl: string; state: string }> {
   const res: AxiosResponse<ApiResponse<{ redirectUrl: string; state: string }>> =
-    await httpClient.post(`${BASE}/oauth/initiate`, { platform });
+    await httpClient.post(`${BASE}/oauth/initiate`, {
+      platform,
+      ...(options.connectionPath ? { connectionPath: options.connectionPath } : {}),
+    });
   return res.data.data;
 }
 
@@ -327,6 +398,7 @@ export interface MetaChannelSettingsPatch {
 /** Canonical react-query keys for the redesigned channel surfaces. */
 export const channelQueryKeys = {
   list: () => ['channels'] as const,
+  capabilities: () => ['channel-capabilities'] as const,
   settings: (channelId: string) => ['channel-settings', channelId] as const,
 };
 

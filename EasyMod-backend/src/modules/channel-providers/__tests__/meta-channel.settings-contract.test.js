@@ -34,6 +34,7 @@ jest.mock('../../../middleware/shop-permission.middleware', () => ({
     requireOwner: mockRequireOwner,
 }));
 jest.mock('../meta-oauth.controller', () => ({
+    capabilities: jest.fn(),
     initiate: jest.fn(),
     callback: jest.fn(),
     connectAsset: jest.fn(),
@@ -48,6 +49,7 @@ jest.mock('../meta-channel.controller', () => ({
     updateChannelSettings: mockUpdateChannelSettings,
     updatePurposeLabel: jest.fn(),
     consentSummary: jest.fn(),
+    historyPreview: jest.fn(),
 }));
 
 const metaChannelRoutes = require('../meta-channel.routes');
