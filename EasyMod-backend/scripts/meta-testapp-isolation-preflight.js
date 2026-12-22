@@ -85,7 +85,38 @@ function collectForbiddenFields(value, path = '$', findings = []) {
     return findings;
 }
 
-function parseHttpsOrigin(raw) {
+function stripTrailingDots(hostname) {
+    return String(hostname || '').toLowerCase().replace(/\.+$/, '');
+}
+
+/**
+ * Reject ambiguous DNS host representations (trailing DNS dot, empty/oversize
+ * labels, invalid label characters, IPv6 brackets/literals with odd forms).
+ * Node's URL parser preserves a trailing dot in `hostname` and `origin`, so
+ * `https://api.easymod.tech.` would otherwise bypass the production-domain
+ * exclusion (PR #437 review finding r5022736067).
+ */
+function isAmbiguousHostname(hostname) {
+    const raw = String(hostname || '');
+    if (!raw || raw !== raw.trim()) return true;
+    if (raw.startsWith('.') || raw.endsWith('.') || raw.includes('..')) return true;
+    if (raw.length > 253) return true;
+    if (!/^[A-Za-z0-9.-]+$/.test(raw)) return true;
+    return raw.split('.').some((label) => (
+        label.length === 0
+        || label.length > 63
+        || !/^[A-Za-z0-9-]+$/.test(label)
+        || label.startsWith('-')
+        || label.endsWith('-')
+    ));
+}
+
+function isProductionHost(hostname) {
+    const host = stripTrailingDots(hostname);
+    return host === PRODUCTION_HOST_SUFFIX || host.endsWith(`.${PRODUCTION_HOST_SUFFIX}`);
+}
+
+function parseHttpsUrl(raw) {
     if (typeof raw !== 'string' || !raw || raw !== raw.trim()) return null;
     let url;
     try {
@@ -95,16 +126,20 @@ function parseHttpsOrigin(raw) {
     }
     if (url.protocol !== 'https:') return null;
     if (url.username || url.password || url.search || url.hash) return null;
-    if (url.pathname !== '/') return null;
-    // Exact-origin formatting: no trailing slash / default port / uppercase.
-    if (raw !== url.origin) return null;
-    if (!url.hostname || isProductionHost(url.hostname)) return null;
+    if (isAmbiguousHostname(url.hostname)) return null;
+    if (isProductionHost(url.hostname)) return null;
+    // Exact canonical representation: no trailing slash, default port, or
+    // uppercase host; a path is only accepted when appended to the origin.
+    if (raw !== url.origin && !raw.startsWith(`${url.origin}/`)) return null;
     return url;
 }
 
-function isProductionHost(hostname) {
-    const host = String(hostname || '').toLowerCase();
-    return host === PRODUCTION_HOST_SUFFIX || host.endsWith(`.${PRODUCTION_HOST_SUFFIX}`);
+function parseHttpsOrigin(raw) {
+    const url = parseHttpsUrl(raw);
+    if (!url) return null;
+    if (url.pathname !== '/') return null;
+    if (raw !== url.origin) return null;
+    return url;
 }
 
 function isValidEvidenceRef(ref, mode) {
@@ -116,7 +151,9 @@ function isValidEvidenceRef(ref, mode) {
 }
 
 function evaluateIsolationManifest(manifest, { mode = 'synthetic' } = {}) {
-    const selectedMode = mode === 'live' ? 'live' : 'synthetic';
+    const requestedMode = mode === undefined ? 'synthetic' : mode;
+    const validMode = requestedMode === 'synthetic' || requestedMode === 'live';
+    const selectedMode = validMode ? requestedMode : 'invalid';
     const checks = [];
     const problems = [];
     const fail = (id, code, field) => {
@@ -124,6 +161,12 @@ function evaluateIsolationManifest(manifest, { mode = 'synthetic' } = {}) {
         problems.push({ id, code, field });
     };
     const pass = (id) => checks.push({ id, status: 'pass' });
+
+    if (!validMode) {
+        fail('manifest.mode', 'INVALID_MODE', '$.mode');
+    } else {
+        pass('manifest.mode');
+    }
 
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
         fail('manifest.shape', 'MANIFEST_NOT_OBJECT', '$');
@@ -139,11 +182,19 @@ function evaluateIsolationManifest(manifest, { mode = 'synthetic' } = {}) {
         pass('manifest.secrets');
     }
 
-    const expectedSource = selectedMode === 'synthetic' ? 'local-synthetic' : 'live';
-    if (manifest.evidenceSource !== expectedSource) {
-        fail('manifest.evidenceSource', 'EVIDENCE_SOURCE_MISMATCH', '$.evidenceSource');
+    if (manifest.environment === 'isolated-testapp') {
+        pass('manifest.environment');
     } else {
-        pass('manifest.evidenceSource');
+        fail('manifest.environment', 'ENVIRONMENT_NOT_ISOLATED', '$.environment');
+    }
+
+    if (validMode) {
+        const expectedSource = selectedMode === 'synthetic' ? 'local-synthetic' : 'live';
+        if (manifest.evidenceSource !== expectedSource) {
+            fail('manifest.evidenceSource', 'EVIDENCE_SOURCE_MISMATCH', '$.evidenceSource');
+        } else {
+            pass('manifest.evidenceSource');
+        }
     }
 
     const hosts = manifest.hosts && typeof manifest.hosts === 'object' ? manifest.hosts : {};
@@ -174,17 +225,14 @@ function evaluateIsolationManifest(manifest, { mode = 'synthetic' } = {}) {
     const expectedCallback = webOrigin ? `${webOrigin.origin}/channels/oauth-callback` : null;
     const expectedWebhook = apiOrigin ? `${apiOrigin.origin}/webhooks/meta` : null;
     const redirectRaw = typeof hosts.oauthRedirectUri === 'string' ? hosts.oauthRedirectUri : '';
-    let redirectParsed = null;
-    try {
-        redirectParsed = redirectRaw ? new URL(redirectRaw) : null;
-    } catch {
-        redirectParsed = null;
-    }
+    const redirectParsed = parseHttpsUrl(redirectRaw);
     if (webOrigin && redirectRaw === expectedCallback && hosts.callbackRoutePath === '/channels/oauth-callback') {
         pass('hosts.callback');
     } else if (redirectParsed && webOrigin && redirectParsed.origin === webOrigin.origin) {
         fail('hosts.callback', 'CALLBACK_URI_MISMATCH', '$.hosts.oauthRedirectUri');
-    } else if (redirectRaw && (!redirectParsed || redirectParsed.protocol !== 'https:' || isProductionHost(redirectParsed.hostname))) {
+    } else if (redirectRaw && !redirectParsed) {
+        // Covers production hosts (including trailing-dot variants), ambiguous
+        // hostnames, non-HTTPS schemes, credentials, queries and fragments.
         fail('hosts.callback', 'CALLBACK_ORIGIN_INVALID', '$.hosts.oauthRedirectUri');
     } else {
         fail('hosts.callback', 'CALLBACK_URI_MISMATCH', '$.hosts.oauthRedirectUri');
@@ -396,6 +444,10 @@ function runCli(argv = process.argv.slice(2)) {
         process.stderr.write('usage: meta-testapp-isolation-preflight.js --manifest <path> [--mode synthetic|live]\n');
         return 2;
     }
+    if (mode !== 'synthetic' && mode !== 'live') {
+        process.stderr.write('invalid --mode (expected synthetic or live)\n');
+        return 2;
+    }
     let manifest;
     try {
         manifest = loadManifest(manifestPath);
@@ -412,7 +464,11 @@ module.exports = {
     REQUIRED_ISOLATION_ITEMS,
     EXPECTED_BASELINE_PERMISSIONS,
     EXPECTED_OUTBOUND_HOSTS,
+    stripTrailingDots,
+    isAmbiguousHostname,
     isProductionHost,
+    parseHttpsUrl,
+    parseHttpsOrigin,
     isValidEvidenceRef,
     collectForbiddenFields,
     evaluateIsolationManifest,

@@ -29,6 +29,11 @@ module.exports = {
     redisSessionDb: process.env.REDIS_SESSION_DB || '0',
     redisCacheDb: process.env.REDIS_CACHE_DB || '1',
     redisRateLimitDb: process.env.REDIS_RATELIMIT_DB || '2',
+    // Previously hardcoded to 0 / 3 in config/redis.js. Reading them here keeps
+    // the existing defaults byte-identical while making isolated environments
+    // able to separate legacy state and SSE pub/sub from the queue DB.
+    redisLegacyDb: process.env.REDIS_LEGACY_DB || '0',
+    redisSseDb: process.env.REDIS_SSE_DB || '3',
     bodySizeLimit: process.env.BODY_SIZE_LIMIT || '35mb',
     allowSelfSignedTls: process.env.ALLOW_SELF_SIGNED_TLS === 'true',
     growthOsEnabled: process.env.GROWTH_OS_ENABLED === 'true',
