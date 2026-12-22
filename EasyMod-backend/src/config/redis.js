@@ -52,17 +52,25 @@ if (hasRedisConfig && !forceMemoryStore) {
         return client;
     };
 
-    sessionRedis  = createClient(parseInt(config.redisSessionDb)  || 0, 'Sessions');
-    cacheRedis    = createClient(parseInt(config.redisCacheDb)    || 1, 'Cache');
-    rateLimitRedis= createClient(parseInt(config.redisRateLimitDb)|| 2, 'RateLimit');
-    legacyRedis   = createClient(0, 'Legacy');
+    const dbNumber = (raw, fallback) => {
+        const parsed = Number.parseInt(raw, 10);
+        return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+    };
 
-    // SSE pub/sub bridge clients — dedicated DB 3 so subscribe mode never
-    // blocks the command pipeline shared by cache/rate-limit clients.
+    sessionRedis  = createClient(dbNumber(config.redisSessionDb, 0), 'Sessions');
+    cacheRedis    = createClient(dbNumber(config.redisCacheDb, 1), 'Cache');
+    rateLimitRedis= createClient(dbNumber(config.redisRateLimitDb, 2), 'RateLimit');
+    legacyRedis   = createClient(dbNumber(config.redisLegacyDb, 0), 'Legacy');
+
+    // SSE pub/sub bridge clients — default DB 3 (unchanged) so subscribe mode
+    // never blocks the command pipeline shared by cache/rate-limit clients.
+    // REDIS_SSE_DB lets an isolated environment move SSE off the queue DB
+    // (message-queue.js defaults REDIS_QUEUE_DB to 3 as well).
     // sseRedisSub enters subscribe mode exclusively; sseRedisPub stays in
     // command mode to issue INCR / LPUSH / LTRIM / EXPIRE / LRANGE.
-    sseRedisPub = createClient(3, 'SSE-Pub');
-    sseRedisSub = createClient(3, 'SSE-Sub');
+    const sseDb = dbNumber(config.redisSseDb, 3);
+    sseRedisPub = createClient(sseDb, 'SSE-Pub');
+    sseRedisSub = createClient(sseDb, 'SSE-Sub');
 
     console.log('🔴 Redis clients initialised (real ioredis)');
 } else {
