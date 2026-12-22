@@ -1,0 +1,46 @@
+# 06 — Screen recordings (NONE CAPTURED)
+
+**Status:** no recording exists. All per-permission recording fields are **ABSENT** and block META_REVIEW_GO. Recordings, dashboard captures, sensitive app/asset identifiers, test login material and restricted proof must live in approved private storage **outside Git**; this directory holds only sanitized engineering evidence and references.
+
+## Recording inventory
+
+| Permission | Private file reference | Recording date | Environment | Covers permission | Redaction QA | Reviewer rehearsal | Status |
+|---|---|---|---|---|---|---|---|
+| `business_management` | NONE | — | — | — | — | NOT RUN | **ABSENT** |
+| `pages_read_engagement` | NONE | — | — | — | — | NOT RUN | **BLOCKED / ABSENT** |
+| Baseline (if Dashboard requires re-proof) | NONE | — | — | — | — | NOT RUN | **NOT RUN** |
+
+**Private storage reference convention:** after capture, store files outside Git in the founder-approved private storage location and record opaque references in `readiness.json` (e.g. `private:meta-review/20261223/<opaque-file-id>`). The checker requires `evidence.privateVerificationProcess === "approved"` and lists every private reference for manual review. Never commit recordings, raw access tokens, app/asset IDs, reviewer credentials or dashboard screenshots containing them.
+
+## Required shots (after Meta policy resolution and reviewer environment deployment)
+
+Per the App Review submission walkthrough (retrieved 2026-12-22T22:28Z): English UI where available (captions/tooltips for any Bangla), 1080p+, clear mouse actions, omit audio, show app user granting each requested permission and how the app uses it, each permission gets its own description/recording, no personal credentials, no mock UI or stitched results.
+
+### `business_management` (pending resolution of ads-performance screencast mismatch)
+
+1. Reviewer entry URL and clean sign-in start (private credentials via approved channel; never shown).
+2. Actual Meta consent screen granting `business_management` via the existing opt-in portfolio configuration (show business/owned-Page permission grant, not ordinary login only).
+3. Merchant clicks **“Find Pages in a Business Portfolio”**; visible Business Portfolio/owned-Page grouping after discovery.
+4. Explicit Page selection and **“Connect (1)”**; visible **“Connected successfully.”** / **“Connected”** result.
+5. Optional negative: a Page that cannot be verified is not connectable; denial/unavailable messaging if legitimately reproducible.
+- **Open issue:** Meta's current reference literally requires ads performance data footage for `business_management`. Do not record mock ads data or unrelated functionality; wait for authoritative Meta answer (support question draft in `04-submission-copy.md`).
+
+### `pages_read_engagement` (only if included per disposition)
+
+- If Meta accepts dependency-only justification, confirm its specific recording instruction in writing before capture. If Meta requires Page post content displayed in app, EasyModerator has no truthful workflow; recording cannot be produced without implementing out-of-scope features (not authorized). Mark **BLOCKED**.
+
+## Redaction and QA checklist (required before marking a recording valid)
+
+- [ ] No passwords, access tokens, app secrets, login-config IDs, cookies or sensitive redirect parameters visible.
+- [ ] No real merchant/customer data; synthetic review merchant only.
+- [ ] No raw Page IDs/PSIDs beyond what Meta permits for the review flow; no dashboard captures with sensitive app IDs in Git.
+- [ ] English UI or concise English captions; exact visible labels match `05-reviewer-steps.md`.
+- [ ] No founder credentials, production admin access, hidden route, injected switch or hardcoded demo.
+- [ ] All frames/audio reviewed; no stitched results/edited outcomes; no audio needed.
+- [ ] Recording date within validity window (recorded within 30 days of planned submission; recheck immediately before submission).
+- [ ] Clean-session replay of the recorded steps succeeds.
+
+## Validity and re-record triggers
+
+- Recordings must be current for the submitted build and Dashboard requirements. Re-record if the review build SHA, UI labels, consent configuration, permission set, reviewer environment URL, or Meta recording instructions change; if the environment is redeployed after recording; or if a policy decision changes `pages_read_engagement` inclusion.
+- Evidence owner: founder/operator (TBD). Expiry/cleanup plan: store privately through the App Review window; delete per retention plan after decision; keep reviewer assets usable during review; never revoke shared credentials or disconnect another merchant's Page.

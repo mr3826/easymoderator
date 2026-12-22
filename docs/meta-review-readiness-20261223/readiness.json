@@ -1,0 +1,174 @@
+{
+  "kind": "meta-review-readiness",
+  "schemaVersion": 1,
+  "evidenceSource": "live",
+  "label": "",
+  "declaredVerdict": "META_REVIEW_BLOCKED",
+  "checkedAt": "2026-12-22T22:39:00.000Z",
+  "expiresAt": "2026-12-29T22:39:00.000Z",
+  "testedSha": "dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9",
+  "submissionApp": {
+    "alias": "saas-easymod",
+    "parentAppAlias": "saas-easymod",
+    "isTestApp": false,
+    "identityVerifiedInDashboard": false
+  },
+  "baseline": {
+    "permissions": ["pages_show_list", "pages_messaging", "pages_manage_metadata"],
+    "verified": true,
+    "verificationScope": "code+tests on origin/main; dashboard grant not re-verified this session",
+    "liveRuntimeVerified": false
+  },
+  "decisions": {
+    "portfolioObjectiveCovered": false,
+    "dependencyDecisionSettled": false,
+    "pagesReadEngagementDisposition": "pending-founder-meta-decision",
+    "recordingMismatchResolved": false,
+    "allowedUseConfirmed": false,
+    "note": "business_management screencast shows ads performance data; pages_read_engagement dependency disposition unresolved. See 01-permissions.md and 04-submission-copy.md."
+  },
+  "permissions": [
+    {
+      "name": "business_management",
+      "requested": true,
+      "appAccessTier": "Advanced (intended; not verified live)",
+      "reviewState": "not approved / not requested in Dashboard by this agent",
+      "prerequisites": ["pages_show_list", "pages_read_engagement"],
+      "allowedUseFit": "PENDING founder/Meta confirmation: reference allowed usage is business asset/ad-account management; workflow is owned Page discovery",
+      "loginConfiguration": "distinct portfolio Login Configuration required; Dashboard value NOT VERIFIED",
+      "grantOnToken": "NOT VERIFIED",
+      "grantVerified": false,
+      "granularAssetRestrictions": "NOT VERIFIED against actual token",
+      "pageTasks": "server-side eligibility implemented (tasks or GRANULAR_PERMISSIONS + UNAVAILABLE provenance); live token values NOT VERIFIED",
+      "endpoint": "GET /me/businesses then GET /{business-id}/owned_pages",
+      "fields": "id,name",
+      "tokenClass": "long-lived user token (intended); NOT VERIFIED live",
+      "userAction": "opt-in Find Pages in a Business Portfolio consent (existing UI; not rehearsed)",
+      "returnedData": "business id/name and owned Page id/name (synthetic fixture only)",
+      "visibleResult": "grouped Business Portfolio/owned Pages with explicit selection and connect (not rehearsed live)",
+      "retention": "short-lived single-use OAuth state (15 min Redis); synthetic tests only",
+      "deletion": "state expiry; existing disconnect clears Page credential; privacy mechanism NOT VERIFIED live",
+      "negativeBehavior": "denial/unavailable/partial mapped correctly in synthetic tests; no write/claim ability; ordinary login never receives the permission",
+      "verdict": "BLOCKED: policy decision, live grant, call attribution, recording, reviewer environment, isolation",
+      "lastSuccessfulCallAt": null,
+      "callCredited": false,
+      "callAttribution": {
+        "appAlias": "",
+        "businessOutcome": "",
+        "sanitizedProofRef": ""
+      },
+      "recording": {
+        "ref": null,
+        "recordedAt": null,
+        "environment": null,
+        "redactionQa": false,
+        "coversPermission": false,
+        "appAlias": null,
+        "source": null
+      },
+      "evidenceRef": null
+    },
+    {
+      "name": "pages_read_engagement",
+      "requested": false,
+      "hold": true,
+      "appAccessTier": "Dependency candidate; do not add without founder decision",
+      "reviewState": "held; no standalone operation",
+      "prerequisites": ["pages_show_list"],
+      "allowedUseFit": "UNRESOLVED: reference lists dependency of business_management; screencast expects Page post content not implemented",
+      "loginConfiguration": "would share portfolio configuration only if included",
+      "grantOnToken": "NOT VERIFIED",
+      "grantVerified": false,
+      "granularAssetRestrictions": "N/A while held",
+      "pageTasks": "N/A while held",
+      "endpoint": "none implemented; never fetch unrelated posts/profiles/insights",
+      "fields": "none",
+      "tokenClass": "N/A",
+      "userAction": "dependency of portfolio consent only if approved",
+      "returnedData": "none",
+      "visibleResult": "none",
+      "retention": "N/A while held",
+      "deletion": "N/A while held",
+      "negativeBehavior": "no unrelated data fetch; history preview remains OFF and out of submission",
+      "verdict": "HOLD / BLOCKED pending authoritative dependency-only disposition",
+      "lastSuccessfulCallAt": null,
+      "callCredited": false,
+      "callAttribution": {
+        "appAlias": "",
+        "businessOutcome": "",
+        "sanitizedProofRef": ""
+      },
+      "recording": {
+        "ref": null,
+        "recordedAt": null,
+        "environment": null,
+        "redactionQa": false,
+        "coversPermission": false,
+        "appAlias": null,
+        "source": null
+      },
+      "evidenceRef": null
+    }
+  ],
+  "submissionCopy": {
+    "business_management": {
+      "merchantProblem": "Merchants who manage Facebook Pages inside a Meta Business Portfolio cannot reliably see or connect those Pages from EasyModerator's standard Page list, because the standard list only reflects Pages the signed-in user manages directly.",
+      "action": "In the existing opt-in connection screen, the merchant clicks Find Pages in a Business Portfolio, signs in with the portfolio Facebook Login for Business configuration, and grants the permission. EasyModerator lists the businesses the merchant administers and their owned Pages so the merchant explicitly selects and connects an eligible Page.",
+      "necessity": "business_management is required to identify the business the merchant administers and read the Pages owned by that business (GET /me/businesses then GET /{business-id}/owned_pages with fields=id,name). Ordinary Page listing cannot return business-owned Pages not directly managed by the signed-in user. The permission is never added to ordinary login.",
+      "data": "Business ID and name, owned Page ID and name, and the ownership relationship. After selection the existing flow verifies Page access and tasks/granular provenance plus a server-held Page credential before connecting and subscribing. No ad accounts, ads/insights, catalogs, Page posts, followers or profile fields are requested or used.",
+      "benefit": "Merchants can discover and connect Pages they already administer in a Business Portfolio through the same explicit selection, verification and connection flow.",
+      "retention": "Business/Page discovery results are held only in the short-lived single-use OAuth callback record in Redis (15-minute TTL) and are not persisted to merchant records. Connected Page metadata follows the existing connection model.",
+      "deletion": "The short-lived OAuth state expires automatically. A connected Page is disconnected and its stored credential cleared through the existing Disconnect flow; merchant data deletion follows the published privacy policy and data-deletion mechanism.",
+      "fallback": "If the permission is denied or discovery is unavailable, the existing standard Page listing and connection flow remains available and unchanged."
+    }
+  },
+  "dashboard": {
+    "parentAppAlias": "saas-easymod",
+    "requirementsReconciled": false,
+    "canSubmit": false,
+    "contactEmailVerified": false,
+    "dataDeletionMechanismVerified": false,
+    "screencastRequirementsReconciled": false,
+    "dataHandlingAnswersComplete": false,
+    "basicSettingsVerified": false,
+    "privacyPolicyUrl": "",
+    "draftState": "incomplete",
+    "submittedByAgent": false,
+    "note": "Dashboard was not accessed in this session; fields reflect fresh-requirement blockers from the brief, not a completed inspection."
+  },
+  "reviewEnvironment": {
+    "exists": false,
+    "accessibleFromCleanSession": false,
+    "portfolioGateEnabled": false,
+    "productionGateUnchanged": false,
+    "url": "",
+    "buildSha": "",
+    "note": "No supported reviewer environment with portfolio discovery enabled exists; production gates documented OFF, effective runtime values not verified."
+  },
+  "reviewerRehearsal": {
+    "passed": false,
+    "freshSession": false,
+    "stepsRef": "05-reviewer-steps.md"
+  },
+  "isolation": {
+    "liveVerified": false,
+    "checklistTotal": 20,
+    "checklistVerifiedCount": 0,
+    "productionUnaffected": false,
+    "queueSseSeparate": false,
+    "evidenceRef": "",
+    "evidenceSource": "not-run",
+    "note": "Only synthetic offline preflight (synthetic fixture) and bounded verifier unit tests exist; live TestApp was not provisioned or verified."
+  },
+  "ci": {
+    "requiredChecksPass": false,
+    "unresolvedFindings": 0,
+    "noUiDiff": true,
+    "reviewedSha": null,
+    "note": "PRs #442/#443/#444 open at snapshot; #437 finding fix in #442; CI pending/resolving. See 07-verification.md."
+  },
+  "evidence": {
+    "privateVerificationProcess": "not-approved",
+    "entries": []
+  }
+}
