@@ -10,6 +10,11 @@ jest.mock('../provider.registry', () => ({
 
 jest.mock('../../customer/customer.entity', () => ({
     findAll: jest.fn(),
+    findOne: jest.fn(),
+    findOrCreate: jest.fn(),
+    create: jest.fn(),
+    bulkCreate: jest.fn(),
+    update: jest.fn(),
 }));
 
 const Customer = require('../../customer/customer.entity');
@@ -98,7 +103,7 @@ describe('meta-history-preview.service', () => {
         }));
     });
 
-    test('drops messages whose participant is not a tenant-scoped local customer', async () => {
+    test('missing local Customer is privacy-preserving: messages are dropped, no Customer is created, partial is honest', async () => {
         Customer.findAll.mockResolvedValue([]);
         mockProvider.previewHistory.mockResolvedValue({
             threads: [{
@@ -116,7 +121,35 @@ describe('meta-history-preview.service', () => {
         const result = await service.previewHistory({ channel, shopId: 'shop-1' });
 
         expect(result.threads).toEqual([]);
+        expect(result.partial).toBe(true);
         expect(JSON.stringify(result)).not.toContain('unknown-user');
+        expect(Customer.findOrCreate).not.toHaveBeenCalled();
+        expect(Customer.create).not.toHaveBeenCalled();
+        expect(Customer.bulkCreate).not.toHaveBeenCalled();
+        expect(Customer.update).not.toHaveBeenCalled();
+        expect(Customer.findOne).not.toHaveBeenCalled();
+    });
+
+    test('a mixed thread keeps only known-customer messages, marks partial and never leaks the unknown PSID', async () => {
+        Customer.findAll.mockResolvedValue([{ channel_user_id: 'user-1', name: 'Known buyer' }]);
+        mockProvider.previewHistory.mockResolvedValue({
+            threads: [{
+                id: 'thread-mixed-user',
+                messages: [
+                    { id: 'm-1', from: { id: 'user-1' }, to: { id: 'page-1' }, message: 'Known', created_time: '2026-12-01T09:58:00Z' },
+                    { id: 'm-2', from: { id: 'unknown-user' }, to: { id: 'page-1' }, message: 'Unknown', created_time: '2026-12-01T09:59:00Z' },
+                ],
+            }],
+        });
+
+        const result = await service.previewHistory({ channel, shopId: 'shop-1' });
+
+        expect(result.partial).toBe(true);
+        expect(result.threads).toHaveLength(1);
+        expect(result.threads[0].messages).toHaveLength(1);
+        expect(result.threads[0].messages[0].text).toBe('Known');
+        expect(JSON.stringify(result)).not.toContain('unknown-user');
+        expect(Customer.create).not.toHaveBeenCalled();
     });
 
     test('drops an ambiguous thread instead of assigning its label from the last message', async () => {
@@ -167,5 +200,80 @@ describe('meta-history-preview.service', () => {
             status: 502,
             code: 'HISTORY_PREVIEW_UNAVAILABLE',
         });
+    });
+
+    test.each([
+        ['null result', null],
+        ['missing threads array', {}],
+        ['non-array threads', { threads: {} }],
+    ])('malformed provider result (%s) fails closed instead of returning empty history', async (_label, raw) => {
+        mockProvider.previewHistory = jest.fn().mockResolvedValue(raw);
+
+        await expect(service.previewHistory({ channel, shopId: 'shop-1' })).rejects.toMatchObject({
+            status: 502,
+            code: 'HISTORY_PREVIEW_UNAVAILABLE',
+        });
+    });
+
+    test('exactly 10 threads x 20 text messages are accepted with opaque unique keys and no partial flag', async () => {
+        Customer.findAll.mockResolvedValue([{ channel_user_id: 'user-1', name: 'Known buyer' }]);
+        const threadFixtures = Array.from({ length: 10 }, (_, t) => ({
+            id: `thread-raw-${t}`,
+            updated_time: `2026-12-01T10:${String(t).padStart(2, '0')}:00Z`,
+            messages: Array.from({ length: 20 }, (_, m) => ({
+                id: `message-raw-${t}-${m}`,
+                from: { id: m % 2 === 0 ? 'user-1' : 'page-1' },
+                to: { id: m % 2 === 0 ? 'page-1' : 'user-1' },
+                message: `Text ${t}-${m}`,
+                created_time: `2026-12-01T09:${String(m).padStart(2, '0')}:00Z`,
+            })),
+        }));
+        mockProvider.previewHistory = jest.fn().mockResolvedValue({ threads: threadFixtures, hasMoreThreads: false });
+
+        const first = await service.previewHistory({ channel, shopId: 'shop-1' });
+        const second = await service.previewHistory({ channel, shopId: 'shop-1' });
+
+        expect(first.partial).toBe(false);
+        expect(first.threads).toHaveLength(10);
+        for (const thread of first.threads) {
+            expect(thread.messages).toHaveLength(20);
+            expect(thread.partial).toBe(false);
+            expect(thread.participantLabel).toBe('Known buyer');
+        }
+        const serialized = JSON.stringify(first);
+        expect(serialized).not.toContain('thread-raw-');
+        expect(serialized).not.toContain('message-raw-');
+        expect(serialized).not.toContain('page-1');
+        expect(serialized).not.toContain('user-1');
+        // Per-response opaque keys differ between calls.
+        const firstKeys = new Set(first.threads.flatMap((thread) => [
+            thread.threadKey, ...thread.messages.map((message) => message.messageKey),
+        ]));
+        const secondKeys = new Set(second.threads.flatMap((thread) => [
+            thread.threadKey, ...thread.messages.map((message) => message.messageKey),
+        ]));
+        expect([...firstKeys].some((key) => secondKeys.has(key))).toBe(false);
+    });
+
+    test('provider over-limit results are defensively sliced and disclosed as partial', async () => {
+        Customer.findAll.mockResolvedValue([{ channel_user_id: 'user-1', name: 'Known buyer' }]);
+        const threads = Array.from({ length: 11 }, (_, t) => ({
+            id: `raw-thread-${t}`,
+            messages: Array.from({ length: 25 }, (_, m) => ({
+                id: `raw-msg-${t}-${m}`,
+                from: { id: 'user-1' },
+                to: { id: 'page-1' },
+                message: `M${m}`,
+                created_time: '2026-12-01T09:00:00Z',
+            })),
+        }));
+        mockProvider.previewHistory = jest.fn().mockResolvedValue({ threads, hasMoreThreads: false });
+
+        const result = await service.previewHistory({ channel, shopId: 'shop-1' });
+
+        expect(result.partial).toBe(true);
+        expect(result.threads).toHaveLength(10);
+        expect(result.threads[0].messages).toHaveLength(20);
+        expect(result.threads[0].partial).toBe(true);
     });
 });

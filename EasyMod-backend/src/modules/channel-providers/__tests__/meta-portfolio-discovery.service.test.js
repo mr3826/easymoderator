@@ -108,7 +108,7 @@ function graphError(status, code, subcode = null, extra = {}) {
  * `ownedBatches[businessId]` are arrays of batch responses keyed by the
  * `after` cursor of the PREVIOUS batch (first batch = no cursor).
  */
-function routeGraph({ businessBatches = [batch([])], ownedBatches = {}, onCall = null, fail = {} }) {
+function routeGraph({ businessBatches = [batch([])], ownedBatches = {}, onCall = null, fail = {}, malformed = {} }) {
     const calls = [];
     let inFlight = 0;
     let maxInFlight = 0;
@@ -127,6 +127,7 @@ function routeGraph({ businessBatches = [batch([])], ownedBatches = {}, onCall =
                 const err = typeof failure === 'function' ? failure(attempt) : failure;
                 if (err) throw err;
             }
+            if (Object.prototype.hasOwnProperty.call(malformed, key)) return malformed[key];
             const after = request.params?.after;
             const pick = (batches) => {
                 if (after === undefined || after === null) return batches[0];
@@ -414,7 +415,7 @@ describe('discoverPortfolioPages — transient failures and budget', () => {
         expect(graph.attemptCounts.get(businessUrl('222222'))).toBe(1);
     });
 
-    test('the businesses read itself failing after retry ⇒ PARTIAL, never COMPLETE-empty', async () => {
+    test('the businesses read failing after retry with zero usable results ⇒ UNAVAILABLE/READ_FAILED (T-04), never COMPLETE-empty', async () => {
         routeGraph({
             businessBatches: [batch([biz('111111')])],
             fail: { [`${GRAPH_BASE}/me/businesses`]: graphError(429, 4) },
@@ -422,10 +423,83 @@ describe('discoverPortfolioPages — transient failures and budget', () => {
 
         const result = await discoverPortfolioPages(USER_TOKEN, { grantSnapshot: grantedSnapshot(), sleep: noopSleep });
 
-        expect(result.status).toBe('PARTIAL');
+        expect(result.status).toBe('UNAVAILABLE');
         expect(result.reason).toBe('PORTFOLIO_READ_FAILED');
         expect(result.businesses).toEqual([]);
         expect(axios.get).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+        ['timeout', Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }), 2],
+        ['5xx', graphError(503, 2), 2],
+        ['4xx refusal', graphError(400, 100), 1],
+    ])('businesses read %s with zero usable results ⇒ UNAVAILABLE/READ_FAILED', async (_label, failure, expectedCalls) => {
+        routeGraph({
+            businessBatches: [batch([biz('111111')])],
+            fail: { [`${GRAPH_BASE}/me/businesses`]: failure },
+        });
+
+        const result = await discoverPortfolioPages(USER_TOKEN, { grantSnapshot: grantedSnapshot(), sleep: noopSleep });
+
+        expect(result.status).toBe('UNAVAILABLE');
+        expect(result.reason).toBe('PORTFOLIO_READ_FAILED');
+        expect(result.businesses).toEqual([]);
+        expect(axios.get).toHaveBeenCalledTimes(expectedCalls);
+    });
+
+    test('malformed HTTP 200 bodies are read failures, not valid empty results', async () => {
+        for (const body of [{ data: {} }, { data: { data: null } }, { data: { data: 'nope' } }]) {
+            const graph = routeGraph({
+                businessBatches: [batch([biz('111111')])],
+                malformed: { [`${GRAPH_BASE}/me/businesses`]: { status: 200, ...body } },
+            });
+            const result = await discoverPortfolioPages(USER_TOKEN, { grantSnapshot: grantedSnapshot(), sleep: noopSleep });
+            expect(result).toMatchObject({ status: 'UNAVAILABLE', reason: 'PORTFOLIO_READ_FAILED', businesses: [] });
+            // Malformed is deterministic, not transient: no retry.
+            expect(graph.attemptCounts.get(`${GRAPH_BASE}/me/businesses`)).toBe(1);
+        }
+    });
+
+    test('malformed owned_pages HTTP 200 keeps usable businesses and reports PARTIAL/READ_FAILED', async () => {
+        const graph = routeGraph({
+            businessBatches: [batch([biz('111111'), biz('222222')])],
+            ownedBatches: { 111111: [batch([ownedPage('333333')])], 222222: [batch([ownedPage('444444')])] },
+            malformed: { [businessUrl('222222')]: { status: 200, data: { unexpected: true } } },
+        });
+
+        const result = await discoverPortfolioPages(USER_TOKEN, { grantSnapshot: grantedSnapshot(), sleep: noopSleep });
+
+        expect(result.status).toBe('PARTIAL');
+        expect(result.reason).toBe('PORTFOLIO_READ_FAILED');
+        expect(result.businesses.find((b) => b.id === '111111').pages).toEqual([{ id: '333333', name: 'Page 333333' }]);
+        expect(result.businesses.find((b) => b.id === '222222')).toMatchObject({ pages: [], partial: true });
+        expect(graph.attemptCounts.get(businessUrl('222222'))).toBe(1);
+    });
+
+    test('partial recovery: first businesses page usable, second page transient failure ⇒ PARTIAL with usable businesses preserved', async () => {
+        routeGraph({
+            businessBatches: [
+                batch([biz('111111')], 'CURSOR_A'),
+                {
+                    data: {
+                        data: [biz('222222')],
+                        paging: { cursors: { after: 'CURSOR_B' } },
+                    },
+                },
+            ],
+            ownedBatches: { 111111: [batch([ownedPage('333333')])], 222222: [batch([ownedPage('444444')])] },
+            fail: {
+                [`${GRAPH_BASE}/me/businesses`]: (attempt) => (attempt >= 3 ? graphError(500, 2) : null),
+            },
+        });
+
+        const result = await discoverPortfolioPages(USER_TOKEN, { grantSnapshot: grantedSnapshot(), sleep: noopSleep });
+
+        // First page (111111) was usable and the second page (222222) arrived
+        // before its continuation failed; usable results remain → PARTIAL.
+        expect(result.status).toBe('PARTIAL');
+        expect(result.reason).toBe('PORTFOLIO_READ_FAILED');
+        expect(result.businesses.map((b) => b.id)).toEqual(expect.arrayContaining(['111111', '222222']));
     });
 
     test('elapsed-budget exceeded ⇒ PARTIAL/DISCOVERY_PARTIAL with what completed, remaining businesses unread', async () => {
