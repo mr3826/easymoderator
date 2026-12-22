@@ -1,0 +1,186 @@
+{
+  "kind": "meta-review-readiness",
+  "schemaVersion": 1,
+  "evidenceSource": "synthetic-fixture",
+  "label": "SYNTHETIC ONLY",
+  "declaredVerdict": "SYNTHETIC_ONLY",
+  "checkedAt": "2026-12-22T22:30:00.000Z",
+  "expiresAt": "2026-12-29T22:30:00.000Z",
+  "testedSha": "1111111111111111111111111111111111111111",
+  "submissionApp": {
+    "alias": "synthetic-parent-app",
+    "parentAppAlias": "synthetic-parent-app",
+    "isTestApp": false
+  },
+  "baseline": {
+    "permissions": ["pages_show_list", "pages_messaging", "pages_manage_metadata"],
+    "verified": true,
+    "liveRuntimeVerified": true
+  },
+  "decisions": {
+    "portfolioObjectiveCovered": true,
+    "dependencyDecisionSettled": true,
+    "pagesReadEngagementDisposition": "included",
+    "recordingMismatchResolved": true,
+    "allowedUseConfirmed": true
+  },
+  "permissions": [
+    {
+      "name": "business_management",
+      "requested": true,
+      "appAccessTier": "Advanced",
+      "reviewState": "not yet approved",
+      "prerequisites": ["pages_show_list", "pages_read_engagement"],
+      "allowedUseFit": "Synthetic fixture: owned Page discovery for a merchant Business Portfolio.",
+      "loginConfiguration": "synthetic-portfolio-login-config",
+      "grantOnToken": "verified",
+      "grantVerified": true,
+      "granularAssetRestrictions": "synthetic owned business/Page assets only",
+      "pageTasks": "synthetic task evidence; connect still requires tasks or granular provenance",
+      "endpoint": "GET /me/businesses -> GET /{business-id}/owned_pages",
+      "fields": "id,name",
+      "tokenClass": "long-lived user token",
+      "userAction": "merchant opens portfolio discovery and grants consent",
+      "returnedData": "business id/name and owned Page id/name",
+      "visibleResult": "grouped owned Pages with explicit selection and connect",
+      "retention": "short-lived OAuth state only; synthetic fixture",
+      "deletion": "state expires; disconnect clears Page credential; synthetic fixture",
+      "negativeBehavior": "no default injection into ordinary login; denial falls back to standard path",
+      "verdict": "fixture-only",
+      "lastSuccessfulCallAt": "2026-12-22T20:00:00.000Z",
+      "callCredited": true,
+      "callAttribution": {
+        "appAlias": "synthetic-parent-app",
+        "businessOutcome": "synthetic owned Page list returned",
+        "sanitizedProofRef": "synthetic:fixture-call-proof-business-management"
+      },
+      "recording": {
+        "ref": "synthetic:fixture-recording-business-management",
+        "recordedAt": "2026-12-22T21:00:00.000Z",
+        "environment": "synthetic-reviewer-environment",
+        "redactionQa": true,
+        "coversPermission": true,
+        "appAlias": "synthetic-parent-app",
+        "source": "synthetic"
+      },
+      "evidenceRef": "synthetic:fixture-permission-business-management"
+    },
+    {
+      "name": "pages_read_engagement",
+      "requested": true,
+      "appAccessTier": "Advanced",
+      "reviewState": "dependency pending resolution",
+      "prerequisites": ["pages_show_list"],
+      "allowedUseFit": "Synthetic fixture: declared dependency of business_management only.",
+      "loginConfiguration": "synthetic-portfolio-login-config",
+      "grantOnToken": "verified",
+      "grantVerified": true,
+      "granularAssetRestrictions": "synthetic owned business/Page assets only",
+      "pageTasks": "synthetic task evidence; connect still requires tasks or granular provenance",
+      "endpoint": "GET /me/businesses -> GET /{business-id}/owned_pages (synthetic dependency proof)",
+      "fields": "id,name",
+      "tokenClass": "long-lived user token",
+      "userAction": "merchant grants the dependency as part of portfolio consent",
+      "returnedData": "synthetic fixture only",
+      "visibleResult": "synthetic fixture only",
+      "retention": "short-lived OAuth state only; synthetic fixture",
+      "deletion": "state expires; synthetic fixture",
+      "negativeBehavior": "no unrelated posts, profiles or insights are read",
+      "verdict": "fixture-only",
+      "lastSuccessfulCallAt": "2026-12-22T20:05:00.000Z",
+      "callCredited": true,
+      "callAttribution": {
+        "appAlias": "synthetic-parent-app",
+        "businessOutcome": "synthetic dependency call",
+        "sanitizedProofRef": "synthetic:fixture-call-proof-pages-read-engagement"
+      },
+      "recording": {
+        "ref": "synthetic:fixture-recording-pages-read-engagement",
+        "recordedAt": "2026-12-22T21:05:00.000Z",
+        "environment": "synthetic-reviewer-environment",
+        "redactionQa": true,
+        "coversPermission": true,
+        "appAlias": "synthetic-parent-app",
+        "source": "synthetic"
+      },
+      "evidenceRef": "synthetic:fixture-permission-pages-read-engagement"
+    }
+  ],
+  "submissionCopy": {
+    "business_management": {
+      "merchantProblem": "Synthetic fixture copy: business-owned Pages are not listed by ordinary Page discovery.",
+      "action": "Synthetic fixture copy: opt-in portfolio discovery lists businesses and owned Pages.",
+      "necessity": "Synthetic fixture copy: business_management is needed to identify the business and its owned Pages.",
+      "data": "Synthetic fixture copy: business and owned Page id/name only.",
+      "benefit": "Synthetic fixture copy: merchant can connect an eligible owned Page.",
+      "retention": "Synthetic fixture copy: short-lived OAuth state, no persistence.",
+      "deletion": "Synthetic fixture copy: state expiry and disconnect clearing.",
+      "fallback": "Synthetic fixture copy: standard Page connection remains available."
+    },
+    "pages_read_engagement": {
+      "merchantProblem": "Synthetic fixture copy: dependency of business_management.",
+      "action": "Synthetic fixture copy: granted with portfolio consent only.",
+      "necessity": "Synthetic fixture copy: listed dependency; disposition must be confirmed.",
+      "data": "Synthetic fixture copy: no posts, profiles or insights read.",
+      "benefit": "Synthetic fixture copy: supports the portfolio permission request.",
+      "retention": "Synthetic fixture copy: short-lived OAuth state only.",
+      "deletion": "Synthetic fixture copy: state expiry only.",
+      "fallback": "Synthetic fixture copy: standard Page connection remains available."
+    }
+  },
+  "dashboard": {
+    "parentAppAlias": "synthetic-parent-app",
+    "requirementsReconciled": true,
+    "canSubmit": true,
+    "contactEmailVerified": true,
+    "dataDeletionMechanismVerified": true,
+    "screencastRequirementsReconciled": true,
+    "dataHandlingAnswersComplete": true,
+    "basicSettingsVerified": true,
+    "privacyPolicyUrl": "https://easymod.tech/privacy",
+    "draftState": "prepared",
+    "submittedByAgent": false
+  },
+  "reviewEnvironment": {
+    "exists": true,
+    "accessibleFromCleanSession": true,
+    "portfolioGateEnabled": true,
+    "productionGateUnchanged": true,
+    "url": "https://app.easymod.tech",
+    "buildSha": "1111111111111111111111111111111111111111"
+  },
+  "reviewerRehearsal": {
+    "passed": true,
+    "freshSession": true,
+    "stepsRef": "05-reviewer-steps.md"
+  },
+  "isolation": {
+    "liveVerified": true,
+    "checklistTotal": 20,
+    "checklistVerifiedCount": 20,
+    "productionUnaffected": true,
+    "queueSseSeparate": true,
+    "evidenceRef": "synthetic:fixture-isolation",
+    "evidenceSource": "synthetic"
+  },
+  "ci": {
+    "requiredChecksPass": true,
+    "unresolvedFindings": 0,
+    "noUiDiff": true,
+    "reviewedSha": "1111111111111111111111111111111111111111"
+  },
+  "evidence": {
+    "privateVerificationProcess": "approved",
+    "entries": [
+      {
+        "ref": "synthetic:fixture-permission-evidence",
+        "kind": "permission",
+        "source": "synthetic",
+        "checkedAt": "2026-12-22T22:00:00.000Z",
+        "expiresAt": "2026-12-29T22:00:00.000Z",
+        "appAlias": "synthetic-parent-app",
+        "sha": "1111111111111111111111111111111111111111"
+      }
+    ]
+  }
+}
