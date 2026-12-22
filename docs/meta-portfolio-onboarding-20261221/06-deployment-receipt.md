@@ -1,6 +1,8 @@
 # Mission 02 Deployment Receipt
 
-Status: **NOT DEPLOYED**.
+> **Historical record — superseded 2026-12-22.** This receipt records the pre-deployment state. Mission 02 was subsequently merged (#429 `456faeb6`) and deployed under ADR-0017; see [09-deployment-receipt-m02r.md](09-deployment-receipt-m02r.md) for the deployed receipt and [pilot engineering readiness](../pilot-engineering-readiness-20261222/README.md). Do not read "NOT DEPLOYED" as current.
+
+Status: **NOT DEPLOYED** (historical, at time of original receipt).
 
 This receipt is intentionally explicit: the local implementation and review
 packet are complete, but no production gate was armed and no deployment lease

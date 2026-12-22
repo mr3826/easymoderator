@@ -82,7 +82,7 @@ tokens, customer data, or provider identifiers are recorded here.
 - **Effective capability gates (backend container env and rendered `.env.prod`):**
   `META_PORTFOLIO_DISCOVERY_ENABLED=false`,
   `META_HISTORY_PREVIEW_ENABLED=false`, `META_LOGIN_CONFIG_ID_PORTFOLIO` empty.
-  Standard `META_LOGIN_CONFIG_ID` preserved (`1685388446490514`);
+  Standard `META_LOGIN_CONFIG_ID` preserved (raw provider config ID redacted in this 2026-12-22 correction; not repeated here);
   `META_ECHO_COEXISTENCE_ENABLED=true`, `MOBILE_API_ENABLED=true` preserved.
 - Ordinary app root HTTP 200; capabilities endpoint remains behind auth (401
   unauthenticated).
@@ -98,3 +98,12 @@ tokens, customer data, or provider identifiers are recorded here.
   AUTO mode enabled, no merchants connected, no App Review submitted, no TestApp
   registered against production origins, and no founder UAT performed.
 - The M02 TestApp scenario matrix in `05-testapp-readiness.md` remains NOT RUN.
+
+---
+
+## 2026-12-22 reconciliation note (historical receipt preserved)
+
+- This file and [06-deployment-receipt.md](06-deployment-receipt.md) and [08-feature-register-update.md](08-feature-register-update.md) are historical dated records. 06 (NOT DEPLOYED) is superseded by this deployed receipt (456faeb6); 08's M02_DRAFT_BLOCKED status ceiling is superseded by M02_DEPLOYED_GATES_OFF here and by the status vocabulary in [pilot engineering readiness](../pilot-engineering-readiness-20261222/README.md).
+- Raw provider login-config identifier was redacted in this current working copy without rewriting Git history; the value is intentionally not repeated.
+- PR #430's backend contract job was skipped on #430 itself and passed on the updated #429; #429/#430 merged as recorded above. The #430 mobile preview runtime proof was cancelled at its 35-minute timeout (run 50928441009; artifact candidate retained until 2026-12-25T00:06:49Z). A bounded/instrumented harness fix merged as #435 (`3a6e5588`), triggering Mobile Release run `51149097119`: attempt 1 preview runtime proof failed with `ADB_TIMEOUT stage=install` (bounded at 180s; emulator responsive); attempt 2 rerun of failed jobs passed preview + production + Mobile Release Gate (run conclusion success). This is recorded as "recovered on rerun, original cause undetermined" in [Android runtime proof](../pilot-engineering-readiness-20261222/02-android-runtime-proof.md).
+- Status terms separated: code deployment (456faeb6, verified by public version/ready probes: 92 migrations, PostgreSQL/Redis connected); effective production gates (documented OFF above; public endpoints cannot verify private flags; repo-level Actions variables absent; live effective values UNKNOWN from this session); provider verification (live Meta T-01–T-11 NOT RUN/UNVERIFIED — see [TestApp isolation checklist](10-testapp-isolation-checklist.md)); mobile artifact readiness (see Android runtime proof); commercial acceptance (founder UAT DEFERRED, no PILOT_GO).
