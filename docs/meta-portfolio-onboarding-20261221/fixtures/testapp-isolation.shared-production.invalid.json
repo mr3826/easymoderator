@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "environment": "isolated-testapp",
+  "evidenceSource": "local-synthetic",
+  "note": "NEGATIVE FIXTURE: simulates a TestApp target that still shares production hosts and infrastructure. Expected to be rejected with a nonzero exit.",
+  "hosts": {
+    "webOrigin": "https://app.easymod.tech",
+    "apiOrigin": "https://api.easymod.tech",
+    "marketingOrigin": "https://easymod.tech",
+    "oauthRedirectUri": "https://app.easymod.tech/channels/oauth-callback",
+    "callbackRoutePath": "/channels/oauth-callback",
+    "publicWebhookUrl": "https://api.easymod.tech/webhooks/meta",
+    "internalWebhookRoute": "/api/webhooks/meta",
+    "oauthRedirectAllowlist": [
+      "https://app.easymod.tech/channels/oauth-callback"
+    ],
+    "corsAllowlist": [
+      "https://app.easymod.tech"
+    ]
+  },
+  "oauth": {
+    "stateStore": "redis",
+    "stateStoreDedicated": true,
+    "stateSingleUse": true,
+    "cookieDomain": null,
+    "sessionStoreDedicated": true,
+    "sessionSigningKeyIsolated": true
+  },
+  "provider": {
+    "appIdentityIsolated": true,
+    "appIdentityDistinctFromProduction": true,
+    "graphApiVersion": "v22.0",
+    "standardLoginConfigPresent": true,
+    "portfolioLoginConfigPresent": true,
+    "portfolioLoginConfigDistinct": true,
+    "permissions": {
+      "baseline": ["pages_show_list", "pages_messaging", "pages_manage_metadata"],
+      "businessManagement": "opt-in-portfolio-only",
+      "pagesReadEngagement": "HOLD"
+    }
+  },
+  "productionBoundary": {
+    "portfolioDiscoveryEnabled": false,
+    "historyPreviewEnabled": false,
+    "portfolioLoginConfigEmpty": true,
+    "standardLoginConfigPresent": true,
+    "evidenceRef": "local-synthetic:production-gates-read-only"
+  },
+  "infrastructure": {
+    "postgres": {
+      "dedicated": false,
+      "sharedWithProduction": true,
+      "disposableDatabaseName": "production_easymod",
+      "evidenceRef": "local-synthetic:postgres-shared"
+    },
+    "redis": {
+      "dedicated": false,
+      "sharedWithProduction": true,
+      "dbMappingVerified": false,
+      "queueRedisDedicatedOrNamespaced": false,
+      "evidenceRef": "local-synthetic:redis-shared"
+    },
+    "queues": {
+      "dedicatedOrNamespaced": true,
+      "workersIsolatedFromProduction": false,
+      "scheduledJobsScoped": false,
+      "evidenceRef": "local-synthetic:workers-shared"
+    },
+    "storage": {
+      "dedicated": false,
+      "sharedWithProduction": true,
+      "evidenceRef": "local-synthetic:storage-shared"
+    },
+    "outbound": {
+      "allowedHosts": ["graph.facebook.com", "api.easymod.tech"],
+      "productionHostsBlocked": false,
+      "evidenceRef": "local-synthetic:outbound-unsafe"
+    }
+  },
+  "isolationEvidence": {
+    "dnsTlsOwnership": { "status": "conflicting", "evidenceRef": "local-synthetic:dns-tls-shared" },
+    "webHostOwnership": { "status": "conflicting", "evidenceRef": "local-synthetic:web-shared" },
+    "apiHostOwnership": { "status": "conflicting", "evidenceRef": "local-synthetic:api-shared" },
+    "routing": { "status": "verified", "evidenceRef": "local-synthetic:routing" },
+    "callbackRouteOwnership": { "status": "verified", "evidenceRef": "local-synthetic:callback-route" },
+    "webhookRouteOwnership": { "status": "verified", "evidenceRef": "local-synthetic:webhook-route" },
+    "oauthStateStore": { "status": "verified", "evidenceRef": "local-synthetic:oauth-state-store" },
+    "cookieDomain": { "status": "verified", "evidenceRef": "local-synthetic:cookie-domain" },
+    "sessionSigning": { "status": "verified", "evidenceRef": "local-synthetic:session-signing" },
+    "appIdentity": { "status": "verified", "evidenceRef": "local-synthetic:app-identity" },
+    "graphVersion": { "status": "verified", "evidenceRef": "local-synthetic:graph-version" },
+    "loginConfiguration": { "status": "verified", "evidenceRef": "local-synthetic:login-configuration" },
+    "credentials": { "status": "verified", "evidenceRef": "local-synthetic:credentials-injection" },
+    "postgresql": { "status": "conflicting", "evidenceRef": "local-synthetic:postgres-shared" },
+    "redis": { "status": "conflicting", "evidenceRef": "local-synthetic:redis-shared" },
+    "queues": { "status": "conflicting", "evidenceRef": "local-synthetic:queues-shared" },
+    "workers": { "status": "conflicting", "evidenceRef": "local-synthetic:workers-shared" },
+    "storage": { "status": "conflicting", "evidenceRef": "local-synthetic:storage-shared" },
+    "outboundDestinations": { "status": "conflicting", "evidenceRef": "local-synthetic:outbound-unsafe" },
+    "testEventIsolation": { "status": "conflicting", "evidenceRef": "local-synthetic:test-event-unverified" }
+  }
+}
