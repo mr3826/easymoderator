@@ -61,7 +61,7 @@
     "@qdrant/qdrant-js": "^1.17.0",
     "@sentry/node": "^10.51.0",
     "@sentry/profiling-node": "^10.51.0",
-    "axios": "^1.20.0",
+    "axios": "^1.21.0",
     "bcryptjs": "^3.0.3",
     "body-parser": "1.20.9",
     "bullmq": "^5.76.1",
