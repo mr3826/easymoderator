@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "environment": "isolated-testapp",
+  "evidenceSource": "local-synthetic",
+  "note": "NEGATIVE FIXTURE: isolation evidence is incomplete/unknown. Expected to be rejected with a nonzero exit.",
+  "hosts": {
+    "webOrigin": "https://testapp-web.example.test",
+    "apiOrigin": "https://testapp-api.example.test",
+    "oauthRedirectUri": "https://testapp-web.example.test/channels/oauth-callback",
+    "callbackRoutePath": "/channels/oauth-callback",
+    "publicWebhookUrl": "https://testapp-api.example.test/webhooks/meta",
+    "internalWebhookRoute": "/api/webhooks/meta",
+    "oauthRedirectAllowlist": [
+      "https://testapp-web.example.test/channels/oauth-callback"
+    ],
+    "corsAllowlist": [
+      "https://testapp-web.example.test"
+    ]
+  },
+  "oauth": {
+    "stateStore": "redis",
+    "stateStoreDedicated": true,
+    "stateSingleUse": true,
+    "cookieDomain": null,
+    "sessionStoreDedicated": true,
+    "sessionSigningKeyIsolated": true
+  },
+  "provider": {
+    "appIdentityIsolated": true,
+    "appIdentityDistinctFromProduction": true,
+    "graphApiVersion": "v22.0",
+    "standardLoginConfigPresent": true,
+    "portfolioLoginConfigPresent": true,
+    "portfolioLoginConfigDistinct": true,
+    "permissions": {
+      "baseline": ["pages_show_list", "pages_messaging", "pages_manage_metadata"],
+      "businessManagement": "opt-in-portfolio-only",
+      "pagesReadEngagement": "HOLD"
+    }
+  },
+  "productionBoundary": {
+    "portfolioDiscoveryEnabled": false,
+    "historyPreviewEnabled": false,
+    "portfolioLoginConfigEmpty": true,
+    "standardLoginConfigPresent": true,
+    "evidenceRef": "local-synthetic:production-gates-read-only"
+  },
+  "infrastructure": {
+    "postgres": {
+      "dedicated": true,
+      "sharedWithProduction": false,
+      "disposableDatabaseName": "easymod_testapp_test",
+      "evidenceRef": "local-synthetic:postgres-dedicated"
+    },
+    "redis": {
+      "dedicated": true,
+      "sharedWithProduction": false,
+      "dbMappingVerified": true,
+      "queueRedisDedicatedOrNamespaced": true,
+      "evidenceRef": "local-synthetic:redis-dedicated"
+    },
+    "queues": {
+      "dedicatedOrNamespaced": true,
+      "workersIsolatedFromProduction": true,
+      "scheduledJobsScoped": true,
+      "evidenceRef": "local-synthetic:queues-workers"
+    },
+    "storage": {
+      "dedicated": true,
+      "sharedWithProduction": false,
+      "evidenceRef": "local-synthetic:storage-dedicated"
+    },
+    "outbound": {
+      "allowedHosts": ["graph.facebook.com"],
+      "productionHostsBlocked": true,
+      "evidenceRef": "local-synthetic:outbound-fence"
+    }
+  },
+  "isolationEvidence": {
+    "dnsTlsOwnership": { "status": "verified", "evidenceRef": "local-synthetic:dns-tls-ownership" },
+    "webHostOwnership": { "status": "unknown", "evidenceRef": "" },
+    "apiHostOwnership": { "status": "absent" },
+    "routing": { "status": "verified", "evidenceRef": "local-synthetic:routing" },
+    "callbackRouteOwnership": { "status": "verified", "evidenceRef": "local-synthetic:callback-route" },
+    "webhookRouteOwnership": { "status": "verified", "evidenceRef": "local-synthetic:webhook-route" },
+    "oauthStateStore": { "status": "verified", "evidenceRef": "local-synthetic:oauth-state-store" },
+    "cookieDomain": { "status": "verified", "evidenceRef": "local-synthetic:cookie-domain" },
+    "sessionSigning": { "status": "verified", "evidenceRef": "local-synthetic:session-signing" },
+    "appIdentity": { "status": "verified", "evidenceRef": "local-synthetic:app-identity" },
+    "graphVersion": { "status": "verified", "evidenceRef": "" },
+    "loginConfiguration": { "status": "verified", "evidenceRef": "local-synthetic:login-configuration" },
+    "credentials": { "status": "unknown", "evidenceRef": "" },
+    "postgresql": { "status": "verified", "evidenceRef": "local-synthetic:postgresql" },
+    "redis": { "status": "verified", "evidenceRef": "local-synthetic:redis" },
+    "queues": { "status": "verified", "evidenceRef": "local-synthetic:queues" },
+    "workers": { "status": "verified", "evidenceRef": "local-synthetic:workers" },
+    "storage": { "status": "verified", "evidenceRef": "local-synthetic:storage" },
+    "outboundDestinations": { "status": "verified", "evidenceRef": "local-synthetic:outbound-destinations" }
+  }
+}
