@@ -1,6 +1,6 @@
 # 03 — Scenario matrix T-01..T-11 + M2-06 (synthetic vs live)
 
-**Checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka  
+**Checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka
 **Live column rule:** no live providers, TestApp hosts, parent app calls or recordings existed in this session. Every live row is **NOT RUN** and requires the founder/operator steps in `00-decision.md`. Values below are **synthetic CI/local Jest evidence only** — not Meta proof.
 
 **Evidence source SHAs (snapshot):**

@@ -1,6 +1,6 @@
 # 02 — TestApp isolation: checklist, bindings, verifier and rollback
 
-**Checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka  
+**Checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka
 **Branch:** fix work is in PR [#442](https://github.com/mr3826/easymoderator/pull/442) (head `9fd6850b`), not yet merged at snapshot. **No live isolation was deployed or verified.**
 
 ## Offline preflight (synthetic manifest only)

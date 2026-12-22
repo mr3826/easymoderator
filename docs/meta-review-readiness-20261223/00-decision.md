@@ -1,8 +1,8 @@
 # M03 Meta permission submission readiness — decision
 
-**Checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka  
-**Packet freshness:** evidence valid through **2026-12-29 22:30 UTC** (recheck all time-sensitive Meta requirements immediately before founder submission)  
-**Main baseline inspected:** `dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9` (origin/main fetched 2026-12-22)  
+**Checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka
+**Packet freshness:** evidence valid through **2026-12-29 22:30 UTC** (recheck all time-sensitive Meta requirements immediately before founder submission)
+**Main baseline inspected:** `dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9` (origin/main fetched 2026-12-22)
 **Public backend from prior snapshot (not re-verified live):** `456faeb6` with 92 migrations
 
 ## Overall verdict

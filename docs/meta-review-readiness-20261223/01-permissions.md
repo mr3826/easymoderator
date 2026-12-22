@@ -1,6 +1,6 @@
 # 01 — Permission decision table and official basis
 
-**Evidence checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka  
+**Evidence checked:** 2026-12-22 22:39 UTC / 2026-12-23 04:39 Asia/Dhaka
 **App identity:** parent `saas-easymod` and TestApp `saas-easymod - TestApp` are taken from the M03 brief snapshot. **No Meta connector or Dashboard session was available in this run; app identity, roles, mode, business verification and current privilege list were NOT independently verified.**
 
 ## Primary sources retrieved this session
