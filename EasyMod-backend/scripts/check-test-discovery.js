@@ -160,14 +160,22 @@ const discoveredBy = (suite) => execFileSync(
     .map(normalize)
     .sort();
 
-const analyse = () => {
-    const tracked = trackedTestFiles();
-    const onDisk = onDiskTestFiles();
+const analyse = (overrides = {}) => {
+    const tracked = overrides.tracked || trackedTestFiles();
+    const onDisk = overrides.onDisk || onDiskTestFiles();
+    const registry = overrides.quarantine || QUARANTINE;
+    const securityCurated = overrides.securityCurated || readSecurityCurated();
+    const readSource = overrides.readFile || ((file) => fs.readFileSync(path.join(BACKEND_DIR, file), 'utf8'));
+    const discover = overrides.discover || ((suite) => (
+        // An empty debt register means there is nothing to run: do not ask Jest
+        // to execute an empty quarantine config.
+        suite.name === 'quarantine' && registry.files.length === 0 ? [] : discoveredBy(suite)
+    ));
     const trackedSet = new Set(tracked);
 
     const homes = new Map(tracked.map((f) => [f, []]));
     const suites = SUITES.map((suite) => {
-        const files = discoveredBy(suite);
+        const files = discover(suite) || [];
         for (const file of files) {
             if (!homes.has(file)) homes.set(file, []);
             homes.get(file).push(suite.name);
@@ -181,13 +189,15 @@ const analyse = () => {
     const duplicates = tracked.filter((f) => homesOf(f).length > 1)
         .map((f) => ({ file: f, suites: homesOf(f) }));
     const untracked = onDisk.filter((f) => !trackedSet.has(f));
-    const emptySuites = suites.filter((s) => s.files.length === 0).map((s) => s.name);
+    const emptySuites = suites
+        .filter((s) => s.isCoverage !== false && s.files.length === 0)
+        .map((s) => s.name);
 
     // Quarantined files have a home but are not coverage. The ceiling is the
     // ratchet: it may be lowered as files are repaired, never quietly raised.
-    const quarantined = QUARANTINE.files.map((f) => f.file);
-    const quarantineOverCeiling = quarantined.length > QUARANTINE.ceiling;
-    const quarantineUndocumented = QUARANTINE.files
+    const quarantined = registry.files.map((f) => f.file);
+    const quarantineOverCeiling = quarantined.length > registry.ceiling;
+    const quarantineUndocumented = registry.files
         .filter((f) => !f.cause || !f.repair)
         .map((f) => f.file);
     const quarantineMissing = quarantined.filter((f) => !trackedSet.has(f));
@@ -209,7 +219,7 @@ const analyse = () => {
     const conditional = [];
     for (const file of tracked) {
         if (homesOf(file).length === 0) continue;
-        const lines = fs.readFileSync(path.join(BACKEND_DIR, file), 'utf8').split('\n');
+        const lines = readSource(file).split('\n');
         lines.forEach((line, i) => {
             if (SKIP_CALL.test(line)) skipped.push(`${file}:${i + 1}: ${line.trim()}`);
             else if (CONDITIONAL_SKIP.test(line)) conditional.push(`${file}:${i + 1}: ${line.trim()}`);
@@ -222,7 +232,6 @@ const analyse = () => {
     for (const s of suites) {
         if (s.ciRequired && s.isCoverage !== false) for (const f of s.files) requiredFiles.add(f);
     }
-    const securityCurated = readSecurityCurated();
     const securityStale = securityCurated.filter((f) => !trackedSet.has(f));
     const securityUncovered = securityCurated
         .filter((f) => trackedSet.has(f) && !requiredFiles.has(f));
@@ -230,7 +239,7 @@ const analyse = () => {
     return {
         tracked, onDisk, suites, orphans, duplicates, untracked, emptySuites, skipped,
         counted, quarantined, quarantineOverCeiling, quarantineUndocumented,
-        quarantineMissing, quarantineCeiling: QUARANTINE.ceiling,
+        quarantineMissing, quarantineCeiling: registry.ceiling,
         securityCurated, securityStale, securityUncovered, conditional,
     };
 };
@@ -294,6 +303,7 @@ const report = (result) => {
         `  quarantined (debt):  ${result.quarantined.length} `
         + `of ${result.quarantineCeiling} allowed`,
     );
+    lines.push(`  quarantine status:   ${result.quarantined.length} quarantined`);
     lines.push(
         `  curated security:    ${result.securityCurated.length} files, `
         + `${result.securityCurated.length - result.securityStale.length - result.securityUncovered.length} `

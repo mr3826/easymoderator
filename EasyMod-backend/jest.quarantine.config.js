@@ -10,14 +10,19 @@
  * Membership, causes and repairs are in tests/quarantine.json, which
  * jest.config.js also reads so a file can never be in both suites.
  *
- * Expected to FAIL. CI runs it for visibility and does not gate on it.
+ * When the registry is empty there is nothing to discover; scripts/run-quarantine.js
+ * prints "0 quarantined" and exits cleanly without invoking Jest.
  */
 const quarantined = require('./tests/quarantine.json').files.map((f) => f.file);
 
 module.exports = {
     testEnvironment: 'node',
     rootDir: __dirname,
-    testMatch: quarantined.map((f) => `<rootDir>/${f}`),
+    // Keep testMatch a non-empty valid pattern even when the registry is empty so
+    // `jest --listTests --config jest.quarantine.config.js` can answer "zero files".
+    testMatch: quarantined.length > 0
+        ? quarantined.map((f) => `<rootDir>/${f}`)
+        : ['<rootDir>/tests/.quarantine-empty/**/*.test.js'],
     testPathIgnorePatterns: ['/node_modules/'],
     // Same stubs as the unit gate, so a repaired file behaves identically the
     // moment it is moved out of quarantine.

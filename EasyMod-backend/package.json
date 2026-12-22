@@ -15,7 +15,7 @@
     "test:watch": "jest --watch",
     "test:integration": "jest --config jest.integration.config.js --runInBand --forceExit",
     "test:discovery": "node scripts/check-test-discovery.js",
-    "test:quarantine": "jest --config jest.quarantine.config.js --runInBand --forceExit",
+    "test:quarantine": "node scripts/run-quarantine.js",
     "test:meta:e2e": "jest --config jest.meta-e2e.config.js --runInBand --forceExit",
     "eval:product-experience": "node scripts/product-experience/replay.js",
     "eval:product-experience:router": "jest src/modules/ai/product-experience/__tests__/production-router-replay.test.js --runInBand --coverage=false",
