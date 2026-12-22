@@ -1,6 +1,7 @@
 const session = require('express-session');
 const RedisStore = require('connect-redis').default;
 const { getRedisClient } = require('../utils/redis-client');
+const { sessionRedis } = require('../config/redis');
 const config = require('../config/config');
 
 /**
@@ -23,8 +24,13 @@ function createSessionMiddleware() {
         }
     };
 
-    // Use Redis store if available
-    const redisClient = getRedisClient();
+    // Use the session Redis client (REDIS_SESSION_DB) when configured; fall
+    // back to the legacy shared client only when the dedicated client is not
+    // real (dev/test memory fallback). Default DB stays 0, so production
+    // behavior is unchanged when REDIS_SESSION_DB is unset.
+    const redisClient = sessionRedis && sessionRedis._isMemoryFallback !== true
+        ? sessionRedis
+        : getRedisClient();
     if (redisClient) {
         sessionConfig.store = new RedisStore({
             client: redisClient,

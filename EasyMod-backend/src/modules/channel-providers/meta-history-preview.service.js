@@ -87,11 +87,16 @@ async function previewHistory({ channel, shopId }) {
         maxThreads: MAX_THREADS,
         maxMessages: MAX_MESSAGES,
     });
-    const rawThreads = Array.isArray(raw?.threads) ? raw.threads.slice(0, MAX_THREADS) : [];
+    // A malformed provider result is unavailable, never an empty history.
+    if (!raw || !Array.isArray(raw.threads)) {
+        throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+    }
+    const allRawThreads = raw.threads;
+    const rawThreads = allRawThreads.slice(0, MAX_THREADS);
     const pageId = String(channel.meta_asset_id);
     const participantIds = new Set();
     const seenMessageIds = new Set();
-    let partial = raw?.hasMoreThreads === true;
+    let partial = raw?.hasMoreThreads === true || allRawThreads.length > MAX_THREADS;
 
     for (const thread of rawThreads) {
         const threadMessages = Array.isArray(thread?.messages) ? thread.messages : [];
@@ -113,8 +118,12 @@ async function previewHistory({ channel, shopId }) {
         const messages = [];
         const threadParticipantIds = new Set();
         if (rawThread.hasMore === true) partial = true;
+        // Defensive truncation disclosure: even if the adapter ignored the
+        // requested cap without setting hasMore, the DTO is partial.
+        const allThreadMessages = Array.isArray(rawThread.messages) ? rawThread.messages : [];
+        if (allThreadMessages.length > MAX_MESSAGES) partial = true;
 
-        for (const rawMessage of Array.isArray(rawThread.messages) ? rawThread.messages.slice(0, MAX_MESSAGES) : []) {
+        for (const rawMessage of allThreadMessages.slice(0, MAX_MESSAGES)) {
             const providerMessageId = referenceId(rawMessage?.id);
             const fromId = referenceId(rawMessage?.from);
             const toId = referenceId(rawMessage?.to);
@@ -164,7 +173,7 @@ async function previewHistory({ channel, shopId }) {
             threadKey: opaqueKey(),
             updatedTime,
             participantLabel: participantLabels.get(participantId) || GENERIC_PARTICIPANT_LABEL,
-            partial: rawThread.hasMore === true,
+            partial: rawThread.hasMore === true || allThreadMessages.length > MAX_MESSAGES,
             messages,
         });
     }
