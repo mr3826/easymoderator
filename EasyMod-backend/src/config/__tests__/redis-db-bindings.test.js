@@ -37,7 +37,20 @@ jest.mock('../config', () => ({
     get redisSseDb() { return mockConfig.redisSseDb; },
 }));
 
+const ORIGINAL_REDIS_URL = process.env.REDIS_URL;
+
 describe('Redis DB binding configuration', () => {
+    beforeAll(() => {
+        // config/redis.js checks process.env.REDIS_URL directly for hasRedisConfig;
+        // pin it so this file does not depend on another suite's env leakage.
+        process.env.REDIS_URL = 'redis://redis.internal:6379';
+    });
+
+    afterAll(() => {
+        if (ORIGINAL_REDIS_URL === undefined) delete process.env.REDIS_URL;
+        else process.env.REDIS_URL = ORIGINAL_REDIS_URL;
+    });
+
     beforeEach(() => {
         jest.resetModules();
         mockInstances.length = 0;
