@@ -307,8 +307,22 @@ async function paginateBoundedCollection(url, params, ctx) {
             break;
         }
         const response = outcome.response;
-        lastHttpStatus = Number.isInteger(response.status) ? response.status : 200;
-        const batch = Array.isArray(response.data?.data) ? response.data.data : [];
+        lastHttpStatus = Number.isInteger(response?.status) ? response.status : 200;
+        if (!Array.isArray(response?.data?.data)) {
+            // A valid empty collection is { data: [] }. A 200 without an array
+            // body is malformed — never treat it as an honestly empty pass.
+            failure = {
+                kind: 'malformed',
+                httpStatus: lastHttpStatus,
+                metaCode: null,
+                metaSubcode: null,
+                budgetExhausted: false,
+            };
+            truncated = true;
+            logger.warn('metaPortfolioReadMalformed', { stage, httpStatus: lastHttpStatus });
+            break;
+        }
+        const batch = response.data.data;
         const remaining = Math.max(0, cap() - items.length);
         if (batch.length > remaining) truncated = true;
         items.push(...batch.slice(0, remaining));
@@ -403,9 +417,12 @@ async function mapWithBoundedConcurrency(values, concurrency, mapper) {
  *     technical probe failure before any read)    ⇒ UNAVAILABLE / READ_FAILED
  *   - token-invalid Graph error during a read     ⇒ UNAVAILABLE / READ_FAILED
  *     (authorization died mid-pass; nothing can be read — fail-closed, empty)
- *   - businesses read failed after retry          ⇒ PARTIAL / READ_FAILED
- *   - businesses read failed permanently (no retry) ⇒ UNAVAILABLE / READ_FAILED
- *   - a business read failed while others completed ⇒ PARTIAL / READ_FAILED
+ *   - businesses read failed with zero usable results (refusal, timeout,
+ *     throttling, 5xx or malformed HTTP 200)      ⇒ UNAVAILABLE / READ_FAILED
+ *   - businesses read failed after some usable businesses were returned
+ *     (transient/partial recovery)                 ⇒ PARTIAL / READ_FAILED
+ *   - an owned_pages read failed while other reads completed
+ *                                                  ⇒ PARTIAL / READ_FAILED
  *   - cap/budget/repeated-cursor early stop       ⇒ PARTIAL / DISCOVERY_PARTIAL
  *   - finished, honestly empty                    ⇒ COMPLETE / NO_BUSINESSES
  *                                                   or NO_OWNED_PAGES
@@ -464,16 +481,18 @@ async function discoverPortfolioPages(userToken, options = {}) {
     }), { ...ctx, stage: 'portfolio_businesses', maxItems: PORTFOLIO_MAX_BUSINESSES });
 
     if (businessesRead.failure) {
-        // Transient failure after retry ⇒ PARTIAL (never empty-as-complete);
-        // a permanent failure — including a token-invalid (190/463) error,
-        // which means nothing could be read — ⇒ UNAVAILABLE (§5.2.1: the only
-        // DENIED row is absent-scopes on a VALID token, not a dead token).
+        // T-04: if retrieval failed before any usable result, the pass is
+        // UNAVAILABLE (refusal, timeout, throttling, 5xx after retry, or a
+        // malformed HTTP 200). PARTIAL is reserved for a pass that preserved
+        // useful results that remained incomplete — e.g. a transient failure
+        // after some businesses were already usable, or a permanent failure
+        // with usable businesses already returned. Never empty-as-complete.
         const partialBusinesses = businessesRead.items
             .map(sanitizeEntity)
             .filter(Boolean)
             .map((business) => ({ ...business, pages: [], partial: true }));
         return {
-            status: businessesRead.failure.kind === 'transient' || partialBusinesses.length > 0
+            status: partialBusinesses.length > 0
                 ? PORTFOLIO_DISCOVERY_STATUS.PARTIAL
                 : PORTFOLIO_DISCOVERY_STATUS.UNAVAILABLE,
             reason: PORTFOLIO_DISCOVERY_REASON.READ_FAILED,

@@ -1010,9 +1010,15 @@ class MetaMessengerProvider extends ChannelProvider {
                 fields: 'id,updated_time',
                 limit: maxThreads,
             });
-            const conversationRows = Array.isArray(conversations.data?.data)
-                ? conversations.data.data.slice(0, maxThreads)
-                : [];
+            // A valid empty collection is { data: [] }. A malformed HTTP 200
+            // without an array body is UNAVAILABLE — never an honestly empty
+            // history success.
+            if (!Array.isArray(conversations.data?.data)) {
+                throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+            }
+            const allConversationRows = conversations.data.data;
+            const conversationRows = allConversationRows.slice(0, maxThreads);
+            const malformedConversationRows = conversationRows.some((conversation) => !conversation?.id);
             const threads = [];
             for (const conversation of conversationRows) {
                 if (!conversation?.id) continue;
@@ -1028,16 +1034,24 @@ class MetaMessengerProvider extends ChannelProvider {
                     }
                     throw err;
                 }
+                if (!Array.isArray(messages.data?.data)) {
+                    throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
+                }
+                const allMessageRows = messages.data.data;
                 threads.push({
                     id: String(conversation.id),
                     updated_time: conversation.updated_time || null,
-                    messages: Array.isArray(messages.data?.data) ? messages.data.data.slice(0, maxMessages) : [],
-                    hasMore: Boolean(messages.data?.paging?.next),
+                    messages: allMessageRows.slice(0, maxMessages),
+                    // Disclose truncation even when the provider ignored the
+                    // requested limit and omitted a paging.next marker.
+                    hasMore: Boolean(messages.data?.paging?.next) || allMessageRows.length > maxMessages,
                 });
             }
             return {
                 threads,
-                hasMoreThreads: Boolean(conversations.data?.paging?.next),
+                hasMoreThreads: Boolean(conversations.data?.paging?.next)
+                    || allConversationRows.length > maxThreads
+                    || malformedConversationRows,
             };
         } catch (err) {
             if (err?.code === 'HISTORY_PREVIEW_UNAVAILABLE') throw err;
