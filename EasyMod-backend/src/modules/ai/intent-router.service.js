@@ -159,7 +159,12 @@ const CONTEXT_PRODUCT_QUESTION = /\b(?:price|cost|dam|daam|koto|stock|available|
 // grammar (WS-C M4 owns them). Same guard on CONTEXT_PRESERVING_POLICY_QUESTION.
 const PRICE_NEGOTIATION =/\b(?:discount|offer|coupon|bargain|negotiable|fixed price|price negotiation|ekdam|ek\s+dam)\b|দাম\s*(?:কম|রাখলে|দিলে|করলে)|এক\s*দাম|একদাম|ডিসকাউন্ট|(?:ছাড়|ছাড়)(?!া)|অফার|ফিক্সড\s*দাম|দাম\s*নেগোশিয়েবল/i;
 const CONTEXT_PRESERVING_POLICY_QUESTION = /\b(?:delivery|shipping|courier|return|exchange|refund|cash\s+on\s+delivery|cod|payment|paid|transaction|advance|discount|offer|coupon|bargain|negotiable|delivery\s+charge|delivery\s+fee|open\s+(?:the\s+)?parcel|arrive\s+together|separately|order|cancel|cancellation|booking|tracking|dispatch|ekdam|ek\s+dam)\b|ডেলিভারি|কুরিয়ার|কুরিয়ার|পার্সেল|রিটার্ন|এক্সচেঞ্জ|রিফান্ড|পেমেন্ট|পেইড|লেনদেন|অগ্রিম|অর্ডার|বাতিল|ট্র্যাকিং|ডিসপ্যাচ|দাম\s*(?:কম|রাখলে|দিলে|করলে)|এক\s*দাম|একদাম|ডিসকাউন্ট|(?:ছাড়|ছাড়)(?!া)|অফার/i;
-const EXPLICIT_PRODUCT_REFERENCE = /\b(?:cargo|panjabi|punjabi|kurta|kamiz|kamij|kameez|kurti|sari|saree|denim|jacket|trouser|trousers|pant|pants|legging|leggings|shirt|t[\s-]?shirt|dress)\b|পাঞ্জাবি|কামিজ|প্যান্ট|ট্রাউজার|লেগিংস|জ্যাকেট/i;
+const EXPLICIT_PRODUCT_REFERENCE = /\b(?:cargo|panjabi|punjabi|kurta|kamiz|kamij|kameez|kurti|sari|saree|denim|jeans|jacket|trouser|trousers|pant|pants|legging|leggings|shirt|t[\s-]?shirt|tee|tees|dress)\b|পাঞ্জাবি|কামিজ|প্যান্ট|ট্রাউজার|লেগিংস|জ্যাকেট|জিন্স|শার্ট|টি-?\s*শার্ট|শাড়ি|শাড়ি|কুর্তি|ড্রেস|হুডি|গেঞ্জি/i;
+// Exclusion turns ("জিন্স বাদ দিয়ে…", "হুডি ছাড়া…", "without the shirt") operate
+// on the active context set; they are not a switch to a new product. The
+// grounding layer already removes the ruled-out row (M4/M7), so the conflict
+// gate must not divert these turns to the search lane.
+const CONTEXT_EXCLUSION_CUE = /ছাড়া|ছাড়া|বাদ|ব্যতীত|(?<![a-z])(?:without|except|instead of|other than)(?![a-z])/i;
 // WS-C M6 (2026-12-09 audit): a product-context follow-up is answered from
 // live catalog rows and needs no merchant-knowledge retrieval — but a turn
 // that also touches policy vocabulary (returns, delivery, charges) keeps the
@@ -175,11 +180,12 @@ const productCategoriesInText = value => {
     if (lower) categories.push('lower_clothing');
     if (/\b(?:kamiz|kamij|kameez|kurti|sari|saree|dress)\b|কামিজ|শাড়ি|শাড়ি/i.test(text)) categories.push('women_clothing');
     if (!lower && /\b(?:denim|jacket)\b|জ্যাকেট/i.test(text)) categories.push('outerwear');
-    if (/\b(?:shirts?|t[\s-]?shirts?|tees?)\b|টি-?শার্ট/i.test(text)) categories.push('upper_clothing');
+    if (/\b(?:shirts?|t[\s-]?shirts?|tees?)\b|শার্ট/i.test(text)) categories.push('upper_clothing');
     return [...new Set(categories)];
 };
 
 const hasConflictingContextProductCategory = (message, history, activeProductIds) => {
+    if (CONTEXT_EXCLUSION_CUE.test(String(message || ''))) return false;
     if (!EXPLICIT_PRODUCT_REFERENCE.test(message)) return false;
     const requestedCategories = productCategoriesInText(message);
     if (!requestedCategories.length) return true;

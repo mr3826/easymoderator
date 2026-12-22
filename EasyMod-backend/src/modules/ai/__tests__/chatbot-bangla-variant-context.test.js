@@ -209,6 +209,98 @@ describe('Bangla/Banglish variant context regression', () => {
         expect(turn4.response).toMatch(/40|চল্লিশ/);
     });
 
+    test('the full Bangla-script switch sequence replaces jeans facts with shirt facts', async () => {
+        const turn1 = await callRoute('এই জিন্সটার দাম কত?');
+        expect(turn1.verifiedIds).toEqual(['p-jeans']);
+        expect(turn1.response).toMatch(/1,290|1290/);
+
+        const history1 = [assistantTurn(turn1, BASE_NOW)];
+        const turn2 = await callRoute('আর কী রঙ আছে?', history1, BASE_NOW + 1000);
+        expect(turn2.verifiedIds).toEqual(['p-jeans']);
+        expect(turn2.response).toMatch(/Blue/i);
+        expect(turn2.response).toMatch(/Black/i);
+
+        const history2 = [...history1, assistantTurn(turn2, BASE_NOW + 1000)];
+        const turn3 = await callRoute('সাইজ চল্লিশ আছে?', history2, BASE_NOW + 2000);
+        expect(turn3.verifiedIds).toEqual(['p-jeans']);
+        expect(turn3.response).toMatch(/40|চল্লিশ/);
+
+        const history3 = [...history2, assistantTurn(turn3, BASE_NOW + 2000)];
+        const turn4 = await callRoute('শার্টটার দাম কত?', history3, BASE_NOW + 3000);
+        expect(turn4.verifiedIds).toEqual(['p-shirt']);
+        expect(turn4.response).toMatch(/850/);
+        expect(turn4.response).not.toMatch(/1,290|1290/);
+        expect(turn4.response).not.toMatch(/ডেনিম জিন্স|Classic Blue Denim Jeans/);
+
+        const history4 = [...history3, assistantTurn(turn4, BASE_NOW + 3000)];
+        const turn5 = await callRoute('সাদা আছে?', history4, BASE_NOW + 4000);
+        expect(turn5.verifiedIds).toEqual(['p-shirt']);
+        expect(turn5.response).toMatch(/White|সাদা/i);
+        expect(turn5.response).toMatch(/yes|available|আছে|স্টকে/i);
+        expect(turn5.response).not.toMatch(/জিন্স|jeans|1,290|1290/i);
+        expect(turn5.response).not.toMatch(/Black/i);
+
+        const history5 = [...history4, assistantTurn(turn5, BASE_NOW + 4000)];
+        const turn6 = await callRoute('সাইজ চল্লিশ আছে?', history5, BASE_NOW + 5000);
+        expect(turn6.verifiedIds).toEqual(['p-shirt']);
+        expect(turn6.response).toMatch(/40|চল্লিশ/);
+        expect(turn6.response).toMatch(/yes|available|আছে|স্টকে/i);
+        expect(turn6.response).not.toMatch(/জিন্স|jeans|1,290|1290/i);
+    });
+
+    test.each([
+        ['শার্টের দাম কত?', 'shirt'],
+        ['শার্টটা কত টাকা?', 'shirt'],
+        ['how much is the shirt?', 'shirt'],
+        ['shirt tar dam koto?', 'shirt'],
+        ['শার্টের রঙ কী?', 'shirt'],
+    ])('Bangla/Banglish/English product reference "%s" switches away from jeans', async (message) => {
+        const turn1 = await callRoute('এই জিন্সটার দাম কত?');
+        expect(turn1.verifiedIds).toEqual(['p-jeans']);
+        const history1 = [assistantTurn(turn1, BASE_NOW)];
+
+        const switched = await callRoute(message, history1, BASE_NOW + 1000);
+
+        expect(switched.verifiedIds).toEqual(['p-shirt']);
+        expect(switched.response).not.toMatch(/1,290|1290/);
+        expect(switched.response).not.toMatch(/ডেনিম জিন্স|Classic Blue Denim Jeans/);
+    });
+
+    test('ambiguous Bangla shirt references over two matching products ask for clarification', async () => {
+        mockCatalog.push({
+            id: 'p-shirt-2', shop_id: SHOP, name: 'Formal White Shirt',
+            name_bn: 'ফরমাল সাদা শার্ট', category: 'shirt', aliases: ['শার্ট'],
+            price: 1100, quantity: 4, track_quantity: true, in_stock: true, is_active: true,
+            ai_color: 'white', ai_material: 'cotton', tags: ['shirt'], image_url: null, images: [],
+            variants: [
+                { id: 'v-shirt2-color-white', product_id: 'p-shirt-2', option_name: 'Color', option_value: 'White', quantity: 4, is_active: true },
+                { id: 'v-shirt2-size-40', product_id: 'p-shirt-2', option_name: 'Size', option_value: '40', quantity: 4, is_active: true },
+            ],
+        });
+        mockSearch.mockResolvedValue(mockCatalog.filter((p) => p.shop_id === SHOP));
+        const turn1 = await callRoute('এই জিন্সটার দাম কত?');
+        const history1 = [assistantTurn(turn1, BASE_NOW)];
+
+        const ambiguous = await callRoute('শার্টটার দাম কত?', history1, BASE_NOW + 1000);
+
+        expect(ambiguous.verifiedIds).not.toEqual(['p-jeans']);
+        expect(ambiguous.response).not.toMatch(/1,290|1290/);
+        // Two shirts both match the category; never silently choose one.
+        const choseOne = ambiguous.verifiedIds.length === 1 && ambiguous.verifiedIds[0] !== 'p-jeans';
+        expect(choseOne).toBe(false);
+    });
+
+    test('no-match Bangla product reference does not return stale jeans facts', async () => {
+        const turn1 = await callRoute('এই জিন্সটার দাম কত?');
+        const history1 = [assistantTurn(turn1, BASE_NOW)];
+
+        const noMatch = await callRoute('পাঞ্জাবির দাম কত?', history1, BASE_NOW + 1000);
+
+        expect(noMatch.response).not.toMatch(/1,290|1290/);
+        expect(noMatch.response).not.toMatch(/ডেনিম জিন্স|Classic Blue Denim Jeans/);
+        expect(noMatch.verifiedIds).not.toContain('p-jeans');
+    });
+
     test('another tenant catalog row can never appear in verified evidence or the reply', async () => {
         // Simulate an upstream search leak: the other tenant's row is returned.
         mockSearch.mockResolvedValue([mockCatalog[0], mockCatalog[2]]);
