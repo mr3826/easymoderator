@@ -1,5 +1,7 @@
 # Mission 02 Feature Register Update Proposal
 
+> **Historical proposal — status ceiling superseded 2026-12-22.** Production now runs `456faeb6` with both M02 gates documented OFF and portfolio config empty ([09-deployment-receipt-m02r.md](09-deployment-receipt-m02r.md)); PR #430's backend contract job was skipped on #430 and passed on updated #429. Live Meta provider verification/T-01–T-11 remains NOT RUN ([10-testapp-isolation-checklist.md](10-testapp-isolation-checklist.md)); mobile preview proof status is tracked in [Android runtime proof](../pilot-engineering-readiness-20261222/02-android-runtime-proof.md). Canonical register file remains absent from this checkout; the proposed delta in [03-feature-register-proposed-delta.md](../pilot-engineering-readiness-20261222/03-feature-register-proposed-delta.md) is not a second canonical register.
+
 The canonical `EasyModerator_Pilot_Feature_Register.md` was not present in this
 checkout. This is a protected-path proposal for the owner of the canonical
 register; it is not a competing source of truth.
