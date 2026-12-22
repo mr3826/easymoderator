@@ -3,9 +3,15 @@
 const { Queue } = require('bullmq');
 const config = require('../config/config');
 
+function queueDbNumber(raw) {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return 3;
+    const parsed = Number(String(raw).trim());
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 3;
+}
+
 function buildConnection() {
     const base = {
-        db: Number(process.env.REDIS_QUEUE_DB || 3),
+        db: queueDbNumber(process.env.REDIS_QUEUE_DB),
         maxRetriesPerRequest: null, // Required by BullMQ
         enableReadyCheck: false,   // Required by BullMQ
     };
