@@ -47,11 +47,19 @@ const baseArgs = {
     psid: 'fb-psid-9',
 };
 
+const withTransaction = () => {
+    const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+    const transactionSpy = jest.fn(async (work) => work(transaction));
+    Customer.sequelize = { transaction: transactionSpy };
+    return { transaction, transactionSpy };
+};
+
 beforeEach(() => {
     jest.clearAllMocks();
     _private.inFlightEnrichments.clear();
     Customer.findOne.mockReset();
     Customer.findByPk.mockReset();
+    Customer.sequelize = undefined;
     process.env.META_USER_PROFILE_ENABLED = 'true';
     metaChannelService.findConnectedById.mockReset();
     metaChannelService.findUniqueConnectedByShopAndPlatform.mockReset();
@@ -218,8 +226,11 @@ describe('enrichCustomerNameFromMeta', () => {
         expect(customer.update.mock.calls[0][0]).not.toHaveProperty('name');
     });
 
-    test('merges onto a freshly re-read row so merchant edits made during the fetch are preserved', async () => {
-        const stale = makeCustomer({ update: jest.fn() });
+    test('uses the same explicit transaction for the locked read and update, merging fresh metadata and preserving merchant edits', async () => {
+        const stale = makeCustomer({
+            update: jest.fn(),
+            metadata: { stale_marker: 'must-not-copy', profile_pic: 'https://pic/stale.jpg' },
+        });
         const fresh = makeCustomer({
             name: 'Merchant Edited',
             metadata: { merchant_note: 'keep-me', profile_pic: 'https://pic/old.jpg' },
@@ -229,11 +240,22 @@ describe('enrichCustomerNameFromMeta', () => {
             .mockResolvedValueOnce(stale)
             .mockResolvedValueOnce(fresh);
         axios.get.mockResolvedValue({ data: { first_name: 'Meta', last_name: 'Person', profile_pic: 'https://pic/meta.jpg' } });
+        const { transaction, transactionSpy } = withTransaction();
 
         const updated = await enrichCustomerNameFromMeta(baseArgs);
 
         expect(updated).toBe(true);
+        expect(transactionSpy).toHaveBeenCalledTimes(1);
+        expect(Customer.findOne).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            where: expect.objectContaining({ id: 'cust-1', shop_id: 'shop-1', meta_channel_id: 'mc-1' }),
+        }));
+        expect(Customer.findOne).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            where: expect.objectContaining({ id: 'cust-1', shop_id: 'shop-1', meta_channel_id: 'mc-1' }),
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        }));
         expect(stale.update).not.toHaveBeenCalled();
+        expect(fresh.update).toHaveBeenCalledTimes(1);
         expect(fresh.update).toHaveBeenCalledWith({
             metadata: expect.objectContaining({
                 merchant_note: 'keep-me',
@@ -241,22 +263,36 @@ describe('enrichCustomerNameFromMeta', () => {
                 last_name: 'Person',
                 profile_pic: 'https://pic/meta.jpg',
             }),
-        });
+        }, { transaction });
+        expect(fresh.update.mock.calls[0][0].metadata).not.toHaveProperty('stale_marker');
         expect(fresh.update.mock.calls[0][0]).not.toHaveProperty('name');
     });
 
-    test('aborts when the freshly re-read row no longer belongs to the same tenant/Page/PSID', async () => {
-        const stale = makeCustomer();
-        const deleted = null;
+    test.each([
+        ['deleted', null],
+        ['from another shop', { shop_id: 'other-shop' }],
+        ['from another channel', { meta_channel_id: 'mc-other' }],
+        ['with a changed sender identity', { channel_user_id: 'other-psid' }],
+    ])('leaves a freshly locked row untouched when it is %s during the fetch', async (_label, freshOverrides) => {
+        const stale = makeCustomer({ update: jest.fn() });
+        const fresh = freshOverrides === null
+            ? null
+            : makeCustomer({ ...freshOverrides, update: jest.fn() });
         Customer.findOne
             .mockResolvedValueOnce(stale)
-            .mockResolvedValueOnce(deleted);
+            .mockResolvedValueOnce(fresh);
         axios.get.mockResolvedValue({ data: { first_name: 'Meta', last_name: 'Person', profile_pic: 'https://pic/meta.jpg' } });
+        const { transaction } = withTransaction();
 
         const updated = await enrichCustomerNameFromMeta(baseArgs);
 
         expect(updated).toBe(false);
         expect(stale.update).not.toHaveBeenCalled();
+        if (fresh) expect(fresh.update).not.toHaveBeenCalled();
+        expect(Customer.findOne).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        }));
     });
 
     test('rejects a customer row whose tenant or sender scope does not match', async () => {
@@ -268,10 +304,11 @@ describe('enrichCustomerNameFromMeta', () => {
         expect(axios.get).not.toHaveBeenCalled();
     });
 
-    test('is non-fatal when the Graph call fails and records a negative-cache marker', async () => {
+    test('is non-fatal when the Graph call fails and records a negative-cache marker in the locked transaction', async () => {
         const customer = makeCustomer();
         Customer.findOne.mockResolvedValue(customer);
         axios.get.mockRejectedValue({ response: { status: 403, data: { error: { code: 100, message: 'permission' } } } });
+        const { transaction } = withTransaction();
 
         await expect(enrichCustomerNameFromMeta(baseArgs)).resolves.toBe(false);
         expect(customer.update).toHaveBeenCalledWith({
@@ -279,7 +316,7 @@ describe('enrichCustomerNameFromMeta', () => {
                 profile_last_error: '100',
                 profile_last_attempt_at: expect.any(String),
             }),
-        });
+        }, { transaction });
         expect(customer.update.mock.calls[0][0]).not.toHaveProperty('name');
     });
 

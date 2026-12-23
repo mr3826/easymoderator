@@ -142,14 +142,14 @@ async function commitProfileResult(scope, identity, apply) {
                 : {},
         });
         if (!fresh || !identityMatches(fresh, identity)) return null;
-        return apply(fresh);
+        return apply(fresh, transaction);
     };
 
     const sequelize = Customer.sequelize;
     if (sequelize && typeof sequelize.transaction === 'function') {
-        return sequelize.transaction(async (transaction) => run(transaction));
+        return sequelize.transaction((transaction) => run(transaction));
     }
-    return run();
+    return run(null);
 }
 
 // Resolve the exact Page channel, and therefore the token, for this customer.
@@ -239,12 +239,14 @@ async function runEnrichment({ customerId, metaChannelId, shopId, platform, psid
         } catch (err) {
             const status = err?.response?.status ?? null;
             const code = err?.response?.data?.error?.code ?? err?.code ?? 'REQUEST_FAILED';
-            await commitProfileResult(scope, identity, async (fresh) => {
+            await commitProfileResult(scope, identity, async (fresh, transaction) => {
                 const meta = { ...(fresh.metadata || {}) };
                 meta.profile_last_attempt_at = nowIso;
                 meta.profile_last_error = String(code).slice(0, 40);
                 if (typeof meta.profile_complete !== 'boolean') meta.profile_complete = false;
-                await fresh.update({ metadata: meta });
+                const update = { metadata: meta };
+                if (transaction) await fresh.update(update, { transaction });
+                else await fresh.update(update);
                 return false;
             });
             logger.warn('Meta profile enrichment skipped', {
@@ -257,7 +259,7 @@ async function runEnrichment({ customerId, metaChannelId, shopId, platform, psid
 
         const profile = normalizeGraphProfile(resp?.data || {});
         const hasProfileFields = Boolean(profile.firstName || profile.lastName || profile.fullName || profile.profilePic);
-        const result = await commitProfileResult(scope, identity, async (fresh) => {
+        const result = await commitProfileResult(scope, identity, async (fresh, transaction) => {
             const meta = { ...(fresh.metadata || {}) };
             if (hasProfileFields) {
                 if (profile.firstName) meta.first_name = profile.firstName;
@@ -275,7 +277,8 @@ async function runEnrichment({ customerId, metaChannelId, shopId, platform, psid
             const update = { metadata: meta };
             if (shouldUpdateName) update.name = profile.fullName;
 
-            await fresh.update(update);
+            if (transaction) await fresh.update(update, { transaction });
+            else await fresh.update(update);
             return {
                 updated: hasProfileFields,
                 name: update.name || fresh.name,
