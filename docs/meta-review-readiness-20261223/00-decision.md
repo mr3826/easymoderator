@@ -1,10 +1,11 @@
 # 00 — Decision
 
 **Bundle:** Meta App Review readiness (M03, revised mission 2026-12-23)
-**Checked:** 2026-12-23 03:35 UTC (09:35 Asia/Dhaka)
-**Freshness window:** expires 2026-12-30 03:35 UTC
-**Baseline inspected:** `d971aab6d26e29f5b9d1a601241b0401dd1794a0` (`origin/main`, verified via `git ls-remote`)
-**Code candidate for this bundle:** `91d5e9a78d3726ac3831b49c984f1bc1d3b03869` (includes `045b1101` and `b20a0f43`; PR #448, branch `fix/meta-m03-five-permission-reconciliation-20261223`)
+**Checked:** 2026-12-23 07:55 UTC (13:55 Asia/Dhaka)
+**Freshness window:** expires 2026-12-30 07:55 UTC
+**Baseline inspected:** `d971aab6d26e29f5b9d1a601241b0401dd1794a0` (`origin/main` before PR #448)
+**Merged engineering state (verified on `origin/main`):** PR #448 squash-merged as `5f4e58ea16e2a13e5bd66009a0761af2e02811ca` (reviewed head `18ec823c2131b035251bad63606f0fe3b3e91b6c`; includes `045b1101` and `b20a0f43`)
+**M03 workstream state:** **PROVIDER_RESPONSE_WAITING** — engineering closure complete; no further speculative troubleshooting, API experiments, polling or implementation until new Meta evidence.
 **Owner frame:** EasyModerator CTO / Meta platform integration architect / security reviewer / independent auditor
 **Authority:** founder retains final authority over permission submissions, production activation, architectural changes and pilot launch.
 
@@ -14,7 +15,7 @@
 
 | Readiness dimension | Verdict | Basis |
 |---|---|---|
-| Engineering readiness | **READY FOR REVIEW (candidate)** | In-scope O14/O15, Inbox profile projection and order-PII fixes implemented; O16 bounded multi-process residual documented (PARTIALLY_FIXED); explicit transaction correction `91d5e9a7` tested 34/34 and focused/full tests plus required PR #448 CI checks green (see `07-verification.md`). Some pre-existing repository type errors exist outside changed files; no live provider run claimed. |
+| Engineering readiness | **CLOSED — MERGED (PR #448)** | Code merged to `origin/main` as `5f4e58ea` after reviewed head `18ec823c` passed required CI checks and branch protection (`PR Merge Gate`, `Security Scan`). O14 **FIXED** (explicit transaction ownership + 34/34 focused tests); O16 **PARTIALLY_FIXED** (accepted bounded process-local dedupe residual while `META_USER_PROFILE_ENABLED` remains disabled by default; distributed concurrency is a pre-activation review requirement, not an immediate task). Some pre-existing repository type errors remain outside changed files; no live provider run claimed. |
 | Meta administrative readiness | **BLOCKED** | Latest supplied parent response: current submission `2254673688788760` is `UNSUBMITTED`, `pending:false`, submitted time null, requested privileges none, `can_submit:false` with blocking reason "Cannot submit to App Review while a previous submission is in review." This contradicts the historical 2026-12-10 `ACTIONED`/`can_submit:true` snapshot. Support ticket already submitted, awaiting response (`SUBMITTED_AWAITING_META_RESPONSE`; case ref/timestamp not yet recorded). |
 | API testing readiness | **BLOCKED** | Official requirement verified (≥1 successful API call per permission within 30 days; attribution up to 2 days). Supplied diagnostics say `api_testing: NOT_STARTED`, 0 of 1 successful calls for both new permissions. Calls mapped in `09-api-testing-plan.md`; no authorized Meta token/test assets available here; none executed. |
 | TestApp readiness | **NOT READY / BLOCKED** | Existing TestApp `saas-easymod - TestApp` / `4064125980563451` confirmed present (do not create another); `NO_SUBMISSION`, empty privileges, Business Verification not passed. Synthetic isolation preflight and bounded verifier tests pass offline, but no isolated live TestApp environment/credentials/assets were provisioned or verified (`02-isolation.md`). |
@@ -63,7 +64,7 @@ Founder-approved target: preserve the three approved permissions and pursue `pag
 - Active worktree: `D:\easymod\_wt-m03-20261223`, branch `fix/meta-m03-five-permission-reconciliation-20261223`, created from `d971aab6` (clean tree before changes). No uncommitted changes were found at start; prior M03 PRs #442–#447 remain intact on main.
 - The container root `D:\easymod` is not a git repo; unrelated worktree `D:\easymod\easy-moderator` has pre-existing dirty deletions and was **not** modified. No other agents/branches/worktrees were interrupted.
 - Work performed under earlier/incorrect constraints included active docs asserting `pages_read_engagement` HOLD/not-justified, `business_management` outside review scope, and a DRAFT support question. Valid engineering/evidence was preserved; conflicting active instructions were reconciled to the founder-approved five-permission strategy without destructive resets (see `01-permissions.md`, `04-submission-copy.md`, and active-doc addenda).
-- PR / commit references: code commits `b20a0f437d10dee46be320a1efd7ac3d996eaa1f` (privacy/profile fixes), `045b1101e433d98d8070eda5722c3d7b27c6ab4d` (safe opaque customerId validation for order lookup) and `91d5e9a78d3726ac3831b49c984f1bc1d3b03869` (review correction: explicit transaction ownership for locked profile read + update, with regression tests), PR `https://github.com/mr3826/easymoderator/pull/448`; this packet update is a separate docs commit on the same branch.
+- PR / commit references: PR [#448](https://github.com/mr3826/easymoderator/pull/448) **MERGED** (squash) at `2026-12-23T07:51:47Z`; reviewed head `18ec823c2131b035251bad63606f0fe3b3e91b6c`; merge commit on `origin/main` `5f4e58ea16e2a13e5bd66009a0761af2e02811ca`; included code commits `b20a0f437d10dee46be320a1efd7ac3d996eaa1f` (privacy/profile fixes), `045b1101e433d98d8070eda5722c3d7b27c6ab4d` (safe opaque customerId validation), `91d5e9a78d3726ac3831b49c984f1bc1d3b03869` (explicit transaction ownership for locked profile read + update). Branch protection was not bypassed; head was unchanged at merge; no concurrent `main` change or active agent session existed. This packet update is a docs-only closure commit.
 
 ## Controlled A/B/C comparison
 
@@ -71,7 +72,7 @@ Methodology retained and documented in `10-abc-comparison-plan.md`: Configuratio
 
 ## Completion state and smallest remaining steps
 
-Engineering-readiness work is complete for this mission's scope (subject to CI verification). Meta-dependent P2 items remain blocked and must not stall independent P0/P1 work. The smallest remaining sequence is:
+Engineering-readiness work for M03 is **CLOSED and merged** (PR #448 → `5f4e58ea` on `origin/main`); M03 is now in **PROVIDER_RESPONSE_WAITING** state. Meta-dependent P2 items remain blocked. No further M03 engineering work, speculative troubleshooting, repeated API experiments, or polling should proceed until new evidence arrives from Meta. The remaining externally gated sequence is:
 
 1. Founder waits for / forwards Meta support response (already submitted; do not duplicate) and resolves App Review submission blocker with Meta.
 2. Verify Dashboard compliance fields (contact email, deletion URL/deauth, current privileges/diagnostics) and rotate exposed reviewer credentials; approve privacy-policy/legal updates.
@@ -102,5 +103,7 @@ Full prioritized actions: `14-founder-handoff.md`.
 
 ## Resume checkpoint
 
-- Worktree: `D:\easymod\_wt-m03-20261223` · branch `fix/meta-m03-five-permission-reconciliation-20261223` · based on `d971aab6d26e29f5b9d1a601241b0401dd1794a0` · PR #448.
-- Next actor: founder/operator for Meta response and Dashboard/API-testing prerequisites; engineering after that for isolated TestApp, A/B/C, reviewer environment and activation gates.
+- Merged main: `5f4e58ea16e2a13e5bd66009a0761af2e02811ca` (PR #448, from reviewed head `18ec823c2131b035251bad63606f0fe3b3e91b6c`).
+- M03 state: `PROVIDER_RESPONSE_WAITING`; distribution concurrency review for profile enrichment is a **pre-activation requirement**, not immediate work.
+- Next actor: founder/operator only after new evidence from Meta (support response / restored submission eligibility) or explicit authorization; then Dashboard/API-testing prerequisites, isolated TestApp, A/B/C, reviewer environment and activation gates.
+- Do not re-open speculative M03 engineering work without new evidence.

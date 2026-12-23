@@ -29,6 +29,8 @@ Verified from the archive's `evidence.json` (`as_of: 2026-12-10`):
 ## 3. Historical risk dispositions (current main / candidate `91d5e9a7`, includes `045b1101`, `b20a0f43`)
 
 > **Review correction note (2026-12-23):** Independent review correctly found that `commitProfileResult()` previously called `apply(fresh)` without passing the transaction and `fresh.update(...)` did not receive the transaction; with no CLS/AsyncLocalStorage transaction propagation in this repository, O14 was reassessed **PARTIALLY_FIXED** until corrected. Commit `91d5e9a7` passes the active transaction explicitly (`apply(fresh, transaction)` → `fresh.update(update, { transaction })`) and adds transaction/race regression tests; O14 returns to **FIXED** with the evidence below. O16 is reclassified **PARTIALLY_FIXED** for multi-process duplicate-call residual.
+>
+> **Engineering closure (2026-12-23T07:51:47Z):** PR #448 was squash-merged at reviewed head `18ec823c` as main commit `5f4e58ea16e2a13e5bd66009a0761af2e02811ca` after required CI (`PR Merge Gate`, `Security Scan`) passed and without branch-protection bypass. Final dispositions: **O14 FIXED**; **O16 PARTIALLY_FIXED** — accepted bounded distributed-concurrency limitation while `META_USER_PROFILE_ENABLED` remains disabled by default. Distributed profile-enrichment concurrency (cross-process duplicate Meta calls before persisted retry marker) is recorded as a **pre-activation review requirement**, not an immediate implementation task. M03 workstream is now `PROVIDER_RESPONSE_WAITING`; no further speculative engineering work until new Meta evidence.
 
 | Finding | Disposition | Evidence | Residual note |
 |---|---|---|---|

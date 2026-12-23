@@ -1,6 +1,6 @@
 # 14 — Founder handoff (prioritized, concise)
 
-No duplicate Meta ticket, no new production app, no retired Access Verification application, no production configuration/flag change and no App Review submission were performed. Current status is **META_REVIEW_BLOCKED**; engineering fixes are in PR #448.
+No duplicate Meta ticket, no new production app, no retired Access Verification application, no production configuration/flag change and no App Review submission were performed. Current status is **META_REVIEW_BLOCKED**; PR #448 is **MERGED** on `origin/main` as `5f4e58ea16e2a13e5bd66009a0761af2e02811ca`, engineering scope is closed, and M03 is suspended in **PROVIDER_RESPONSE_WAITING** state. Do not re-open speculative M03 engineering work without new evidence from Meta. O16 distributed profile-enrichment concurrency is a pre-activation review requirement while `META_USER_PROFILE_ENABLED` remains disabled by default.
 
 ## Priority 1 — Meta admin / support (you are the only actor)
 
@@ -31,7 +31,7 @@ No duplicate Meta ticket, no new production app, no retired Access Verification 
 ## What engineering already completed in this mission
 
 - Reconciled prior M03 docs with the founder-approved five-permission target; recorded the submitted support ticket status; documented stale/conflicting official guidance and the retired Access Verification process.
-- Fixed O14 (explicit transaction ownership for locked read + write, verified by focused tests) and O15; O16 is PARTIALLY_FIXED with a documented process-local dedupe residual (cross-worker simultaneous calls can duplicate before persisted marker). Also fixed Inbox profile-picture projection/privacy and order-navigation PII; focused and full frontend tests pass (see `07-verification.md`).
+- Fixed O14 (explicit transaction ownership for locked read + write, verified by focused tests) and O15; O16 is PARTIALLY_FIXED with a documented process-local dedupe residual (cross-worker simultaneous calls can duplicate before persisted marker). Also fixed Inbox profile-picture projection/privacy and order-navigation PII; focused and full frontend tests pass (see `07-verification.md`). PR #448 merged to `origin/main` as `5f4e58ea`; M03 is closed for engineering and suspended pending Meta response.
 - Prepared five-permission dependency matrix, A/B/C comparison plan, API-testing plan, compliance audit, reviewer evidence addenda, activation/rollback and UAT criteria, and the consolidated evidence register.
 
 **No provider approval, qualifying API call, live TestApp isolation, recording, App Review submission, production activation or independent-merchant UAT is claimed complete.**
