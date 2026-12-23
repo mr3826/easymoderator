@@ -4,6 +4,7 @@
  * --em-* scope; row structure (h3 name, role=button, aria-pressed) and the
  * lg:w-80/lg:flex pane classes are pinned by tests and stay verbatim.
  */
+import { useState } from "react";
 import { motion } from "motion/react";
 import {
   Search,
@@ -125,6 +126,27 @@ function hasOwner(conversation: Conversation): boolean {
 
 const ROW_FOCUS =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
+
+function CustomerAvatar({ name, profilePic }: { name?: string; profilePic?: string | null }) {
+  const [failed, setFailed] = useState(false);
+  if (profilePic && !failed) {
+    return (
+      <img
+        src={profilePic}
+        alt=""
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="w-10 h-10 rounded-full object-cover flex-shrink-0 bg-em-bg-muted"
+      />
+    );
+  }
+  return (
+    <div className="w-10 h-10 bg-em-violet-100 text-em-violet-700 rounded-full flex items-center justify-center flex-shrink-0 text-sm font-semibold">
+      {name?.charAt(0) || "C"}
+    </div>
+  );
+}
 
 export function InboxThreadList({
   filteredConversations,
@@ -296,9 +318,11 @@ export function InboxThreadList({
               >
                 <div className="flex items-start justify-between mb-2">
                   <div className="flex items-center gap-2 flex-1">
-                    <div className="w-10 h-10 bg-em-violet-100 text-em-violet-700 rounded-full flex items-center justify-center flex-shrink-0 text-sm font-semibold">
-                      {conversation.customer?.name?.charAt(0) || "C"}
-                    </div>
+                    <CustomerAvatar
+                      key={conversation.customer?.profile_pic || conversation.id}
+                      name={conversation.customer?.name}
+                      profilePic={conversation.customer?.profile_pic}
+                    />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1 flex-wrap">
                         <h3

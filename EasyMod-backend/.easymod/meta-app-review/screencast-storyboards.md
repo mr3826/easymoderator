@@ -7,6 +7,12 @@ recording, uploaded against **all three** permissions.
 **Written against:** the shipped frontend. Every screen, button label, and toast
 named below exists in `EasyMod-frontend/src` today.
 
+> **2026-12-23 addendum — none of these recordings exist; do not treat any as complete:**
+> - The original storyboard covers the three baseline permissions; line 6/line 261's instruction to upload the same video against all three permissions is **superseded** by current App Review guidance: each permission requires its own description/narration/recording; do not copy-paste one video across permissions.
+> - `business_management` (founder-approved target, not yet approved/requestable): draft storyboard context is in `docs/meta-review-readiness-20261223/06-recordings.md`. Support ticket asks Meta whether dependency framing (Business Portfolio owned-Page discovery) satisfies the screencast requirement, since generic guidance references ads performance data. Do not record ads screens or invent advertising functionality.
+> - `pages_read_engagement` (founder-approved target, not yet eligible): dependency-only vs standalone Page-post evidence is unresolved in the support ticket. A read-only merchant Page-post reference workflow is a conditional future candidate only (`15-conditional-product-opportunity.md`) and is **not implemented**; do not record a nonexistent screen. No unrelated post/follower/insight views may be built to satisfy recording guidance.
+> - Recording requires a deployed isolated reviewer environment with synthetic review merchant/assets and clean-session rehearsal (`05-reviewer-steps.md`); never use real merchant/customer data, tokens or reviewer credentials. Never label an unrecorded screencast complete.
+
 Business Verification is complete. This recording is the remaining deliverable.
 
 ---
@@ -258,7 +264,7 @@ Tick each against the take you actually recorded, before uploading.
 
 ## Per-permission upload notes
 
-Attach the same video to all three permissions. Paste the justification from
+**Superseded 2026-12-23:** do not attach the same video to all three permissions; current App Review guidance requires a permission-specific description/recording for each permission. Original instruction: Attach the same video to all three permissions. Paste the justification from
 `docs/meta-app-review-submission.md` §"Permission Use Text" verbatim, then append
 the timestamp:
 

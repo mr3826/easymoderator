@@ -1,6 +1,13 @@
 # 03 — Scenario matrix T-01..T-11 + M2-06 (synthetic vs live)
 
-**Checked:** 2026-12-22 23:45 UTC / 2026-12-23 05:45 Asia/Dhaka
+## 2026-12-23 revised-mission addendum
+
+- **Live column unchanged:** all live rows remain **NOT RUN**; no live providers, TestApp hosts, parent calls or recordings were performed for the revised mission.
+- **Additional synthetic verification (2026-12-23):** 22 Meta/security/compliance/readiness Jest suites (466 tests), 6 webhook handler suites (150 tests), 4 channel/recovery/controller/eligibility suites (75 tests), 31 customer-profile tests, 14 conversation-service tests and the full frontend Vitest suite (184 files / 2250 tests) pass locally on candidate `b20a0f43`; follow-up `045b1101` passed 52 targeted unit tests and the `inbox-order-continuity` Playwright spec (5 tests) locally; review correction `91d5e9a7` passed **34/34** customer-profile tests (explicit transaction + race coverage). These are synthetic/local only.
+- **New risk tests:** O14/O15/O16 profile race/freshness/dedupe tests in `customer-profile.service.test.js` (O14 explicit-transaction ownership + fresh-row merge + merchant edit preservation + deleted/cross-shop/cross-channel/changed-sender rejections; O16 process-local dedupe only — cross-process duplicate-call residual documented, O16 PARTIALLY_FIXED); Inbox projection privacy tests in `conversation.service.test.js`; order deep-link server lookup/spoof tests in `Orders.test.tsx`; E2E mock updated (Playwright CI covered).
+- **Five-permission experiments:** API-testing plan in `09-api-testing-plan.md`; A/B/C comparison plan in `10-abc-comparison-plan.md`; both **NOT RUN** pending Meta/TestApp prerequisites.
+
+**Checked (original):** 2026-12-22 23:45 UTC / 2026-12-23 05:45 Asia/Dhaka
 **Live column rule:** no live providers, TestApp hosts, parent app calls or recordings existed in this session. Every live row is **NOT RUN** and requires the founder/operator steps in `00-decision.md`. Values below are **synthetic CI/local Jest evidence only** — not Meta proof.
 
 **Evidence source SHAs (merged):**

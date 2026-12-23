@@ -1,5 +1,7 @@
 # Meta App Review — Master Guide (Dashboard → Submit)
 
+> **Supersession note — 2026-12-23 (M03 revised mission).** Founder-approved target is now the five-permission Messenger baseline: preserve the three approved Page permissions and pursue `pages_read_engagement` and `business_management`. Statements below that these permissions are "not requested, not implemented" and checklist item 7 are historical baseline guidance, superseded for the target; production configuration stays baseline until an approved controlled activation, and no runtime `scope` may be injected. Meta support ticket already submitted (`SUBMITTED_AWAITING_META_RESPONSE`; do not duplicate). Current App Review submission is blocked (`can_submit:false`, previous submission in review); permission eligibility/diagnostics and Access Verification legacy strings are unresolved via Meta. Authoritative current packet: `docs/meta-review-readiness-20261223/` (`00-decision.md`, `01-permissions.md`, `08-evidence-register.md`, `14-founder-handoff.md`). Access Verification is retired — do not start/await it; do not change app classification without Meta guidance and founder authorization.
+
 **App:** EasyModerator · **App ID:** `2040799330176198` (Dashboard display name still reads `saas-easymod`; rename before recording)
 **Legal entity:** Hexabyte Technologies (Bangladesh)
 **Business Verification:** ✅ **Verified** — HexaByte Technologies, ID `1268762121859445`.
@@ -51,9 +53,7 @@ Exactly three permissions, no more:
 
 Webhook subscription: **`messages` on the `page` object only.**
 
-**Not requested, not implemented:** `pages_read_engagement`,
-`pages_manage_engagement`, `business_management`, every `instagram_*` scope,
-every `whatsapp_*` scope.
+**Original baseline scope (superseded 2026-12-23 for `pages_read_engagement` + `business_management`):** `pages_read_engagement`, `pages_manage_engagement`, `business_management`, every `instagram_*` scope and every `whatsapp_*` scope were not requested in the original launch. The founder now approved pursuing the five-permission Messenger target (`pages_read_engagement` + `business_management`) via separate server-selected configurations after Meta eligibility/evidence clarity; `pages_manage_engagement`, `instagram_*`, `whatsapp_*` remain out of scope. Current blocker/support-ticket state is in `docs/meta-review-readiness-20261223/`.
 
 The frontend states the same three permissions in two merchant-visible places —
 Chat Settings → *"What permissions are needed?"*
@@ -309,10 +309,9 @@ Verification gates
 
 Configuration
 
-- [ ] Dashboard requests only `pages_show_list`, `pages_messaging`, `pages_manage_metadata`
+- [ ] ⚠️ **SUPERSEDED 2026-12-23 (target update)** — Historical baseline check: Dashboard requested only `pages_show_list`, `pages_messaging`, `pages_manage_metadata`. New target: preserve those and pursue `pages_read_engagement` + `business_management` via separate server-selected configurations once Meta eligibility/evidence is resolved (current submission blocked; support ticket already submitted).
 - [ ] Page webhook subscription contains `messages` and nothing else
-- [ ] No `pages_read_engagement` / `pages_manage_engagement` / `business_management` /
-      `instagram_*` **in the review request**. They cannot be removed from the dashboard
+- [ ] ⚠️ **SUPERSEDED 2026-12-23 (target update):** Historical baseline check excluded `pages_read_engagement` / `business_management` from the review request; now founder-approved targets. `pages_manage_engagement` and `instagram_*` remain excluded. They cannot be removed from the dashboard
       — every Business app carries them at Standard access, and ours has live traffic on
       several (checked 2026-08-20). The request is what must stay clean.
 - [ ] Redirect URI matches `META_OAUTH_REDIRECT_URI` exactly, apex domain

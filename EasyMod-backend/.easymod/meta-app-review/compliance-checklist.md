@@ -1,6 +1,20 @@
 # App Review Readiness Checklist
 
-**App:** EasyModerator
+## 2026-12-23 revised-mission reconciliation addendum
+
+The statuses below are a **2026-07-28 historical snapshot** and must not be quoted as current. Current evidence is maintained in `docs/meta-review-readiness-20261223/` (`00-decision.md`, `08-evidence-register.md`, `11-compliance-audit.md`). Key reconciliations:
+
+- **Permissions:** founder approved pursuing five permissions (baseline 3 + `pages_read_engagement` + `business_management`). The published privacy policy and this checklist currently describe three; legal copy must be updated with founder approval before submitting/activating new permissions.
+- **App mode:** the app is Live (status note 2026-09-22 and latest brief); historical item 11 saying "PENDING — verify/keep Development" is superseded.
+- **Business Verification:** parent passed (historical 2026-12-10 requirements + latest brief); TestApp `4064125980563451` has not passed and must not be presented as parent evidence.
+- **Access Verification:** retired 2026-10-09; stale legacy diagnostic `requirements:["ACCESS_VERIFICATION"]` is in the submitted support ticket; do not start/await the retired process.
+- **Contact email / data deletion:** latest known API evidence shows `contact_email_verified:false` and `data_deletion_url:null`; source implements `/webhooks/meta/data-deletion` and `/webhooks/meta/deauthorize` and historical checklist recorded live negative-path probes. Dashboard fields must be inspected by founder; null alone does not prove no mechanism exists.
+- **Reviewer credentials:** the September review PDF contains plaintext credentials (not reproduced); treat as compromised, rotate and deliver through approved private channel. Reviewer environment/rehearsal is blocked.
+- **App Review state:** latest supplied parent response `can_submit:false` ("previous submission in review") blocks submission; historical `ACTIONED`/`can_submit:true` (2026-12-10) preserved in historical evidence. Meta support ticket already submitted; do not duplicate.
+- **Recordings:** none captured; five-permission storyboards prepared; no claim of completion.
+- Historical checklist text below is preserved for audit, including its earlier "exactly three permissions" and API-policy rows.
+
+**Original header — App:** EasyModerator
 **Last updated:** 2026-07-28 (re-verified against deployed code and production)
 
 Statuses below distinguish **re-verified 2026-07-28** from **carried forward**

@@ -1,5 +1,7 @@
 # Mission 02 — 02 · §4 Evidence Reconciliation (once)
 
+> **2026-12-23 M03 addendum:** The Mission 02 runtime verdicts `business_management` = HOLD and `pages_read_engagement` = NOT JUSTIFIED were implementation-scope decisions. The founder has now approved pursuing both as part of the five-permission Messenger strategy; they are no longer on hold as a product decision, while provider eligibility, requestability, API testing, grants and App Review remain **BLOCKED/UNVERIFIED** (latest diagnostics report `eligible_actions:[]`, `requirements:["ACCESS_VERIFICATION"]`, API testing 0/1; parent response `can_submit:false` due to previous submission in review; support ticket already submitted). Preserve the historical reconciliation below; current authoritative matrix and evidence are in `docs/meta-review-readiness-20261223/01-permissions.md` and `08-evidence-register.md`.
+
 Mission §4 reconciliation, performed 2026-12-21 at base `085a6773`. These rows are
 **documentary/evidence reconciliation**, kept distinct from CODE evidence (the code map
 lives in `01-design.md` §2 and the 2026-12-21 appendix §C.1). Classes: CODE / DOC-CLAIM(dated) /

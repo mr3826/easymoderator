@@ -776,10 +776,26 @@ const internalIntentTitle = (value, intent) => {
 const plainCustomer = (customer, channel) => {
     if (!customer) return null;
     const raw = typeof customer.toJSON === 'function' ? customer.toJSON() : { ...customer };
-    if (isPlaceholderCustomerName(raw.name)) {
-        raw.name = customerFallbackName(channel, raw.channel_user_id);
-    }
-    return raw;
+    const metadata = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {};
+    const profilePic = typeof metadata.profile_pic === 'string'
+        && /^https:\/\//i.test(metadata.profile_pic.trim())
+        ? metadata.profile_pic.trim()
+        : null;
+    return {
+        id: raw.id,
+        shop_id: raw.shop_id,
+        name: isPlaceholderCustomerName(raw.name)
+            ? customerFallbackName(channel, raw.channel_user_id)
+            : raw.name,
+        email: raw.email ?? null,
+        phone: raw.phone ?? null,
+        channel_type: raw.channel_type ?? null,
+        channel_user_id: raw.channel_user_id ?? null,
+        meta_channel_id: raw.meta_channel_id ?? null,
+        language_preference: raw.language_preference ?? null,
+        last_active: raw.last_active ?? null,
+        profile_pic: profilePic,
+    };
 };
 
 const projectedAttachmentMetadata = (message, metadata, shopId) => {

@@ -1,5 +1,19 @@
 # 06 — Screen recordings (NONE CAPTURED)
 
+## 2026-12-23 revised-mission addendum — five-permission storyboard status
+
+No recording exists for the five-permission target. Final recordings must not be made until the applicable Meta requirements (dependency vs standalone Page-post evidence; business_management screencast wording) and reviewer environment are established. All fields below remain **ABSENT / BLOCKED**; unrecorded screencasts are never labelled complete.
+
+| Permission | Storyboard requirement (prepared) | Status / dependency |
+|---|---|---|
+| `business_management` | Show merchant opting into **“Find Pages in a Business Portfolio”**, consent via server-selected configuration, app calling `GET /me/businesses` and listing owned Pages under **Business Portfolio**, explicit Page selection, verification/connect/subscription; do not show ads performance data or claim ads functionality. | **ABSENT / BLOCKED** — support ticket asks whether dependency framing satisfies screencast; Meta answer needed. No invented ads screens. |
+| `pages_read_engagement` | If dependency-only accepted: dependency consent/flow only, no post-reading screen. If standalone evidence required: show authorized merchant viewing their own connected Page's published post reference while handling a customer inquiry, with explicit product catalog source-of-truth guardrails. | **ABSENT / BLOCKED** — standalone read-only workflow is a conditional product candidate, not implemented; requires Meta answer + separate founder decision. Do not record nonexistent feature. |
+| `pages_show_list`, `pages_manage_metadata`, `pages_messaging` | Baseline Page selection/connect, Page management/webhook subscription (metadata), Messenger inbound/outbound with automated-experience disclosure. Prior submission approval does not prove new five-permission recordings are accepted; historical requirements snapshot showed screencast steps incomplete. | **ABSENT / NOT RUN** for the new submission/build; record only if Dashboard requires re-proof. |
+
+**Evidence placement:** recordings belong in founder-approved private storage outside Git; this directory holds sanitized engineering evidence only. Every permission-specific recording needs its own description and narration; do not copy the same video across permissions; never show tokens, reviewer credentials, real merchant names/customers or unnecessary PII.
+
+## Original recording inventory (preserved)
+
 **Status:** no recording exists. All per-permission recording fields are **ABSENT** and block META_REVIEW_GO. Recordings, dashboard captures, sensitive app/asset identifiers, test login material and restricted proof must live in approved private storage **outside Git**; this directory holds only sanitized engineering evidence and references.
 
 ## Recording inventory
@@ -23,7 +37,9 @@ Per the App Review submission walkthrough (retrieved 2026-12-22T22:28Z): English
 3. Merchant clicks **“Find Pages in a Business Portfolio”**; visible Business Portfolio/owned-Page grouping after discovery.
 4. Explicit Page selection and **“Connect (1)”**; visible **“Connected successfully.”** / **“Connected”** result.
 5. Optional negative: a Page that cannot be verified is not connectable; denial/unavailable messaging if legitimately reproducible.
-- **Open issue:** Meta's current reference literally requires ads performance data footage for `business_management`. Do not record mock ads data or unrelated functionality; wait for authoritative Meta answer (support question draft in `04-submission-copy.md`).
+- **Open issue:** Meta's current reference literally requires ads performance data footage for
+  `business_management`. Do not record mock ads data or unrelated functionality; wait for authoritative
+  Meta answer (support ticket already submitted 2026-12-23; status SUBMITTED_AWAITING_META_RESPONSE; record in `00-decision.md`/`04-submission-copy.md` — do not duplicate).
 
 ### `pages_read_engagement` (only if included per disposition)
 

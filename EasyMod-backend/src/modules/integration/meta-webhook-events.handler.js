@@ -187,7 +187,15 @@ async function lockInboundConversationKey({ shopId, channelType, metaChannelId, 
 }
 
 async function applyFallbackCustomerProfile({ customer, platform, psid, isPlaceholderName }) {
-    if (!customer || typeof customer.update !== 'function' || !isPlaceholderName(customer.name)) return;
+    if (!customer || typeof customer.update !== 'function') return;
+    if (typeof customer.reload === 'function') {
+        try {
+            await customer.reload();
+        } catch (err) {
+            return;
+        }
+    }
+    if (!isPlaceholderName(customer.name)) return;
 
     const fallbackName = fallbackCustomerName(platform, psid);
     const safeMetadata = Object.fromEntries(
@@ -221,10 +229,16 @@ function triggerCustomerProfileEnrichment({ customer, metaChannelId, shopId, pla
     if (!customer || !psid) return;
 
     try {
-        const { enrichCustomerNameFromMeta, isPlaceholderName } = require('../customer/customer-profile.service');
-        const metadata = customer.metadata || {};
-        const missingProfileFields = !metadata.first_name || !metadata.last_name || !metadata.profile_pic;
-        if (!isPlaceholderName(customer.name) && !missingProfileFields) return;
+        const profileService = require('../customer/customer-profile.service');
+        const { enrichCustomerNameFromMeta } = profileService;
+        const isPlaceholderName = typeof profileService.isPlaceholderName === 'function'
+            ? profileService.isPlaceholderName
+            : () => false;
+        const needsProfileRefresh = typeof profileService.needsProfileRefresh === 'function'
+            ? profileService.needsProfileRefresh
+            : null;
+        const isPlaceholder = isPlaceholderName(customer.name);
+        if (!isPlaceholder && (!needsProfileRefresh || !needsProfileRefresh(customer.metadata || {}))) return;
 
         const logContext = {
             customerId: customer.id,

@@ -24,21 +24,21 @@ production. Do not register `app.easymod.tech`, `api.easymod.tech`, or
 
 ## Dashboard Values Still Required
 
-- TestApp ID and app mode: **UNRESOLVED**.
+- TestApp ID and app mode: existing TestApp is `saas-easymod - TestApp` / `4064125980563451` (supplied latest identity; do **not** create another app). App mode not re-read live; historical 2026-12-10 evidence showed `dev_mode`.
 - Isolated Login Configuration ID for the portfolio consent: **UNRESOLVED**.
 - TestApp HTTPS host certificate and exact redirect allowlist entry: **UNRESOLVED**.
 - Test Page IDs and Business Portfolio ownership: **UNRESOLVED**.
 - Tester roles and Business Manager assignments: **UNRESOLVED**.
 - Current Graph API version approved for the TestApp: **UNRESOLVED**.
 - User Data Deletion URL and contact email: **UNRESOLVED; verify in Dashboard**.
-- Access Verification / App Review state for each permission: **UNRESOLVED**.
+- App Review state: TestApp latest supplied status `NO_SUBMISSION`, privilege inventory empty, Business Verification not passed. Access Verification was retired by Meta on 2026-10-09 — do not start or await it; legacy documents may still mention it. Current parent eligibility/diagnostics are blocked and tracked in `docs/meta-review-readiness-20261223/` (2026-12-23 revision).
 
 No value above may be copied from production. The operator must fill the values
 from the isolated TestApp dashboard and record the retrieval time.
 
 ## Safe Setup Sequence
 
-1. Create or select an isolated TestApp and fixed Graph version.
+1. Use the existing TestApp `saas-easymod - TestApp` (`4064125980563451`) and pin an explicit supported Graph API version — **do not create another Meta application**. (2026-12-23 correction: the TestApp already exists.)
 2. Register only the known OAuth redirect URI and webhook URL after confirming the TestApp host.
 3. Add test users, the test Business Portfolio, and test Pages with the minimum roles required by the scenario matrix.
 4. Enable portfolio/history gates only in the isolated environment.

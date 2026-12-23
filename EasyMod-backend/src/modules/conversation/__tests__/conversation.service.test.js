@@ -386,3 +386,62 @@ describe('handoff ownership enforcement (P+03)', () => {
         }));
     });
 });
+
+describe('conversation customer projection', () => {
+    const baseConversation = (customer) => ({
+        id: 'conv-projection-1',
+        shop_id: 'shop-1',
+        customer_id: 'cust-1',
+        channel: 'messenger',
+        status: 'active',
+        metadata: {},
+        customer,
+    });
+
+    it('projects explicit display fields and an https profile picture without exposing raw metadata', () => {
+        const mapped = conversationService.mapConversation(baseConversation({
+            toJSON: () => ({
+                id: 'cust-1',
+                shop_id: 'shop-1',
+                name: 'Customer',
+                email: 'buyer@example.test',
+                phone: '01700000000',
+                channel_type: 'messenger',
+                channel_user_id: 'psid-1',
+                meta_channel_id: 'mc-1',
+                language_preference: 'banglish',
+                metadata: {
+                    profile_pic: 'https://scontent.example/pic.jpg',
+                    first_name: 'Rina',
+                    internal_secret: 'do-not-expose',
+                },
+                messaging_consent: true,
+            }),
+        }));
+
+        expect(mapped.customer).toMatchObject({
+            id: 'cust-1',
+            name: 'Facebook customer · …sid1',
+            phone: '01700000000',
+            channel_user_id: 'psid-1',
+            meta_channel_id: 'mc-1',
+            profile_pic: 'https://scontent.example/pic.jpg',
+        });
+        expect(mapped.customer).not.toHaveProperty('metadata');
+        expect(JSON.stringify(mapped.customer)).not.toContain('do-not-expose');
+    });
+
+    it('omits a non-https profile picture URL', () => {
+        const mapped = conversationService.mapConversation(baseConversation({
+            toJSON: () => ({
+                id: 'cust-1',
+                shop_id: 'shop-1',
+                name: 'Rina Akter',
+                channel_type: 'messenger',
+                metadata: { profile_pic: 'http://insecure.example/pic.jpg' },
+            }),
+        }));
+
+        expect(mapped.customer.profile_pic).toBeNull();
+    });
+});

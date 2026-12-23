@@ -1,5 +1,7 @@
 # Data Deletion Flow
 
+> **2026-12-23 reconciliation note:** this document describes the implemented flow and remains the source reference. Historical provider evidence (2026-12-10) reported `data_deletion_url: null` in the Basic Settings response while the July 2026 checklist recorded live endpoint probes; that conflict is unresolved and tracked in `docs/meta-review-readiness-20261223/11-compliance-audit.md` (R33). A null field alone does not prove absence of a deletion mechanism; founder/operator must inspect the Dashboard and confirm the callback URL or instructions URL. Source and tests for `/webhooks/meta/data-deletion` and `/webhooks/meta/deauthorize` pass as of candidate `b20a0f43`.
+
 **App:** EasyModerator
 **Last updated:** 2026-07-28 (rewritten — the previous version described the
 pre-Phase-1 implementation and was wrong in every material detail)

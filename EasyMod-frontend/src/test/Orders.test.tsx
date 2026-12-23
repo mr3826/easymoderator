@@ -7,6 +7,7 @@ import type { Order } from '@/api/types/order'
 const navigate = vi.hoisted(() => vi.fn())
 const mockedAuth = vi.hoisted(() => ({ role: 'owner' }))
 const getOrdersMock = vi.hoisted(() => vi.fn())
+const getCustomerMock = vi.hoisted(() => vi.fn())
 
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>()
@@ -16,6 +17,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
 vi.mock('@/api', () => ({
   apiClient: {
     getOrders: getOrdersMock,
+    getCustomer: getCustomerMock,
     // M08 ORD-18: the workspace reads the paged authority; delegate so every
     // existing getOrders stub keeps working, with an honest meta envelope.
     getOrdersPage: vi.fn(async () => {
@@ -70,6 +72,7 @@ beforeEach(async () => {
   mockedAuth.role = 'owner'
   const { apiClient } = await import('@/api')
   vi.mocked(apiClient.getOrders).mockReset().mockResolvedValue([])
+  vi.mocked(apiClient.getCustomer).mockReset().mockResolvedValue({ name: 'Rina Akter', phone: '01712345678' } as never)
   vi.mocked(apiClient.getOrderCounts).mockReset().mockResolvedValue({
     total: 0, to_confirm: 0, to_pack: 0, booked: 0, in_transit: 0, needs_action: 0, returned: 0, delivered: 0,
   })
@@ -532,22 +535,44 @@ describe('FE-08 order → conversation association', () => {
     expect(screen.queryByText('SLOW ANSWER')).not.toBeInTheDocument()
   }, 10000)
 
-  it('opens and prefills create order modal from Inbox deep-link query params', async () => {
+  it('opens create order modal from Inbox deep-link and loads recipient details server-side by customerId', async () => {
     const customerUuid = '11111111-1111-4111-8111-111111111111'
     render(
       <MemoryRouter
         initialEntries={[
-          `/orders?create=1&customerId=${customerUuid}&customerName=Rina+Akter&customerPhone=01712345678&conversationId=conv-1&channelId=mc-1&channel=messenger`,
+          `/orders?create=1&customerId=${customerUuid}&customerName=URL+Spoof&customerPhone=09999999999&conversationId=conv-1&channelId=mc-1&channel=messenger`,
         ]}
       >
         <Orders />
       </MemoryRouter>,
     )
 
+    const { apiClient } = await import('@/api')
     const modal = await screen.findByTestId('create-order-modal')
-    expect(within(modal).getByDisplayValue('Rina Akter')).toBeInTheDocument()
+    await waitFor(() => expect(apiClient.getCustomer).toHaveBeenCalledWith(customerUuid))
+    await waitFor(() => expect(within(modal).getByDisplayValue('Rina Akter')).toBeInTheDocument())
     expect(within(modal).getByDisplayValue('01712-345-678')).toBeInTheDocument()
+    expect(within(modal).queryByDisplayValue('URL Spoof')).not.toBeInTheDocument()
+    expect(within(modal).queryByDisplayValue('09999-999-999')).not.toBeInTheDocument()
     expect(within(modal).getByDisplayValue(/messenger/i)).toBeInTheDocument()
+  })
+
+  it('opens the create modal with blank recipient fields when customer lookup fails', async () => {
+    const customerUuid = '11111111-1111-4111-8111-111111111111'
+    const { apiClient } = await import('@/api')
+    vi.mocked(apiClient.getCustomer).mockRejectedValueOnce(new Error('not found'))
+    render(
+      <MemoryRouter
+        initialEntries={[`/orders?create=1&customerId=${customerUuid}&customerName=URL+Spoof&customerPhone=09999999999&channel=messenger`]}
+      >
+        <Orders />
+      </MemoryRouter>,
+    )
+
+    const modal = await screen.findByTestId('create-order-modal')
+    await waitFor(() => expect(apiClient.getCustomer).toHaveBeenCalledWith(customerUuid))
+    expect(within(modal).getByPlaceholderText('Enter customer name')).toHaveValue('')
+    expect(within(modal).queryByDisplayValue('URL Spoof')).not.toBeInTheDocument()
   })
 })
 
@@ -561,7 +586,7 @@ describe('WP-03: inbox-to-order channel attribution', () => {
   const productUuid = '22222222-2222-4222-8222-222222222222'
 
   const inboxDeepLink = (channel?: string) =>
-    `/orders?create=1&customerId=${customerUuid}&customerName=Rina+Akter&customerPhone=01712345678&conversationId=conv-1&channelId=mc-1${channel ? `&channel=${channel}` : ''}`
+    `/orders?create=1&customerId=${customerUuid}&conversationId=conv-1&channelId=mc-1${channel ? `&channel=${channel}` : ''}`
 
   const openCreateModalFromInbox = async (channel?: string) => {
     render(
@@ -569,7 +594,9 @@ describe('WP-03: inbox-to-order channel attribution', () => {
         <Orders />
       </MemoryRouter>,
     )
-    return screen.findByTestId('create-order-modal')
+    const modal = await screen.findByTestId('create-order-modal')
+    await waitFor(() => expect(within(modal).getByDisplayValue('Rina Akter')).toBeInTheDocument())
+    return modal
   }
 
   // Fills the remaining required fields (address, one product, payment

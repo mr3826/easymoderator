@@ -277,10 +277,6 @@ export default function CustomerContextPanel({
                 onClick={() => {
                   const params = new URLSearchParams({ create: "1" });
                   if (customerId) params.set("customerId", customerId);
-                  if (conversation.customer?.name || conversation.title) {
-                    params.set("customerName", conversation.customer?.name || conversation.title || "");
-                  }
-                  if (conversation.customer?.phone) params.set("customerPhone", conversation.customer.phone);
                   if (conversation.id) params.set("conversationId", conversation.id);
                   const channelId = conversation.metaChannel?.id ?? conversation.meta_channel_id;
                   if (channelId) params.set("channelId", channelId);

@@ -3979,6 +3979,7 @@
       "channelWebChat": "Web Chat",
       "createButton": "Create Order",
       "createSuccess": "Order {{orderId}} created as a draft.",
+      "customerHint": "A Messenger display name is only a suggestion. Confirm the recipient's name, phone and address before creating the order.",
       "customerName": "Customer Name",
       "customerNamePlaceholder": "Enter customer name",
       "customerSection": "Customer Information",

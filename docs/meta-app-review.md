@@ -1,5 +1,7 @@
 # Meta App Review - Reviewer Guide
 
+> **Supersession note — 2026-12-23 (M03 revised mission).** The founder approved pursuing the five-permission Messenger baseline: preserve the three approved Page permissions and pursue `pages_read_engagement` + `business_management`. Statements below that those two permissions are "not requested" describe the original launch baseline, not the current target. Existing production Login Configuration `1685388446490514` remains unchanged until an approved activation; never inject runtime `scope`. The Meta support ticket is already submitted (`SUBMITTED_AWAITING_META_RESPONSE`); App Review submission is currently blocked (`can_submit:false`, previous submission in review) and the permission diagnostics/access-verification state are unresolved. Current authoritative readiness, evidence and founder actions: `docs/meta-review-readiness-20261223/` (especially `00-decision.md`, `01-permissions.md`, `08-evidence-register.md`, `14-founder-handoff.md`). Access Verification remains retired — do not start/await it.
+
 **App:** EasyModerator · **App ID:** `2040799330176198` (Dashboard display name still reads `saas-easymod`; rename before recording)
 **Last updated:** 2026-08-14 (Messenger-only launch; Facebook only; Business Verification complete)
 **Graph API version:** v22.0
@@ -50,8 +52,8 @@ not supported production paths.
 
 Regression tests enforce that the provider:
 
-- Requests exactly the three permissions above.
-- Does not request `pages_read_engagement`, `pages_manage_engagement`, `business_management`, or any `instagram_*` scope.
+- Requests exactly the three permissions above in the existing ordinary production configuration (**baseline regression contract preserved**).
+- Does not inject runtime scopes; `pages_read_engagement`/`business_management` are founder-approved target permissions for separate server-selected configurations (not the ordinary config) once Meta clarifies eligibility/evidence. `pages_manage_engagement` and `instagram_*` remain out of scope.
 - Subscribes only to `messages`.
 - Ignores `feed` / comment changes.
 
