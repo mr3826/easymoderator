@@ -4,7 +4,7 @@
 
 ## Configuration and source audit
 
-| Area | Source evidence (SHA `045b1101`, includes `b20a0f43`, unless noted) | Provider evidence | Current status | Required action / owner |
+| Area | Source evidence (SHA `91d5e9a7`, includes `045b1101`, `b20a0f43`, unless noted) | Provider evidence | Current status | Required action / owner |
 |---|---|---|---|---|
 | Contact email verification | `PrivacyPolicy.tsx:5` uses `privacy@easymod.tech`; older checklists mention `info@easymod.tech`; `compliance-checklist.md` says setup was recorded in use case | Historical 2026-12-10 `contact_email_verified: false`; brief: latest known `info@easymod.tech`, previously unverified | **BLOCKED — founder/Dashboard** | Choose authoritative address, verify in App Dashboard Basic Settings, reconcile use-case/reviewer instructions; capture result. Owner: Founder. |
 | Privacy policy | Live URL `https://easymod.tech/privacy-policy` (historical evidence); `PrivacyPolicy.tsx` covers data received, use, deletion, retention, third-party categories, 24-hour window | Historical 2026-12-10 published policy listed only `pages_show_list`, `pages_messaging`, `pages_manage_metadata` | **3-permission disclosure SOURCE_VERIFIED; five-permission disclosure UNVERIFIED** | Before submitting/activating the two new permissions, update the Meta Permissions table and related data-use wording for `pages_read_engagement` and `business_management` (only if approved), ensure claims match actual implementation, and publish with founder/legal approval. Do not claim five permissions are currently disclosed. Owner: Founder/legal; Engineering to implement approved copy. |

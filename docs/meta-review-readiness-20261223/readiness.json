@@ -4,9 +4,9 @@
   "evidenceSource": "live",
   "label": "M03 revised five-permission mission 2026-12-23",
   "declaredVerdict": "META_REVIEW_BLOCKED",
-  "checkedAt": "2026-12-23T03:45:00.000Z",
-  "expiresAt": "2026-12-30T03:45:00.000Z",
-  "testedSha": "045b1101e433d98d8070eda5722c3d7b27c6ab4d",
+  "checkedAt": "2026-12-23T05:30:00.000Z",
+  "expiresAt": "2026-12-30T05:30:00.000Z",
+  "testedSha": "91d5e9a78d3726ac3831b49c984f1bc1d3b03869",
   "submissionApp": {
     "alias": "saas-easymod",
     "parentAppAlias": "saas-easymod",
@@ -225,17 +225,19 @@
     "requiredChecksPass": true,
     "unresolvedFindings": 0,
     "noUiDiff": false,
-    "reviewedSha": "045b1101e433d98d8070eda5722c3d7b27c6ab4d",
-    "note": "PR #448 CI run 51240484774 on 045b1101: PR Merge Gate pass after rerun of flaky jobs; Quality fast pass (6m36s rerun); Playwright mock-only pass (15m50s rerun); Deployment config dry run pass; Security Scan, secret/dependency scans, isolation guard, protected paths, Backend integration (PG+Redis), Meta-shaped E2E, Growth OS gates, Mobile CI all pass. Initial run on b20a0f43 failed only Playwright inbox-order-continuity due the customerId fixture guard, fixed in 045b1101. noUiDiff=false because this mission intentionally changed existing Orders/Inbox UI to remove recipient PII from URLs and project profile pictures; these are privacy fixes, not a reviewer bypass or new permission workflow."
+    "reviewedSha": "91d5e9a78d3726ac3831b49c984f1bc1d3b03869",
+    "note": "PR #448 CI run 51254050633 on review-correction code candidate 91d5e9a7: conclusion success; Quality fast pass (5m15s first attempt), Playwright mock-only pass (11m41s), PR Merge Gate pass (11s), plus Backend integration (PG+Redis), Security Scan, secret/dependency scans, isolation guard, protected paths, Meta-shaped E2E, Growth OS gates, Deployment dry run, Mobile CI all pass. Prior green runs: 51240484774 on 045b1101 and 51245484831 on docs head 34ae40b3 (flaky reruns noted). noUiDiff=false because this mission intentionally changed existing Orders/Inbox UI to remove recipient PII from URLs and project profile pictures; these are privacy fixes, not a reviewer bypass or new permission workflow."
   },
   "historicalRiskDispositions": {
     "O14_late_profile_overwrite": "FIXED",
     "O15_stale_profile_refresh": "FIXED",
-    "O16_repeated_profile_requests": "FIXED",
+    "O16_repeated_profile_requests": "PARTIALLY_FIXED",
+    "O16_residual_limitation": "inFlightEnrichments is process-local; simultaneous enrichment requests handled by different backend processes/workers can duplicate Meta calls before the persisted retry marker commits; lock serializes writes but not pre-commit Meta requests; no distributed dedupe proven; flag remains disabled by default",
     "missing_profile_picture_projection_inbox": "FIXED",
     "order_url_name_phone_exposure": "FIXED",
     "messenger_delivery_recipient_conflation": "PARTIALLY_FIXED",
     "cross_page_cross_tenant_isolation": "FIXED_SOURCE_UNIT_LIVE_PENDING",
+    "O14_review_correction_note": "Initially reassessed PARTIALLY_FIXED because fresh.update omitted explicit transaction; restored to FIXED after commit 91d5e9a7 passes apply(fresh, transaction) and fresh.update(update, { transaction }) with regression tests",
     "evidenceRef": "13-historical-review-kit-reconciliation.md"
   },
   "comparisonPlan": {

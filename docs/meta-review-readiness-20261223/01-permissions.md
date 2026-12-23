@@ -1,6 +1,6 @@
 # 01 — Five-permission requirement and dependency matrix
 
-**Checked:** 2026-12-23 UTC · **Baseline:** `d971aab6d26e29f5b9d1a601241b0401dd1794a0` · **Candidate:** `045b1101` (includes `b20a0f43`; PR #448)
+**Checked:** 2026-12-23 UTC · **Baseline:** `d971aab6d26e29f5b9d1a601241b0401dd1794a0` · **Candidate:** `91d5e9a7` (includes `045b1101`, `b20a0f43`; PR #448)
 **Official docs were retrieved first (2026-12-23 UTC); product scope did not define the permission baseline.** Mandatory platform requirements and dependencies are established below before optional product capabilities.
 
 ## 1. Official findings (verified documentation)

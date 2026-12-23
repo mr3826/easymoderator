@@ -31,7 +31,7 @@ No duplicate Meta ticket, no new production app, no retired Access Verification 
 ## What engineering already completed in this mission
 
 - Reconciled prior M03 docs with the founder-approved five-permission target; recorded the submitted support ticket status; documented stale/conflicting official guidance and the retired Access Verification process.
-- Fixed O14/O15/O16 profile enrichment races/freshness/dedup, Inbox profile-picture projection/privacy and order-navigation PII; focused and full frontend tests pass (see `07-verification.md`).
+- Fixed O14 (explicit transaction ownership for locked read + write, verified by focused tests) and O15; O16 is PARTIALLY_FIXED with a documented process-local dedupe residual (cross-worker simultaneous calls can duplicate before persisted marker). Also fixed Inbox profile-picture projection/privacy and order-navigation PII; focused and full frontend tests pass (see `07-verification.md`).
 - Prepared five-permission dependency matrix, A/B/C comparison plan, API-testing plan, compliance audit, reviewer evidence addenda, activation/rollback and UAT criteria, and the consolidated evidence register.
 
 **No provider approval, qualifying API call, live TestApp isolation, recording, App Review submission, production activation or independent-merchant UAT is claimed complete.**

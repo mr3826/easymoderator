@@ -4,7 +4,7 @@
 **Checked:** 2026-12-23 03:35 UTC (09:35 Asia/Dhaka)
 **Freshness window:** expires 2026-12-30 03:35 UTC
 **Baseline inspected:** `d971aab6d26e29f5b9d1a601241b0401dd1794a0` (`origin/main`, verified via `git ls-remote`)
-**Code candidate for this bundle:** `045b1101e433d98d8070eda5722c3d7b27c6ab4d` (includes privacy fixes `b20a0f43`; PR #448, branch `fix/meta-m03-five-permission-reconciliation-20261223`)
+**Code candidate for this bundle:** `91d5e9a78d3726ac3831b49c984f1bc1d3b03869` (includes `045b1101` and `b20a0f43`; PR #448, branch `fix/meta-m03-five-permission-reconciliation-20261223`)
 **Owner frame:** EasyModerator CTO / Meta platform integration architect / security reviewer / independent auditor
 **Authority:** founder retains final authority over permission submissions, production activation, architectural changes and pilot launch.
 
@@ -14,7 +14,7 @@
 
 | Readiness dimension | Verdict | Basis |
 |---|---|---|
-| Engineering readiness | **READY FOR REVIEW (candidate)** | In-scope O14/O15/O16, Inbox profile projection and order-PII fixes implemented; focused/full tests and PR #448 required CI checks pass on `045b1101` (see `07-verification.md`; flaky rerun noted). Some pre-existing repository type errors exist outside changed files; no live provider run claimed. |
+| Engineering readiness | **READY FOR REVIEW (candidate)** | In-scope O14/O15, Inbox profile projection and order-PII fixes implemented; O16 bounded multi-process residual documented (PARTIALLY_FIXED); explicit transaction correction `91d5e9a7` tested 34/34 and focused/full tests plus required PR #448 CI checks green (see `07-verification.md`). Some pre-existing repository type errors exist outside changed files; no live provider run claimed. |
 | Meta administrative readiness | **BLOCKED** | Latest supplied parent response: current submission `2254673688788760` is `UNSUBMITTED`, `pending:false`, submitted time null, requested privileges none, `can_submit:false` with blocking reason "Cannot submit to App Review while a previous submission is in review." This contradicts the historical 2026-12-10 `ACTIONED`/`can_submit:true` snapshot. Support ticket already submitted, awaiting response (`SUBMITTED_AWAITING_META_RESPONSE`; case ref/timestamp not yet recorded). |
 | API testing readiness | **BLOCKED** | Official requirement verified (≥1 successful API call per permission within 30 days; attribution up to 2 days). Supplied diagnostics say `api_testing: NOT_STARTED`, 0 of 1 successful calls for both new permissions. Calls mapped in `09-api-testing-plan.md`; no authorized Meta token/test assets available here; none executed. |
 | TestApp readiness | **NOT READY / BLOCKED** | Existing TestApp `saas-easymod - TestApp` / `4064125980563451` confirmed present (do not create another); `NO_SUBMISSION`, empty privileges, Business Verification not passed. Synthetic isolation preflight and bounded verifier tests pass offline, but no isolated live TestApp environment/credentials/assets were provisioned or verified (`02-isolation.md`). |
@@ -56,14 +56,14 @@ Founder-approved target: preserve the three approved permissions and pursue `pag
 | Existing TestApp | `saas-easymod - TestApp`, ID `4064125980563451`, `NO_SUBMISSION`, privileges empty, Business Verification not passed | Brief latest + historical evidence 2026-12-10 (dev_mode, empty privileges, BV false). Do not create another app. |
 | Historical Login Configurations | Production user access token config `1685388446490514`; preserved Business Integration System User config `35885387384409543` | Supplied inventory; **not reverified**; do not modify without explicit authorization. |
 | Historical evidence package | `EasyModerator-Meta-Review-Kit.zip`, dated 2026-12-10, revision `6b4561ce` | Original archive preserved and inspected; superseded where conflicting with this mission (see `13-historical-review-kit-reconciliation.md`). |
-| Current build under test | `045b1101` (PR #448; includes `b20a0f43`) plus this docs bundle | Local focused/full tests and targeted Playwright E2E spec pass; CI status recorded in `07-verification.md`. |
+| Current build under test | `91d5e9a7` (PR #448; includes `045b1101`, `b20a0f43`) plus this docs bundle | Focused transaction/profile tests 34/34 pass; prior full local/CI checks pass; CI status for review correction recorded in `07-verification.md`. |
 
 ## Work-recovery and ownership boundary
 
 - Active worktree: `D:\easymod\_wt-m03-20261223`, branch `fix/meta-m03-five-permission-reconciliation-20261223`, created from `d971aab6` (clean tree before changes). No uncommitted changes were found at start; prior M03 PRs #442–#447 remain intact on main.
 - The container root `D:\easymod` is not a git repo; unrelated worktree `D:\easymod\easy-moderator` has pre-existing dirty deletions and was **not** modified. No other agents/branches/worktrees were interrupted.
 - Work performed under earlier/incorrect constraints included active docs asserting `pages_read_engagement` HOLD/not-justified, `business_management` outside review scope, and a DRAFT support question. Valid engineering/evidence was preserved; conflicting active instructions were reconciled to the founder-approved five-permission strategy without destructive resets (see `01-permissions.md`, `04-submission-copy.md`, and active-doc addenda).
-- PR / commit references: code commits `b20a0f437d10dee46be320a1efd7ac3d996eaa1f` (privacy/profile fixes) and `045b1101e433d98d8070eda5722c3d7b27c6ab4d` (safe opaque customerId validation for order lookup), PR `https://github.com/mr3826/easymoderator/pull/448`; this packet update is a separate docs commit on the same branch.
+- PR / commit references: code commits `b20a0f437d10dee46be320a1efd7ac3d996eaa1f` (privacy/profile fixes), `045b1101e433d98d8070eda5722c3d7b27c6ab4d` (safe opaque customerId validation for order lookup) and `91d5e9a78d3726ac3831b49c984f1bc1d3b03869` (review correction: explicit transaction ownership for locked profile read + update, with regression tests), PR `https://github.com/mr3826/easymoderator/pull/448`; this packet update is a separate docs commit on the same branch.
 
 ## Controlled A/B/C comparison
 
