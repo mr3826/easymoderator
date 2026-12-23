@@ -1221,18 +1221,28 @@ export default function UnifiedInbox() {
         });
       });
     }, []),
-    onCustomerUpdated: useCallback(({ customer_id, name, meta_channel_id }: { customer_id: string; name?: string; meta_channel_id?: string | null }) => {
-      if (!name) return;
+    onCustomerUpdated: useCallback(({ customer_id, name, profile_pic, meta_channel_id }: { customer_id: string; name?: string; profile_pic?: string | null; meta_channel_id?: string | null }) => {
+      if (!name && profile_pic === undefined) return;
+      const applyUpdate = (customer: { id: string; name: string; profile_pic?: string | null } | undefined) => {
+        if (!customer) {
+          return { id: customer_id, name: name || "", ...(profile_pic !== undefined ? { profile_pic } : {}) };
+        }
+        return {
+          ...customer,
+          ...(name ? { name } : {}),
+          ...(profile_pic !== undefined ? { profile_pic } : {}),
+        };
+      };
       setConversations((prev) => prev.map((conversation) => (
         conversation.customer_id === customer_id
         && (!meta_channel_id || conversation.meta_channel_id === meta_channel_id)
-          ? { ...conversation, customer: conversation.customer ? { ...conversation.customer, name } : { id: customer_id, name } }
+          ? { ...conversation, customer: applyUpdate(conversation.customer) }
           : conversation
       )));
       setSelectedConversation((prev) => {
-        if (!prev || prev.customer_id !== customer_id || !prev.customer || !name
+        if (!prev || prev.customer_id !== customer_id
           || (meta_channel_id && prev.meta_channel_id !== meta_channel_id)) return prev;
-        return { ...prev, customer: { ...prev.customer, name } };
+        return { ...prev, customer: applyUpdate(prev.customer) };
       });
     }, []),
 

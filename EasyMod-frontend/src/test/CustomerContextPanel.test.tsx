@@ -275,7 +275,7 @@ describe('CustomerContextPanel', () => {
     await waitFor(() => expect(screen.getByText('Needs size help')).toBeInTheDocument());
   });
 
-  it('Create order button navigates to /orders prefilled with customer, conversation, and Page channel context', async () => {
+  it('Create order button navigates to /orders with opaque customer, conversation, and Page channel context only', async () => {
     render(
       <CustomerContextPanel
         conversation={conversation({
@@ -294,8 +294,9 @@ describe('CustomerContextPanel', () => {
     const params = new URLSearchParams(dest.split('?')[1]);
     expect(params.get('create')).toBe('1');
     expect(params.get('customerId')).toBe('cust-1');
-    expect(params.get('customerName')).toBe('Rina Akter');
-    expect(params.get('customerPhone')).toBe('01712345678');
+    // Recipient PII must never travel in a navigable URL.
+    expect(params.get('customerName')).toBeNull();
+    expect(params.get('customerPhone')).toBeNull();
     expect(params.get('conversationId')).toBe('conv-1');
     expect(params.get('channelId')).toBe('mc-1');
     // WP-03: the conversation's authoritative channel rides along so Orders

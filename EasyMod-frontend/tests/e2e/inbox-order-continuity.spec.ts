@@ -207,6 +207,11 @@ async function setupRoutes(page: Page): Promise<FixtureState> {
         if (path === '/api/public/commercial-contract') {
             return route.fulfill({ json: json({ contract_version: '1.0.0', contract_hash: `sha256:${'b'.repeat(64)}` }) });
         }
+        if (/^\/api\/customer\/[\w-]+$/.test(path) && method === 'GET') {
+            const custId = path.split('/').pop();
+            const row = dataset.conversations.find((c) => c.customer_id === custId);
+            return route.fulfill({ json: json(row ? { id: custId, name: row.customer.name, phone: row.customer.phone } : null) });
+        }
         if (/^\/api\/customer\/[\w-]+\/notes$/.test(path) && method === 'GET') return route.fulfill({ json: json({ data: [], total: 0 }) });
         if (/^\/api\/customer\/[\w-]+\/tags$/.test(path) && method === 'GET') return route.fulfill({ json: json({ data: [] }) });
         if (path === '/api/customer/tags' && method === 'GET') return route.fulfill({ json: json({ data: [] }) });
@@ -236,6 +241,7 @@ const KNOWN_PATTERNS = [
     /^\/api\/order\/[^/]+$/,
     /^\/api\/order\/[^/]+\/activity$/,
     /^\/api\/order-confidence\/orders\/[^/]+$/,
+    /^\/api\/customer\/[\w-]+$/,
     /^\/api\/customer\/[\w-]+\/notes$/,
     /^\/api\/customer\/[\w-]+\/tags$/,
 ];

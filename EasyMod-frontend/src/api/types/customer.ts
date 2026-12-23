@@ -9,6 +9,7 @@ export interface Customer {
   shop_id: string;
   name: string | null;
   email?: string | null;
+  phone?: string | null;
   number: string;
   channel: ChannelType;
   created_at: string;

@@ -3979,6 +3979,7 @@
       "channelWebChat": "ওয়েব চ্যাট",
       "createButton": "অর্ডার তৈরি করুন",
       "createSuccess": "{{orderId}} অর্ডারটি Draft হিসেবে তৈরি হয়েছে।",
+      "customerHint": "মেসেঞ্জারের ডিসপ্লে নাম শুধু একটি প্রস্তাব। অর্ডার তৈরির আগে প্রাপকের নাম, ফোন ও ঠিকানা নিশ্চিত করুন।",
       "customerName": "কাস্টমারের নাম",
       "customerNamePlaceholder": "কাস্টমারের নাম লিখুন",
       "customerSection": "কাস্টমারের তথ্য",

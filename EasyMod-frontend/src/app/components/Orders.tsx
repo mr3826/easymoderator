@@ -135,6 +135,7 @@ export default function Orders() {
   const [worklistCounts, setWorklistCounts] = useState<OrderWorklistCounts | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const createOrderRetryKeysRef = useRef(new Map<string, string>());
+  const prefillLookupRef = useRef(0);
   const returnsDialogRef = useRef<HTMLDivElement | null>(null);
   const [showCreateOrder, setShowCreateOrder] = useState(false);
   const [paymentMethodChoices, setPaymentMethodChoices] = useState<string[]>(['cod']);
@@ -254,31 +255,50 @@ export default function Orders() {
   }, []);
 
   // Prefill & open manual create modal when launched from Inbox CustomerContextPanel
-  // (/orders?create=1&customerId=...&customerName=...&customerPhone=...&conversationId=...&channelId=...&channel=...).
+  // (/orders?create=1&customerId=...&conversationId=...&channelId=...&channel=...).
   // WP-03: the order's channel comes from the conversation's authoritative
   // `channel` param — never guessed from conversationId/channelId presence.
-  // Missing/unknown values keep the form default ('manual') so the merchant
-  // sees an honest selection instead of a fabricated Messenger attribution.
+  // Recipient details are loaded server-side by opaque customerId; legacy query
+  // name/phone params are stripped and never trusted.
   useEffect(() => {
     if (searchParams.get('create') !== '1') return;
     const customerId = searchParams.get('customerId')?.trim() || '';
-    const customerName = searchParams.get('customerName')?.trim() || '';
-    const customerPhone = searchParams.get('customerPhone')?.trim() || '';
     const channelParam = searchParams.get('channel')?.trim().toLowerCase() || '';
     const conversationChannel = CONVERSATION_TO_ORDER_CHANNEL.get(channelParam);
-    setManualOrder((prev) => ({
-      ...prev,
-      ...(customerId ? { customerId } : {}),
-      ...(customerName ? { customerName } : {}),
-      ...(customerPhone ? { customerPhone } : {}),
-      channel: conversationChannel ?? prev.channel,
-    }));
+    setManualOrder((prev) => {
+      const switchingCustomer = Boolean(customerId) && prev.customerId !== customerId;
+      return {
+        ...prev,
+        ...(customerId ? { customerId } : {}),
+        ...(switchingCustomer ? { customerName: '', customerPhone: '' } : {}),
+        channel: conversationChannel ?? prev.channel,
+      };
+    });
     setShowCreateOrder(true);
     const next = new URLSearchParams(searchParams);
     for (const key of ['create', 'customerId', 'customerName', 'customerPhone', 'conversationId', 'channelId', 'channel']) {
       next.delete(key);
     }
     setSearchParams(next, { replace: true });
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(customerId)) return;
+    const lookupId = ++prefillLookupRef.current;
+    apiClient.getCustomer(customerId)
+      .then((customer) => {
+        if (prefillLookupRef.current !== lookupId || !customer) return;
+        const serverName = typeof customer.name === 'string' ? customer.name.trim() : '';
+        const serverPhone = typeof customer.phone === 'string'
+          ? customer.phone.trim()
+          : (typeof customer.number === 'string' ? customer.number.trim() : '');
+        setManualOrder((prev) => {
+          if (prev.customerId !== customerId) return prev;
+          return {
+            ...prev,
+            customerName: prev.customerName || serverName,
+            customerPhone: prev.customerPhone || serverPhone,
+          };
+        });
+      })
+      .catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
@@ -1164,6 +1184,7 @@ export default function Orders() {
                     </select>
                   </div>
                 </div>
+                <p className="mt-3 text-xs text-em-text-secondary">{t('orders.createModal.customerHint')}</p>
 
                 {/* Delivery Address — structured BD geography */}
                 <div>

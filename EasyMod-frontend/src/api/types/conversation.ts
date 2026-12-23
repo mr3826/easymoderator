@@ -235,6 +235,7 @@ export interface Conversation {
     phone?: string;
     channel_user_id?: string;
     meta_channel_id?: string | null;
+    profile_pic?: string | null;
   };
   channel: 'telegram' | 'messenger' | 'facebook' | 'web';
   meta_channel_id?: string | null;
