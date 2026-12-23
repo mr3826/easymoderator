@@ -1,5 +1,47 @@
 # 07 — Verification, GitHub evidence, scanners and deferred items
 
+# 2026-12-23 revised-mission verification (latest)
+
+**Snapshot:** 2026-12-23 04:00 UTC · **Baseline inspected:** `d971aab6d26e29f5b9d1a601241b0401dd1794a0` (`origin/main` confirmed via `git ls-remote`) · **Code candidate:** `045b1101e433d98d8070eda5722c3d7b27c6ab4d` (includes privacy/profile fixes `b20a0f437d10dee46be320a1efd7ac3d996eaa1f`) · **PR:** [#448](https://github.com/mr3826/easymoderator/pull/448) · **Branch:** `fix/meta-m03-five-permission-reconciliation-20261223` (based on `d971aab6`, worktree `D:\easymod\_wt-m03-20261223`).
+
+## Work recovery / ownership
+
+- At start the M03 worktree was clean on `verify/m03-final-main-20261223` at `d971aab6`; PRs #442–#447 were already merged on main and preserved. No uncommitted work existed in this worktree; the unrelated main worktree `D:\easymod\easy-moderator` had pre-existing deletions and was not touched; no other agent sessions/worktrees were interrupted.
+- Under earlier constraints the packet/docs treated `pages_read_engagement` as HOLD/excluded, `business_management` as outside review scope, and the support request as DRAFT. Those active instructions were reconciled to the founder-approved five-permission strategy; historical evidence was preserved.
+
+## Code changes (candidate `045b1101`; privacy/profile fixes in `b20a0f43`, safe customerId regex fix in `045b1101`)
+
+| Area | Files | Change |
+|---|---|---|
+| O14/O15/O16 profile enrichment | `EasyMod-backend/src/modules/customer/customer-profile.service.js`; `.../integration/meta-webhook-events.handler.js`; `src/modules/customer/__tests__/customer-profile.service.test.js` | Fresh scoped re-read with transaction row lock before commit; merge onto fresh metadata and update name only if still placeholder; abort if deleted/foreign; 24h complete-profile refresh TTL; 1h negative/incomplete retry window; persistent negative-cache marker on failures/empty; in-flight dedupe; sanitized failure logging; fallback write reloads first. |
+| Inbox profile projection/privacy | `EasyMod-backend/src/modules/conversation/conversation.service.js`; `EasyMod-backend/src/modules/conversation/__tests__/conversation.service.test.js`; `EasyMod-frontend/src/app/components/inbox/InboxThreadList.tsx`; `UnifiedInbox.tsx`; `src/api/types/conversation.ts` | Explicit customer projection (no raw metadata), HTTPS-only `profile_pic`, avatar with error fallback, SSE updates handle `profile_pic`. |
+| Order deep-link PII / recipient identity | `EasyMod-frontend/src/app/components/inbox/CustomerContextPanel.tsx`; `src/app/components/Orders.tsx`; `src/api/types/customer.ts`; `src/i18n/locales/en.json`; `src/i18n/locales/bn.json`; `src/test/Orders.test.tsx`; `src/test/CustomerContextPanel.test.tsx`; `tests/e2e/inbox-order-continuity.spec.ts` | Removed name/phone from generated URLs; strip legacy query PII; ignore spoofed query values; load suggestions through tenant-scoped `GET /api/customer/:id` by validated opaque customerId; reset fields when switching customer; add en/bn suggestion hint; updated unit/E2E fixtures. |
+| Documentation | `docs/meta-review-readiness-20261223/*`; active `.easymod` and Meta guides/M02 sheets | Five-permission matrix, evidence register, API testing plan, A/B/C plan, compliance audit, activation/rollback, historical reconciliation, founder handoff, conditional opportunity; active-doc supersession notes; removed active retired-process instructions. |
+
+No production code/config/flag, Meta Dashboard setting, permission grant, app classification or login configuration was changed. Customer-profile enrichment flag remains OFF; no live Graph call was made.
+
+## Local verification results (2026-12-23)
+
+- **Focused backend (8 suites, 195 tests passed):** `customer-profile.service.test.js` (31), `conversation.service.test.js` (14 incl. 2 new projection privacy tests), and 6 webhook handler suites (150: routes, phase2, durability, external-echo, postback-referral-durability, r3-messenger-ux). Command run with `--runInBand --coverage=false --forceExit`.
+- **Meta/auth/compliance/readiness lane (22 suites, 466 tests passed):** meta-page-grants, portfolio gates/discovery/OAuth, MetaMessengerProvider/PortfolioProvider, discovery/oauth/history/activation/evidence, testapp preflight/verifier/synthetic, Redis bindings, readiness checker, compliance/GDPR security.
+- **Auth/recovery lane (4 suites, 75 tests passed):** meta-channel.service, meta-authorization-recovery.service, meta-oauth.controller, meta-page-eligibility.
+- **Frontend full Vitest suite:** 184 files / **2250 tests passed** (includes updated Orders/CustomerContextPanel tests and UnifiedInbox/inbox suites; target tests 52 passed).
+- **TypeScript:** `tsc --noEmit` has pre-existing unrelated errors outside this diff (ChannelConnectionManager/Customer360/CustomerConnectionManager/auth schemas); filtered check found **no errors in changed frontend files**.
+- **Isolation synthetic preflight:** PASS (0 failed checks) on `testapp-isolation.synthetic.json`; live readiness remains NOT_VERIFIED; no live verifier run.
+- **Readiness checker:** live bundle computes `META_REVIEW_BLOCKED` consistent with declared verdict; remaining issues are the expected external/provider/evidence gates (admin state, grants, credited calls, recordings, dashboard/compliance fields, reviewer env, isolation). Synthetic fixture check: `SYNTHETIC_ONLY_PASS`, 0 issues.
+- **Playwright E2E:** mock route `/api/customer/:id` added and spec updated. First CI run on `b20a0f43` failed the `inbox-order-continuity` handoff test because the fixture customer id `cust-1` did not match the initial UUID-only frontend guard; fixed in `045b1101` (validated safe opaque id `[A-Za-z0-9_-]{1,64}`). Targeted local Playwright spec `tests/e2e/inbox-order-continuity.spec.ts` then passed **5/5** (`--workers=1`, 1.3m).
+- **GitHub CI (PR #448):** see "CI status" below.
+
+## CI status (PR #448)
+
+- Run `51237791046` on `b20a0f43`: Quality fast (7m57s), Backend integration (PostgreSQL + Redis, 4m58s), Meta-shaped E2E, Growth OS gates, Deployment configuration dry run (3m06s), Security Scan, secret scan, dependency audit, isolation guard, protected paths, Mobile CI all **pass**; `EasyModerator frontend Playwright (mock-only)` and `PR Merge Gate` failed solely because of the `inbox-order-continuity` fixture-id guard fixed in `045b1101` (see above).
+- Run `51240484774` on `045b1101` (final code candidate): initial attempt passed Backend integration (PG+Redis), Meta-shaped E2E, Growth OS PR gates, Security Scan, secret/dependency scans, isolation guard, protected paths, Mobile CI; Quality fast failed one unrelated flaky `UnifiedInbox.test.tsx` timing test (`needsTab` badge projection) and Playwright failed one unrelated flaky `storefront-setup-card` 403 retry test (our updated `inbox-order-continuity` spec passed); failed jobs were rerun without code changes and all passed: Quality fast (6m36s), Playwright mock-only (15m50s), Deployment configuration dry run (3m03s), and **PR Merge Gate pass (17s)**. Final status: required CI checks green on `045b1101`.
+- No production or Meta administrative action was performed by CI; all evidence is code/test only.
+
+---
+
+# 2026-12-22 M03 packet verification (preserved historical record)
+
 **Final verification snapshot:** 2026-12-22 23:45 UTC / 2026-12-23 05:45 Asia/Dhaka (initial inspection 22:39 UTC). Recheck time-sensitive Meta facts immediately before founder submission.
 
 ## Merged branch / SHA evidence

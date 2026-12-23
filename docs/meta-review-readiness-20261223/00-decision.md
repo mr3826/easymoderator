@@ -1,67 +1,106 @@
-# M03 Meta permission submission readiness — decision
+# 00 — Decision
 
-**Checked:** 2026-12-22 23:45 UTC / 2026-12-23 05:45 Asia/Dhaka (initial inspection 22:39 UTC / 04:39 Dhaka)
-**Packet freshness:** evidence valid through **2026-12-30 23:45 UTC** (recheck all time-sensitive Meta requirements immediately before founder submission)
-**Main baseline inspected:** `dcd1c1427ed4d7541fdc5fbc853c9cb43d18e6e9`; merged M03 state at final verification: `b443c05838283e4f68e1d655c8383cf13c966ac5`
-**Public backend from prior snapshot (not re-verified live):** `456faeb6` with 92 migrations
+**Bundle:** Meta App Review readiness (M03, revised mission 2026-12-23)
+**Checked:** 2026-12-23 03:35 UTC (09:35 Asia/Dhaka)
+**Freshness window:** expires 2026-12-30 03:35 UTC
+**Baseline inspected:** `d971aab6d26e29f5b9d1a601241b0401dd1794a0` (`origin/main`, verified via `git ls-remote`)
+**Code candidate for this bundle:** `045b1101e433d98d8070eda5722c3d7b27c6ab4d` (includes privacy fixes `b20a0f43`; PR #448, branch `fix/meta-m03-five-permission-reconciliation-20261223`)
+**Owner frame:** EasyModerator CTO / Meta platform integration architect / security reviewer / independent auditor
+**Authority:** founder retains final authority over permission submissions, production activation, architectural changes and pilot launch.
 
 ## Overall verdict
 
-**META_REVIEW_BLOCKED**
+**`META_REVIEW_BLOCKED`** — engineering fixes and readiness documentation are substantially improved, but Meta administrative, permission-eligibility, API-testing, reviewer-environment and production-activation readiness are not satisfied. The app must **not** be described as App Review-ready or production-ready for the five-permission target yet.
 
-The portfolio objective is implemented and the offline/synthetic engineering gaps in scope are closed by the PRs below, but **no live Meta evidence could be collected in this session**. There is no Meta Social Technologies connector configured in this environment, no authenticated access to the parent Dashboard or TestApp, and the brief forbids automating Facebook login or requesting credentials in chat. Every gate that requires provider facts, live calls, a reviewer-accessible environment or human captures remains open and is listed below.
-
-This is not a conditional GO. Meta alone approves permissions.
-
-## Exact requested set and dependency sequence
-
-| Item | Status | Notes |
+| Readiness dimension | Verdict | Basis |
 |---|---|---|
-| Parent app alias | `saas-easymod` (from brief; **not independently verified** in Dashboard) | Prior approval covers only the historical baseline, not a new draft. |
-| TestApp alias | `saas-easymod - TestApp` (from brief; **not independently verified**) | Existing app; never create a duplicate. Activity does not count on the parent. |
-| Proposed new permission | `business_management` | Required for the existing opt-in Business Portfolio Page discovery flow; allowed use must be confirmed against Meta's current guidance. |
-| Dependency permission | `pages_read_engagement` | **HOLD / unresolved.** Meta's reference lists it as a dependency of `business_management` (along with baseline `pages_show_list`). The app has no standalone operation for it. Do not add to the draft or Login Configuration until the founder obtains an authoritative dependency-only disposition. |
-| Baseline preserved | `pages_show_list`, `pages_messaging`, `pages_manage_metadata` | Approved on parent per brief; no runtime scope negotiation added; fresh live baseline verification **NOT RUN**. |
-| Excluded | `pages_manage_engagement`, Page content writes, Instagram, Ads, WhatsApp, insights, profile fields, history preview | Not requested; keep history preview disabled and outside the submission. |
+| Engineering readiness | **READY FOR REVIEW (candidate)** | In-scope O14/O15/O16, Inbox profile projection and order-PII fixes implemented; focused/full tests and PR #448 required CI checks pass on `045b1101` (see `07-verification.md`; flaky rerun noted). Some pre-existing repository type errors exist outside changed files; no live provider run claimed. |
+| Meta administrative readiness | **BLOCKED** | Latest supplied parent response: current submission `2254673688788760` is `UNSUBMITTED`, `pending:false`, submitted time null, requested privileges none, `can_submit:false` with blocking reason "Cannot submit to App Review while a previous submission is in review." This contradicts the historical 2026-12-10 `ACTIONED`/`can_submit:true` snapshot. Support ticket already submitted, awaiting response (`SUBMITTED_AWAITING_META_RESPONSE`; case ref/timestamp not yet recorded). |
+| API testing readiness | **BLOCKED** | Official requirement verified (≥1 successful API call per permission within 30 days; attribution up to 2 days). Supplied diagnostics say `api_testing: NOT_STARTED`, 0 of 1 successful calls for both new permissions. Calls mapped in `09-api-testing-plan.md`; no authorized Meta token/test assets available here; none executed. |
+| TestApp readiness | **NOT READY / BLOCKED** | Existing TestApp `saas-easymod - TestApp` / `4064125980563451` confirmed present (do not create another); `NO_SUBMISSION`, empty privileges, Business Verification not passed. Synthetic isolation preflight and bounded verifier tests pass offline, but no isolated live TestApp environment/credentials/assets were provisioned or verified (`02-isolation.md`). |
+| App Review submission readiness | **NOT READY / BLOCKED** | Submission blocked by provider state; `business_management`/`pages_read_engagement` requestability/eligibility contradiction unresolved; required recordings absent; reviewer environment does not exist; privacy policy currently describes only three permissions. No submission attempted. |
+| Production activation readiness | **NOT READY — PLAN ONLY** | `12-production-activation-rollback.md` documented; twelve gates unverified; production flags/configs/permissions unchanged; five-permission grants/runtime not verified. |
+| Independent merchant onboarding readiness | **NOT VERIFIED / BLOCKED** | No live UAT for independent merchants without App Role; merchant test matrix and measurable pass/fail criteria prepared in `12-production-activation-rollback.md`; live TestApp prerequisites unresolved. |
 
-## Binding policy decision points (require founder + Meta)
+## Five-permission decision summary (target baseline)
 
-1. **`business_management` screencast mismatch.** Meta's permissions reference (retrieved 2026-12-22T22:05Z) lists screencast requirements about ads performance data (Impressions, Conversions, Spend, Clicks, Reach) and an allowed usage of managing business assets / claiming ad accounts. EasyModerator's workflow is owned-Page discovery, not ads. Do not invent an exemption or record unrelated ads data; a founder-ready Meta support question is in `04-submission-copy.md`.
-2. **`pages_read_engagement` dependency treatment.** The same reference lists it as a dependency of `business_management` and describes post/follower content access with its own screencast requirement (Page post content). The repository previously held it for lack of a standalone operation. Determine whether Meta accepts a dependency-only justification or requires a separate eligible operation; if the latter and no legitimate operation exists, the portfolio request is blocked or must be staged.
-3. **History preview** remains a separate disabled read-only feature. It is not part of this submission and must stay OFF in production (`META_HISTORY_PREVIEW_ENABLED=false`). Effective production runtime values are **UNKNOWN** (not inferable from public health, defaults or absent Actions variables).
+Founder-approved target: preserve the three approved permissions and pursue `pages_read_engagement` and `business_management`. This target is a **policy/engineering goal**, not confirmation of current requestability, approval, token grant or runtime authorization.
 
-## Parent vs TestApp evidence separation
+| Permission | Latest reported state | Disposition | Verdict / blocker |
+|---|---|---|---|
+| `pages_show_list` | Advanced Access approved (historical live, parent) | **Preserve** | Approval preserved; preserve baseline config; fresh dashboard/token proof pending |
+| `pages_manage_metadata` | Advanced Access approved (historical live, parent) | **Preserve** | Same |
+| `pages_messaging` | Advanced Access approved (historical live, parent) | **Preserve** | Same; documented `MESSAGING` + `MODERATE` Page-task rule vs code check requires live validation |
+| `pages_read_engagement` | Standard Access reported true; Advanced Access absent; tier BASIC; `requirements:["ACCESS_VERIFICATION"]`; `eligible_actions:[]`; `supporting_use_cases:[]`; `api_testing:NOT_STARTED`, 0/1; prerequisite `api_testing_required` + `pages_show_list` | **Pursue (founder-approved)** | BLOCKED — eligibility/API-testing/submit blocker/support response; dependency of `business_management`, prerequisite `pages_show_list`; standalone Page-post workflow only a conditional future candidate (`15-conditional-product-opportunity.md`) |
+| `business_management` | Same supplied diagnostics; no historical privilege entry in Dec 10 `review_privileges` | **Pursue (founder-approved)** | BLOCKED — dependency of `pages_messaging`/`pages_show_list` per overview, required for Messenger use case; screencast ads-wording mismatch unresolved |
 
-| Question | Environment | State |
+## Binding operating decisions
+
+- **Target set:** five permissions above; do not dismiss either new permission solely because EasyModerator lacks an existing feature. Preserve existing three approvals throughout.
+- **Support ticket:** SUPERSEDED/CLOSED TO NEW TICKETS — founder already submitted the Meta Developer Support request covering (1) missing requestable permissions, (2) retired `ACCESS_VERIFICATION` requirements, (3) API testing prerequisites, (4) contradictory App Review eligibility, (5) current Tech Provider classification/migration status, (6) dependency-specific App Review/screencast requirements. Status **`SUBMITTED_AWAITING_META_RESPONSE`**; reference/timestamp not yet recorded. Do not duplicate, resend or instruct the founder to repeat it.
+- **Access Verification:** official legacy page (retrieved 2026-12-23) says "Access Verification is no longer required" and the Oct 9, 2026 retirement notice is referenced; however the accessible Permissions reference, App Review guide and Messenger use-case page still contain conflicting access-verification/Tech-Provider wording, and diagnostics still report `requirements:["ACCESS_VERIFICATION"]`. Do not claim the retirement caused the submission blocker; do not initiate/await the retired process; do not change classification. Meta response must reconcile this.
+- **App Review state:** do not cancel drafts, delete submissions, change app classification or attempt unsupported administrative workarounds. Current blocker appeared after the Dec 10 snapshot if both observations are accurate.
+- **Token/config safety:** preserve configuration-driven OAuth (`config_id` server-owned); never add runtime `scope` parameters to Login Configurations; never replace production Login Configuration 1685388446490514 (existing user token) or modify preserved Business Integration System User config 35885387384409543 without explicit authorization; reverify both before relying on them (not re-read this run). Do not treat Business Portfolio ownership/membership as permission to connect or message through a Page.
+- **Evidence discipline:** no live provider call, HTTP 200, mock run or TestApp activity is reported as parent-app App Review evidence. TestApp activity never counts as parent-app testing completion.
+- **Scope limits:** no new Meta application; no duplicate ticket; no retired Access Verification application; no unrelated ads/content feature; no production deployment/activation/flag change; no App Review submission; no permission revocation; no secrets/PII in docs, commits, logs or screenshots; no synthetic evidence presented as live.
+- **Conditional product work:** read-only merchant Page post reference workflow for `pages_read_engagement` remains a documented, unimplemented candidate pending Meta clarity and a separate founder decision. Business Asset User Profile Access remains a separate future workstream; customer-profile enrichment stays opt-in/OFF.
+
+## Current application inventory and evidence separation
+
+| Item | Value known | Verification state |
 |---|---|---|
-| Does the isolated TestApp behave safely and deterministically? | `saas-easymod - TestApp` + dedicated non-production web/API origins | **NOT RUN LIVE.** Offline preflight passes on a synthetic fixture only; bounded live verifier exists and refuses to run without `--confirm-live`. |
-| Is the parent submission draft complete and are calls credited? | `saas-easymod` Dashboard | **NOT INSPECTED.** No live call attribution, no recording, no draft fields populated. Contact verification and data-deletion URL/callback state from the brief remain to be reconciled in Dashboard. |
-| Can a reviewer reach the portfolio flow without operator help? | Authorized reviewer environment | **NO SUPPORTED PATH TODAY.** Production gates are documented OFF; there is no hidden reviewer bypass and none was added. A supported isolated/authorized reviewer build is required before GO. |
+| Parent app | `saas-easymod`, ID `2040799330176198`, Business, Live, Business Portfolio `HexaByte Technologies` / `1268762121859445` | Founder-supplied latest inventory + historical provider evidence (2026-12-10: live_mode). Not independently re-read this session. |
+| Parent compliance | No open violations or required actions; Business Verification passed in latest supplied requirements response; historical 2026-12-10: compliant, 0 violations/actions, `business_verification_passes:true` | Founder-supplied latest + historical provider evidence; current Dashboard not accessed. |
+| Previous approved submission | `2046630626259735`, approved September 20, 2026 (historical evidence `submitted_time` epoch 1789279443, completed epoch 1789918679; status ACTIONED) | Historical provider evidence (2026-12-10 package). |
+| Current App Review response (supplied) | Submission `2254673688788760`, status `UNSUBMITTED`, pending false, submitted time null, requested privileges none/empty, `can_submit:false`, blocking reason "Cannot submit to App Review while a previous submission is in review." | Founder-supplied latest provider observation; not independently reproduced. |
+| Existing TestApp | `saas-easymod - TestApp`, ID `4064125980563451`, `NO_SUBMISSION`, privileges empty, Business Verification not passed | Brief latest + historical evidence 2026-12-10 (dev_mode, empty privileges, BV false). Do not create another app. |
+| Historical Login Configurations | Production user access token config `1685388446490514`; preserved Business Integration System User config `35885387384409543` | Supplied inventory; **not reverified**; do not modify without explicit authorization. |
+| Historical evidence package | `EasyModerator-Meta-Review-Kit.zip`, dated 2026-12-10, revision `6b4561ce` | Original archive preserved and inspected; superseded where conflicting with this mission (see `13-historical-review-kit-reconciliation.md`). |
+| Current build under test | `045b1101` (PR #448; includes `b20a0f43`) plus this docs bundle | Local focused/full tests and targeted Playwright E2E spec pass; CI status recorded in `07-verification.md`. |
 
-## Current completion state
+## Work-recovery and ownership boundary
 
-- **Engineering PRs (all required checks green; merged):**
-  - [#444](https://github.com/mr3826/easymoderator/pull/444) — narrow axios 1.23.0 high-advisory patch required for Security Scan; merged as `602789ae7905151cce707cfb3df3e79ac0aa15da`.
-  - [#443](https://github.com/mr3826/easymoderator/pull/443) — T-04 mapping, malformed-200 handling, history caps, M2-06 controls, T-05/T-11 tests; merged as `736386bb66e348fe1f7f5519207a419307406fbb`.
-  - [#442](https://github.com/mr3826/easymoderator/pull/442) — #437 trailing-dot hostname fix + bounded live verifier + Redis DB binding plumbing; merged as `a66fa1cc284c5bb59f67251c9b82a8df08ef040f`; #437 finding reply posted at [discussion r5025327022](https://github.com/mr3826/easymoderator/pull/437#discussion_r5025327022).
-  - [#445](https://github.com/mr3826/easymoderator/pull/445) — this packet + deterministic `meta-review-readiness.js`; merged as `5928d38a53e94a3364876c11ba8c3cc0c84accfc`.
-  - [#446](https://github.com/mr3826/easymoderator/pull/446) — separate secondary P1 Bangla product-switch fix (not part of the Meta review candidate); merged as `b443c05838283e4f68e1d655c8383cf13c966ac5`.
-- **Dashboard draft:** not inspected; treat as **incomplete/unpopulated**. No attestation, transfer or submission was performed. **Submission by this agent: NO.**
-- **Founder UAT:** DEFERRED. **PILOT_GO:** RESERVED FOR FOUNDER. **Meta approval for new permissions:** not requested — observed status: N/A / none.
+- Active worktree: `D:\easymod\_wt-m03-20261223`, branch `fix/meta-m03-five-permission-reconciliation-20261223`, created from `d971aab6` (clean tree before changes). No uncommitted changes were found at start; prior M03 PRs #442–#447 remain intact on main.
+- The container root `D:\easymod` is not a git repo; unrelated worktree `D:\easymod\easy-moderator` has pre-existing dirty deletions and was **not** modified. No other agents/branches/worktrees were interrupted.
+- Work performed under earlier/incorrect constraints included active docs asserting `pages_read_engagement` HOLD/not-justified, `business_management` outside review scope, and a DRAFT support question. Valid engineering/evidence was preserved; conflicting active instructions were reconciled to the founder-approved five-permission strategy without destructive resets (see `01-permissions.md`, `04-submission-copy.md`, and active-doc addenda).
+- PR / commit references: code commits `b20a0f437d10dee46be320a1efd7ac3d996eaa1f` (privacy/profile fixes) and `045b1101e433d98d8070eda5722c3d7b27c6ab4d` (safe opaque customerId validation for order lookup), PR `https://github.com/mr3826/easymoderator/pull/448`; this packet update is a separate docs commit on the same branch.
 
-## Smallest remaining steps (owner order)
+## Controlled A/B/C comparison
 
-1. **Founder — policy decision (no credentials needed).** Answer the two Meta policy questions in `04-submission-copy.md`, or authorize sending the drafted support question from the founder's own account (not sent by this agent). Decide `pages_read_engagement`: include with an accepted dependency-only justification, stage separately, or stop the portfolio request.
-2. **Founder/operator — Dashboard inventory (parent `saas-easymod`).** Confirm app identity/business ownership, current privilege grant list, review requirements/draft state, contact email verification, privacy policy URL, data deletion URL/callback, app icon, webhook configuration, screencast requirements and compliance status. Save sanitized captures to approved private storage; record app alias, time and source.
-3. **Founder/operator — isolated TestApp.** Authorize and configure dedicated non-production web/API origins with exact `/channels/oauth-callback`, `/webhooks/meta` → internal `/api/webhooks/meta`, distinct Login Configurations, six distinct Redis DBs (10–15) or a dedicated Redis instance, dedicated PostgreSQL, isolated storage/egress, secret injection, roles, scoped business and two owned Pages. Then run `node EasyMod-backend/scripts/meta-testapp-live-verifier.js --manifest <live-manifest.json> --confirm-live` and review every manual item privately.
-4. **Founder/tester — live proof on the parent app.** Make the smallest legitimate qualifying API calls for each requested permission within 30 days of submission (allow up to 2 days for logging; verify Dashboard credit), complete the clean-session reviewer rehearsal, and capture compliant recordings per approved requirements. No real customer messages; no founder credentials to reviewers.
-5. **Founder — finish and submit.** Paste approved copy, attest legal facts, click Submit. The agent must not perform this step.
+Methodology retained and documented in `10-abc-comparison-plan.md`: Configuration A = three baseline permissions; B = A + `pages_read_engagement`; C = B + `business_management`. Same isolated TestApp, build, Graph version, identities/assets, consent cache reset. **Not executed**; configuration eligibility/IDs and isolated TestApp environment are blocked. A successful A run does not waive mandatory five-permission requirements or grant Advanced Access.
+
+## Completion state and smallest remaining steps
+
+Engineering-readiness work is complete for this mission's scope (subject to CI verification). Meta-dependent P2 items remain blocked and must not stall independent P0/P1 work. The smallest remaining sequence is:
+
+1. Founder waits for / forwards Meta support response (already submitted; do not duplicate) and resolves App Review submission blocker with Meta.
+2. Verify Dashboard compliance fields (contact email, deletion URL/deauth, current privileges/diagnostics) and rotate exposed reviewer credentials; approve privacy-policy/legal updates.
+3. Execute mapped parent-app API calls on controlled assets and verify attribution (up to 2 days) after eligibility/access is available.
+4. Provision/validate isolated TestApp environment and run A/B/C comparison, reviewer-environment rehearsal, and UAT matrix.
+5. Record final permission-specific screencasts after Meta answers; obtain founder approval; submit App Review only when eligibility and evidence are complete.
+6. Activate production permissions only after all twelve gates and founder authorization; preserve baseline approvals and existing merchant continuity.
+Full prioritized actions: `14-founder-handoff.md`.
 
 ## Evidence index
 
-See `07-verification.md` for commands/PR evidence and the per-file index in this directory: `00-decision.md`, `01-permissions.md`, `02-isolation.md`, `03-scenarios.md`, `04-submission-copy.md`, `05-reviewer-steps.md`, `06-recordings.md`, `07-verification.md`, `readiness.json`.
+- `readiness.json` — deterministic readiness bundle (machine-checked)
+- `01-permissions.md` — five-permission requirement/dependency matrix and permission-specific decisions
+- `02-isolation.md` — TestApp isolation design, offline validation and blockers
+- `03-scenarios.md` — historical risk/scenario coverage and synthetic results
+- `04-submission-copy.md` — per-permission copy, support ticket record, prohibited claims
+- `05-reviewer-steps.md` — reviewer environment design and rehearsal status
+- `06-recordings.md` — per-permission storyboards and recording status
+- `07-verification.md` — changes, tests, CI status and verification commands
+- `08-evidence-register.md` — single consolidated evidence register with categories
+- `09-api-testing-plan.md` — qualifying API call prerequisites and candidates
+- `10-abc-comparison-plan.md` — controlled A/B/C methodology and status
+- `11-compliance-audit.md` — compliance/config audit and founder attestation boundaries
+- `12-production-activation-rollback.md` — activation gates, UAT matrix, rollback
+- `13-historical-review-kit-reconciliation.md` — Dec 10 vs current App Review and risk dispositions
+- `14-founder-handoff.md` — concise prioritized founder actions
+- `15-conditional-product-opportunity.md` — unimplemented `pages_read_engagement` candidate
 
 ## Resume checkpoint
 
-- Worktree: `D:\easymod\_wt-m03-20261223` (clean branches listed above; primary `D:\easymod\easy-moderator` remains untouched/dirty from prior work).
-- Resume after founder policy answer + operator Dashboard/TestApp evidence: re-run the readiness checker (`node EasyMod-backend/scripts/meta-review-readiness.js --bundle docs/meta-review-readiness-20261223/readiness.json`) and the bounded live verifier; update `readiness.json` with live references and timestamps; re-evaluate verdict. Do not repeat successful live mutations on resume.
+- Worktree: `D:\easymod\_wt-m03-20261223` · branch `fix/meta-m03-five-permission-reconciliation-20261223` · based on `d971aab6d26e29f5b9d1a601241b0401dd1794a0` · PR #448.
+- Next actor: founder/operator for Meta response and Dashboard/API-testing prerequisites; engineering after that for isolated TestApp, A/B/C, reviewer environment and activation gates.

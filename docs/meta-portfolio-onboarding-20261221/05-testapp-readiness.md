@@ -1,5 +1,7 @@
 # TestApp Readiness Package
 
+> **2026-12-23 M03 note:** The existing TestApp `saas-easymod - TestApp` (`4064125980563451`) already exists — use it; **do not create another Meta application**. Its latest supplied status is `NO_SUBMISSION`, empty privileges and Business Verification not passed (historical evidence 2026-12-10 showed dev_mode with empty redirect/deauth/webhooks). This packet's offline gap notes are preserved; current reuse status, synthetic preflight PASS (2026-12-23) and live blockers are in `docs/meta-review-readiness-20261223/02-isolation.md` and `08-evidence-register.md`. Live TestApp readiness remains NOT_VERIFIED; do not copy production credentials/data.
+
 This is the execution packet for the first authorized live Meta validation. It
 is intentionally a readiness package, not a claim that a Meta TestApp run has
 already happened.

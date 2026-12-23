@@ -1,5 +1,7 @@
 # Permission and Evidence Table
 
+> **2026-12-23 update:** Mission 02's implementation-scope verdicts are updated for the founder-approved five-permission Messenger strategy. `business_management` and `pages_read_engagement` are both in the target set; provider eligibility, grants, API testing and App Review submission remain blocked (see `docs/meta-review-readiness-20261223/00-decision.md`, `01-permissions.md`, `08-evidence-register.md`). Do not create another Meta application (existing TestApp `4064125980563451`).
+
 The table distinguishes local implementation evidence from provider verification.
 No permission is considered production-ready solely because a mocked test passes.
 
@@ -9,7 +11,7 @@ No permission is considered production-ready solely because a mocked test passes
 | `pages_messaging` | Send Messenger messages after a Page is explicitly connected | Page token minted during connect | Existing `connectPage` and provider send path | Existing provider/security suites; no new send behavior | Existing local contract; live UNVERIFIED |
 | `pages_manage_metadata` | Read Page metadata and verify webhook subscription | Page token / Page task evidence | Existing connect eligibility and subscription hard-verify | Existing provider/security suites | Existing local contract; live UNVERIFIED |
 | `business_management` | Read Business Portfolio ownership during opt-in portfolio callback | User token from portfolio Login Configuration | Path-bound consent, callback `debug_token` grant gate, bounded `/me/businesses` + `owned_pages` pass | Portfolio discovery/gate suites | TestApp required; live UNVERIFIED |
-| `pages_read_engagement` | No independent Mission 02 operation | Not justified | Not requested or injected by this implementation | Negative scope tests and prior evidence reconciliation | HOLD / not justified for this mission |
+| `pages_read_engagement` | Five-permission Messenger target (founder-approved 2026-12-23); dependency prerequisite of `business_management`; no standalone production operation implemented | Not yet verified; supplied diagnostics report Standard Access true / Advanced absent, `eligible_actions:[]`, `requirements:["ACCESS_VERIFICATION"]`, API testing 0/1 | Not injected at runtime; target requestability/evidence disposition pending Meta response | Negative scope tests + current source/tests; conditional read-only Page-post workflow documented only | **PURSUE — BLOCKED** (M03 packet `01-permissions.md`; not HOLD) |
 
 ## Contract Notes
 

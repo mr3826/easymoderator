@@ -1,5 +1,7 @@
 # 10 — TestApp isolation checklist and T-01–T-11 evidence matrix
 
+> **2026-12-23 M03 note:** The TestApp already exists: `saas-easymod - TestApp` (`4064125980563451`); **do not create another**. The historical statement below that "no TestApp app was registered" reflected the 2026-12-22 pre-provisioning state and is superseded by the existing TestApp inventory. No isolated hosts/DB/Redis/workers/storage/credentials were provisioned or live-verified in this session; reuse the checklist and run the bounded verifier only after isolation and execution authorization are established. Current synthetic preflight PASS and blockers: `docs/meta-review-readiness-20261223/02-isolation.md`, evidence register R37.
+
 Checked at: 2026-12-22 (UTC) · mission start `origin/main` `f6c2df59` · Meta preflight/evidence code PR #437 head `84c5b624` merged as `87ea1d11275d21787fd2c6b9a0de130a066024a2` (backend quarantine PR #436 merged as `96bed2be32103fd916e1fcd5a5fe6050ed9b0316`; Android harness PR #435 merged as `3a6e5588b2418ae9f699f6ef7b1353c86a21f133`).
 
 ## Status ceiling

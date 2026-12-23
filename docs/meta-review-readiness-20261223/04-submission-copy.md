@@ -1,8 +1,11 @@
 # 04 — Submission copy (paste-ready drafts, observed facts only)
 
-**Status:** drafts for founder review. No Dashboard field was populated and no App Review submission was made. Do not send until the two policy decisions in `00-decision.md` are answered and a reviewer-accessible environment exists.
+**Status:** drafts for founder review, updated 2026-12-23 for the founder-approved five-permission strategy. No Dashboard field was populated and no App Review submission was made. Do not submit until the Meta administrative blocker is resolved, permission requestability/eligibility is settled, API testing is credited and a reviewer-accessible environment exists.
+**Support ticket:** the founder has **already submitted** the Meta Developer Support request; status `SUBMITTED_AWAITING_META_RESPONSE`; support case reference and submission timestamp not yet recorded. Do **not** resend or create another ticket. The question text below is preserved as the record of what was submitted.
 
-## Meta support question — `business_management` screencast & allowed use (DRAFT — NOT SENT)
+## Meta support question — submitted record (status: SUBMITTED / AWAITING RESPONSE)
+
+The submitted ticket covers the six mission topics: (1) missing requestable permissions; (2) retired `ACCESS_VERIFICATION` requirements; (3) API testing prerequisites; (4) contradictory App Review submission eligibility; (5) current Tech Provider classification and migration status; (6) dependency-specific App Review and screencast requirements. The previously prepared `business_management`/`pages_read_engagement` question text below is retained as the historical basis; do not duplicate it.
 
 > **Subject:** business_management App Review requirements for owned-Page discovery (non-ads app)
 >
@@ -21,6 +24,8 @@
 
 ## `business_management`
 
+Founder-approved target permission; official overview lists it as a dependency of `pages_messaging`/`pages_show_list` and instructs calling that out in the App Review submission; Messenger use-case page marks it Required (cannot remove). Supplied diagnostics: Standard Access true, Advanced Access absent, tier BASIC, `requirements:["ACCESS_VERIFICATION"]`, `eligible_actions:[]`, `supporting_use_cases:[]`, `api_testing: NOT_STARTED`, 0 of 1 successful calls, prerequisites `api_testing_required` and `pages_read_engagement`/`pages_show_list`. Screencast/ads-wording vs dependency-use-case conflict is in the submitted support ticket; this copy is not ready to paste until Meta answers and eligibility/recording exist.
+
 | App Review field | Draft response (use only after policy confirmation) |
 |---|---|
 | Merchant problem | Merchants who manage their Facebook Pages inside a Meta Business Portfolio cannot reliably see or connect those Pages from EasyModerator's standard Page list, because the standard list only reflects Pages the signed-in user manages directly. |
@@ -32,22 +37,22 @@
 | Deletion | The short-lived OAuth state expires automatically. A connected Page is disconnected and its stored credential cleared through the existing Disconnect flow; merchant data deletion follows our published privacy policy and data-deletion mechanism. |
 | Fallback if not granted | If the permission is denied or discovery is unavailable, the existing standard Page listing and connection flow remains available and unchanged. |
 
-## `pages_read_engagement` — CONDITIONAL / DO NOT SUBMIT until dependency disposition is decided
+## `pages_read_engagement` — PURSUE (founder-approved); request eligibility and dependency evidence pending Meta
 
-If Meta confirms the dependency-only treatment in writing, use the dependency wording below; otherwise do not include this permission or this copy.
+Founder approved pursuing the five-permission Messenger baseline on 2026-12-23. This permission is in the target set, **not on HOLD**, and its disposition is not dismissed because EasyModerator lacks an existing standalone feature. Supplied diagnostics: Standard Access true, Advanced Access absent, tier BASIC, `requirements:["ACCESS_VERIFICATION"]`, `eligible_actions:[]`, `supporting_use_cases:[]`, `api_testing: NOT_STARTED`, 0 of 1 successful calls, prerequisites `api_testing_required` + `pages_show_list`. Request eligibility and the dependency-only vs standalone evidence requirement are unresolved in the submitted Meta support ticket.
 
-| App Review field | Draft response (conditional) |
+| App Review field | Draft response (use only after Meta confirms dependency/standalone disposition) |
 |---|---|
-| Merchant problem | This permission is requested only as a dependency of `business_management` for the same Business Portfolio owned-Page discovery flow. EasyModerator has no separate feature that reads Page posts, followers or insights. |
-| What the merchant does | The merchant grants it only as part of the same opt-in Business Portfolio consent. The app does not call any post, follower or insights edge. |
-| Why the permission is necessary | Meta's Permissions reference lists `pages_read_engagement` as a dependency of `business_management`. `pages_show_list` is already approved on our app. |
-| Data used | None beyond the owned-Page discovery described for `business_management`; no posts, comments, follower names/PSIDs, profile pictures, metadata or insights are requested or read. |
-| Merchant benefit | Enables the dependent `business_management` request for owned-Page discovery. |
-| Retention | Same as `business_management`: short-lived OAuth callback state only. |
-| Deletion | Same as `business_management`: state expires; Page Disconnect clears credentials. |
-| Fallback if not granted | Standard Page connection remains available. |
+| Merchant problem | Requested as part of EasyModerator's five-permission Messenger baseline. Official dependencies list `pages_read_engagement` as a prerequisite of `business_management`, and EasyModerator lists Business Portfolio-owned Pages so merchants can explicitly select a Page to connect for messaging. |
+| What the merchant does | The merchant grants it as part of the opt-in Messenger/Business Portfolio consent path. The app does not currently call a post, follower, comments or insights edge; if Meta requires a standalone Page-content use case, that workflow is a conditional future candidate and is not implemented. |
+| Why the permission is necessary | Listed in the Messenger Platform five-permission overview and as a dependency/prerequisite of `business_management` in the Permissions reference; `pages_show_list` is already approved. |
+| Data used | Currently no additional Page content data is requested or stored by application code. Any future read-only Page-post reference workflow would use only the merchant's explicitly authorized connected Page and remain subject to a separate founder decision. |
+| Merchant benefit | Enables the dependent five-permission Messenger/portfolio discovery baseline; a standalone merchant benefit (reference current Page posts while handling inquiries) is conditional and not implemented. |
+| Retention | If only dependency consent: short-lived OAuth callback state only. No post content is stored today. A future standalone workflow would require its own retention/deletion design. |
+| Deletion | OAuth state expires; Page Disconnect clears credentials; existing data-deletion/deauthorization mechanisms apply. |
+| Fallback if not granted | Standard Page listing/connection flow remains available unchanged. |
 
-**Warning:** the reference's screencast requirement for `pages_read_engagement` asks to show Page post content displayed in the app. EasyModerator does not implement that workflow and must not build or record unrelated post/follower/insight views to satisfy it. If Meta requires that evidence, this permission is blocked.
+**Warning:** the reference's screencast requirement for `pages_read_engagement` asks to show Page post content displayed in the app. EasyModerator does not implement that workflow and must not build or record unrelated post/follower/insight views to satisfy it. If Meta requires that evidence, the permission remains blocked until the founder decides on the conditional read-only workflow (`15-conditional-product-opportunity.md`). No recording may claim this evidence exists.
 
 ## Other Dashboard fields (prepared wording; must match verified app facts)
 
@@ -60,4 +65,8 @@ If Meta confirms the dependency-only treatment in writing, use the dependency wo
 
 - Do not claim ads management, asset claiming, catalog management, Page content publishing, Instagram, WhatsApp, analytics or insights.
 - Do not claim the portfolio recording satisfies the ads-performance screencast unless Meta confirms.
-- Do not state that Dashboard fields are populated, that calls are credited, or that a recording exists until verified.
+- Do not state that Dashboard fields are populated, that any call is credited, that a recording exists, or that a permission is requestable/approved/granted until verified.
+- Do not claim the Access Verification application was submitted, pending or required; do not claim a Tech Provider classification change occurred.
+- Do not claim TestApp activity counts as parent-app App Review evidence.
+- Do not claim `pages_read_engagement` Page-post reading or `business_management` advertising features are implemented when they are not.
+- Do not claim privacy policy currently discloses five permissions (it lists three).

@@ -1,23 +1,31 @@
 # Meta Dashboard Setup Walkthrough
 
 **App:** EasyModerator
-**Last updated:** 2026-07-28 (Messenger-only launch; Comment-to-DM removed)
+**Last updated:** 2026-12-23 (five-permission target addendum; original 2026-07-28 steps preserved below)
+
+> **2026-12-23 addendum — read before changing any Dashboard configuration:** The founder approved pursuing the five-permission Messenger target since the 2026-07-28 walkthrough was written. The ordinary production Login Configuration (`1685388446490514`) **must remain unchanged** for now; never add permissions at runtime via `scope`, and do not replace it with an unverified five-permission configuration.
+> - Baseline production login: `pages_show_list`, `pages_messaging`, `pages_manage_metadata` (approved).
+> - Target additions: `pages_read_engagement` and `business_management` — pursue through separate server-selected Login Configurations (A/B/C) only in an isolated TestApp environment after Meta clarifies requestability/eligibility/screencast requirements.
+> - Current blocker: latest supplied parent response says `can_submit:false` ("Cannot submit to App Review while a previous submission is in review"); permission diagnostics show `eligible_actions:[]`, `requirements:["ACCESS_VERIFICATION"]`, API testing `NOT_STARTED`. The founder's Meta support ticket is already submitted — do not duplicate it.
+> - Access Verification is retired (2026-10-09) — do not start or await it; do not change Tech Provider classification without Meta guidance/founder authorization.
+> - Review the existing packet at `docs/meta-review-readiness-20261223/` before Dashboard actions; newer Graph API examples should pin an explicit verified version rather than blindly using `v22.0` below.
+> - The original "Do not request" lines below are superseded for the five-permission target; they remain historical production-baseline guidance (do not mix new permissions into the ordinary configuration).
 
 This walkthrough configures the Meta app for the initial launch. EasyModerator supports Facebook Page Messenger DMs only. Do not configure comment/feed automation or Instagram products for this version.
 
-## Permissions
+## Permissions (original launch baseline)
 
-Request only:
+Request only in the ordinary production configuration:
 
 - `pages_show_list`
 - `pages_messaging`
 - `pages_manage_metadata`
 
-Do not request:
+Do not request in the ordinary configuration / do not add unrelated permissions:
 
-- `pages_read_engagement`
+- `pages_read_engagement` — founder-approved target; pursue separately via server-selected configuration only after Meta eligibility/evidence clarity (see packet)
 - `pages_manage_engagement`
-- `business_management`
+- `business_management` — founder-approved target; dependency/use-case path documented; same blocker
 - Any `instagram_*` permission
 
 ## Webhook Product

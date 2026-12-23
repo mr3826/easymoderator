@@ -1,6 +1,15 @@
 # 02 — TestApp isolation: checklist, bindings, verifier and rollback
 
-**Checked:** 2026-12-22 23:45 UTC / 2026-12-23 05:45 Asia/Dhaka
+## 2026-12-23 revised-mission addendum
+
+- **Existing TestApp (do not create another):** `saas-easymod - TestApp`, app ID `4064125980563451`; latest supplied review status `NO_SUBMISSION`, privilege inventory empty, Business Verification not passed (historical evidence 2026-12-10: dev_mode, no redirect/deauth/webhooks). It is an existing asset; no new Meta application is authorized.
+- **Re-run validation:** `node EasyMod-backend/scripts/meta-testapp-isolation-preflight.js --manifest docs/meta-portfolio-onboarding-20261221/fixtures/testapp-isolation.synthetic.json --mode synthetic` → PASS (0 failed checks) on 2026-12-23. This remains **synthetic fixture validation only**; live environment readiness is **NOT_VERIFIED** and no live verifier was executed (no isolated stack/credentials/authorized manifest).
+- **Prerequisites to provision:** dedicated non-production HTTPS web/API origins, separate TestApp credentials, separate Login Configurations (A/B/C server-side config IDs; never runtime scopes), isolated PostgreSQL and Redis (six distinct DBs or dedicated instance), isolated storage and job execution, dedicated synthetic merchant data, authorized test Business Portfolio and Pages, secure credential injection, exact OAuth/webhook callback routes, explicit Graph API version, and test roles/asset assignments. Never copy production credentials, merchant records or customer conversations into TestApp.
+- **Graph version:** source default remains `v22.0`; historical provider evidence reports `latest_platform_version: v27.0`, `deprecations: []` (2026-12-10). The versioning/changelog page returned HTTP 400 here; no current deprecation schedule is invented. Pin an explicit supported version in the isolated TestApp manifest (proposed `v27.0`) after verifying current docs; changing the production default requires approval and a separate validated change.
+- **Live execution rule:** run the bounded verifier only after isolation and execution authorization are established; do not manufacture live results using mocks. The synthetic PASS and unit tests in this packet are labelled separately from provider-observed results.
+- The full 20-item checklist below remains the working checklist, with checklist counts updated only from real isolated-environment evidence; see `08-evidence-register.md` R37 and `14-founder-handoff.md`.
+
+**Checked (original):** 2026-12-22 23:45 UTC / 2026-12-23 05:45 Asia/Dhaka
 **Branch:** fix work is merged in PR [#442](https://github.com/mr3826/easymoderator/pull/442) (merge commit `a66fa1cc284c5bb59f67251c9b82a8df08ef040f`; final merged main `b443c058`). **No live isolation was deployed or verified.**
 
 ## Offline preflight (synthetic manifest only)

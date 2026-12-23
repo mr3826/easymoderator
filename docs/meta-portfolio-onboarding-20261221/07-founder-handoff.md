@@ -1,5 +1,7 @@
 # Mission 02 Founder Handoff
 
+> **2026-12-23 revised-mission note:** This is the preserved Mission 02 handoff. The founder has since approved pursuing the five-permission Messenger strategy; the existing TestApp `saas-easymod - TestApp` (`4064125980563451`) already exists (do not create another), and the Meta Developer Support ticket has already been submitted (do not duplicate). Current state is blocked by App Review administrative eligibility, permission requestability/API testing, retired-Access-Verification conflicts and reviewer/isolation prerequisites. Use the current handoff in `docs/meta-review-readiness-20261223/14-founder-handoff.md` and evidence register `08-evidence-register.md`; earlier instructions here to create/select a TestApp or await Access Verification/Tech Provider steps are historical and superseded.
+
 Status: **Engineering implementation complete; external provider validation and
 App Review readiness remain unverified.** This handoff contains no credentials,
 tokens, customer data, or dashboard mutation instructions beyond the exact
