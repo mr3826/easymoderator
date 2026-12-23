@@ -280,7 +280,7 @@ export default function Orders() {
       next.delete(key);
     }
     setSearchParams(next, { replace: true });
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(customerId)) return;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(customerId)) return;
     const lookupId = ++prefillLookupRef.current;
     apiClient.getCustomer(customerId)
       .then((customer) => {
