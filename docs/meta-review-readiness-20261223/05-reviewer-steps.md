@@ -1,13 +1,19 @@
 # 05 — Reviewer steps (expected flow; rehearsal BLOCKED)
 
+## 2026-12-24 addendum
+
+- **Repo-side Page post reference built (flag off by default):** the read-only `pages_read_engagement` workflow is now implemented behind `META_PAGE_POST_REFERENCE_ENABLED` (default off; see `15-conditional-product-opportunity.md`). The isolated reviewer environment may enable it for standalone evidence if Meta confirms that path. It was **not** enabled in production, no Login Configuration was changed and no live Meta call was made. All existing merchants keep working without reconnecting.
+- **Reviewer environment setup:** exact deployment, environment, seed and verification steps are in `16-reviewer-environment.md`; the guarded synthetic seed is `EasyMod-backend/scripts/seed-review-environment.js` (refuses production DB names, creates the synthetic review merchant/products only, no Meta channel, no customer data, no auth bypass).
+- **Portfolio flow:** verified end-to-end in repo tests (backend gates + frontend control/statuses); the frontend control is covered for granted, denied, partial and no-business outcomes. Live rehearsal remains **NOT RUN**.
+- **Rehearsal:** still **NOT RUN**; needs the deployed isolated environment and clean-session verification. Acceptance criteria/UAT matrix are in `12-production-activation-rollback.md`.
+- **Expected step adjustments for reviewer flow:** show (1) standard Page connect/consent with approved baseline permissions; (2) explicit opt-in "Find Pages in a Business Portfolio" discovery through the test Business Portfolio, listing owned Pages and selecting one eligible Page; (3) verification/connect and webhook subscription; (4) inbound message → visible Inbox → manual reply/AI disclosure as applicable; (5) denial path using a non-eligible/second Page or denied permission; (6) if the Page post reference is enabled for the isolated environment and Meta accepts standalone evidence, show the read-only Page posts panel in the Inbox (section D). Do not claim production data or ads functionality.
+
 ## 2026-12-23 revised-mission addendum
 
-- **Target environment (not yet deployed):** isolated reviewer environment running the review build on the existing TestApp (`4064125980563451`) with seeded synthetic review merchant (`seed-meta-review-merchant.js`), authorized test Business Portfolio/Pages, dedicated least-privilege reviewer credentials delivered only via approved private dashboard/channel, documented entry URL, and exact OAuth/webhook callbacks. Production `https://app.easymod.tech` is not a reviewer entry while portfolio gates are OFF; production gates/configs remain unchanged (effective runtime flags not reverified).
-- **Five-permission consent in the reviewer flow:** ordinary standard login continues using approved baseline config; portfolio opt-in uses the server-selected five-permission configuration only in the isolated environment once Meta permits it. For `pages_read_engagement`, do not show a Page-post reading screen unless Meta requires it and the founder separately approves the conditional workflow (`15-conditional-product-opportunity.md`); no hidden route, auth bypass, injected switch or fabricated feature.
+- **Target environment (not yet deployed):** isolated reviewer environment running the review build on the existing TestApp (`4064125980563451`) with seeded synthetic review merchant, authorized test Business Portfolio/Pages, dedicated least-privilege reviewer credentials delivered only via approved private dashboard/channel, documented entry URL, and exact OAuth/webhook callbacks. Production `https://app.easymod.tech` is not a reviewer entry while portfolio gates are OFF; production gates/configs remain unchanged (effective runtime flags not reverified).
+- **Five-permission consent in the reviewer flow:** ordinary standard login continues using approved baseline config; portfolio opt-in uses the server-selected configuration only in the isolated environment once Meta permits it. The read-only `pages_read_engagement` screen (section D) exists only behind the server-side flag and is shown only in the isolated reviewer environment when enabled; no hidden route, auth bypass, injected switch or fabricated feature exists.
 - **Credential hygiene:** do not reuse or reproduce credentials from the September review PDF; treat them as compromised and rotate. Never provide founder/admin credentials; use Meta test accounts and synthetic environment data.
 - **Local UI changes in this mission** (order deep-link PII removal, recipient suggestion hint, Inbox avatar/avatar fallback) are existing-product privacy fixes, not a reviewer workaround, auth bypass or new permission workflow.
-- **Rehearsal:** still **NOT RUN**; needs deployed isolated environment and clean-session verification. Acceptance criteria/UAT matrix are in `12-production-activation-rollback.md`.
-- **Expected step adjustments for reviewer flow:** show (1) standard Page connect/consent with approved baseline permissions; (2) explicit opt-in "Find Pages in a Business Portfolio" discovery through the test Business Portfolio, listing owned Pages and selecting one eligible Page; (3) verification/connect and webhook subscription; (4) inbound message → visible Inbox → manual reply/AI disclosure as applicable; (5) denial path using a non-eligible/second Page or denied permission. Do not claim production data or ads functionality.
 
 **Original scope note — rehearsal status: NOT RUN.** There is no supported reviewer-accessible environment with portfolio discovery enabled at snapshot time: the M02 snapshot documents `META_PORTFOLIO_DISCOVERY_ENABLED` and `META_HISTORY_PREVIEW_ENABLED` OFF in production, and the mission forbids adding a hidden route, injected switch, hardcoded demo, reviewer impersonation or enabling production gates. A clean-session rehearsal requires an authorized isolated reviewer deployment running the review build. No UI was added or changed.
 
@@ -52,6 +58,23 @@ Prerequisite: environment has portfolio discovery enabled only in the isolated r
 
 The recording must show the reviewer-accessible entry URL, the tester logging in/granting the permission through the actual Meta consent screen, the existing **“Find Pages in a Business Portfolio”** opt-in, discovered business/owned-Page grouping, explicit selection, connection, and the merchant-visible connected outcome. **Do not record** an internal shell, admin-only UI, production feature flag bypass, fake data screen or founder session. Whether this satisfies Meta's ads-performance screencast wording is unresolved (see `01-permissions.md` / `04-submission-copy.md`).
 
+## D. Read-only Page post reference (conditional `pages_read_engagement`; reviewer environment only)
+
+Prerequisite: the isolated reviewer environment has `META_PAGE_POST_REFERENCE_ENABLED=true` and the portfolio/search Login Configuration grants `pages_read_engagement`; the test Page is connected and has at least one recent published text post (create synthetic posts on the test Page only — never on a real merchant Page). This section applies only if Meta confirms it can serve as standalone evidence or the founder includes it in the review scope. The feature is default-off in production and makes no writes.
+
+1. After connecting the test Page (section A or B), open the **Inbox** for the synthetic review shop.
+2. Expected visible panel: title **“Recent Page posts”**, description ending “Nothing here changes your catalog or sends a message.”, a **“Connected Page”** selector, and a **“View Page posts”** button. When the gate is off in the environment, this panel does not render at all (verify the negative while gate is off, if feasible).
+3. Click **“View Page posts”**. Expected loading text **“Loading recent Page posts...”**, then up to 10 post cards containing the test Page's recent post text and timestamp. Expected notices: **“Read-only reference. Posts cannot be edited, published or used to change products.”** and **“Facebook posts are unverified reference text, not confirmed prices, stock or availability. Your product catalog remains the source of truth.”** The button changes to **“Hide posts”**.
+4. Confirm no control exists in the panel to edit/publish posts, import catalog products, or change prices/stock; the product catalog is unchanged before and after. No comments, followers or insights are displayed.
+5. Optional truthful states (only if reproducibly triggered in the isolated environment, never fabricated):
+   - empty: **“No recent text posts were available for this Page.”**
+   - permission not granted (`PAGE_POSTS_PERMISSION_DENIED`): **“Facebook has not granted permission to read this Page's posts. Reconnect the Page to grant access, or ask your admin to review Page access.”**
+   - revoked token (`PAGE_POSTS_TOKEN_INVALID`): **“This Page connection has expired or was revoked. Reconnect the Page to view its recent posts.”**
+   - error: **“Recent Page posts are temporarily unavailable.”**
+6. Bangla copy is available when the merchant switches UI language to Bangla (panel title **“সাম্প্রতিক Page পোস্ট”**); recordings should use English UI or add concise English captions.
+
+**Retry/reset:** **“Hide posts”** closes the list; the same button re-opens it and fetches live again (nothing is stored). If the page shows the permission-denied or reconnect message, the test Page can be reconnected through the normal flow using the review Login Configuration; do not add a hidden grant or bypass.
+
 ## Private credential delivery instructions (founder-owned)
 
 - Deliver reviewer test account credentials only through an approved private secret channel; never paste into Git, PRs, chat, tickets or recordings.
@@ -68,6 +91,9 @@ The recording must show the reviewer-accessible entry URL, the tester logging in
 | Ordinary flow result | NOT RUN |
 | Portfolio flow result | NOT RUN |
 | Negative/denied/unavailable result | NOT RUN |
+| Portfolio no-business result | NOT RUN |
 | Second-owned-Page rejection result | NOT RUN |
+| Page post reference result (flag on) | NOT RUN |
+| Page post reference flag-off negative | NOT RUN |
 | Replay from written steps by second reviewer | NOT RUN |
 | Cleanup/expiry owner | Founder/operator (TBD before submission) |

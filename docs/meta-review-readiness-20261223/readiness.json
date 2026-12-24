@@ -2,11 +2,11 @@
   "kind": "meta-review-readiness",
   "schemaVersion": 1,
   "evidenceSource": "live",
-  "label": "M03 revised five-permission mission 2026-12-23",
+  "label": "M03 five-permission mission 2026-12-24 repo-side gap closure (live verdict unchanged)",
   "declaredVerdict": "META_REVIEW_BLOCKED",
-  "checkedAt": "2026-12-23T07:55:00.000Z",
-  "expiresAt": "2026-12-30T07:55:00.000Z",
-  "testedSha": "91d5e9a78d3726ac3831b49c984f1bc1d3b03869",
+  "checkedAt": "2026-12-24T08:30:00.000Z",
+  "expiresAt": "2026-12-31T08:30:00.000Z",
+  "testedSha": "9b3057704a7743d682eef04d49172c9e4bdbaab1",
   "workstreamState": "PROVIDER_RESPONSE_WAITING",
   "engineeringClosure": {
     "pr": 448,
@@ -17,7 +17,10 @@
     "reviewedHeadSha": "18ec823c2131b035251bad63606f0fe3b3e91b6c",
     "mergeCommitSha": "5f4e58ea16e2a13e5bd66009a0761af2e02811ca",
     "mergeCommitVerifiedOnOriginMain": true,
-    "requiredChecks": ["PR Merge Gate", "Security Scan"],
+    "requiredChecks": [
+      "PR Merge Gate",
+      "Security Scan"
+    ],
     "requiredChecksPassed": true,
     "branchProtectionBypassed": false,
     "concurrentMainChange": false,
@@ -35,7 +38,11 @@
     "identityVerifiedInDashboard": false
   },
   "baseline": {
-    "permissions": ["pages_show_list", "pages_messaging", "pages_manage_metadata"],
+    "permissions": [
+      "pages_show_list",
+      "pages_messaging",
+      "pages_manage_metadata"
+    ],
     "verified": true,
     "verificationScope": "code+tests on d971aab6 plus historical provider evidence 2026-12-10 (approved advanced access); fresh dashboard/token check not re-verified this session",
     "liveRuntimeVerified": false
@@ -46,7 +53,7 @@
     "pagesReadEngagementDisposition": "included",
     "recordingMismatchResolved": false,
     "allowedUseConfirmed": false,
-    "note": "Founder approved the five-permission target (pages_read_engagement included; not HOLD). Meta administrative/ineligibility/API-testing/screencast decisions remain unresolved via the already-submitted support ticket. See 00-decision.md, 01-permissions.md and 04-submission-copy.md."
+    "note": "Founder approved the five-permission target (pages_read_engagement included; not HOLD). Meta administrative/ineligibility/API-testing/screencast decisions remain unresolved via the already-submitted support ticket. On 2026-12-24 the founder lifted the M03 suspension only for the bounded repo-side work items; the read-only Page post reference was built behind a default-off flag without waiting for Meta. See 00-decision.md, 01-permissions.md, 04-submission-copy.md, 15-conditional-product-opportunity.md."
   },
   "fivePermissionTarget": [
     "pages_show_list",
@@ -84,7 +91,10 @@
       "dashboardState": "NOT_STARTED",
       "successfulCalls": 0,
       "requiredCalls": 1,
-      "candidateEndpoints": ["GET /me/businesses?fields=id,name", "GET /{business-id}/owned_pages?fields=id,name"],
+      "candidateEndpoints": [
+        "GET /me/businesses?fields=id,name",
+        "GET /{business-id}/owned_pages?fields=id,name"
+      ],
       "tokenClass": "authorized long-lived user access token",
       "credited": false,
       "blocker": "no authorized Meta token/test Business Portfolio; requestability/eligibility unresolved"
@@ -93,12 +103,18 @@
       "dashboardState": "NOT_STARTED",
       "successfulCalls": 0,
       "requiredCalls": 1,
-      "candidateEndpoints": ["GET /{page-id}/posts?fields=id,message&limit=1"],
+      "candidateEndpoints": [
+        "GET /{page-id}/posts?fields=id,message&limit=1"
+      ],
       "tokenClass": "authorized Page access token",
       "credited": false,
       "blocker": "no authorized Meta token/test Page; endpoint docs inaccessible; dependency-only disposition pending"
     },
-    "evidenceRef": "09-api-testing-plan.md"
+    "evidenceRef": "09-api-testing-plan.md",
+    "script": "EasyMod-backend/scripts/meta-review-api-test.js",
+    "scriptDryRunSupported": true,
+    "liveExecuted": false,
+    "note": "Read-only script and mocked tests only; no token or live Meta call in this environment. Founder/operator runs it against the parent app per 14-founder-handoff.md step 3."
   },
   "permissions": [
     {
@@ -106,7 +122,10 @@
       "requested": true,
       "appAccessTier": "Standard Access reported true; Advanced Access absent; tier BASIC (latest supplied diagnostics)",
       "reviewState": "Founder-approved target; not approved/not granted; eligible_actions empty, requirements [ACCESS_VERIFICATION], api_testing NOT_STARTED 0/1",
-      "prerequisites": ["pages_show_list", "pages_read_engagement"],
+      "prerequisites": [
+        "pages_show_list",
+        "pages_read_engagement"
+      ],
       "allowedUseFit": "Official overview dependency of pages_messaging/pages_show_list; required in Messenger use case; reference allows dependency use case; screencast ads wording vs dependency framing unresolved in support ticket",
       "loginConfiguration": "distinct server-selected portfolio Login Configuration required; config ID NOT VERIFIED; never runtime scope",
       "grantOnToken": "NOT VERIFIED",
@@ -121,7 +140,7 @@
       "visibleResult": "grouped Business Portfolio/owned Pages with explicit selection and connect (not rehearsed live)",
       "retention": "short-lived single-use OAuth state (15 min Redis); not persisted; synthetic tests only",
       "deletion": "state expiry; existing disconnect clears Page credential; data-deletion mechanism source-verified but dashboard field not verified",
-      "negativeBehavior": "denial/unavailable/partial mapped in synthetic tests; no write/claim ability; ordinary login never receives the permission",
+      "negativeBehavior": "denial/unavailable/partial/no-business and control visibility mapped in synthetic backend + frontend tests; no write/claim ability; ordinary login never receives the permission",
       "verdict": "BLOCKED: provider eligibility/support response, API testing attribution, screencast, reviewer environment, isolation, App Review submit blocker",
       "lastSuccessfulCallAt": null,
       "callCredited": false,
@@ -146,22 +165,24 @@
       "requested": true,
       "appAccessTier": "Standard Access reported true; Advanced Access absent; tier BASIC (latest supplied diagnostics)",
       "reviewState": "Founder-approved target (included, not HOLD); not approved/not granted; eligible_actions empty, requirements [ACCESS_VERIFICATION], api_testing NOT_STARTED 0/1, prerequisite pages_show_list",
-      "prerequisites": ["pages_show_list"],
+      "prerequisites": [
+        "pages_show_list"
+      ],
       "allowedUseFit": "Messenger five-permission overview lists it; prerequisite of business_management; optional in Messenger use case; standalone Page-content evidence disposition unresolved in support ticket",
-      "loginConfiguration": "would share server-selected portfolio/five-permission Login Configuration only after Meta clarification; config ID NOT VERIFIED; never runtime scope",
+      "loginConfiguration": "server-selected portfolio/five-permission Login Configuration carries the grant into the stored Page credential via existing connectPage; no runtime scope; config ID NOT VERIFIED; existing merchants are not forced to reconnect",
       "grantOnToken": "NOT VERIFIED",
       "grantVerified": false,
-      "granularAssetRestrictions": "NOT VERIFIED against actual token",
-      "pageTasks": "N/A for dependency-only consent; live validation required if standalone content operation is later approved",
-      "endpoint": "none implemented in production; test candidate GET /{page-id}/posts?fields=id,message&limit=1",
-      "fields": "id,message (candidate only)",
-      "tokenClass": "Page access token (candidate only); NOT VERIFIED",
-      "userAction": "dependency consent within opt-in portfolio/five-permission flow if Meta accepts; standalone workflow not implemented",
-      "returnedData": "none currently used; conditional read-only Page post reference workflow unimplemented (15-conditional-product-opportunity.md)",
-      "visibleResult": "none currently implemented for standalone Page post content",
-      "retention": "no additional data stored beyond short-lived OAuth state; future workflow would need separate retention design",
-      "deletion": "OAuth state expiry; existing disconnect/data-deletion mechanisms apply",
-      "negativeBehavior": "no unrelated data fetch; history preview remains off/outside submission; conditional workflow not implemented",
+      "granularAssetRestrictions": "NOT VERIFIED against actual token; missing grant maps to 409 PAGE_POSTS_PERMISSION_DENIED and localized guidance",
+      "pageTasks": "N/A for read-only Page post reference (connected channel must have server-held token); standalone UI tested only locally",
+      "endpoint": "repo-side GET /api/channels/meta/:channelId/page-posts behind META_PAGE_POST_REFERENCE_ENABLED (default off); qualifying call GET /{page-id}/posts?fields=id,message&limit=1",
+      "fields": "reference: id,message,created_time (limit <= 10); qualifying call: id,message (limit=1)",
+      "tokenClass": "server-held Page access token for reference endpoint; qualifying call Page access token; NOT VERIFIED live",
+      "userAction": "when the server flag is enabled, merchant opens the optional Recent Page posts panel in the Inbox and clicks View Page posts to read their own connected Page's recent posts; dependency consent continues via the server-configured Login Configuration; no writes or reconnect requirement for existing merchants",
+      "returnedData": "up to 10 own connected Page posts: opaque per-response postKey, message text (<=2000 chars), createdTime ISO; fetched live, not stored; no comments/followers/insights/ad data",
+      "visibleResult": "Inbox panel with localized loading/empty/permission-denied/reconnect/error/partial states, read-only notice and catalog source-of-truth note; tested locally/mocked only",
+      "retention": "Page post content fetched live per request and not stored; dependency-only OAuth state 15 minutes in Redis; no post storage or catalog changes",
+      "deletion": "OAuth state expiry; post content not stored to delete; existing Page Disconnect and data-deletion/deauthorization mechanisms apply",
+      "negativeBehavior": "flag off: 409 FEATURE_DISABLED before channel read, capabilities false, panel hidden; cross-tenant: 404 before provider; missing token/channel: 409 CHANNEL_NOT_CONNECTED; missing grant: 409 PAGE_POSTS_PERMISSION_DENIED; revoked/expired token: 409 PAGE_POSTS_TOKEN_INVALID; no writes, no paging follow, no comments/followers/insights",
       "verdict": "BLOCKED: provider eligibility/support response, dependency vs standalone evidence, API testing attribution, screencast, reviewer environment, isolation, App Review submit blocker",
       "lastSuccessfulCallAt": null,
       "callCredited": false,
@@ -194,14 +215,14 @@
       "fallback": "If the permission is denied or discovery is unavailable, the existing standard Page listing and connection flow remains available and unchanged."
     },
     "pages_read_engagement": {
-      "merchantProblem": "Requested as part of EasyModerator's five-permission Messenger baseline. Official permissions dependencies list pages_read_engagement as a prerequisite of business_management; EasyModerator uses Business Portfolio owned-Page discovery so merchants can explicitly choose a Page to connect for customer messaging. No standalone Page-content feature is currently implemented.",
-      "action": "The merchant grants it as part of the opt-in Messenger/Business Portfolio consent path if Meta permits the five-permission configuration. Current code does not call Page post, follower, comment or insights edges; a standalone read-only Page post reference workflow is a conditional future candidate and is not implemented.",
-      "necessity": "pages_read_engagement is listed in the Messenger Platform five-permission overview and as a dependency/prerequisite of business_management in the Permissions reference; pages_show_list is already approved on the parent app. No unrelated functionality was built to manufacture eligibility.",
-      "data": "Currently no additional Page content data is requested or stored beyond the dependency consent flow. Any future standalone workflow would read only the merchant's explicitly authorized connected Page's published content and require a separate founder decision and privacy review.",
-      "benefit": "Completes the dependent five-permission Messenger baseline. A standalone merchant benefit (reference current Page posts while handling inquiries) is conditional, unimplemented and must not be claimed as existing.",
-      "retention": "Dependency-only consent: short-lived OAuth state only; no post content stored today. Any future standalone workflow requires its own retention and deletion design.",
-      "deletion": "OAuth state expires automatically; existing Page Disconnect and data-deletion/deauthorization mechanisms apply.",
-      "fallback": "If the permission is denied or dependency-only treatment is not accepted by Meta, the existing standard Page listing and connection flow remains available unchanged."
+      "merchantProblem": "Requested as part of EasyModerator's five-permission Messenger baseline. Official permissions dependencies list pages_read_engagement as a prerequisite of business_management; merchants who handle customer inquiries also need to check what their own connected Page recently published without leaving the Inbox.",
+      "action": "The merchant grants it through the server-configured Facebook Login for Business consent path (no runtime scope). When the optional feature is enabled for a shop, the Inbox shows a Recent Page posts panel for the merchant's own connected Page; the merchant chooses View Page posts to read a short list of that Page's recent published posts. Nothing is published, copied to the catalog or sent automatically.",
+      "necessity": "pages_read_engagement is listed in the Messenger Platform five-permission overview and as a dependency/prerequisite of business_management in the Permissions reference; the read-only post reference also reads only the Page's own published posts (GET /{page-id}/posts with fields=id,message,created_time, at most 10), which requires this permission.",
+      "data": "Connected Page only: post text, post ID and creation time, fetched live from Meta per request and not stored. No comments, followers, insights, other Pages or ad data are read. The product catalog, prices and stock are never auto-filled from posts. Production activation remains a separate founder decision.",
+      "benefit": "Enables the dependent five-permission Messenger/portfolio discovery baseline, and where enabled lets the merchant read their own Page's recent published offers as unverified reference text beside the catalog without making captions the source of commercial truth.",
+      "retention": "Dependency-only consent: short-lived OAuth callback state only. Page post text is fetched live for the read-only panel and is not stored. Selected connected Page metadata follows the existing connection model.",
+      "deletion": "OAuth state expires automatically; Page Disconnect clears credentials; post content is not stored to delete; existing data-deletion/deauthorization mechanisms apply.",
+      "fallback": "If the permission is denied or dependency-only treatment is not accepted by Meta, the existing standard Page listing and connection flow remains available unchanged. If the feature is enabled and the token lacks the grant, the panel shows localized permission-denied guidance and messaging features continue; existing merchants are not forced to reconnect."
     }
   },
   "dashboard": {
@@ -216,21 +237,26 @@
     "privacyPolicyUrl": "https://easymod.tech/privacy-policy",
     "draftState": "incomplete",
     "submittedByAgent": false,
-    "note": "Latest supplied parent response: submission 2254673688788760 UNSUBMITTED, pending false, submitted time null, requested privileges empty, can_submit false, blocking reason 'Cannot submit to App Review while a previous submission is in review.' Historical 2026-12-10 evidence showed ACTIONED/can_submit true. Dashboard not accessed this session; privacy policy currently lists three permissions only; contact email and data_deletion_url provider fields unresolved."
+    "note": "Latest supplied parent response: submission 2254673688788760 UNSUBMITTED, pending false, submitted time null, requested privileges empty, can_submit false, blocking reason 'Cannot submit to App Review while a previous submission is in review.' Historical 2026-12-10 evidence showed ACTIONED/can_submit true. Dashboard not accessed this session; published privacy policy still lists three permissions (draft pending founder/legal approval); contact email and data_deletion_url provider fields unresolved."
   },
   "reviewEnvironment": {
     "exists": false,
     "accessibleFromCleanSession": false,
     "portfolioGateEnabled": false,
+    "pagePostReferenceGateEnabled": false,
     "productionGateUnchanged": false,
     "url": "",
     "buildSha": "",
-    "note": "No isolated reviewer environment with five-permission portfolio discovery exists; production gates documented OFF by policy, effective runtime values not verified; no deployment or flag change was performed."
+    "setupDoc": "16-reviewer-environment.md",
+    "seedScript": "EasyMod-backend/scripts/seed-review-environment.js",
+    "note": "No isolated reviewer environment exists; setup steps and guarded synthetic seed are prepared and tested locally only. Production gates remain documented OFF and were not changed; effective runtime values not verified; no deployment or flag change was performed."
   },
   "reviewerRehearsal": {
     "passed": false,
     "freshSession": false,
-    "stepsRef": "05-reviewer-steps.md"
+    "stepsRef": "05-reviewer-steps.md",
+    "pagePostReferenceStepsRef": "05-reviewer-steps.md#d-read-only-page-post-reference-conditional-pages_read_engagement-reviewer-environment-only",
+    "pagePostReferencePassed": false
   },
   "isolation": {
     "liveVerified": false,
@@ -243,11 +269,11 @@
     "note": "Synthetic isolation preflight PASS and bounded verifier unit tests pass offline (2026-12-23); existing TestApp 4064125980563451 not provisioned or live-verified; no dedicated hosts/PG/Redis/workers/storage/credentials/test assets."
   },
   "ci": {
-    "requiredChecksPass": true,
+    "requiredChecksPass": false,
     "unresolvedFindings": 0,
     "noUiDiff": false,
-    "reviewedSha": "91d5e9a78d3726ac3831b49c984f1bc1d3b03869",
-    "note": "PR #448 CI run 51254050633 on review-correction code candidate 91d5e9a7: conclusion success; Quality fast pass (5m15s first attempt), Playwright mock-only pass (11m41s), PR Merge Gate pass (11s), plus Backend integration (PG+Redis), Security Scan, secret/dependency scans, isolation guard, protected paths, Meta-shaped E2E, Growth OS gates, Deployment dry run, Mobile CI all pass. Reviewed PR head 18ec823c run 51256149228: required checks PR Merge Gate + Security Scan pass; Quality fast pass (5m39s), Playwright pass after unrelated storefront flake rerun (17m27s), no pending/failing checks at merge. PR #448 squash-merged at 2026-12-23T07:51:47Z to origin/main commit 5f4e58ea16e2a13e5bd66009a0761af2e02811ca (verified). Prior green runs: 51240484774 on 045b1101 and 51245484831 on docs head 34ae40b3 (flaky reruns noted). noUiDiff=false because this mission intentionally changed existing Orders/Inbox UI to remove recipient PII from URLs and project profile pictures; these are privacy fixes, not a reviewer bypass or new permission workflow."
+    "reviewedSha": "9b3057704a7743d682eef04d49172c9e4bdbaab1",
+    "note": "Local checks passed for changed areas (backend focused/integration suites, frontend focused tests/build, verify:claims, test discovery); full backend suite ran 553 suites with 3 failures initially (2 flaky/untracked-state reran green in isolation; 1 route-mock missing pagePosts fixed in 90f5e851 and reran 19/19 green); 1 frontend UnifiedInbox timing flake reran 76/76 green in isolation. GitHub CI run on PR head pending; required CI checks not yet claimed passed."
   },
   "historicalRiskDispositions": {
     "O14_late_profile_overwrite": "FIXED",
@@ -263,9 +289,24 @@
     "evidenceRef": "13-historical-review-kit-reconciliation.md"
   },
   "comparisonPlan": {
-    "configA": ["pages_show_list", "pages_manage_metadata", "pages_messaging"],
-    "configB": ["pages_show_list", "pages_manage_metadata", "pages_messaging", "pages_read_engagement"],
-    "configC": ["pages_show_list", "pages_manage_metadata", "pages_messaging", "pages_read_engagement", "business_management"],
+    "configA": [
+      "pages_show_list",
+      "pages_manage_metadata",
+      "pages_messaging"
+    ],
+    "configB": [
+      "pages_show_list",
+      "pages_manage_metadata",
+      "pages_messaging",
+      "pages_read_engagement"
+    ],
+    "configC": [
+      "pages_show_list",
+      "pages_manage_metadata",
+      "pages_messaging",
+      "pages_read_engagement",
+      "business_management"
+    ],
     "status": "NOT_RUN",
     "evidenceRef": "10-abc-comparison-plan.md"
   },
@@ -278,5 +319,107 @@
   "evidence": {
     "privateVerificationProcess": "not-approved",
     "entries": []
+  },
+  "authorization": {
+    "date": "2026-12-24",
+    "founderLimitedM03SuspensionLift": true,
+    "scope": [
+      "read-only GET-only API test script (dry-run, env tokens, debug_token first, appsecret_proof, four-field sanitized output)",
+      "read-only Page post reference for pages_read_engagement behind default-off META_PAGE_POST_REFERENCE_ENABLED (explicitly authorized without waiting for Meta answer)",
+      "portfolio flow verification and frontend coverage (granted/denied/partial/no-business)",
+      "privacy policy draft for both permissions in a separate commit marked founder/legal approval",
+      "GDPR webhook bad-signature tests",
+      "isolated reviewer environment setup steps, guarded synthetic seed, reviewer material, readiness bundle and evidence register, preflight run",
+      "exposure scan of tree and git history (file/line only; no history rewrite)"
+    ],
+    "guardrails": "branch + PR only; no merge/deploy; no production flag/secret/Login Configuration/webhook/dashboard/visibility change; no App Review submission; no new Meta ticket; baseline permissions and existing merchant connections preserved; no runtime scope; no live claims from mocks or HTTP 200",
+    "metaDependentState": "PROVIDER_RESPONSE_WAITING"
+  },
+  "repoGapClosure": {
+    "branch": "feat/meta-review-gaps-20261224",
+    "baselineInspected": "a4e10784",
+    "status": "BRANCH_READY_FOR_PR",
+    "merged": false,
+    "deployed": false,
+    "productionChanged": false,
+    "apiTestScript": {
+      "path": "EasyMod-backend/scripts/meta-review-api-test.js",
+      "tests": "EasyMod-backend/scripts/__tests__/meta-review-api-test.test.js",
+      "dryRun": true,
+      "liveExecuted": false,
+      "note": "GET-only; requires explicit META_GRAPH_API_VERSION and test asset IDs; debug_token first; appsecret_proof on every call; output only endpoint/status/sanitized error code/timestamp."
+    },
+    "pagePostReference": {
+      "flag": "META_PAGE_POST_REFERENCE_ENABLED",
+      "defaultOff": true,
+      "endpoint": "GET /api/channels/meta/:channelId/page-posts",
+      "files": [
+        "EasyMod-backend/src/modules/channel-providers/meta-page-posts.service.js",
+        "EasyMod-backend/src/modules/channel-providers/providers/MetaMessengerProvider.js",
+        "EasyMod-backend/src/modules/channel-providers/meta-channel.controller.js",
+        "EasyMod-backend/src/modules/channel-providers/meta-channel.routes.js",
+        "EasyMod-frontend/src/app/components/inbox/PagePostReferencePanel.tsx",
+        "EasyMod-frontend/src/i18n/locales/en.json",
+        "EasyMod-frontend/src/i18n/locales/bn.json"
+      ],
+      "tests": [
+        "MetaMessengerProvider.page-posts.test.js",
+        "meta-page-posts.service.test.js",
+        "meta-page-posts.controller.test.js",
+        "PagePostReferencePanel.test.tsx"
+      ],
+      "storage": "none (fetched live per request; no model/migration/catalog write)",
+      "grantPath": "server-side Login Configuration (config_id) carries pages_read_engagement into the stored Page token via existing connectPage; no runtime scope; flag off by default so existing merchants are not forced to reconnect and missing grant degrades to localized permission-denied/reconnect state"
+    },
+    "portfolioFlowVerification": {
+      "frontendTest": "EasyMod-frontend/src/app/components/channels/__tests__/PortfolioConnectionFlow.test.tsx",
+      "outcomesCovered": [
+        "granted",
+        "denied",
+        "partial",
+        "no-business",
+        "gate-off hidden control"
+      ],
+      "liveRehearsed": false
+    },
+    "privacyPolicyDraft": {
+      "file": "EasyMod-frontend/src/app/components/PrivacyPolicy.tsx",
+      "commitMarkedFounderLegalApproval": true,
+      "published": false,
+      "note": "Separate commit; DRAFT marker in file; published policy still lists three permissions until approved and deployed."
+    },
+    "complianceTests": {
+      "file": "EasyMod-backend/src/modules/integration/__tests__/meta-gdpr-security.test.js",
+      "routes": [
+        "/webhooks/meta/data-deletion",
+        "/webhooks/meta/deauthorize"
+      ],
+      "badSignatureRejected": true,
+      "liveCallbackSent": false
+    },
+    "reviewerEnvironmentSetup": {
+      "doc": "16-reviewer-environment.md",
+      "seedScript": "EasyMod-backend/scripts/seed-review-environment.js",
+      "seedGuards": [
+        "META_REVIEW_ENVIRONMENT=isolated",
+        "META_REVIEW_SEED_CONFIRMATION=ISOLATED-REVIEW-SEED",
+        "META_REVIEW_EXPECTED_DB_NAME non-production + current_database() match",
+        "META_REVIEW_MERCHANT_PASSWORD required"
+      ],
+      "deployed": false,
+      "note": "Synthetic review merchant/products only; no Meta channel, no customer data, no auth bypass."
+    },
+    "exposureScan": {
+      "doc": "17-exposure-scan.md",
+      "scope": "tracked tree + all 2,361 commits",
+      "liveProductionSecretFound": false,
+      "historyRewritten": false,
+      "note": "File/line references only; historical free-mail address, historical SQLite blob, synthetic lab/default credentials and corporate emails listed; founder visibility decision required."
+    },
+    "readinessPreflight": {
+      "command": "node EasyMod-backend/scripts/meta-review-readiness.js --bundle docs/meta-review-readiness-20261223/readiness.json --bundle-dir docs/meta-review-readiness-20261223",
+      "verdict": "META_REVIEW_BLOCKED",
+      "note": "Output recorded in 07-verification.md and PR description."
+    }
   }
 }
