@@ -69,6 +69,7 @@ describe("PagePostReferencePanel", () => {
     expect(container).toBeEmptyDOMElement();
     expect(metaApi.listMetaChannels).not.toHaveBeenCalled();
     expect(metaApi.getMetaPagePosts).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Reconnect/i)).not.toBeInTheDocument();
   });
 
   it("shows loading, then read-only posts with the catalog source-of-truth note", async () => {

@@ -102,6 +102,10 @@
         "founderHelp": "SUPER_ADMIN controls shop eligibility. The shop owner/admin must still opt in. These switches do not activate add-on billing or change existing merchant terms.",
         "founderTitle": "Founder pilot approval gates",
         "help": "Per-shop rollout of Customer 360, Sales Opportunities and Order Confidence (RTO Shield v2). Start Order Confidence in trial mode before enforcing it.",
+        "metaPagePostReference": "Meta Page post reference (App Review allowlist)",
+        "metaPagePostReferenceHelp": "Read-only Page posts panel in the Inbox for this shop only, when the server master switch is on. No writes or catalog changes.",
+        "metaPortfolioDiscovery": "Meta Business Portfolio discovery (App Review allowlist)",
+        "metaPortfolioDiscoveryHelp": "Opt-in Find Pages in a Business Portfolio flow for this shop only, when the server master switch is on. Other shops keep the current login configuration.",
         "modes": {
           "enforce": "Enforce (pause booking)",
           "off": "Off",

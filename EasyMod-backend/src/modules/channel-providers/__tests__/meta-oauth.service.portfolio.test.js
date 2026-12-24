@@ -66,6 +66,11 @@ jest.mock('../provider.registry', () => ({
     }),
 }));
 
+const mockGetPilotFeatures = jest.fn();
+jest.mock('../../pilot-features/pilot-features.service', () => ({
+    getPilotFeatures: (...args) => mockGetPilotFeatures(...args),
+}));
+
 const mockDiscoverPortfolioPages = jest.fn();
 const mockHydratePortfolioOwnedPages = jest.fn();
 jest.mock('../meta-portfolio-discovery.service', () => {
@@ -153,6 +158,10 @@ beforeEach(() => {
     config.metaLoginConfigIdPortfolio = '654321';
     stateStore.take.mockResolvedValue(PORTFOLIO_STATE);
     mockListManagedAssets.mockResolvedValue([]);
+    mockGetPilotFeatures.mockResolvedValue({
+        metaPortfolioDiscovery: true,
+        metaPagePostReference: true,
+    });
     mockGetPortfolioGrantSnapshot.mockResolvedValue(VALID_SNAPSHOT);
     mockDiscoverPortfolioPages.mockResolvedValue(DISCOVERY_COMPLETE);
     mockHydratePortfolioOwnedPages.mockResolvedValue({
@@ -208,6 +217,20 @@ describe('handleCallback — portfolio re-check (stored loginConfigId is audit b
 
         expect(result.pages).toEqual([expect.objectContaining({ id: '333333' })]);
         expect(result.tempToken).toMatch(/^[a-f0-9]{64}$/);
+    });
+
+    test('a shop removed from the allowlist at callback time fails closed without discovery calls', async () => {
+        mockGetPilotFeatures.mockResolvedValue({ metaPortfolioDiscovery: false });
+        mockListManagedAssets.mockResolvedValue([BASE_PAGE]);
+
+        const result = await oauthService.handleCallback('auth-code', 'state-ok', 'user-xyz', 'shop-abc');
+
+        expect(mockGetPilotFeatures).toHaveBeenCalledWith('shop-abc');
+        expect(result.portfolioDiscovery).toEqual({ status: 'UNAVAILABLE', reason: 'PORTFOLIO_CONFIG_UNAVAILABLE' });
+        expect(result.portfolios).toEqual([]);
+        expect(mockGetPortfolioGrantSnapshot).not.toHaveBeenCalled();
+        expect(mockDiscoverPortfolioPages).not.toHaveBeenCalled();
+        expect(result.pages).toEqual([expect.objectContaining({ id: '333333' })]);
     });
 });
 

@@ -2,7 +2,10 @@
 
 const mockMetaChannel = { findByPk: jest.fn() };
 const mockPagePosts = { listPagePosts: jest.fn() };
-const mockDiscovery = { isHistoryPreviewGateEnabled: jest.fn(), isPagePostReferenceGateEnabled: jest.fn() };
+const mockDiscovery = {
+    isHistoryPreviewGateEnabled: jest.fn(),
+    isPagePostReferenceAvailable: jest.fn(),
+};
 
 jest.mock('../meta-channel.entity', () => mockMetaChannel);
 jest.mock('../meta-history-preview.service', () => ({ previewHistory: jest.fn() }));
@@ -29,15 +32,31 @@ function response() {
 describe('meta-channel.controller page post reference', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        mockDiscovery.isPagePostReferenceGateEnabled.mockReturnValue(true);
+        mockDiscovery.isPagePostReferenceAvailable.mockResolvedValue(true);
     });
 
-    test('flag off returns FEATURE_DISABLED before reading the channel', async () => {
-        mockDiscovery.isPagePostReferenceGateEnabled.mockReturnValue(false);
+    test('flag off for this shop returns FEATURE_DISABLED before reading the channel', async () => {
+        mockDiscovery.isPagePostReferenceAvailable.mockResolvedValue(false);
         const next = jest.fn();
 
         await controller.pagePosts(
-            { params: { channelId: 'channel-1' }, user: { shopId: 'shop-1' } },
+            { params: { channelId: 'channel-1' }, user: { shopId: 'shop-other' } },
+            response(),
+            next,
+        );
+
+        expect(mockDiscovery.isPagePostReferenceAvailable).toHaveBeenCalledWith('shop-other');
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 409, code: 'FEATURE_DISABLED' }));
+        expect(mockMetaChannel.findByPk).not.toHaveBeenCalled();
+        expect(mockPagePosts.listPagePosts).not.toHaveBeenCalled();
+    });
+
+    test('an unlisted shop sees no Page post data even when another shop is allowlisted', async () => {
+        mockDiscovery.isPagePostReferenceAvailable.mockImplementation(async (shopId) => shopId === 'shop-allow');
+        const next = jest.fn();
+
+        await controller.pagePosts(
+            { params: { channelId: 'channel-1' }, user: { shopId: 'shop-other' } },
             response(),
             next,
         );

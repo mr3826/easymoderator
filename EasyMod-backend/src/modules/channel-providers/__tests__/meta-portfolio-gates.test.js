@@ -19,9 +19,15 @@
 const fs = require('fs');
 const path = require('path');
 
+const mockGetPilotFeatures = jest.fn();
+jest.mock('../../pilot-features/pilot-features.service', () => ({
+    getPilotFeatures: (...args) => mockGetPilotFeatures(...args),
+}));
+
 const ENV_KEYS = [
     'META_PORTFOLIO_DISCOVERY_ENABLED',
     'META_HISTORY_PREVIEW_ENABLED',
+    'META_PAGE_POST_REFERENCE_ENABLED',
     'META_LOGIN_CONFIG_ID_PORTFOLIO',
     'META_LOGIN_CONFIG_ID',
 ];
@@ -42,6 +48,14 @@ function loadFresh(env = {}) {
     const config = require('../../../config/config');
     return { service, config };
 }
+
+beforeEach(() => {
+    mockGetPilotFeatures.mockReset();
+    mockGetPilotFeatures.mockResolvedValue({
+        metaPortfolioDiscovery: true,
+        metaPagePostReference: true,
+    });
+});
 
 afterEach(() => {
     for (const key of ENV_KEYS) delete process.env[key];
@@ -85,65 +99,78 @@ describe('M02 gate config defaults (fail-closed)', () => {
 });
 
 describe('isPortfolioDiscoveryAvailable() — effective availability (design §4)', () => {
-    test('gate OFF ⇒ { available:false, reason:null } regardless of config state', () => {
+    test('gate OFF ⇒ { available:false, reason:null } regardless of config state', async () => {
         for (const portfolio of [undefined, '', '123456', 'not-an-id']) {
             const { service } = loadFresh({
                 META_PORTFOLIO_DISCOVERY_ENABLED: 'false',
                 META_LOGIN_CONFIG_ID: '999999999999',
                 ...(portfolio === undefined ? {} : { META_LOGIN_CONFIG_ID_PORTFOLIO: portfolio }),
             });
-            expect(service.isPortfolioDiscoveryAvailable()).toEqual({ available: false, reason: null });
+            await expect(service.isPortfolioDiscoveryAvailable('shop-1')).resolves.toEqual({ available: false, reason: null });
         }
+        expect(mockGetPilotFeatures).not.toHaveBeenCalled();
     });
 
-    test('gate ON + valid portfolio id distinct from the standard id ⇒ available', () => {
+    test('gate ON + valid portfolio id distinct from the standard id ⇒ available for an allowlisted shop', async () => {
         const { service } = loadFresh({
             META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
             META_LOGIN_CONFIG_ID: '999999999999',
             META_LOGIN_CONFIG_ID_PORTFOLIO: '123456',
         });
-        expect(service.isPortfolioDiscoveryAvailable()).toEqual({ available: true, reason: null });
+        await expect(service.isPortfolioDiscoveryAvailable('shop-allow')).resolves.toEqual({ available: true, reason: null });
+        expect(mockGetPilotFeatures).toHaveBeenCalledWith('shop-allow');
     });
 
-    test('gate ON + portfolio id missing ⇒ unavailable, sanitized reason', () => {
+    test('per-shop allowlist: an unlisted shop keeps the exact pre-feature response without config probing', async () => {
+        mockGetPilotFeatures.mockResolvedValue({ metaPortfolioDiscovery: false, metaPagePostReference: false });
+        const { service } = loadFresh({
+            META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
+            META_LOGIN_CONFIG_ID: '999999999999',
+            META_LOGIN_CONFIG_ID_PORTFOLIO: '123456',
+        });
+        await expect(service.isPortfolioDiscoveryAvailable('shop-other')).resolves.toEqual({ available: false, reason: null });
+        await expect(service.isPortfolioDiscoveryAvailable()).resolves.toEqual({ available: false, reason: null });
+    });
+
+    test('gate ON + portfolio id missing ⇒ unavailable, sanitized reason', async () => {
         const { service } = loadFresh({
             META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
             META_LOGIN_CONFIG_ID: '999999999999',
         });
-        expect(service.isPortfolioDiscoveryAvailable()).toEqual({
+        await expect(service.isPortfolioDiscoveryAvailable('shop-1')).resolves.toEqual({
             available: false,
             reason: CONFIG_UNAVAILABLE,
         });
     });
 
-    test('gate ON + portfolio id fails the 6–32-digit pattern ⇒ unavailable (never echoed back)', () => {
+    test('gate ON + portfolio id fails the 6–32-digit pattern ⇒ unavailable (never echoed back)', async () => {
         for (const invalid of ['12345', '123456789012345678901234567890123', '12a456', '-123456', ' 123456']) {
             const { service } = loadFresh({
                 META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
                 META_LOGIN_CONFIG_ID: '999999999999',
                 META_LOGIN_CONFIG_ID_PORTFOLIO: invalid,
             });
-            const result = service.isPortfolioDiscoveryAvailable();
+            const result = await service.isPortfolioDiscoveryAvailable('shop-1');
             expect(result).toEqual({ available: false, reason: CONFIG_UNAVAILABLE });
             expect(JSON.stringify(result)).not.toContain(invalid.trim());
         }
     });
 
-    test('gate ON + portfolio id identical to the standard id ⇒ unavailable (distinct-config required)', () => {
+    test('gate ON + portfolio id identical to the standard id ⇒ unavailable (distinct-config required)', async () => {
         const { service } = loadFresh({
             META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
             META_LOGIN_CONFIG_ID: '123456',
             META_LOGIN_CONFIG_ID_PORTFOLIO: '123456',
         });
-        expect(service.isPortfolioDiscoveryAvailable()).toEqual({
+        await expect(service.isPortfolioDiscoveryAvailable('shop-1')).resolves.toEqual({
             available: false,
             reason: CONFIG_UNAVAILABLE,
         });
     });
 
-    test('reason is always from the §5.2.1 REASON whitelist (sanitized enum shape)', () => {
+    test('reason is always from the §5.2.1 REASON whitelist (sanitized enum shape)', async () => {
         const { service } = loadFresh({ META_PORTFOLIO_DISCOVERY_ENABLED: 'true' });
-        const { reason } = service.isPortfolioDiscoveryAvailable();
+        const { reason } = await service.isPortfolioDiscoveryAvailable('shop-1');
         expect(reason).toMatch(/^[A-Z][A-Z0-9_]{3,63}$/);
     });
 
@@ -159,6 +186,31 @@ describe('isPortfolioDiscoveryAvailable() — effective availability (design §4
         expect(off.service.isPagePostReferenceGateEnabled()).toBe(false);
         const on = loadFresh({ META_PAGE_POST_REFERENCE_ENABLED: 'true' });
         expect(on.service.isPagePostReferenceGateEnabled()).toBe(true);
+    });
+
+    test('page post reference is effective only when the env gate AND the shop allowlist flag are on', async () => {
+        const off = loadFresh({ META_PAGE_POST_REFERENCE_ENABLED: 'false' });
+        await expect(off.service.isPagePostReferenceAvailable('shop-allow')).resolves.toBe(false);
+        expect(mockGetPilotFeatures).not.toHaveBeenCalled();
+
+        const on = loadFresh({ META_PAGE_POST_REFERENCE_ENABLED: 'true' });
+        mockGetPilotFeatures.mockResolvedValueOnce({ metaPagePostReference: true });
+        await expect(on.service.isPagePostReferenceAvailable('shop-allow')).resolves.toBe(true);
+        mockGetPilotFeatures.mockResolvedValueOnce({ metaPagePostReference: false });
+        await expect(on.service.isPagePostReferenceAvailable('shop-other')).resolves.toBe(false);
+        await expect(on.service.isPagePostReferenceAvailable()).resolves.toBe(false);
+    });
+
+    test('a failed per-shop flag lookup fails closed to off', async () => {
+        mockGetPilotFeatures.mockRejectedValue(new Error('flag store down'));
+        const { service } = loadFresh({
+            META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
+            META_PAGE_POST_REFERENCE_ENABLED: 'true',
+            META_LOGIN_CONFIG_ID: '999999999999',
+            META_LOGIN_CONFIG_ID_PORTFOLIO: '123456',
+        });
+        await expect(service.isPortfolioDiscoveryAvailable('shop-1')).resolves.toEqual({ available: false, reason: null });
+        await expect(service.isPagePostReferenceAvailable('shop-1')).resolves.toBe(false);
     });
 });
 

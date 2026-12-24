@@ -15,7 +15,7 @@ const { serializeChannel } = require('./meta-channel.serializer');
 const {
     isPortfolioDiscoveryAvailable,
     isHistoryPreviewGateEnabled,
-    isPagePostReferenceGateEnabled,
+    isPagePostReferenceAvailable,
 } = require('./meta-portfolio-discovery.service');
 
 const logger = createLogger('MetaOAuthController');
@@ -27,16 +27,18 @@ const logger = createLogger('MetaOAuthController');
  * configuration value is intentionally never exposed; gate-on/config-invalid
  * is represented by the sanitized whitelist reason instead.
  */
-exports.capabilities = async (_req, res, next) => {
+exports.capabilities = async (req, res, next) => {
     try {
-        const portfolio = isPortfolioDiscoveryAvailable();
+        const shopId = req.user?.shopId;
+        const portfolio = await isPortfolioDiscoveryAvailable(shopId);
+        const pagePostReferenceEnabled = await isPagePostReferenceAvailable(shopId);
         res.json({
             success: true,
             data: {
                 portfolioDiscoveryEnabled: portfolio.available === true,
                 portfolioReason: portfolio.reason || null,
                 historyPreviewEnabled: isHistoryPreviewGateEnabled() === true,
-                pagePostReferenceEnabled: isPagePostReferenceGateEnabled() === true,
+                pagePostReferenceEnabled: pagePostReferenceEnabled === true,
             },
         });
     } catch (err) {

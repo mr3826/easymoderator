@@ -36,6 +36,8 @@ const pilotFlags = (overrides = {}) => ({
   storefront: false,
   ai_reply_shadow_meter: false,
   ai_reply_shadow_meter_enabled_at: null,
+  meta_portfolio_discovery: false,
+  meta_page_post_reference: false,
   order_confidence_mode: 'off',
   order_confidence_config: { high_value_cod_threshold: 10000, address_min_length: 15 },
   updated_by: null,
@@ -118,8 +120,25 @@ describe('AdminShopDetail', () => {
     render(<AdminShopDetail />);
     fireEvent.click(screen.getByRole('button', { name: 'Orders & Courier' }));
     const section = await screen.findByTestId('admin-founder-pilot-flags');
-    await waitFor(() => expect(within(section).getAllByRole('checkbox')).toHaveLength(3));
+    await waitFor(() => expect(within(section).getAllByRole('checkbox')).toHaveLength(5));
     expect(within(section).getAllByRole('checkbox').every((checkbox) => (checkbox as HTMLInputElement).disabled)).toBe(true);
+  });
+
+  it('lets SUPER_ADMIN allowlist the Meta review features for one shop', async () => {
+    mocks.useIsPlatformAdmin.mockReturnValue({ loading: false, role: 'SUPER_ADMIN' });
+    render(<AdminShopDetail />);
+    fireEvent.click(screen.getByRole('button', { name: 'Orders & Courier' }));
+    const section = await screen.findByTestId('admin-founder-pilot-flags');
+    const portfolio = within(section).getByLabelText(/Meta Business Portfolio discovery/);
+    const pagePosts = within(section).getByLabelText(/Meta Page post reference/);
+
+    expect(portfolio).not.toBeChecked();
+    expect(pagePosts).not.toBeChecked();
+    fireEvent.click(portfolio);
+    fireEvent.click(pagePosts);
+
+    await waitFor(() => expect(mocks.setPilotFeatures).toHaveBeenCalledWith('shop-1', { meta_portfolio_discovery: true }));
+    await waitFor(() => expect(mocks.setPilotFeatures).toHaveBeenCalledWith('shop-1', { meta_page_post_reference: true }));
   });
 
   it('disables mutation controls for SUPPORT_ADMIN users', async () => {

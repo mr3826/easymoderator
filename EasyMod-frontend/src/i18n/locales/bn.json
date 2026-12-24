@@ -102,6 +102,10 @@
         "founderHelp": "শপের যোগ্যতা SUPER_ADMIN নিয়ন্ত্রণ করেন। শপের owner/admin-কেও opt-in করতে হবে। এতে অ্যাড-অনের billing চালু বা বর্তমান merchant terms পরিবর্তন হয় না।",
         "founderTitle": "প্রতিষ্ঠাতার পাইলট অনুমোদন",
         "help": "দোকানভিত্তিক Customer 360, বিক্রয়ের সুযোগ ও Order Confidence (RTO Shield v2) চালু করা। Order Confidence প্রয়োগের আগে পরীক্ষামূলক মোডে শুরু করুন।",
+        "metaPagePostReference": "Meta Page পোস্ট রেফারেন্স (App Review allowlist)",
+        "metaPagePostReferenceHelp": "শুধু এই শপের জন্য Inbox-এ শুধু-পড়ার Page পোস্ট প্যানেল, সার্ভার মাস্টার সুইচ চালু থাকলে। কোনো লেখা বা ক্যাটালগ পরিবর্তন নেই।",
+        "metaPortfolioDiscovery": "Meta Business Portfolio discovery (App Review allowlist)",
+        "metaPortfolioDiscoveryHelp": "শুধু এই শপের জন্য Find Pages in a Business Portfolio ফ্লো, সার্ভার মাস্টার সুইচ চালু থাকলে। অন্য শপগুলোর বর্তমান লগইন কনফিগারেশন অপরিবর্তিত থাকে।",
         "modes": {
           "enforce": "প্রয়োগ (বুকিং স্থগিত)",
           "off": "বন্ধ",

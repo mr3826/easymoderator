@@ -3,7 +3,10 @@
 const mockMetaChannel = { findByPk: jest.fn() };
 const mockHistoryPreview = { previewHistory: jest.fn() };
 const mockPagePosts = { listPagePosts: jest.fn() };
-const mockDiscovery = { isHistoryPreviewGateEnabled: jest.fn(), isPagePostReferenceGateEnabled: jest.fn() };
+const mockDiscovery = {
+    isHistoryPreviewGateEnabled: jest.fn(),
+    isPagePostReferenceAvailable: jest.fn(),
+};
 
 jest.mock('../meta-channel.entity', () => mockMetaChannel);
 jest.mock('../meta-history-preview.service', () => mockHistoryPreview);

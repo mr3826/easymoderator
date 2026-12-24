@@ -29,7 +29,7 @@ const historyPreviewService = require('./meta-history-preview.service');
 const pagePostsService = require('./meta-page-posts.service');
 const {
     isHistoryPreviewGateEnabled,
-    isPagePostReferenceGateEnabled,
+    isPagePostReferenceAvailable,
 } = require('./meta-portfolio-discovery.service');
 const { getProvider } = require('./provider.registry');
 const { AppError } = require('../../utils/AppError');
@@ -149,11 +149,11 @@ exports.historyPreview = async (req, res, next) => {
  */
 exports.pagePosts = async (req, res, next) => {
     try {
-        if (!isPagePostReferenceGateEnabled()) {
-            throw new AppError('Page post reference is not enabled', 409, 'FEATURE_DISABLED');
-        }
         const { channelId } = req.params;
         const { shopId } = req.user;
+        if (!(await isPagePostReferenceAvailable(shopId))) {
+            throw new AppError('Page post reference is not enabled', 409, 'FEATURE_DISABLED');
+        }
         const channel = await assertChannelBelongsToShop(channelId, shopId);
         if (channel.platform !== 'facebook'
             || channel.status !== 'CONNECTED'

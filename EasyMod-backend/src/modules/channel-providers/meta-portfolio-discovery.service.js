@@ -49,6 +49,7 @@ const { graphErrorSummary, recordGraphError } = require('./meta-discovery-canary
 const { grantAllowsPage } = require('./meta-page-grants');
 
 const logger = createLogger('MetaPortfolioDiscovery');
+const pilotFeatures = require('../pilot-features/pilot-features.service');
 
 // Per-file Graph version pattern (same as both providers) — never hardcode.
 const GRAPH_VERSION = process.env.META_GRAPH_API_VERSION || 'v22.0';
@@ -150,13 +151,52 @@ function isPagePostReferenceGateEnabled() {
 }
 
 /**
- * Effective portfolio availability (design §4). Never returns the raw
- * configuration value.
- *
- * @returns {{ available: boolean, reason: string|null }}
+ * Read the per-shop allowlist flags from the existing platform-controlled
+ * pilot-features store. A missing row or a failed lookup resolves to all off
+ * (getPilotFeatures never throws), so an unlisted shop sees no new feature.
  */
-function isPortfolioDiscoveryAvailable() {
+async function readShopPilotFeatures(shopId) {
+    if (!shopId) return null;
+    try {
+        return await pilotFeatures.getPilotFeatures(shopId);
+    } catch (_) {
+        return null;
+    }
+}
+
+/**
+ * Effective Page post reference availability for one shop: the env master
+ * switch must be ON and the shop must be on the per-shop allowlist
+ * (shop_pilot_features.meta_page_post_reference). Unlisted shops keep the
+ * pre-feature UI/API with no reconnect requirement.
+ *
+ * @param {string} shopId
+ * @returns {Promise<boolean>}
+ */
+async function isPagePostReferenceAvailable(shopId) {
+    if (!isPagePostReferenceGateEnabled()) return false;
+    const features = await readShopPilotFeatures(shopId);
+    return features?.metaPagePostReference === true;
+}
+
+/**
+ * Effective portfolio availability (design §4) for one shop. Never returns
+ * the raw configuration value.
+ *
+ * The env switch is the global master switch; the per-shop allowlist flag
+ * (shop_pilot_features.meta_portfolio_discovery) must also be on. Unlisted
+ * shops resolve to { available:false, reason:null } — exactly the pre-feature
+ * response, so their UI does not change and they are not asked to reconnect.
+ *
+ * @param {string} shopId
+ * @returns {Promise<{ available: boolean, reason: string|null }>}
+ */
+async function isPortfolioDiscoveryAvailable(shopId) {
     if (!isPortfolioDiscoveryGateEnabled()) {
+        return { available: false, reason: null };
+    }
+    const features = await readShopPilotFeatures(shopId);
+    if (features?.metaPortfolioDiscovery !== true) {
         return { available: false, reason: null };
     }
     const portfolioConfigId = config.metaLoginConfigIdPortfolio;
@@ -793,6 +833,7 @@ module.exports = {
     isPortfolioDiscoveryGateEnabled,
     isHistoryPreviewGateEnabled,
     isPagePostReferenceGateEnabled,
+    isPagePostReferenceAvailable,
     isPortfolioDiscoveryAvailable,
     discoverPortfolioPages,
     hydratePortfolioOwnedPages,

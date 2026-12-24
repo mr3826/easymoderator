@@ -118,9 +118,9 @@ describe('Portfolio connection flow (frontend control behind server capability)'
     });
   });
 
-  it('hides the opt-in control when the server portfolio gate is off', async () => {
+  it('hides the opt-in control for an unlisted shop and does not ask existing shops to reconnect', async () => {
     metaApi.getMetaCapabilities.mockResolvedValue(
-      capabilities({ portfolioDiscoveryEnabled: false, portfolioReason: 'PORTFOLIO_CONFIG_UNAVAILABLE' }),
+      capabilities({ portfolioDiscoveryEnabled: false, portfolioReason: null }),
     );
 
     renderManager();
@@ -128,6 +128,7 @@ describe('Portfolio connection flow (frontend control behind server capability)'
     expect(await screen.findByRole('button', { name: /Add another Facebook Page|Connect Facebook Page/i }))
       .toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Find Pages in a Business Portfolio/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reconnect/i)).not.toBeInTheDocument();
   });
 
   it('granted: starts the portfolio path and groups discovered Pages under the Business Portfolio', async () => {
