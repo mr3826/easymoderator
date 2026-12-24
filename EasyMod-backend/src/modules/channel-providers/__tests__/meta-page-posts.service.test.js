@@ -109,20 +109,60 @@ describe('meta-page-posts.service', () => {
             .rejects.toMatchObject({ status: 502, code: 'PAGE_POSTS_UNAVAILABLE' });
     });
 
-    test('caps posts and truncates long messages without storing them', async () => {
+    test('caps posts and truncates long messages without marking the list partial', async () => {
         const manyPosts = Array.from({ length: 15 }, (_, index) => ({
             id: `post-${index}`,
             message: 'x'.repeat(3000),
             created_time: '2026-12-01T08:00:00+0000',
         }));
         mockGetProvider.mockReturnValue({
-            listPagePosts: jest.fn().mockResolvedValue({ posts: manyPosts, hasMore: false }),
+            listPagePosts: jest.fn().mockResolvedValue({ posts: manyPosts, hasMore: true }),
         });
 
         const result = await service.listPagePosts({ channel: channel(), shopId: 'shop-1' });
 
         expect(result.posts).toHaveLength(10);
         expect(result.posts[0].message).toHaveLength(2000);
+        expect(result.partial).toBe(false);
+        expect(result.reason).toBeNull();
+    });
+
+    test('skips posts with no text without marking the list partial', async () => {
+        mockGetProvider.mockReturnValue({
+            listPagePosts: jest.fn().mockResolvedValue({
+                posts: [
+                    { id: 'post-1', message: 'Visible text', created_time: '2026-12-01T08:00:00+0000' },
+                    { id: 'post-2', message: '', created_time: '2026-12-02T08:00:00+0000' },
+                    { id: 'post-3', message: '   ', created_time: '2026-12-03T08:00:00+0000' },
+                ],
+                hasMore: true,
+            }),
+        });
+
+        const result = await service.listPagePosts({ channel: channel(), shopId: 'shop-1' });
+
+        expect(result.posts.map((post) => post.message)).toEqual(['Visible text']);
+        expect(result.partial).toBe(false);
+        expect(result.reason).toBeNull();
+    });
+
+    test('marks the list partial only for malformed provider rows, including no-text rows beyond the cap', async () => {
+        mockGetProvider.mockReturnValue({
+            listPagePosts: jest.fn().mockResolvedValue({
+                posts: [
+                    null,
+                    'not-an-object',
+                    { id: 'post-1', message: 42, created_time: '2026-12-01T08:00:00+0000' },
+                    { id: 'post-2', message: 'Visible text', created_time: '2026-12-02T08:00:00+0000' },
+                ],
+                hasMore: false,
+            }),
+        });
+
+        const result = await service.listPagePosts({ channel: channel(), shopId: 'shop-1' });
+
+        expect(result.posts.map((post) => post.message)).toEqual(['Visible text']);
         expect(result.partial).toBe(true);
+        expect(result.reason).toBe('PAGE_POSTS_PARTIAL');
     });
 });

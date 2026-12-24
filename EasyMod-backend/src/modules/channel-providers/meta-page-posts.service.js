@@ -9,7 +9,9 @@
  *   - no persistence: nothing is stored, no catalog/price/stock is touched;
  *   - no comments, followers, insights or paging URLs are read;
  *   - provider ids and tokens never leave this module (opaque per-response keys
- *     only), and malformed provider rows are dropped as an honest partial.
+ *     only), and only malformed provider rows are dropped as an honest partial.
+ *     Truncating to the bounded limit or skipping a post without text is
+ *     normal, not partial data.
  */
 
 const crypto = require('crypto');
@@ -63,17 +65,21 @@ async function listPagePosts({ channel, shopId }) {
 
     const allRawPosts = raw.posts;
     const rawPosts = allRawPosts.slice(0, PAGE_POSTS_MAX_POSTS);
-    let partial = raw?.hasMore === true || allRawPosts.length > PAGE_POSTS_MAX_POSTS;
+    let partial = false;
     const posts = [];
 
     for (const rawPost of rawPosts) {
         const providerPostId = rawPost?.id === null || rawPost?.id === undefined ? '' : String(rawPost.id);
-        if (!validProviderId(providerPostId)
-            || typeof rawPost?.message !== 'string'
-            || rawPost.message.trim().length === 0) {
+        if (!rawPost || typeof rawPost !== 'object'
+            || !validProviderId(providerPostId)
+            || typeof rawPost.message !== 'string') {
             partial = true;
             continue;
         }
+        // A post with no text is a normal Facebook post type, not malformed
+        // provider data: skip it quietly. Truncation beyond the limit is also
+        // expected and never marks the list partial.
+        if (rawPost.message.trim().length === 0) continue;
         posts.push({
             postKey: opaqueKey(),
             message: rawPost.message.slice(0, PAGE_POSTS_MAX_MESSAGE_LENGTH),
