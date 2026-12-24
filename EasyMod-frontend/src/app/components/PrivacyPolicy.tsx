@@ -1,6 +1,3 @@
-// DRAFT — pending founder/legal approval. Do not publish this text until the
-// founder/legal reviewer approves the pages_read_engagement and
-// business_management disclosures in the dedicated review commit.
 import Seo from "./Seo";
 
 const EFFECTIVE_DATE = "March 18, 2026";
