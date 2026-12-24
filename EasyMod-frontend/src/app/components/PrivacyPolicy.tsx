@@ -1,7 +1,10 @@
+// DRAFT — pending founder/legal approval. Do not publish this text until the
+// founder/legal reviewer approves the pages_read_engagement and
+// business_management disclosures in the dedicated review commit.
 import Seo from "./Seo";
 
 const EFFECTIVE_DATE = "March 18, 2026";
-const LAST_UPDATED = "October 31, 2026";
+const LAST_UPDATED = "December 24, 2026";
 const CONTACT_EMAIL = "privacy@easymod.tech";
 const APP_NAME = "EasyModerator";
 const COMPANY_NAME = "Hexabyte Technologies";
@@ -71,6 +74,14 @@ export default function PrivacyPolicy() {
                 per-shop gateway for customer orders. Per-shop settings support cash-on-delivery and self-MFS
                 transfer instructions. Direct bKash or Nagad transfers are verified by the merchant; {APP_NAME}{' '}
                 may store submitted references and payment evidence for review.
+              </li>
+              <li>
+                <strong>Conditional (off by default):</strong> when enabled for a deployment and chosen by the
+                merchant, an optional Business Portfolio step during Facebook connection lists the Business
+                Portfolios and owned Pages the signed-in Facebook user manages so they can pick Pages to connect.
+                When enabled, the inbox may also show a read-only reference of the connected Page's own recent
+                published posts. Existing Page connections are not forced to reconnect; a Page connected without
+                the needed grant simply does not show the posts view.
               </li>
               <li>
                 <strong>Retired:</strong> the legacy Make.com and n8n event-forwarding integrations. Separately,
@@ -202,6 +213,27 @@ export default function PrivacyPolicy() {
               <li>Platform user identifiers (Facebook page-scoped IDs)</li>
               <li>Message echo events (copies of messages sent by the Page itself, for conversation sync)</li>
             </ul>
+            <p className="mt-3 mb-2 text-sm leading-relaxed">
+              When the optional features below are configured and enabled for a deployment, we also read the
+              following directly from the Meta Graph API on the merchant's behalf:
+            </p>
+            <ul className="list-disc list-inside space-y-1 text-sm leading-relaxed ml-2">
+              <li>
+                <strong>Business Portfolio discovery (business_management):</strong> the ID and name of the
+                Business Portfolios the signed-in Facebook user manages and the ID and name of Pages owned by
+                those portfolios, only when the merchant starts the portfolio connection path. The list is held
+                only in the short-lived OAuth callback state (15 minutes) to render the Page picker and is not
+                saved as a separate record; only the Pages the merchant selects are stored as connected channels.
+                We do not read ads, spend, billing or other Business Manager data and make no writes to Business
+                Manager.
+              </li>
+              <li>
+                <strong>Page post reference (pages_read_engagement):</strong> the text, ID and creation time of
+                the connected Page's own recent published posts (up to 10) so the merchant can read them as a
+                reference in the inbox. Posts are fetched live from Meta per request and are not stored in our
+                database. We do not read comments, follower data, insights or other Pages' posts.
+              </li>
+            </ul>
 
             <h3 className="text-base font-semibold text-gray-800 mt-5 mb-2">How We Use Meta Data</h3>
             <ul className="list-disc list-inside space-y-1 text-sm leading-relaxed ml-2">
@@ -210,6 +242,8 @@ export default function PrivacyPolicy() {
               <li>To match customer questions against the business's FAQs and shop answers</li>
               <li>To associate conversations with customer profiles and order history</li>
               <li>To provide analytics on message volume and reply usage to the business</li>
+              <li>To let a business select Pages to connect from a Business Portfolio it manages, when that optional path is enabled and chosen</li>
+              <li>To show a read-only reference of the connected Page's own recent published posts in the inbox, when that feature is enabled</li>
             </ul>
 
             <h3 className="text-base font-semibold text-gray-800 mt-5 mb-2">What We Do Not Do with Meta Data</h3>
@@ -220,14 +254,18 @@ export default function PrivacyPolicy() {
               <li>We do <strong>not</strong> transfer Meta data to unauthorised third parties</li>
               <li>When a business disconnects a Page, we revoke and remove the stored Page access token and stop further processing. Previously received conversation and customer data may remain until the business requests deletion, closes its account, or a Meta/manual deletion request is completed, subject to legal and financial-retention requirements</li>
               <li>We do <strong>not</strong> use Meta platform data — including message content — to train or improve AI or machine learning models</li>
+              <li>We do <strong>not</strong> read Page comments, follower lists, or Page insights for the Page post reference; we do not publish or edit Page posts</li>
+              <li>We do <strong>not</strong> auto-fill or overwrite the shop catalog, prices or stock from Page posts; posts are shown only as unverified reference text, and the merchant's own catalog remains the source of truth</li>
+              <li>We do <strong>not</strong> access advertising, billing or other Business Manager functions, and make no writes through business_management</li>
             </ul>
 
             <h3 className="text-base font-semibold text-gray-800 mt-5 mb-2">Meta Platform (Messenger)</h3>
             <p className="mb-2 text-sm leading-relaxed">
-              {APP_NAME} connects exclusively to Facebook Messenger via the
-              Meta Graph API. Message content is used solely to deliver and display conversations within your{' '}
-              {APP_NAME} inbox. We comply with Meta's 24-hour messaging window, rate limits, and messaging
-              policy requirements.
+              {APP_NAME} connects to Facebook Pages through the Meta Graph API: Messenger messaging, plus the
+              optional Business Portfolio selection step and read-only Page post reference described above when
+              those features are enabled and chosen. Message content is used solely to deliver and display
+              conversations within your {APP_NAME} inbox. We comply with Meta's 24-hour messaging window, rate
+              limits, and messaging policy requirements.
             </p>
 
             <h3 className="text-base font-semibold text-gray-800 mt-5 mb-2">Meta Permissions Used</h3>
@@ -252,6 +290,14 @@ export default function PrivacyPolicy() {
                   <tr>
                     <td className="px-4 py-3 font-mono text-xs text-blue-700">pages_manage_metadata</td>
                     <td className="px-4 py-3 text-gray-600">Subscribe the connected Page to Messenger message webhooks so direct customer DMs are delivered in real time</td>
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-mono text-xs text-blue-700">pages_read_engagement</td>
+                    <td className="px-4 py-3 text-gray-600">Read the connected Page's own recent published posts (text, ID and time, up to 10) for a read-only reference in the inbox; no comments, followers, insights, writes or catalog changes</td>
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-mono text-xs text-blue-700">business_management</td>
+                    <td className="px-4 py-3 text-gray-600">When the merchant chooses the optional portfolio connection path, list the Business Portfolios and owned Pages they manage so they can select Pages to connect; no ads, billing or write access</td>
                   </tr>
                 </tbody>
               </table>
@@ -505,6 +551,14 @@ export default function PrivacyPolicy() {
                   <tr>
                     <td className="px-4 py-3 text-gray-800">FAQs and shop answers</td>
                     <td className="px-4 py-3 text-gray-600">Until deleted by the business; related private search data is deleted at the same time</td>
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 text-gray-800">Business Portfolio discovery data (Business and Page names/IDs shown in the connection picker)</td>
+                    <td className="px-4 py-3 text-gray-600">Held only in the short-lived OAuth callback state (15 minutes), then discarded; selected Pages are stored as connected channel records until disconnected or deleted</td>
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 text-gray-800">Connected Page posts shown in the read-only inbox reference</td>
+                    <td className="px-4 py-3 text-gray-600">Fetched live from Meta per request; not stored by EasyModerator</td>
                   </tr>
                 </tbody>
               </table>
