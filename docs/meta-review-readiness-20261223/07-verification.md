@@ -2,7 +2,7 @@
 
 # 2026-12-24 repo-side gap closure verification (latest)
 
-**Snapshot:** 2026-12-24 UTC · **Baseline inspected:** `origin/main` at `a4e10784` · **Branch:** `feat/meta-review-gaps-20261224` (worktree `D:\easymod\_wt-meta-review-20261224`) · **Commits:** privacy-policy draft `553c11d3` (separate, marked founder/legal approval); code `e10cc32a` + `90f5e851` (settings-contract route mock fix) + `4086fe4b` (isolated rate-limit prefix for Page posts) + `9b305770` (2xx Graph error payload handling in API test script); docs commit follows. **PR:** opened after this commit; do not merge/deploy. **Verdict remains `META_REVIEW_BLOCKED`** (live gates unchanged); all work below is **local/mocked** unless stated.
+**Snapshot:** 2026-12-24 UTC · **Baseline inspected:** `origin/main` at `a4e10784` · **Branch:** `feat/meta-review-gaps-20261224` (worktree `D:\easymod\_wt-meta-review-20261224`) · **Commits:** privacy-policy draft `553c11d3` (separate, marked founder/legal approval); code `e10cc32a` + `90f5e851` (settings-contract route mock fix) + `4086fe4b` (isolated rate-limit prefix for Page posts) + `9b305770` (2xx Graph error payload handling in API test script); docs `e4f6f153`; CI-metadata follow-up commit (readiness.json/07 CI status only). **PR:** [#450](https://github.com/mr3826/easymoderator/pull/450) — do not merge/deploy. **Verdict remains `META_REVIEW_BLOCKED`** (live gates unchanged); all work below is **local/mocked** unless stated.
 
 ## Authorization and scope actually executed
 
@@ -17,7 +17,7 @@
 | Focused backend (new/changed) | `npx jest <9 suites> --runInBand --coverage=false --forceExit` | **9 suites, 100 tests passed** (meta-page-posts service/controller, MetaMessengerProvider.page-posts, meta-portfolio-gates, meta-oauth.controller, meta-history-preview.controller, meta-gdpr-security, meta-review-api-test, seed-review-environment) |
 | Integration/guard lane | `npx jest render-production-env route-perimeter workflow-deploy-guard meta-testapp-live-verifier meta-testapp-isolation-preflight meta-oauth.service meta-portfolio-discovery.service meta-oauth.service.portfolio --runInBand --coverage=false` | **8 suites, 302 tests passed** |
 | Backend full suite (first run) | `npm test` (Jest + coverage, 553 suites) | 550 passed, **3 failed**, 2 skipped, 8110 passed / 8115 tests: (1) `tests/__tests__/test-discovery.test.js` — new test files were untracked during the run; after commit rerun **37/37 passed**; (2) `src/modules/ai/__tests__/usage-recorder.telemetry.test.js` — rerun standalone **10/10 passed** (load/timing-sensitive, untouched area); (3) `meta-channel.settings-contract.test.js` — route mock lacked the new `pagePosts` handler; fixed in `90f5e851`, rerun **19/19 passed**. |
-| Backend full suite (second run) | `npm test` after commits/fixes | Started after the three fixes; still running at docs-commit time (in-progress log showed 0 failures so far). Final result and GitHub CI run recorded in the PR description and follow-up update. |
+| Backend full suite (second run) | `npm test` after commits/fixes | **PASS — 553 suites passed (2 skipped), 8133 tests passed / 8135 total, 0 failed, 585.8s** |
 | Frontend focused | `npx vitest run PagePostReferencePanel.test.tsx HistoryPreviewPanel.test.tsx PortfolioConnectionFlow.test.tsx ChannelConnectionManager.test.tsx translation-coverage.test.ts` (+ UnifiedInbox isolation rerun) | **5 files, 25 tests passed**; `UnifiedInbox.test.tsx` **76/76 passed in isolation** |
 | Frontend full suite | `npm run test:unit` | **185 files / 2262 tests passed; 1 failed** (`src/test/UnifiedInbox.test.tsx` → "uses the backend Needs your reply projection independently from HITL and unread state" — immediate tab-count assertion under full-suite CPU load; reran file in isolation 76/76 green; pre-existing timing flake style noted in 2026-12-23 section) |
 | Frontend type check | `npx tsc --noEmit` | **9 pre-existing errors**, none in changed files: `CourierBookingModal.test.tsx:253`, `DashboardLayout.test.tsx:113,124,135,143`, `Customer360.test.tsx:47`, `Customer360Page.tsx:333`, `M05InboxExcellence.test.tsx:184`, `OrderRow.tsx:6` |
@@ -28,8 +28,8 @@
 | Isolation synthetic preflight | `node scripts/meta-testapp-isolation-preflight.js --manifest docs/meta-portfolio-onboarding-20261221/fixtures/testapp-isolation.synthetic.json --mode synthetic` | **PASS** (exit 0); live isolation NOT_VERIFIED |
 | Meta login readiness preflight (default env) | `node scripts/meta-readiness-preflight.js` | **FAIL (exit 1)** — 1 automated check failed because `META_LOGIN_CONFIG_ID` is not set in this local shell; public data-deletion endpoint check PASS HTTP 200; 9 manual Dashboard checks UNVERIFIED. Output below as-is. |
 | Meta login readiness preflight (documented shape values) | same with `META_OAUTH_REDIRECT_URI=https://app.easymod.tech/channels/oauth-callback`, `META_LOGIN_CONFIG_ID=1685388446490514` (historical public id from docs; no secret) | **PASS (exit 0)** — `RESULT: no automated check failed (4 passed, 0 skipped). Meta-side readiness is UNKNOWN until the ???? items are confirmed.` |
-| Readiness bundle checker | `node EasyMod-backend/scripts/meta-review-readiness.js --bundle docs/meta-review-readiness-20261223/readiness.json --bundle-dir docs/meta-review-readiness-20261223` | **exit 1**; computed `META_REVIEW_BLOCKED`, declared `META_REVIEW_BLOCKED`, `consistent: true`, **41 issues** (all pre-existing external/provider gates + CI not yet claimed). Output below as-is. |
-| GitHub CI | PR checks on pushed head | Pending at time of writing; see PR description for final run |
+| Readiness bundle checker | `node EasyMod-backend/scripts/meta-review-readiness.js --bundle docs/meta-review-readiness-20261223/readiness.json --bundle-dir docs/meta-review-readiness-20261223` | **exit 1**; computed `META_REVIEW_BLOCKED`, declared `META_REVIEW_BLOCKED`, `consistent: true`, **40 issues** (all pre-existing external/provider/dashboard/recording/isolation gates + NO_UI_VIOLATION). Output below as-is. |
+| GitHub CI | PR [#450](https://github.com/mr3826/easymoderator/pull/450) checks on head `e4f6f153` | **Required checks PASS**: PR Merge Gate pass (15s), Security Scan pass (2s). Also pass: Quality fast (6m30s), Playwright mock-only (17m7s), Backend integration PG+Redis (5m28s), Meta-shaped E2E, Deployment configuration dry run (3m17s), Growth OS build/smoke/browser E2E, Isolation guard, Protected paths untouched, Historical secret scan, Production dependency audit, Mobile backend contract. **Pre-existing failure**: Mobile — typecheck/lint/unit/audit + aggregate Mobile CI failed on new unreviewed npm advisories for `domutils` (ids 1254456–1254460, 1254538); this PR touches no EasyMod-mobile dependency/lockfile; same Mobile CI passed on PR #448 the prior day. |
 
 ### Meta login readiness preflight output (default env, as is)
 
@@ -61,8 +61,8 @@ evidence source: live
 computed verdict: META_REVIEW_BLOCKED
 declared verdict: META_REVIEW_BLOCKED
 consistent: true
-checked at: 2026-12-24T08:37:22.523Z
-issues (41):
+checked at: 2026-12-24T09:03:07.577Z
+issues (40):
   - INACCESSIBLE_REVIEWER_FLOW [reviewEnvironment.buildSha]: review environment build SHA is required
   - MISSING_LIVE_EVIDENCE [evidence.entries]: a live bundle requires resolvable live evidence entries
   - UNRESOLVED_PRIVATE_EVIDENCE [evidence.privateVerificationProcess]: private verification process is not approved
@@ -102,7 +102,6 @@ issues (41):
   - ISOLATION_ISSUE [isolation.productionUnaffected]: production non-impact is not proven
   - ISOLATION_ISSUE [isolation.queueSseSeparate]: queue/SSE DB isolation is not proven
   - ISOLATION_ISSUE [isolation.evidenceRef]: isolation requires a live evidence reference
-  - CI_INCOMPLETE [ci.requiredChecksPass]: required CI checks have not passed on the candidate
   - NO_UI_VIOLATION [ci.noUiDiff]: the candidate diff is not proven free of UI implementation
 ```
 
@@ -114,7 +113,14 @@ Tree + all-history scan documented in `17-exposure-scan.md` (file/line only; no 
 
 - No live Meta Graph call, `debug_token`, OAuth consent, provider approval, credited API call, screencast, reviewer environment deployment/rehearsal, App Review submission, production activation or independent-merchant UAT occurred.
 - The new Page post reference endpoint/provider/UI behavior against real Meta responses is unverified (local/mocked only); flag stays off in production by documented default and was not changed anywhere.
-- Full backend/CI status on the pushed PR is recorded in the PR description; any remaining failure is listed there with whether it pre-existed and how it was triaged.
+- PR #450 required CI checks passed on head `e4f6f153` (PR Merge Gate, Security Scan). The non-required Mobile CI failure is a pre-existing unreviewed npm advisory for `domutils` (no Mobile dependency files changed by this PR) and is listed in the PR description and row above.
+
+### PR #450 CI status (head `e4f6f153`)
+
+- Runs: `51548243075` (PR checks: Quality fast, Playwright, Backend integration, Meta-shaped E2E, Deployment dry run, Growth OS, PR Merge Gate), `51548242972` (Security Scan, Historical secret scan, Production dependency audit), `51548243018` (Isolation guard, Protected paths, Mobile backend contract, Mobile checks).
+- Required: **PR Merge Gate pass (15s)**, **Security Scan pass (2s)**.
+- Passed: Quality fast 6m30s (full backend Jest + frontend build + Vitest), Playwright mock-only 17m7s, Backend integration PG+Redis 5m28s, Meta-shaped E2E 2m11s, Deployment configuration dry run 3m17s, Growth OS build/smoke/browser gates, Detect changed services, Isolation guard, Protected paths untouched, Historical secret scan, Production dependency audit, Mobile backend contract.
+- Failed (pre-existing, non-required): Mobile — typecheck, lint, unit, audit (1m22s) and aggregate Mobile CI (4s) — `unreviewed advisory` errors for `domutils` advisories 1254456, 1254457, 1254458, 1254459, 1254460, 1254538 from the mobile dependency audit. This PR does not modify `EasyMod-mobile` or its lockfile; Mobile CI passed on PR #448 on 2026-12-23. No advisory was approved and no mobile dependency was changed here (out of scope; revoke via separate dependency-update work).
 
 ---
 

@@ -4,9 +4,9 @@
   "evidenceSource": "live",
   "label": "M03 five-permission mission 2026-12-24 repo-side gap closure (live verdict unchanged)",
   "declaredVerdict": "META_REVIEW_BLOCKED",
-  "checkedAt": "2026-12-24T08:30:00.000Z",
-  "expiresAt": "2026-12-31T08:30:00.000Z",
-  "testedSha": "9b3057704a7743d682eef04d49172c9e4bdbaab1",
+  "checkedAt": "2026-12-24T09:05:00.000Z",
+  "expiresAt": "2026-12-31T09:05:00.000Z",
+  "testedSha": "e4f6f1532104e5ed9af12c9e3fbc89557d03cbbc",
   "workstreamState": "PROVIDER_RESPONSE_WAITING",
   "engineeringClosure": {
     "pr": 448,
@@ -269,11 +269,11 @@
     "note": "Synthetic isolation preflight PASS and bounded verifier unit tests pass offline (2026-12-23); existing TestApp 4064125980563451 not provisioned or live-verified; no dedicated hosts/PG/Redis/workers/storage/credentials/test assets."
   },
   "ci": {
-    "requiredChecksPass": false,
+    "requiredChecksPass": true,
     "unresolvedFindings": 0,
     "noUiDiff": false,
-    "reviewedSha": "9b3057704a7743d682eef04d49172c9e4bdbaab1",
-    "note": "Local checks passed for changed areas (backend focused/integration suites, frontend focused tests/build, verify:claims, test discovery); full backend suite ran 553 suites with 3 failures initially (2 flaky/untracked-state reran green in isolation; 1 route-mock missing pagePosts fixed in 90f5e851 and reran 19/19 green); 1 frontend UnifiedInbox timing flake reran 76/76 green in isolation. GitHub CI run on PR head pending; required CI checks not yet claimed passed."
+    "reviewedSha": "e4f6f1532104e5ed9af12c9e3fbc89557d03cbbc",
+    "note": "PR #450 head e4f6f1532104e5ed9af12c9e3fbc89557d03cbbc: required checks PR Merge Gate pass (15s) and Security Scan pass (2s); Quality fast pass (6m30s, backend Jest + frontend build + Vitest), EasyModerator frontend Playwright mock-only pass (17m7s), Backend integration (PostgreSQL+Redis) pass (5m28s), Meta-shaped E2E pass, Deployment configuration dry run pass (3m17s), Growth OS build/smoke/browser E2E gates pass, Isolation guard, Protected paths untouched, Historical secret scan, Production dependency audit, Mobile backend contract pass. Mobile — typecheck, lint, unit, audit and aggregate Mobile CI failed only on pre-existing unreviewed npm advisories for domutils (advisory ids 1254456-1254460, 1254538); this PR does not touch EasyMod-mobile dependencies or lockfiles (Mobile CI passed on PR #448 the prior day). Local full backend run after fixes: 553 suites passed, 8133 tests passed, 2 skipped. Local frontend full suite: 2262 passed, 1 UnifiedInbox timing flake that passed 76/76 in isolation. noUiDiff=false because the Inbox adds the flag-gated Page post reference panel and frontend tests; existing flows unchanged."
   },
   "historicalRiskDispositions": {
     "O14_late_profile_overwrite": "FIXED",
@@ -338,7 +338,7 @@
   "repoGapClosure": {
     "branch": "feat/meta-review-gaps-20261224",
     "baselineInspected": "a4e10784",
-    "status": "BRANCH_READY_FOR_PR",
+    "status": "PR_OPEN",
     "merged": false,
     "deployed": false,
     "productionChanged": false,
@@ -420,6 +420,8 @@
       "command": "node EasyMod-backend/scripts/meta-review-readiness.js --bundle docs/meta-review-readiness-20261223/readiness.json --bundle-dir docs/meta-review-readiness-20261223",
       "verdict": "META_REVIEW_BLOCKED",
       "note": "Output recorded in 07-verification.md and PR description."
-    }
+    },
+    "pr": 450,
+    "prUrl": "https://github.com/mr3826/easymoderator/pull/450"
   }
 }
