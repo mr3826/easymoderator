@@ -23,6 +23,10 @@ The founder lifted the M03 suspension **only** for the bounded repo-side work it
 
 Guardrails unchanged: branch + PR only (no merge/deploy), no production flag/secret/Login Configuration/webhook/dashboard/visibility change, no App Review submission, no new Meta ticket, three baseline permissions and existing merchant connections preserved, no runtime `scope`, no secrets/PII printed/logged/committed, no mock/HTTP 200 reported as live verification. Meta-dependent steps remain **PROVIDER_RESPONSE_WAITING**; the overall verdict remains **META_REVIEW_BLOCKED**.
 
+### 2026-12-24 follow-up authorization (Main App review path)
+
+The founder's follow-up brief authorizes bounded repo-side work on PR #450: fix the Page post partial warning; move the unapproved privacy draft out of #450 into a separate draft PR (#451, new commit, must be approved/merged/deployed before submission); replace the TestApp review plan in `14-founder-handoff.md`, `16-reviewer-environment.md`, `05-reviewer-steps.md` and `06-recordings.md` with the **Main App production review path** (Main App `saas-easymod`/`2040799330176198`; webhook callback `https://api.easymod.tech/webhooks/meta` must not be redirected); reuse the existing `shop_pilot_features` per-shop rollout mechanism as the allowlist for both new Meta features (default false, enforced server-side); document that the allowlisted shop uses the new five-scope Main App Login Configuration `META_LOGIN_CONFIG_ID_PORTFOLIO` while existing shops keep the current `META_LOGIN_CONFIG_ID`; extend the GET-only API test script/runbook to confirm Main App identity, all five scopes and Test Page/Test Portfolio access with sanitized output; update the continuous screencast script and reviewer login instructions (EasyModerator test merchant login, password entered privately in the Meta form, no Facebook login credentials). Guardrails above still apply; no production flags/rows/secrets/webhook/dashboard/visibility change, no merge/deploy, no App Review submission, no live Meta call.
+
 ## Overall verdict
 
 **`META_REVIEW_BLOCKED`** — engineering fixes and readiness documentation are substantially improved, but Meta administrative, permission-eligibility, API-testing, reviewer-environment and production-activation readiness are not satisfied. The app must **not** be described as App Review-ready or production-ready for the five-permission target yet.
@@ -114,7 +118,7 @@ Full prioritized actions: `14-founder-handoff.md`.
 - `13-historical-review-kit-reconciliation.md` — Dec 10 vs current App Review and risk dispositions
 - `14-founder-handoff.md` — concise prioritized founder actions
 - `15-conditional-product-opportunity.md` — `pages_read_engagement` read-only Page post reference (built 2026-12-24, flag off)
-- `16-reviewer-environment.md` — isolated reviewer environment setup and synthetic seed instructions (prepared, not deployed)
+- `16-reviewer-environment.md` — Main App production review environment for the allowlisted test shop (replaces the isolated TestApp plan; prepared, not provisioned; guarded isolated seed remains non-production rehearsal only)
 - `17-exposure-scan.md` — tree and git-history exposure scan (file and line only; no history rewrite)
 
 ## Resume checkpoint

@@ -249,7 +249,13 @@
     "buildSha": "",
     "setupDoc": "16-reviewer-environment.md",
     "seedScript": "EasyMod-backend/scripts/seed-review-environment.js",
-    "note": "No isolated reviewer environment exists; setup steps and guarded synthetic seed are prepared and tested locally only. Production gates remain documented OFF and were not changed; effective runtime values not verified; no deployment or flag change was performed."
+    "note": "Main App production review path (allowlisted test shop) is documented in 16-reviewer-environment.md and replaces the earlier isolated TestApp plan; not provisioned. No reviewer environment exists, no production flags/allowlist rows changed, and the isolated seed is not used for production. Main App webhook https://api.easymod.tech/webhooks/meta must not be redirected.",
+    "reviewPath": "main_app_production_allowlisted_shop",
+    "mainAppId": "2040799330176198",
+    "webhookCallback": "https://api.easymod.tech/webhooks/meta",
+    "webhookCallbackUnchanged": true,
+    "allowlist": "shop_pilot_features.meta_portfolio_discovery/meta_page_post_reference (default false; server-enforced; env flags are global master switches)",
+    "isolatedReviewerBuildReplaced": true
   },
   "reviewerRehearsal": {
     "passed": false,
@@ -333,7 +339,23 @@
       "exposure scan of tree and git history (file/line only; no history rewrite)"
     ],
     "guardrails": "branch + PR only; no merge/deploy; no production flag/secret/Login Configuration/webhook/dashboard/visibility change; no App Review submission; no new Meta ticket; baseline permissions and existing merchant connections preserved; no runtime scope; no live claims from mocks or HTTP 200",
-    "metaDependentState": "PROVIDER_RESPONSE_WAITING"
+    "metaDependentState": "PROVIDER_RESPONSE_WAITING",
+    "followUp": {
+      "date": "2026-12-24",
+      "pr": 450,
+      "privacyDraftPr": 451,
+      "scope": [
+        "fix Page post partial warning (malformed rows only)",
+        "move privacy draft out of PR #450 into separate draft PR #451 with new commit; approval/merge/deploy required before submission",
+        "Main App production review path replacing TestApp plan; webhook api.easymod.tech must not be redirected",
+        "reuse shop_pilot_features per-shop allowlist for META_PORTFOLIO_DISCOVERY_ENABLED and META_PAGE_POST_REFERENCE_ENABLED; default off; server enforced",
+        "document five-scope Main App Login Configuration as META_LOGIN_CONFIG_ID_PORTFOLIO; existing shops keep current config",
+        "extend GET-only API test script/runbook for Main App identity, five scopes, Test Page/Test Portfolio access, sanitized output",
+        "one continuous screencast flow; reviewer EasyModerator login with password entered privately in Meta form; no Facebook login credentials",
+        "10-step human handoff in 14-founder-handoff.md"
+      ],
+      "guardrails": "no merge/deploy; no production flag/secret/Login Configuration/webhook/dashboard/visibility change; no Meta call; no App Review submission; no runtime scope; no git history rewrite; no secrets/PII/Facebook credentials committed/logged/printed"
+    }
   },
   "repoGapClosure": {
     "branch": "feat/meta-review-gaps-20261224",
@@ -347,7 +369,21 @@
       "tests": "EasyMod-backend/scripts/__tests__/meta-review-api-test.test.js",
       "dryRun": true,
       "liveExecuted": false,
-      "note": "GET-only; requires explicit META_GRAPH_API_VERSION and test asset IDs; debug_token first; appsecret_proof on every call; output only endpoint/status/sanitized error code/timestamp."
+      "note": "GET-only; requires explicit META_GRAPH_API_VERSION and operator-supplied test asset IDs; rejects non-Main-App META_REVIEW_APP_ID (TestApp rejected); debug_token first for user+Page tokens; user token must show all five scopes (granular grants scoped to Test Page); Page token requires pages_read_engagement; appsecret_proof on every call; output only endpoint template/status/sanitized error code/timestamp (no secrets/tokens/test asset IDs); --dry-run zero calls.",
+      "mainAppOnly": true,
+      "mainAppId": "2040799330176198",
+      "testAppRejected": true,
+      "requiredScopes": [
+        "pages_show_list",
+        "pages_messaging",
+        "pages_manage_metadata",
+        "pages_read_engagement",
+        "business_management"
+      ],
+      "accessChecks": [
+        "Test Portfolio GET node id match",
+        "Test Page GET node id match"
+      ]
     },
     "pagePostReference": {
       "flag": "META_PAGE_POST_REFERENCE_ENABLED",
@@ -369,7 +405,9 @@
         "PagePostReferencePanel.test.tsx"
       ],
       "storage": "none (fetched live per request; no model/migration/catalog write)",
-      "grantPath": "server-side Login Configuration (config_id) carries pages_read_engagement into the stored Page token via existing connectPage; no runtime scope; flag off by default so existing merchants are not forced to reconnect and missing grant degrades to localized permission-denied/reconnect state"
+      "grantPath": "server-side Login Configuration (config_id) carries pages_read_engagement into the stored Page token via existing connectPage; no runtime scope; env master switch META_PAGE_POST_REFERENCE_ENABLED AND per-shop allowlist flag meta_page_post_reference enforced server-side; unlisted shops see no panel/no reconnect prompt; missing grant degrades to localized permission-denied state",
+      "allowlistFlag": "shop_pilot_features.meta_page_post_reference",
+      "partialWarning": "only malformed provider rows set partial=true; truncation beyond 10 and posts with no text do not"
     },
     "portfolioFlowVerification": {
       "frontendTest": "EasyMod-frontend/src/app/components/channels/__tests__/PortfolioConnectionFlow.test.tsx",
@@ -384,9 +422,15 @@
     },
     "privacyPolicyDraft": {
       "file": "EasyMod-frontend/src/app/components/PrivacyPolicy.tsx",
+      "separatePr": 451,
+      "separatePrUrl": "https://github.com/mr3826/easymoderator/pull/451",
+      "separateBranch": "legal/privacy-policy-five-permissions-draft-20261224",
+      "separateCommit": "b718e4a0",
+      "inPr450": false,
+      "removedFromPr450Commit": "316807b9",
       "commitMarkedFounderLegalApproval": true,
       "published": false,
-      "note": "Separate commit; DRAFT marker in file; published policy still lists three permissions until approved and deployed."
+      "note": "Moved out of PR #450 in new commit 316807b9 (restores published three-permission text); draft PR #451 carries the same draft text in new commit b718e4a0 with DRAFT marker. Must be approved, merged and deployed before App Review submission."
     },
     "complianceTests": {
       "file": "EasyMod-backend/src/modules/integration/__tests__/meta-gdpr-security.test.js",
@@ -407,7 +451,9 @@
         "META_REVIEW_MERCHANT_PASSWORD required"
       ],
       "deployed": false,
-      "note": "Synthetic review merchant/products only; no Meta channel, no customer data, no auth bypass."
+      "note": "Production review shop must use synthetic data only via normal signup; isolated seed script is for non-production rehearsal only and must not be run against production; no Meta channel/customer data/auth bypass.",
+      "path": "Main App production allowlisted test shop (replaces isolated TestApp plan)",
+      "isolatedSeedForProduction": false
     },
     "exposureScan": {
       "doc": "17-exposure-scan.md",
@@ -422,6 +468,49 @@
       "note": "Output recorded in 07-verification.md and PR description."
     },
     "pr": 450,
-    "prUrl": "https://github.com/mr3826/easymoderator/pull/450"
+    "prUrl": "https://github.com/mr3826/easymoderator/pull/450",
+    "allowlist": {
+      "reusedMechanism": "shop_pilot_features (ADR-0009)",
+      "migration": "EasyMod-backend/src/database/migrations/20261224_001_meta_review_pilot_flags.js",
+      "columns": [
+        "meta_portfolio_discovery",
+        "meta_page_post_reference"
+      ],
+      "defaultOff": true,
+      "serverEnforced": true,
+      "effectiveGate": "env master switch AND per-shop flag",
+      "tests": [
+        "meta-portfolio-gates.test.js",
+        "meta-oauth.controller.test.js",
+        "meta-oauth.service.test.js",
+        "meta-oauth.service.portfolio.test.js",
+        "meta-page-posts.controller.test.js",
+        "pilot-features.service.test.js",
+        "AdminShopDetail.test.tsx",
+        "PortfolioConnectionFlow.test.tsx",
+        "PagePostReferencePanel.test.tsx"
+      ],
+      "note": "Unlisted shops receive the exact pre-feature response (portfolio unavailable reason null; page-posts 409 FEATURE_DISABLED) and are not asked to reconnect; failed flag lookups fail closed."
+    },
+    "mainAppReviewPath": {
+      "app": "saas-easymod",
+      "appId": "2040799330176198",
+      "rejectedApp": "4064125980563451",
+      "origin": "production https://app.easymod.tech / https://api.easymod.tech",
+      "webhookCallback": "https://api.easymod.tech/webhooks/meta (must not be redirected)",
+      "allowlistedLoginConfigEnv": "META_LOGIN_CONFIG_ID_PORTFOLIO",
+      "existingShopsConfigEnv": "META_LOGIN_CONFIG_ID",
+      "docs": [
+        "14-founder-handoff.md",
+        "16-reviewer-environment.md",
+        "05-reviewer-steps.md",
+        "06-recordings.md",
+        "04-submission-copy.md"
+      ],
+      "humanHandoffSteps": 10,
+      "reviewerLogin": "EasyModerator test merchant login; password entered privately in the Meta form; no Facebook login credentials",
+      "screencast": "one continuous flow: sign in -> real consent dialog -> Test Portfolio/Test Page -> send/reply test message -> View Page posts -> same posts on Facebook",
+      "recorded": false
+    }
   }
 }

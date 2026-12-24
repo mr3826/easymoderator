@@ -1,90 +1,74 @@
-# 16 — Isolated reviewer environment: setup steps and synthetic seed
+# 16 — Main App production review environment (allowlisted test shop)
 
-**Status (2026-12-24):** **PREPARED, NOT DEPLOYED, NOT RUN.** These are repository-side setup instructions for an authorized operator. No live host, credential, Meta setting or production flag was changed by the repo-side PR. Live readiness remains **NOT_VERIFIED** and `META_REVIEW_BLOCKED`.
+**Status:** prepared 2026-12-24; **not deployed, not provisioned, not verified live**. This document replaces the earlier isolated TestApp reviewer-environment plan. No production flag, secret, Login Configuration, webhook, Dashboard field or repo-visibility change was made by the implementing PR.
 
-**Boundary:** this environment is for the existing **TestApp** `saas-easymod - TestApp` (`4064125980563451`) only. Never point it at production hosts, credentials, PostgreSQL/Redis, storage, merchant records or customer conversations. The parent app (`2040799330176198`) is used only for the qualifying API-testing calls in founder handoff step 3, not for this reviewer stack.
+## 1. Why the Main App runs on production
 
-## 1. Prerequisites (owner: operator/founder)
+- **Main App identity:** `saas-easymod`, app ID `2040799330176198`. TestApp `4064125980563451` is **not** used for review testing or screencasts.
+- **Webhook constraint:** the Main App's Messenger webhook callback points to production `https://api.easymod.tech/webhooks/meta` and **must not be redirected or changed**. An isolated non-production origin could not receive Main App webhook events without redirecting the production callback, which is prohibited.
+- **Safer option selected:** run App Review testing on the production Main App, with **both new features limited to an allowlist of one production test shop ID**. Existing shops keep the existing Login Configuration and see no feature/UI/API change; they are not asked to reconnect. Test assets and the review merchant shop contain synthetic/test data only; no real customer conversations or unrelated Pages are used.
+- **No production change yet:** this is a plan; the founder/operator executes steps 5–8 of `14-founder-handoff.md` only after approvals and deployment authorization.
 
-- **Origins and routing** per `02-isolation.md`: dedicated non-production HTTPS web + API origins (for example `review-app.<isolated-domain>` and `review-api.<isolated-domain>` — do not use `app.easymod.tech` / `api.easymod.tech`), exact callback path `/channels/oauth-callback`, API webhook path `/webhooks/meta` → internal `/api/webhooks/meta` and GDPR paths `/webhooks/meta/data-deletion` and `/webhooks/meta/deauthorize`; `CORS_ORIGINS` and redirect allowlist exact; `COOKIE_DOMAIN` unset.
-- **Stores:** isolated PostgreSQL database (example name `easymod_review`, **never** `easymod_prod`, `easymod_production` or `easymod`); dedicated Redis with six distinct logical DBs (e.g. session 10, cache 11, rate limit 12, legacy 14, queue 13, SSE 15) or a dedicated instance; dedicated object storage and worker namespace.
-- **Secrets:** injected privately through the isolated secret store — `META_APP_ID`/`META_APP_SECRET` of the TestApp, `META_WEBHOOK_VERIFY_TOKEN`, `SESSION_SECRET`, `JWT_*`, database/Redis URLs, AI/embedding providers for the synthetic seed, and `META_REVIEW_MERCHANT_PASSWORD` (new random value; never in Git/chat/recordings). Do not reuse any credential from the September review PDF.
-- **Test assets (founder handoff step 2):** dedicated test Business Portfolio, one eligible test Page (tasks `MESSAGING` + `MANAGE`) and optionally a second owned Page without direct tasks; app-role test user with business/Page roles.
-- **Login Configurations (founder handoff step 4):** standard configuration ID in `META_LOGIN_CONFIG_ID`; a **distinct** portfolio configuration ID in `META_LOGIN_CONFIG_ID_PORTFOLIO` granting `pages_show_list`, `pages_messaging`, `pages_manage_metadata`, `pages_read_engagement`, `business_management`. Permissions come only from the server-side `config_id`; never add a runtime `scope` parameter.
-- **Graph version:** pin an explicit `META_GRAPH_API_VERSION` (proposed `v27.0` after verifying current Meta docs; production default remains unchanged).
+## 2. Production facts and invariants
 
-## 2. Reviewer environment variables
-
-Set these in the isolated deployment (and nowhere else):
-
-| Variable | Value for the reviewer environment |
+| Item | Value / rule |
 |---|---|
-| `NODE_ENV` | `production` (isolated deployment) or the stack's normal mode; never use production DB/Redis |
-| `META_APP_ID` / `META_APP_SECRET` | TestApp `4064125980563451` credentials (injected privately) |
-| `META_LOGIN_CONFIG_ID` | standard Login Configuration id |
-| `META_LOGIN_CONFIG_ID_PORTFOLIO` | distinct portfolio Login Configuration id |
-| `META_PORTFOLIO_DISCOVERY_ENABLED` | `true` |
-| `META_PAGE_POST_REFERENCE_ENABLED` | `true` **only** if the isolated flow must show the read-only Page posts panel for `pages_read_engagement` evidence; otherwise `false` |
-| `META_HISTORY_PREVIEW_ENABLED` | `false` |
-| `META_USER_PROFILE_ENABLED` | `false` |
-| `META_GRAPH_API_VERSION` | explicit pinned version, e.g. `v27.0` |
-| `DATABASE_URL` | isolated database named as `META_REVIEW_EXPECTED_DB_NAME` (e.g. `easymod_review`) |
-| `REDIS_*` | six distinct DBs as in `02-isolation.md` |
-| `COOKIE_DOMAIN` | unset (host-only cookies) |
+| Main App | `saas-easymod` (`2040799330176198`) |
+| Merchant app origin | Production `https://app.easymod.tech` (unchanged; do not use an isolated origin) |
+| API origin | Production `https://api.easymod.tech` (unchanged) |
+| Main App webhook callback | `https://api.easymod.tech/webhooks/meta` — **must not be redirected or changed** |
+| Data deletion / deauthorize URLs | Existing production routes `https://api.easymod.tech/webhooks/meta/data-deletion` and `/deauthorize` (unchanged; reject bad signatures per existing tests) |
+| OAuth redirect URI | Existing production redirect URI for the Main App (e.g. `https://app.easymod.tech/channels/oauth-callback`); unchanged |
+| Standard Login Configuration | Existing production `META_LOGIN_CONFIG_ID` (historically `1685388446490514`; not reverified; do not modify). Existing shops keep this configuration. |
+| Review (allowlisted) Login Configuration | New, distinct Main App Login Configuration with `pages_show_list`, `pages_messaging`, `pages_manage_metadata`, `pages_read_engagement`, `business_management`; server-side `META_LOGIN_CONFIG_ID_PORTFOLIO` only (no runtime `scope`). The allowlisted shop uses this config for its opt-in **Find Pages in a Business Portfolio** path. |
+| Production flags (off until step 8) | `META_PORTFOLIO_DISCOVERY_ENABLED=false` and `META_PAGE_POST_REFERENCE_ENABLED=false` in the repo defaults; operator sets both to `true` as master switches only when enabling the review shop. `META_HISTORY_PREVIEW_ENABLED=false`, `META_USER_PROFILE_ENABLED=false`, no `META_DEBUG_WEBHOOKS`. |
+| Graph version | Explicit `META_GRAPH_API_VERSION` (e.g. `v27.0`; pin after checking current Meta docs). Never rely on the provider default. |
+| Database / Redis | Existing production PostgreSQL/Redis; no production data copy or parallel production schema. `20261224_001_meta_review_pilot_flags` is additive and default-off. |
+| Review shop allowlist | `shop_pilot_features.meta_portfolio_discovery=true` and `meta_page_post_reference=true` for the review shop only; all other shops/rows default false. |
 
-Production remains unchanged: `META_PORTFOLIO_DISCOVERY_ENABLED=false`, `META_PAGE_POST_REFERENCE_ENABLED=false`, `META_HISTORY_PREVIEW_ENABLED=false`, production portfolio config id empty (documented defaults; effective production values are operator-owned).
+## 3. Per-shop allowlist (reuses ADR-0009 `shop_pilot_features`)
 
-## 3. Deploy and migrate (owner: operator)
+The existing platform-controlled per-shop rollout table (`shop_pilot_features`) is reused; no new rollout mechanism was invented.
 
-1. After the review PR is merged, build images from that merge SHA (or the reviewed head if the operator's pipeline supports it) — record the build SHA.
-2. Deploy the isolated stack (containers or a dedicated namespace) with the variables above; terminate TLS on the isolated hosts.
-3. Run the backend migrations against the isolated database only: `npm run migrate --workspace=easymod-backend` (or the deployment's migration entrypoint).
-4. Verify `GET <review-api-origin>/api/version` returns 200 and `GET <review-web-origin>/channels/oauth-callback` is reachable; confirm `/webhooks/meta` rejects an invalid verify token and an unsigned POST.
+- Migration `EasyMod-backend/src/database/migrations/20261224_001_meta_review_pilot_flags.js` adds two additive `BOOLEAN NOT NULL DEFAULT FALSE` columns:
+  - `meta_portfolio_discovery`
+  - `meta_page_post_reference`
+- Default/missing row = **off**. The two env flags remain global **master switches**. Effective availability is:
+  - portfolio: env `META_PORTFOLIO_DISCOVERY_ENABLED` **AND** shop flag `meta_portfolio_discovery` **AND** valid distinct `META_LOGIN_CONFIG_ID_PORTFOLIO`; otherwise `{ available: false, reason: null }` (the exact pre-feature response).
+  - Page post reference: env `META_PAGE_POST_REFERENCE_ENABLED` **AND** shop flag `meta_page_post_reference`; otherwise `409 FEATURE_DISABLED` for that shop.
+- Enforcement is **server-side** in `meta-portfolio-discovery.service.js`, `meta-oauth.controller.js`, `meta-oauth.service.js` (initiate + callback re-check) and `meta-channel.controller.js`. Frontend controls are UX only and are hidden when the shop-scoped capability is false.
+- An unlisted shop receives `portfolioDiscoveryEnabled: false, portfolioReason: null, pagePostReferenceEnabled: false` from `GET /api/channels/meta/oauth/capabilities`: its screen, endpoints and reconnect state are unchanged; it is not asked to reconnect.
+- Operator sets flags through the audited SUPER_ADMIN surface: Admin UI (Founder pilot approval gates) or `PATCH /api/admin/shops/:shopId/pilot-features` with `{ "meta_portfolio_discovery": true, "meta_page_post_reference": true }`. `POST /api/admin/pilot-features/disable-all` flips every pilot flag off as a global kill switch (do not use casually if other approved pilots depend on it).
+- Rollback: set both fields false for the review shop (or restore the previous row state), then optionally set the two env master switches false. Existing merchant rows are never touched.
+- Do **not** run `EasyMod-backend/scripts/seed-review-environment.js` against production. That guarded script is for isolated non-production rehearsal only and intentionally refuses production-looking database names. Create the production review merchant/shop through the normal signup/shop setup flow with synthetic/test products and no real customers; never add an auth bypass or hardcoded login.
 
-## 4. Synthetic seed (no production data, no auth bypass)
+## 4. Provisioning sequence (operator; after the approvals in `14-founder-handoff.md`)
 
-The seed reuses the deterministic `runMetaReviewMerchantSeed` fixture with explicit isolation guards in `EasyMod-backend/scripts/seed-review-environment.js`:
+1. **Confirm Main App/admin prerequisites:** Main App `saas-easymod` is Live; Tester added to the Main App; Tester has full control of Test Page; Test Portfolio exists with Tester as admin and owns Test Page; Test Page has a few text posts; second role account ready for test messages. Do not change the Main App webhook URL or redirect it.
+2. **Create the Login Configuration:** create a new Main App Login Configuration containing the five review permissions; store its ID privately as `META_LOGIN_CONFIG_ID_PORTFOLIO`. Keep the existing `META_LOGIN_CONFIG_ID` configuration unchanged for existing shops. Re-check redirect URI matches production. No runtime `scope` anywhere.
+3. **Create the production review merchant/shop:** dedicated shop + EasyModerator test merchant login with synthetic data only (no real customer conversations/products); record the shop ID and merchant email in the private store. Choose a unique password; enter it only privately (never repo/PR/chat/screenshots).
+4. **Deploy the approved build:** merge only the approved PRs, then run the normal manual production deployment gates (`workflow_dispatch` with the approved `DEPLOY-<sha>`/environment approval) for the merged SHA that includes the allowlist migration and Meta changes. Run migrations; verify health/version. **Do not** auto-deploy or redirect webhooks.
+5. **Set server-side configuration:** production secret values for Main App app id/secret, existing `META_LOGIN_CONFIG_ID`, new `META_LOGIN_CONFIG_ID_PORTFOLIO`, explicit `META_GRAPH_API_VERSION`; set `META_HISTORY_PREVIEW_ENABLED=false`, `META_USER_PROFILE_ENABLED=false`; keep webhook callback URLs unchanged.
+6. **Enable master switches + per-shop allowlist only for the review shop:** set `META_PORTFOLIO_DISCOVERY_ENABLED=true` and `META_PAGE_POST_REFERENCE_ENABLED=true`; set `meta_portfolio_discovery=true` and `meta_page_post_reference=true` only on the review shop's `shop_pilot_features` row. Do not enable any other shop. Keep `meta_portfolio_discovery`/`meta_page_post_reference` absent/false everywhere else.
+7. **Verify isolation before recording:** with the review merchant session, `GET /api/channels/meta/oauth/capabilities` returns `portfolioDiscoveryEnabled: true`, `portfolioReason: null`, `pagePostReferenceEnabled: true`; with a control non-allowlisted shop (or a second test shop left off the allowlist), the same endpoint returns those fields false/null and the channel connection screen shows no portfolio control and no reconnect prompt. Confirm existing channels/shops do not require reconnect. Rehearse `05-reviewer-steps.md` in a clean browser session.
+8. **Set reviewer instructions:** in the Meta Dashboard private form, use the EasyModerator test merchant login email and enter its password privately in the form; provide **no** Facebook login credentials and no founder credentials. Instruction wording is prepared in `04-submission-copy.md` / `05-reviewer-steps.md`.
+9. **Record:** follow `06-recordings.md` one continuous flow; no tokens, real customer data, unrelated Pages or IDs on screen.
+10. **Cleanup/expiry:** after submission/decision, disable the review shop's two pilot flags (audited), remove the temporary reviewer access if no longer needed, and record owner/rollback. Optionally set the env master switches false if the feature is not approved for production; leave the production webhook/redirect unchanged.
 
-- Refuses to run unless `META_REVIEW_ENVIRONMENT=isolated`;
-- Requires `META_REVIEW_SEED_CONFIRMATION=ISOLATED-REVIEW-SEED`;
-- Requires `META_REVIEW_EXPECTED_DB_NAME` (rejects `easymod_prod`, `easymod_production`, `easymod`) and verifies `SELECT current_database()` matches it before seeding;
-- Requires `META_REVIEW_MERCHANT_PASSWORD` (no default; never printed).
+## 5. Reviewer login and access rules
 
-Run inside the isolated backend container/namespace (with the isolated env loaded) from the repo root:
+- Provide an **EasyModerator test merchant login** for the allowlisted production review shop: merchant email in the Meta review instructions; password entered privately in the Meta form. Never put the password in the repository, PR, chat, screenshots or recordings.
+- **Never provide Facebook login credentials.** The Tester/Test Page/Test Portfolio setup (steps 1–4 of `14-founder-handoff.md`) and the Tester/second role account are used by the founder/operator to prepare and record the continuous flow; reviewers use their own Meta access plus the EasyModerator test merchant login. Do not include founder credentials or tokens.
+- The review merchant shop shows only synthetic/test data and the Test Page; no other merchants' conversations, Pages or products are visible.
 
-```bash
-META_REVIEW_ENVIRONMENT=isolated \
-META_REVIEW_SEED_CONFIRMATION=ISOLATED-REVIEW-SEED \
-META_REVIEW_EXPECTED_DB_NAME=easymod_review \
-META_REVIEW_MERCHANT_PASSWORD='<private value from secret store>' \
-node EasyMod-backend/scripts/seed-review-environment.js
-```
+## 6. Evidence to capture
 
-What it creates (synthetic only): one review merchant account (synthetic email, password hashed with the normal bcrypt flow), one tenant/business, one shop with deterministic settings, an active subscription fixture, and five deterministic application-owned products with generated images, indexed for mock AI grounding. It creates **no** Meta channel, **no** Meta tokens, **no** customer conversations, **no** external customer data and **no** auth bypass or special login route. Sign in through the normal browser login with the seeded email and the private password.
+- Deployment receipt (SHA, timestamp, approval actor) and migration applied.
+- Redacted flags/presence booleans (`META_PORTFOLIO_DISCOVERY_ENABLED`, `META_PAGE_POST_REFERENCE_ENABLED`, `META_LOGIN_CONFIG_ID_PORTFOLIO` present, existing config unchanged, webhook URL unchanged).
+- Allowlist row for review shop only (shop ID in private store; admin audit entry); default-off confirmation for control shop.
+- Capabilities responses for review shop (true) and control shop (false/null, no reconnect) with timestamp; admin UI/API audit log.
+- Rehearsal record in `05-reviewer-steps.md`; screencast hashes/durations; cleanup owner/expiry.
 
-Expected output:
+## 7. Blockers still open (do not report ready)
 
-```
-REVIEW_ENV_SEED=PASS
-REVIEW_ENV_DATABASE=easymod_review
-ACCOUNT_CREATED=YES|RECONCILED
-BUSINESS_CREATED=YES|RECONCILED
-PRODUCT_COUNT=5
-META_PAGE_CONNECTED=NO
-META_DATA_SEEDED=NO
-AUTH_BYPASS=NO
-```
-
-Seed failure guard examples: wrong `META_REVIEW_ENVIRONMENT`, wrong confirmation, missing password or a production database name exits non-zero before any database write; a different current database name fails with `REVIEW_SEED_DB_MISMATCH`.
-
-## 5. Capability and flow verification (before recording)
-
-1. Sign in as the synthetic review merchant in a clean browser profile at the isolated web origin.
-2. Confirm `GET <review-api-origin>/api/channels/meta/oauth/capabilities` returns `portfolioDiscoveryEnabled: true`, `portfolioReason: null`, and the intended `pagePostReferenceEnabled` boolean.
-3. Confirm the ordinary connection screen shows the standard three-permission flow and the opt-in **“Find Pages in a Business Portfolio”** control (server gate on).
-4. Rehearse `05-reviewer-steps.md` sections A, B (granted, denied, partial, no-business), and D (if the posts flag is on), then record per `06-recordings.md`. Never record tokens, app secrets, reviewer passwords, raw Login Configuration IDs or customer data.
-5. Fill the rehearsal record in `05-reviewer-steps.md`; keep the environment and test assets alive through the review window with a named cleanup/expiry owner.
-
-## 6. Teardown / cleanup (owner: operator, before expiry)
-
-- Stop the isolated stack; delete its volumes/database/Redis/storage; remove test webhook subscriptions on the test Page/TestApp; revoke TestApp tokens issued for the review; retain only sanitized evidence records in the approved private store; never touch production resources or existing merchant connections.
+This environment is not provisioned or live-verified. App Review submission remains blocked by the pre-existing Meta ticket/eligibility issues in `00-decision.md`; production flags remain off; the privacy draft PR #451 must be approved/merged/deployed before submission; API calls remain uncredited/not executed; no screencast exists yet; no production review shop/allowlist entry exists yet.
