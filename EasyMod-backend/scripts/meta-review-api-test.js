@@ -179,6 +179,11 @@ async function run(options = {}) {
                 timeout: REQUEST_TIMEOUT_MS,
             });
             const status = Number.isInteger(Number(response?.status)) ? Number(response.status) : 200;
+            if (response?.data?.error) {
+                const code = sanitizedErrorCode({ response });
+                write(endpoint, status, code);
+                return { ok: false, code };
+            }
             const data = response?.data?.data;
             if (!data || typeof data !== 'object') {
                 write(endpoint, status, 'DEBUG_TOKEN_MALFORMED');
@@ -225,8 +230,15 @@ async function run(options = {}) {
             });
             const status = Number.isInteger(Number(response?.status)) ? Number(response.status) : 200;
             const okStatus = status >= 200 && status < 300;
-            write(endpoint, status, okStatus ? null : `HTTP_${status}`);
-            if (!okStatus) return false;
+            if (!okStatus) {
+                write(endpoint, status, `HTTP_${status}`);
+                return false;
+            }
+            if (response?.data?.error) {
+                write(endpoint, status, sanitizedErrorCode({ response }));
+                return false;
+            }
+            write(endpoint, status, null);
             return true;
         } catch (err) {
             write(endpoint, statusFrom(err), sanitizedErrorCode(err));

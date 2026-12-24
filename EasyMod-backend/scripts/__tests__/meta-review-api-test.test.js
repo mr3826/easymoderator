@@ -277,6 +277,18 @@ describe('meta-review-api-test script', () => {
         expect(sanitizedErrorCode(new Error('boom'))).toBe('REQUEST_FAILED');
     });
 
+    test('treats a 2xx response carrying a Graph error object as a failure with a sanitized code', async () => {
+        const { lines, log } = collect();
+        const get = async (url) => {
+            if (url.endsWith('/debug_token')) return debugResponse();
+            return { status: 200, data: { error: { code: 10, message: 'token secret-value' } } };
+        };
+        const code = await run({ argv: [], env: BASE_ENV, log, get });
+        expect(code).toBe(1);
+        expect(lines.filter((row) => row.errorCode === 'META_10')).toHaveLength(3);
+        expect(JSON.stringify(lines)).not.toContain('secret-value');
+    });
+
     test('granular_scopes can satisfy the page-scoped permission check for the test Page only', () => {
         const data = {
             scopes: ['business_management'],
