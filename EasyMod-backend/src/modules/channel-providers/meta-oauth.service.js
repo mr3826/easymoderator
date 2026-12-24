@@ -176,10 +176,10 @@ function mergePortfolioPages(basePages, portfolioAssets) {
  * preserved (FU-MD-02). The raw user token stays inside this call chain —
  * never stored, never logged, never returned.
  */
-async function runPortfolioDiscovery({ provider, userToken, pages, pageCredentials, diagnostics }) {
+async function runPortfolioDiscovery({ provider, userToken, pages, pageCredentials, diagnostics, shopId }) {
     const failClosed = (status, reason) => ({ portfolios: [], discovery: { status, reason }, pages });
     try {
-        const availability = isPortfolioDiscoveryAvailable();
+        const availability = await isPortfolioDiscoveryAvailable(shopId);
         if (!availability.available) {
             // Gate OFF or config missing/invalid/identical at callback time:
             // zero discovery calls, sanitized UNAVAILABLE record (§5.2).
@@ -294,7 +294,7 @@ async function initiateOAuth(userId, shopId, platform, reconnectTarget = null, r
         : 'ordinary';
     let loginConfigId;
     if (effectiveConnectionPath === 'portfolio') {
-        const availability = isPortfolioDiscoveryAvailable();
+        const availability = await isPortfolioDiscoveryAvailable(shopId);
         if (!availability.available) {
             throw availability.reason === 'PORTFOLIO_CONFIG_UNAVAILABLE'
                 ? new AppError(
@@ -419,7 +419,7 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
         let portfolioDiscovery = null;
         if (stored.connectionPath === 'portfolio') {
             const portfolioOutcome = await runPortfolioDiscovery({
-                provider, userToken, pages, pageCredentials, diagnostics,
+                provider, userToken, pages, pageCredentials, diagnostics, shopId,
             });
             portfolios = portfolioOutcome.portfolios;
             portfolioDiscovery = portfolioOutcome.discovery;

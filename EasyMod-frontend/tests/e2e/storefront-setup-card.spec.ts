@@ -312,7 +312,7 @@ test('S08 error: 403 renders unavailable + retry, never the create affordance', 
     // Retry re-issues the read (the failed result is not cached as a fact).
     await page.getByRole('button', { name: 'Retry' }).click();
     await expect(page.getByTestId('storefront-setup-card')).toHaveAttribute('data-state', 'error');
-    expect(state.manageReads).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => state.manageReads, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
     expect(state.manageWrites).toEqual([]);
     expect(state.unexpected).toEqual([]);
 });

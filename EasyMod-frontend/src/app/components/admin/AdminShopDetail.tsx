@@ -271,6 +271,36 @@ export default function AdminShopDetail() {
                       )}
                     </span>
                   </label>
+                  <label className="inline-flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={pilot.meta_portfolio_discovery}
+                      disabled={!canMutate}
+                      onChange={(e) => act(
+                        () => adminApi.setPilotFeatures(shopId, { meta_portfolio_discovery: e.target.checked }).then(setPilot),
+                        t('admin.shopDetail.pilot.metaPortfolioDiscovery'),
+                      )}
+                    />
+                    <span>
+                      <span className="block font-medium">{t('admin.shopDetail.pilot.metaPortfolioDiscovery')}</span>
+                      <span className="block text-xs text-gray-500">{t('admin.shopDetail.pilot.metaPortfolioDiscoveryHelp')}</span>
+                    </span>
+                  </label>
+                  <label className="inline-flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={pilot.meta_page_post_reference}
+                      disabled={!canMutate}
+                      onChange={(e) => act(
+                        () => adminApi.setPilotFeatures(shopId, { meta_page_post_reference: e.target.checked }).then(setPilot),
+                        t('admin.shopDetail.pilot.metaPagePostReference'),
+                      )}
+                    />
+                    <span>
+                      <span className="block font-medium">{t('admin.shopDetail.pilot.metaPagePostReference')}</span>
+                      <span className="block text-xs text-gray-500">{t('admin.shopDetail.pilot.metaPagePostReferenceHelp')}</span>
+                    </span>
+                  </label>
                 </div>
               </fieldset>
             </>

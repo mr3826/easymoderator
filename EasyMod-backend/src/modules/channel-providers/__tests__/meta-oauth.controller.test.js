@@ -22,6 +22,7 @@ jest.mock('src/modules/channel-providers/meta-oauth.service', () => ({
 jest.mock('src/modules/channel-providers/meta-portfolio-discovery.service', () => ({
     isPortfolioDiscoveryAvailable: jest.fn(),
     isHistoryPreviewGateEnabled: jest.fn(),
+    isPagePostReferenceAvailable: jest.fn(),
 }));
 
 const oauthService = require('src/modules/channel-providers/meta-oauth.service');
@@ -40,23 +41,27 @@ beforeEach(() => jest.clearAllMocks());
 
 describe('meta-oauth.controller', () => {
     describe('capabilities', () => {
-        test('returns effective flags and never exposes the raw portfolio configuration', async () => {
-            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockReturnValue({
+        test('returns shop-scoped effective flags and never exposes the raw portfolio configuration', async () => {
+            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockResolvedValue({
                 available: false,
                 reason: 'PORTFOLIO_CONFIG_UNAVAILABLE',
             });
             portfolioDiscovery.isHistoryPreviewGateEnabled.mockReturnValue(true);
+            portfolioDiscovery.isPagePostReferenceAvailable.mockResolvedValue(true);
             const res = mkRes();
             const next = jest.fn();
 
-            await controller.capabilities({}, res, next);
+            await controller.capabilities({ user: { shopId: 'shop-allow' } }, res, next);
 
+            expect(portfolioDiscovery.isPortfolioDiscoveryAvailable).toHaveBeenCalledWith('shop-allow');
+            expect(portfolioDiscovery.isPagePostReferenceAvailable).toHaveBeenCalledWith('shop-allow');
             expect(res.json).toHaveBeenCalledWith({
                 success: true,
                 data: {
                     portfolioDiscoveryEnabled: false,
                     portfolioReason: 'PORTFOLIO_CONFIG_UNAVAILABLE',
                     historyPreviewEnabled: true,
+                    pagePostReferenceEnabled: true,
                 },
             });
             expect(JSON.stringify(res.json.mock.calls[0][0])).not.toContain('654321');
@@ -64,29 +69,34 @@ describe('meta-oauth.controller', () => {
         });
 
         test('returns null portfolioReason when the portfolio gate is off', async () => {
-            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockReturnValue({ available: false, reason: null });
+            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockResolvedValue({ available: false, reason: null });
             portfolioDiscovery.isHistoryPreviewGateEnabled.mockReturnValue(false);
+            portfolioDiscovery.isPagePostReferenceAvailable.mockResolvedValue(false);
             const res = mkRes();
 
-            await controller.capabilities({}, res, jest.fn());
+            await controller.capabilities({ user: { shopId: 'shop-other' } }, res, jest.fn());
 
+            expect(portfolioDiscovery.isPortfolioDiscoveryAvailable).toHaveBeenCalledWith('shop-other');
+            expect(portfolioDiscovery.isPagePostReferenceAvailable).toHaveBeenCalledWith('shop-other');
             expect(res.json).toHaveBeenCalledWith({
                 success: true,
                 data: {
                     portfolioDiscoveryEnabled: false,
                     portfolioReason: null,
                     historyPreviewEnabled: false,
+                    pagePostReferenceEnabled: false,
                 },
             });
         });
 
         test('forwards unexpected configuration failures to next()', async () => {
             const err = new Error('configuration unavailable');
-            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockImplementation(() => { throw err; });
+            portfolioDiscovery.isPortfolioDiscoveryAvailable.mockRejectedValue(err);
+            portfolioDiscovery.isPagePostReferenceAvailable.mockResolvedValue(false);
             const res = mkRes();
             const next = jest.fn();
 
-            await controller.capabilities({}, res, next);
+            await controller.capabilities({ user: { shopId: 'shop-1' } }, res, next);
 
             expect(next).toHaveBeenCalledWith(err);
             expect(res.json).not.toHaveBeenCalled();

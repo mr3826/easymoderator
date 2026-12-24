@@ -50,6 +50,7 @@ jest.mock('../meta-channel.controller', () => ({
     updatePurposeLabel: jest.fn(),
     consentSummary: jest.fn(),
     historyPreview: jest.fn(),
+    pagePosts: jest.fn(),
 }));
 
 const metaChannelRoutes = require('../meta-channel.routes');

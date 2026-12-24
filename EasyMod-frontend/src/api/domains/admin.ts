@@ -64,7 +64,8 @@ export const adminApi = {
   // Pilot intelligence rollout (Customer 360 / Order Confidence). SUPER_ADMIN writes.
   getPilotFeatures: (id: string) => get<AdminPilotFeatures>(`/api/admin/shops/${id}/pilot-features`),
   setPilotFeatures: (id: string, body: Partial<Pick<AdminPilotFeatures,
-    'customer_intelligence' | 'order_confidence_mode' | 'ads_studio' | 'storefront' | 'ai_reply_shadow_meter'>>) =>
+    'customer_intelligence' | 'order_confidence_mode' | 'ads_studio' | 'storefront' | 'ai_reply_shadow_meter'
+    | 'meta_portfolio_discovery' | 'meta_page_post_reference'>>) =>
     patch<AdminPilotFeatures>(`/api/admin/shops/${id}/pilot-features`, body),
 };
 
@@ -75,6 +76,8 @@ export type AdminPilotFeatures = {
   storefront: boolean;
   ai_reply_shadow_meter: boolean;
   ai_reply_shadow_meter_enabled_at: string | null;
+  meta_portfolio_discovery: boolean;
+  meta_page_post_reference: boolean;
   order_confidence_mode: 'off' | 'shadow' | 'enforce';
   order_confidence_config: { high_value_cod_threshold: number; address_min_length: number };
   updated_by: string | null;

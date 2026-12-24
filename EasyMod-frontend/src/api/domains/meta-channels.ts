@@ -111,6 +111,7 @@ export interface MetaCapabilities {
   portfolioDiscoveryEnabled: boolean;
   portfolioReason: 'PORTFOLIO_CONFIG_UNAVAILABLE' | null;
   historyPreviewEnabled: boolean;
+  pagePostReferenceEnabled: boolean;
 }
 
 export interface MetaHistoryPreviewMessage {
@@ -132,6 +133,19 @@ export interface MetaHistoryPreview {
   threads: MetaHistoryPreviewThread[];
   partial: boolean;
   reason: 'HISTORY_PREVIEW_PARTIAL' | null;
+}
+
+/** Read-only reference of the connected Page's recent published posts. */
+export interface MetaPagePost {
+  postKey: string;
+  message: string;
+  createdTime: string | null;
+}
+
+export interface MetaPagePostReference {
+  posts: MetaPagePost[];
+  partial: boolean;
+  reason: 'PAGE_POSTS_PARTIAL' | null;
 }
 
 /**
@@ -233,6 +247,13 @@ export async function getMetaCapabilities(): Promise<MetaCapabilities> {
 export async function getMetaHistoryPreview(channelId: string): Promise<MetaHistoryPreview> {
   const res: AxiosResponse<ApiResponse<MetaHistoryPreview>> = await httpClient.get(
     `${BASE}/${encodeURIComponent(channelId)}/history-preview`,
+  );
+  return res.data.data;
+}
+
+export async function getMetaPagePosts(channelId: string): Promise<MetaPagePostReference> {
+  const res: AxiosResponse<ApiResponse<MetaPagePostReference>> = await httpClient.get(
+    `${BASE}/${encodeURIComponent(channelId)}/page-posts`,
   );
   return res.data.data;
 }

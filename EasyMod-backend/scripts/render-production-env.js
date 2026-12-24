@@ -225,6 +225,7 @@ function buildRenderedEnv(source = process.env) {
         // the portfolio path fail-closed at runtime (never at boot).
         META_PORTFOLIO_DISCOVERY_ENABLED: source.META_PORTFOLIO_DISCOVERY_ENABLED || 'false',
         META_HISTORY_PREVIEW_ENABLED: source.META_HISTORY_PREVIEW_ENABLED || 'false',
+        META_PAGE_POST_REFERENCE_ENABLED: source.META_PAGE_POST_REFERENCE_ENABLED || 'false',
         META_LOGIN_CONFIG_ID_PORTFOLIO: source.META_LOGIN_CONFIG_ID_PORTFOLIO || '',
         ...bkashSection,
         ...telegramSection,

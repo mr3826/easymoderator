@@ -32,6 +32,8 @@ const OFF = Object.freeze({
     storefront: false,
     aiReplyShadowMeter: false,
     aiReplyShadowMeterEnabledAt: null,
+    metaPortfolioDiscovery: false,
+    metaPagePostReference: false,
 });
 
 const getModel = () => {
@@ -70,6 +72,8 @@ function toFeatures(row) {
         aiReplyShadowMeterEnabledAt: row.ai_reply_shadow_meter_enabled_at
             ? new Date(row.ai_reply_shadow_meter_enabled_at).toISOString()
             : null,
+        metaPortfolioDiscovery: row.meta_portfolio_discovery === true,
+        metaPagePostReference: row.meta_page_post_reference === true,
     };
 }
 
@@ -134,6 +138,8 @@ function serialize(row, shopId) {
         storefront: features.storefront,
         ai_reply_shadow_meter: features.aiReplyShadowMeter,
         ai_reply_shadow_meter_enabled_at: features.aiReplyShadowMeterEnabledAt,
+        meta_portfolio_discovery: features.metaPortfolioDiscovery,
+        meta_page_post_reference: features.metaPagePostReference,
         updated_by: row?.updated_by || null,
         updated_at: row?.updated_at || null,
     };
@@ -185,6 +191,12 @@ async function setPilotFeatures(shopId, updates, actorUserId, { transaction = nu
         ai_reply_shadow_meter: typeof updates.ai_reply_shadow_meter === 'boolean'
             ? updates.ai_reply_shadow_meter
             : previous.ai_reply_shadow_meter,
+        meta_portfolio_discovery: typeof updates.meta_portfolio_discovery === 'boolean'
+            ? updates.meta_portfolio_discovery
+            : previous.meta_portfolio_discovery,
+        meta_page_post_reference: typeof updates.meta_page_post_reference === 'boolean'
+            ? updates.meta_page_post_reference
+            : previous.meta_page_post_reference,
         ai_reply_shadow_meter_enabled_at: false,
         updated_by: actorUserId || null,
     };
@@ -221,6 +233,8 @@ async function disableAll(actorUserId, { transaction = null } = {}) {
             storefront: false,
             ai_reply_shadow_meter: false,
             ai_reply_shadow_meter_enabled_at: null,
+            meta_portfolio_discovery: false,
+            meta_page_post_reference: false,
             updated_by: actorUserId || null,
         },
         { where: {}, ...(transaction ? { transaction } : {}) },
@@ -240,6 +254,8 @@ module.exports = {
     isAdsStudioEnabled: async (shopId) => (await getPilotFeatures(shopId)).adsStudio,
     isStorefrontEnabled: async (shopId) => (await getPilotFeatures(shopId)).storefront,
     isAiReplyShadowMeterEnabled: async (shopId) => (await getPilotFeatures(shopId)).aiReplyShadowMeter,
+    isMetaPortfolioDiscoveryEnabled: async (shopId) => (await getPilotFeatures(shopId)).metaPortfolioDiscovery,
+    isMetaPagePostReferenceEnabled: async (shopId) => (await getPilotFeatures(shopId)).metaPagePostReference,
     getForAdmin,
     setPilotFeatures,
     disableAll,

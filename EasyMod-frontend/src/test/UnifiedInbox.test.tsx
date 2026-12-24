@@ -632,7 +632,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     render(<UnifiedInbox />)
 
     const needsTab = await screen.findByRole('button', { name: /Needs your reply/i })
-    expect(needsTab).toHaveTextContent('1')
+    await waitFor(() => expect(needsTab).toHaveTextContent('1'))
     fireEvent.click(needsTab)
     // The tab switch re-filters asynchronously; assert after the flush so the
     // suite is deterministic under full-parallel CPU load (was a sync read).
