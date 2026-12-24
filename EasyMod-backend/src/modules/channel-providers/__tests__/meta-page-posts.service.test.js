@@ -146,7 +146,7 @@ describe('meta-page-posts.service', () => {
         expect(result.reason).toBeNull();
     });
 
-    test('marks the list partial only for malformed provider rows, including no-text rows beyond the cap', async () => {
+    test('marks the list partial only for malformed provider rows', async () => {
         mockGetProvider.mockReturnValue({
             listPagePosts: jest.fn().mockResolvedValue({
                 posts: [
