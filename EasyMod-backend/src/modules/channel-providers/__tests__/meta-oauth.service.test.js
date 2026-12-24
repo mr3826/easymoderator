@@ -58,6 +58,14 @@ jest.mock('../../../utils/database/database-setup', () => ({
     },
 }));
 
+const mockGetPilotFeatures = jest.fn().mockResolvedValue({
+    metaPortfolioDiscovery: true,
+    metaPagePostReference: true,
+});
+jest.mock('../../pilot-features/pilot-features.service', () => ({
+    getPilotFeatures: (...args) => mockGetPilotFeatures(...args),
+}));
+
 const mockUpsertFromOAuth = jest.fn();
 const mockUpdateStatus = jest.fn().mockResolvedValue({});
 const mockConfirmWebhookActive = jest.fn();
@@ -1051,6 +1059,10 @@ describe('initiateOAuth connectionPath (M02 §5.1 — intentional consent)', () 
         config.metaLoginConfigIdPortfolio = PORTFOLIO_CONFIG_ID;
         config.metaPortfolioDiscoveryEnabled = false;
         config.metaOAuthRedirectUri = REDIRECT;
+        mockGetPilotFeatures.mockResolvedValue({
+            metaPortfolioDiscovery: true,
+            metaPagePostReference: true,
+        });
     });
 
     afterEach(() => {
@@ -1155,6 +1167,7 @@ describe('initiateOAuth connectionPath (M02 §5.1 — intentional consent)', () 
 
         const { state } = await oauthService.initiateOAuth('user-1', 'shop-1', 'facebook', null, null, 'portfolio');
 
+        expect(mockGetPilotFeatures).toHaveBeenCalledWith('shop-1');
         expect(mockBuildAuthUrl).toHaveBeenCalledTimes(1);
         expect(mockBuildAuthUrl).toHaveBeenCalledWith(expect.objectContaining({
             configId: PORTFOLIO_CONFIG_ID,
@@ -1172,6 +1185,25 @@ describe('initiateOAuth connectionPath (M02 §5.1 — intentional consent)', () 
             redirectUri: REDIRECT,
             reconnectChannelId: null,
             reconnectAssetId: null,
+        }));
+    });
+
+    test('portfolio initiate fails closed for a shop outside the allowlist while an allowlisted shop gets the flow', async () => {
+        config.metaPortfolioDiscoveryEnabled = true;
+        mockGetPilotFeatures
+            .mockResolvedValueOnce({ metaPortfolioDiscovery: false })
+            .mockResolvedValueOnce({ metaPortfolioDiscovery: true });
+
+        await expect(
+            oauthService.initiateOAuth('user-1', 'shop-other', 'facebook', null, null, 'portfolio'),
+        ).rejects.toMatchObject({ status: 409, code: 'FEATURE_DISABLED' });
+        expect(stateStore.put).not.toHaveBeenCalled();
+        expect(mockBuildAuthUrl).not.toHaveBeenCalled();
+
+        await oauthService.initiateOAuth('user-1', 'shop-allow', 'facebook', null, null, 'portfolio');
+        expect(mockBuildAuthUrl).toHaveBeenCalledWith(expect.objectContaining({
+            configId: PORTFOLIO_CONFIG_ID,
+            scopes: [],
         }));
     });
 

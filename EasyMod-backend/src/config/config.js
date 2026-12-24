@@ -91,6 +91,11 @@ module.exports = {
     // control or data (fail-closed). Pattern A reads, same as the mobile flags.
     metaPortfolioDiscoveryEnabled: String(process.env.META_PORTFOLIO_DISCOVERY_ENABLED ?? 'false') === 'true',
     metaHistoryPreviewEnabled: String(process.env.META_HISTORY_PREVIEW_ENABLED ?? 'false') === 'true',
+    // Read-only Page post reference (pages_read_engagement). Default OFF: with
+    // the gate off the endpoint returns 409 FEATURE_DISABLED, the capabilities
+    // endpoint reports false and the Inbox panel renders nothing. No writes,
+    // no catalog mutation and no post storage exist behind this gate.
+    metaPagePostReferenceEnabled: String(process.env.META_PAGE_POST_REFERENCE_ENABLED ?? 'false') === 'true',
     // Distinct, allowlisted Facebook Login for Business configuration used ONLY
     // for portfolio-path Page discovery. Not a secret (it travels in the
     // authorization URL) and deliberately NOT required on the production

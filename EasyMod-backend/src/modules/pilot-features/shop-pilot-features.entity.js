@@ -66,6 +66,19 @@ const ShopPilotFeatures = sequelize.define('ShopPilotFeatures', {
         type: DataTypes.DATE,
         allowNull: true,
     },
+    // Main App App Review per-shop allowlist for the two new Meta features.
+    // Both default OFF; effective availability also requires the env master
+    // switch and is enforced server-side (ADR-0009 platform-only writes).
+    meta_portfolio_discovery: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+    },
+    meta_page_post_reference: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+    },
     updated_by: {
         type: DataTypes.UUID,
         allowNull: true,

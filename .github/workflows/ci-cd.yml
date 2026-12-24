@@ -907,6 +907,7 @@ jobs:
           # portfolio values is byte-identical to pre-M02 behavior.
           META_PORTFOLIO_DISCOVERY_ENABLED: ${{ vars.META_PORTFOLIO_DISCOVERY_ENABLED || 'false' }}
           META_HISTORY_PREVIEW_ENABLED: ${{ vars.META_HISTORY_PREVIEW_ENABLED || 'false' }}
+          META_PAGE_POST_REFERENCE_ENABLED: ${{ vars.META_PAGE_POST_REFERENCE_ENABLED || 'false' }}
           META_LOGIN_CONFIG_ID_PORTFOLIO: ${{ vars.META_LOGIN_CONFIG_ID_PORTFOLIO || '' }}
           GEMINI_EMBEDDING_MODEL: ${{ secrets.GEMINI_EMBEDDING_MODEL }}
           EMBEDDING_PROVIDER: ${{ secrets.EMBEDDING_PROVIDER }}
@@ -1905,6 +1906,7 @@ jobs:
           # portfolio values is byte-identical to pre-M02 behavior.
           META_PORTFOLIO_DISCOVERY_ENABLED: ${{ vars.META_PORTFOLIO_DISCOVERY_ENABLED || 'false' }}
           META_HISTORY_PREVIEW_ENABLED: ${{ vars.META_HISTORY_PREVIEW_ENABLED || 'false' }}
+          META_PAGE_POST_REFERENCE_ENABLED: ${{ vars.META_PAGE_POST_REFERENCE_ENABLED || 'false' }}
           META_LOGIN_CONFIG_ID_PORTFOLIO: ${{ vars.META_LOGIN_CONFIG_ID_PORTFOLIO || '' }}
           GEMINI_EMBEDDING_MODEL: ${{ secrets.GEMINI_EMBEDDING_MODEL }}
           EMBEDDING_PROVIDER: ${{ secrets.EMBEDDING_PROVIDER }}

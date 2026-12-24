@@ -22,6 +22,7 @@ const crypto = require('crypto');
 const express = require('express');
 const request = require('supertest');
 const router = require('../meta-webhook-gdpr.handler');
+const config = require('../../../config/config');
 const { parseSignedRequest } = router._private;
 
 function sign(payload, secret = 'x'.repeat(64)) {
@@ -141,5 +142,104 @@ describe('Meta GDPR signed requests and callback truthfulness', () => {
             .send({ signed_request: 'invalid' })
             .expect(403);
         expect(mockProcessDeauthorization).toHaveBeenCalledTimes(1);
+    });
+
+    test('data-deletion rejects missing, malformed, wrong-secret, wrong-algorithm and expired signed requests before processing', async () => {
+        const expired = sign(validPayload({
+            issued_at: Math.floor((Date.now() - 25 * 60 * 60 * 1000) / 1000),
+        }));
+        const cases = [
+            [{}, 400],
+            [{ signed_request: 'not-a-signed-request' }, 403],
+            [{ signed_request: sign(validPayload(), 'y'.repeat(64)) }, 403],
+            [{ signed_request: sign(validPayload({ algorithm: 'none' })) }, 403],
+            [{ signed_request: expired }, 403],
+            [{ signed_request: sign(validPayload({ user_id: '' })) }, 403],
+        ];
+        for (const [body, expectedStatus] of cases) {
+            const response = await request(app)
+                .post('/api/webhooks/meta/data-deletion')
+                .type('form')
+                .send(body)
+                .expect(expectedStatus);
+            expect(response.body.confirmation_code).toBeUndefined();
+            expect(response.body.url).toBeUndefined();
+        }
+        expect(mockProcessDeletionRequest).not.toHaveBeenCalled();
+    });
+
+    test('data-deletion returns 503 without processing when the app secret is unavailable', async () => {
+        const original = config.metaAppSecret;
+        const originalEnvSecret = process.env.META_APP_SECRET;
+        config.metaAppSecret = '';
+        delete process.env.META_APP_SECRET;
+        try {
+            const response = await request(app)
+                .post('/api/webhooks/meta/data-deletion')
+                .type('form')
+                .send({ signed_request: sign(validPayload()) })
+                .expect(503);
+            expect(response.body.error).toBe('Data deletion is temporarily unavailable');
+            expect(mockProcessDeletionRequest).not.toHaveBeenCalled();
+        } finally {
+            config.metaAppSecret = original;
+            if (originalEnvSecret !== undefined) process.env.META_APP_SECRET = originalEnvSecret;
+        }
+    });
+
+    test('data-deletion confirmation URLs follow the documented public callback path', async () => {
+        const code = `DEL-${'f'.repeat(32)}`;
+        const apiOrigin = require('../../../config/origins').getOrigins().api;
+        mockProcessDeletionRequest.mockResolvedValue({ confirmationCode: code });
+        const response = await request(app)
+            .post('/api/webhooks/meta/data-deletion')
+            .type('form')
+            .send({ signed_request: sign(validPayload()) })
+            .expect(200);
+        expect(response.body).toEqual({
+            url: `${apiOrigin}/webhooks/meta/data-deletion/status/${code}`,
+            confirmation_code: code,
+        });
+    });
+
+    test('deauthorize rejects missing, malformed, wrong-secret and expired signed requests before recovery', async () => {
+        const expired = sign(validPayload({
+            issued_at: Math.floor((Date.now() - 25 * 60 * 60 * 1000) / 1000),
+        }));
+        const cases = [
+            [{}, 400],
+            [{ signed_request: 'not-a-signed-request' }, 403],
+            [{ signed_request: sign(validPayload(), 'y'.repeat(64)) }, 403],
+            [{ signed_request: sign(validPayload({ algorithm: 'none' })) }, 403],
+            [{ signed_request: expired }, 403],
+        ];
+        for (const [body, expectedStatus] of cases) {
+            const response = await request(app)
+                .post('/api/webhooks/meta/deauthorize')
+                .type('form')
+                .send(body)
+                .expect(expectedStatus);
+            expect(response.body.confirmation_code).toBeUndefined();
+        }
+        expect(mockProcessDeauthorization).not.toHaveBeenCalled();
+    });
+
+    test('deauthorize returns 503 without recovery when the app secret is unavailable', async () => {
+        const original = config.metaAppSecret;
+        const originalEnvSecret = process.env.META_APP_SECRET;
+        config.metaAppSecret = '';
+        delete process.env.META_APP_SECRET;
+        try {
+            const response = await request(app)
+                .post('/api/webhooks/meta/deauthorize')
+                .type('form')
+                .send({ signed_request: sign(validPayload()) })
+                .expect(503);
+            expect(response.body.error).toBe('Deauthorization is temporarily unavailable');
+            expect(mockProcessDeauthorization).not.toHaveBeenCalled();
+        } finally {
+            config.metaAppSecret = original;
+            if (originalEnvSecret !== undefined) process.env.META_APP_SECRET = originalEnvSecret;
+        }
     });
 });

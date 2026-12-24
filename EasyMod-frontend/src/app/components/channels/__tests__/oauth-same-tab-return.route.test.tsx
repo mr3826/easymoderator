@@ -29,7 +29,7 @@ const {
 
 vi.mock('@/api/domains/meta-channels', () => ({
   listMetaChannels: mockListMetaChannels,
-  getMetaCapabilities: vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }),
+  getMetaCapabilities: vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false, pagePostReferenceEnabled: false }),
   initiateMetaOAuth: vi.fn(),
   handleMetaOAuthCallback: mockHandleMetaOAuthCallback,
   connectMetaAsset: vi.fn(),

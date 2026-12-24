@@ -26,6 +26,8 @@ describe('getPilotFeatures', () => {
             storefront: false,
             aiReplyShadowMeter: false,
             aiReplyShadowMeterEnabledAt: null,
+            metaPortfolioDiscovery: false,
+            metaPagePostReference: false,
         });
     });
 
@@ -47,7 +49,30 @@ describe('getPilotFeatures', () => {
             storefront: false,
             aiReplyShadowMeter: false,
             aiReplyShadowMeterEnabledAt: null,
+            metaPortfolioDiscovery: false,
+            metaPagePostReference: false,
         });
+    });
+
+    test('reads and exposes the Meta review allowlist flags per shop, default off', async () => {
+        mockModel.findByPk.mockResolvedValue({
+            meta_portfolio_discovery: true,
+            meta_page_post_reference: true,
+        });
+        const features = await service.getPilotFeatures('shop-1');
+        expect(features.metaPortfolioDiscovery).toBe(true);
+        expect(features.metaPagePostReference).toBe(true);
+        expect(await service.isMetaPortfolioDiscoveryEnabled('shop-1')).toBe(true);
+        expect(await service.isMetaPagePostReferenceEnabled('shop-1')).toBe(true);
+        mockModel.findByPk.mockResolvedValue({ meta_portfolio_discovery: true, meta_page_post_reference: false });
+        expect(await service.getForAdmin('shop-1')).toEqual(expect.objectContaining({
+            meta_portfolio_discovery: true,
+            meta_page_post_reference: false,
+        }));
+
+        mockModel.findByPk.mockResolvedValue(null);
+        expect(await service.isMetaPortfolioDiscoveryEnabled('shop-2')).toBe(false);
+        expect(await service.isMetaPagePostReferenceEnabled('shop-2')).toBe(false);
     });
 
     test('an unknown stored mode is treated as off', async () => {
@@ -112,6 +137,32 @@ describe('setPilotFeatures', () => {
             ai_reply_shadow_meter_enabled_at: expect.any(Date),
         }), {});
         expect(result.current.ai_reply_shadow_meter_enabled_at).toBe('2026-11-01T12:00:00.000Z');
+    });
+
+    test('writes the Meta review allowlist flags and disableAll turns them off', async () => {
+        mockShop.findByPk.mockResolvedValue({ id: 'shop-1' });
+        mockModel.findByPk
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({ meta_portfolio_discovery: true, meta_page_post_reference: true });
+        const result = await service.setPilotFeatures(
+            'shop-1',
+            { meta_portfolio_discovery: true, meta_page_post_reference: true },
+            'admin-1',
+        );
+        expect(mockModel.create).toHaveBeenCalledWith(expect.objectContaining({
+            shop_id: 'shop-1',
+            meta_portfolio_discovery: true,
+            meta_page_post_reference: true,
+        }), {});
+        expect(result.current.meta_portfolio_discovery).toBe(true);
+        expect(result.current.meta_page_post_reference).toBe(true);
+
+        mockModel.update.mockResolvedValue([1]);
+        await service.disableAll('admin-1');
+        expect(mockModel.update).toHaveBeenCalledWith(
+            expect.objectContaining({ meta_portfolio_discovery: false, meta_page_post_reference: false }),
+            { where: {} },
+        );
     });
 });
 

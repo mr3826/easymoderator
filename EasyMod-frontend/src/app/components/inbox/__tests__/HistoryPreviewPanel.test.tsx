@@ -36,7 +36,7 @@ describe("HistoryPreviewPanel", () => {
     metaApi.getMetaCapabilities.mockResolvedValue({
       portfolioDiscoveryEnabled: false,
       portfolioReason: null,
-      historyPreviewEnabled: false,
+      historyPreviewEnabled: false, pagePostReferenceEnabled: false,
     });
 
     const { container } = renderPanel();

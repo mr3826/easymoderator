@@ -9,6 +9,24 @@
 **Owner frame:** EasyModerator CTO / Meta platform integration architect / security reviewer / independent auditor
 **Authority:** founder retains final authority over permission submissions, production activation, architectural changes and pilot launch.
 
+## 2026-12-24 founder authorization (limited suspension lift)
+
+The founder lifted the M03 suspension **only** for the bounded repo-side work items in the 2026-12-24 brief:
+
+1. read-only Meta API test script (GET only, env tokens, `debug_token` first, `appsecret_proof`, sanitized output, `--dry-run`);
+2. read-only Page post reference for `pages_read_engagement` behind a default-off flag (building it is explicitly authorized **without waiting** for Meta's answer);
+3. verification/fixes for the portfolio flow behind `META_PORTFOLIO_DISCOVERY_ENABLED` and `META_LOGIN_CONFIG_ID_PORTFOLIO`, including granted/denied/partial/no-business coverage;
+4. draft privacy-policy changes for both permissions in a separate commit marked for founder/legal approval;
+5. compliance tests confirming bad signatures are rejected by both GDPR webhook routes;
+6. isolated reviewer environment setup steps, synthetic seed, updated reviewer material, `readiness.json`, evidence register and preflight run;
+7. tree and git-history exposure scan (report file and line only; no history rewrite).
+
+Guardrails unchanged: branch + PR only (no merge/deploy), no production flag/secret/Login Configuration/webhook/dashboard/visibility change, no App Review submission, no new Meta ticket, three baseline permissions and existing merchant connections preserved, no runtime `scope`, no secrets/PII printed/logged/committed, no mock/HTTP 200 reported as live verification. Meta-dependent steps remain **PROVIDER_RESPONSE_WAITING**; the overall verdict remains **META_REVIEW_BLOCKED**.
+
+### 2026-12-24 follow-up authorization (Main App review path)
+
+The founder's follow-up brief authorizes bounded repo-side work on PR #450: fix the Page post partial warning; move the unapproved privacy draft out of #450 into a separate draft PR (#451, new commit, must be approved/merged/deployed before submission); replace the TestApp review plan in `14-founder-handoff.md`, `16-reviewer-environment.md`, `05-reviewer-steps.md` and `06-recordings.md` with the **Main App production review path** (Main App `saas-easymod`/`2040799330176198`; webhook callback `https://api.easymod.tech/webhooks/meta` must not be redirected); reuse the existing `shop_pilot_features` per-shop rollout mechanism as the allowlist for both new Meta features (default false, enforced server-side); document that the allowlisted shop uses the new five-scope Main App Login Configuration `META_LOGIN_CONFIG_ID_PORTFOLIO` while existing shops keep the current `META_LOGIN_CONFIG_ID`; extend the GET-only API test script/runbook to confirm Main App identity, all five scopes and Test Page/Test Portfolio access with sanitized output; update the continuous screencast script and reviewer login instructions (EasyModerator test merchant login, password entered privately in the Meta form, no Facebook login credentials). Guardrails above still apply; no production flags/rows/secrets/webhook/dashboard/visibility change, no merge/deploy, no App Review submission, no live Meta call.
+
 ## Overall verdict
 
 **`META_REVIEW_BLOCKED`** — engineering fixes and readiness documentation are substantially improved, but Meta administrative, permission-eligibility, API-testing, reviewer-environment and production-activation readiness are not satisfied. The app must **not** be described as App Review-ready or production-ready for the five-permission target yet.
@@ -32,7 +50,7 @@ Founder-approved target: preserve the three approved permissions and pursue `pag
 | `pages_show_list` | Advanced Access approved (historical live, parent) | **Preserve** | Approval preserved; preserve baseline config; fresh dashboard/token proof pending |
 | `pages_manage_metadata` | Advanced Access approved (historical live, parent) | **Preserve** | Same |
 | `pages_messaging` | Advanced Access approved (historical live, parent) | **Preserve** | Same; documented `MESSAGING` + `MODERATE` Page-task rule vs code check requires live validation |
-| `pages_read_engagement` | Standard Access reported true; Advanced Access absent; tier BASIC; `requirements:["ACCESS_VERIFICATION"]`; `eligible_actions:[]`; `supporting_use_cases:[]`; `api_testing:NOT_STARTED`, 0/1; prerequisite `api_testing_required` + `pages_show_list` | **Pursue (founder-approved)** | BLOCKED — eligibility/API-testing/submit blocker/support response; dependency of `business_management`, prerequisite `pages_show_list`; standalone Page-post workflow only a conditional future candidate (`15-conditional-product-opportunity.md`) |
+| `pages_read_engagement` | Standard Access reported true; Advanced Access absent; tier BASIC; `requirements:["ACCESS_VERIFICATION"]`; `eligible_actions:[]`; `supporting_use_cases:[]`; `api_testing:NOT_STARTED`, 0/1; prerequisite `api_testing_required` + `pages_show_list` | **Pursue (founder-approved)** | BLOCKED — eligibility/API-testing/submit blocker/support response; dependency of `business_management`, prerequisite `pages_show_list`; standalone read-only Page-post reference built repo-side 2026-12-24 behind a default-off flag, live behavior unverified (`15-conditional-product-opportunity.md`) |
 | `business_management` | Same supplied diagnostics; no historical privilege entry in Dec 10 `review_privileges` | **Pursue (founder-approved)** | BLOCKED — dependency of `pages_messaging`/`pages_show_list` per overview, required for Messenger use case; screencast ads-wording mismatch unresolved |
 
 ## Binding operating decisions
@@ -44,7 +62,7 @@ Founder-approved target: preserve the three approved permissions and pursue `pag
 - **Token/config safety:** preserve configuration-driven OAuth (`config_id` server-owned); never add runtime `scope` parameters to Login Configurations; never replace production Login Configuration 1685388446490514 (existing user token) or modify preserved Business Integration System User config 35885387384409543 without explicit authorization; reverify both before relying on them (not re-read this run). Do not treat Business Portfolio ownership/membership as permission to connect or message through a Page.
 - **Evidence discipline:** no live provider call, HTTP 200, mock run or TestApp activity is reported as parent-app App Review evidence. TestApp activity never counts as parent-app testing completion.
 - **Scope limits:** no new Meta application; no duplicate ticket; no retired Access Verification application; no unrelated ads/content feature; no production deployment/activation/flag change; no App Review submission; no permission revocation; no secrets/PII in docs, commits, logs or screenshots; no synthetic evidence presented as live.
-- **Conditional product work:** read-only merchant Page post reference workflow for `pages_read_engagement` remains a documented, unimplemented candidate pending Meta clarity and a separate founder decision. Business Asset User Profile Access remains a separate future workstream; customer-profile enrichment stays opt-in/OFF.
+- **Conditional product work:** the read-only merchant Page post reference workflow for `pages_read_engagement` was **built repo-side behind a default-off flag** on 2026-12-24 under the founder's limited authorization above (`15-conditional-product-opportunity.md`). It is not activated in production and no live provider call was made. Business Asset User Profile Access remains a separate future workstream; customer-profile enrichment stays opt-in/OFF.
 
 ## Current application inventory and evidence separation
 
@@ -99,7 +117,9 @@ Full prioritized actions: `14-founder-handoff.md`.
 - `12-production-activation-rollback.md` — activation gates, UAT matrix, rollback
 - `13-historical-review-kit-reconciliation.md` — Dec 10 vs current App Review and risk dispositions
 - `14-founder-handoff.md` — concise prioritized founder actions
-- `15-conditional-product-opportunity.md` — unimplemented `pages_read_engagement` candidate
+- `15-conditional-product-opportunity.md` — `pages_read_engagement` read-only Page post reference (built 2026-12-24, flag off)
+- `16-reviewer-environment.md` — Main App production review environment for the allowlisted test shop (replaces the isolated TestApp plan; prepared, not provisioned; guarded isolated seed remains non-production rehearsal only)
+- `17-exposure-scan.md` — tree and git-history exposure scan (file and line only; no history rewrite)
 
 ## Resume checkpoint
 

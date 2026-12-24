@@ -156,7 +156,7 @@ async function main() {
     // The runner's `down` reverses the NEWEST migration. Later missions may add
     // migrations above 003 (e.g. ADR-0013's 004/005), so loop until 003 itself
     // is unapplied instead of assuming a single down.
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < 50; i += 1) {
         const [row] = await select(
             'SELECT COUNT(*)::int AS c FROM migrations WHERE name = :name',
             { name: CUTOVER_MIGRATION },
@@ -465,7 +465,9 @@ async function main() {
 
     // ── 6. roll back the billing trio (and anything above it) ───────────────
     console.log('== 5/7 rolling back 003, 002 and 001 (plus any later migrations)');
-    for (let i = 0; i < 20; i += 1) {
+    // Headroom above the current migration count above 003 so rollback does not
+    // stop early and leave 001 applied (which skips archiving billing_lines).
+    for (let i = 0; i < 50; i += 1) {
         const [row] = await select(
             "SELECT COUNT(*)::int AS c FROM migrations WHERE name IN ('20261114_001_billing_lines','20261114_002_delivered_order_invoice_index',:name)",
             { name: CUTOVER_MIGRATION },

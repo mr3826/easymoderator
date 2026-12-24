@@ -102,6 +102,10 @@
         "founderHelp": "SUPER_ADMIN controls shop eligibility. The shop owner/admin must still opt in. These switches do not activate add-on billing or change existing merchant terms.",
         "founderTitle": "Founder pilot approval gates",
         "help": "Per-shop rollout of Customer 360, Sales Opportunities and Order Confidence (RTO Shield v2). Start Order Confidence in trial mode before enforcing it.",
+        "metaPagePostReference": "Meta Page post reference (App Review allowlist)",
+        "metaPagePostReferenceHelp": "Read-only Page posts panel in the Inbox for this shop only, when the server master switch is on. No writes or catalog changes.",
+        "metaPortfolioDiscovery": "Meta Business Portfolio discovery (App Review allowlist)",
+        "metaPortfolioDiscoveryHelp": "Opt-in Find Pages in a Business Portfolio flow for this shop only, when the server master switch is on. Other shops keep the current login configuration.",
         "modes": {
           "enforce": "Enforce (pause booking)",
           "off": "Off",
@@ -1968,6 +1972,22 @@
       "readOnly": "Read-only preview. Nothing here can send or reply.",
       "title": "Earlier conversation preview",
       "unavailable": "Earlier conversations are temporarily unavailable."
+    },
+    "pagePostReference": {
+      "channel": "Connected Page",
+      "description": "Read a short, read-only list of recent published posts from your own connected Page to reference while replying. Nothing here changes your catalog or sends a message.",
+      "empty": "No recent text posts were available for this Page.",
+      "hide": "Hide posts",
+      "loading": "Loading recent Page posts...",
+      "noPages": "No connected Pages",
+      "open": "View Page posts",
+      "partial": "Some posts could not be shown.",
+      "permissionDenied": "Facebook has not granted permission to read this Page's posts. Reconnect the Page to grant access, or ask your admin to review Page access.",
+      "readOnly": "Read-only reference. Posts cannot be edited, published or used to change products.",
+      "reconnect": "This Page connection has expired or was revoked. Reconnect the Page to view its recent posts.",
+      "sourceTruthNote": "Facebook posts are unverified reference text, not confirmed prices, stock or availability. Your product catalog remains the source of truth.",
+      "title": "Recent Page posts",
+      "unavailable": "Recent Page posts are temporarily unavailable."
     },
     "agentBanner": "You're replying yourself — AI is paused for this conversation.",
     "agentHandling": "You're replying",

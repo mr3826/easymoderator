@@ -2,6 +2,7 @@
 
 **Status:** mapped and blocked — **NOT EXECUTED** (0 of 1 successful calls reported for both new permissions; `api_testing: NOT_STARTED`, prerequisite reason `api_testing_required`).
 **Scope:** planning only. No Meta token, Graph call, dashboard change or App Review action was performed in this mission.
+**Updated 2026-12-24 (Main App review path):** use the Main App `saas-easymod` (`2040799330176198`) only, not TestApp. Run `EasyMod-backend/scripts/meta-review-api-test.js` (GET only) with operator-supplied env tokens and test asset IDs. Its sanitized output confirms the token belongs to the Main App (`META_REVIEW_APP_ID=2040799330176198`; TestApp IDs rejected), the user token carries all five review scopes (page-scoped granular grants for the Test Page accepted), the Page token carries `pages_read_engagement`, and both tokens can access the **Test Portfolio** (`GET /{business-id}?fields=id,name`) and **Test Page** (`GET /{page-id}?fields=id,name`). It also performs the three mapped read calls below. Output never contains tokens, secrets or test asset IDs. `--dry-run` validates config with zero network calls. Test calls use controlled Test Portfolio/Test Page assets on the Main App; production review shop flags/allowlist are a separate deployment step (`16-reviewer-environment.md`).
 
 ## 1. Verified requirement
 
@@ -23,7 +24,7 @@ Before any call, the authorized operator must record:
 
 1. Parent app identity confirmed in Dashboard (`saas-easymod` / 2040799330176198) and app mode/version.
 2. Current permission requestability and diagnostics reproduced through an authoritative interface; reconcile `ACCESS_VERIFICATION` with the retirement announcement.
-3. Actual token class and grants verified with `GET /debug_token` using the app access token; capture `scopes`, `granular_scopes`, `app_id`, `is_valid`, `expires_at` in sanitized form (never copy tokens/secrets).
+3. Actual token class and grants verified with `GET /debug_token` using the app access token; confirm `app_id` is the Main App `2040799330176198`, `is_valid`/`expires_at` are current, the user token has all five scopes (`pages_show_list`, `pages_messaging`, `pages_manage_metadata`, `pages_read_engagement`, `business_management`) and the Page token has `pages_read_engagement`; capture `scopes`, `granular_scopes` (counts/target pages only, no raw IDs in sanitized output), `app_id`, `is_valid`, `expires_at` in sanitized form (never copy tokens/secrets).
 4. `appsecret_proof` present on every call when app secret proof is enforced.
 5. Explicit Graph API version pinned (do not rely on default `v22.0`; see `08-evidence-register.md` R18). Historical provider evidence shows `latest_platform_version: v27.0`, `deprecations: []` as of 2026-12-10.
 6. Confirmed test assets are isolated from real merchants/customers: controlled test Business Portfolio, dedicated test Page(s), test user with required app/Page roles, no production conversations.
@@ -52,13 +53,13 @@ These are candidate operations, not preverified qualifying calls.
 |---|---|---|---|---|
 | 1 | `GET /{version}/{page-id}/posts?fields=id,message&limit=1` | Authorized **Page access token** for a dedicated test Page the test user administers | Candidate read of Page-published content; aligns with permission allowed usage and screencast requirement if Meta requires standalone evidence | Endpoint docs; Page token derived from parent app user token; `pages_read_engagement` grant; access to public Page content; test Page only |
 
-- This call is not implemented in EasyModerator production code; if executed for attribution it must use a dedicated test Page and be recorded as a test operation, not a new product feature.
+- This call is now implemented in EasyModerator behind the default-off `META_PAGE_POST_REFERENCE_ENABLED` flag and per-shop allowlist (`META_PAGE_POST_REFERENCE_ENABLED` master switch + `meta_page_post_reference` shop flag); the product panel shows it only for an allowlisted shop. For API attribution, still use only the dedicated Test Page and record it as the review test operation; do not use real customer Pages.
 - Do not scrape public Pages, read follower identities, insights, or unrelated comments; keep `limit=1` and fields `id,message`.
-- If Meta accepts dependency-only justification (support ticket question), this standalone call may not be needed for `pages_read_engagement`; wait for Meta's answer before burning the 30-day window or building the conditional product workflow.
+- If Meta accepts dependency-only justification (support ticket question), this standalone call may not be needed for `pages_read_engagement`; wait for Meta's answer before burning the 30-day window or enabling the feature beyond the allowlisted review shop.
 
 ## 4. Execution procedure (only after prerequisites pass)
 
-1. Record UTC timestamp, operator, parent app ID, Graph version, token type/class (never token value), endpoint, fields, permission under test, test asset IDs (synthetic/controlled) and sanitized `debug_token` grant summary.
+1. Run `node EasyMod-backend/scripts/meta-review-api-test.js --dry-run` first (config validation, zero network calls), then without `--dry-run`. Record UTC timestamp, operator, Main App ID (`2040799330176198`), Graph version, token type/class (never token value), endpoint template, fields, permission under test and sanitized `debug_token` grant summary. Keep test asset IDs in the private evidence store (script output redacts them).
 2. Run the call once; capture HTTP status, response shape summary (counts/IDs only, no customer PII), and any Graph error code/subcode/message.
 3. Confirm the call used the parent app and did not touch production merchant records.
 4. Check the parent app's App Review dashboard daily for up to 2 days for logged/credited successful call; record date/time and screenshot reference in approved private storage (no secrets).
