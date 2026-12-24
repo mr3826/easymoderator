@@ -33,19 +33,27 @@ const { requireOwner } = require('../../middleware/shop-permission.middleware');
 
 const router = express.Router();
 
-function buildHistoryPreviewStore() {
+function buildReadOnlyMetaStore(prefix) {
     if (config.env === 'test' || config.env === 'development') return undefined;
     try {
         const { rateLimitRedis } = require('../../config/redis');
         if (!rateLimitRedis || rateLimitRedis._isMemoryFallback === true
             || typeof rateLimitRedis.call !== 'function') return undefined;
         return new RedisStore({
-            prefix: 'rl:meta-history-preview:',
+            prefix,
             sendCommand: (...args) => rateLimitRedis.call(...args),
         });
     } catch (_) {
         return undefined;
     }
+}
+
+function buildHistoryPreviewStore() {
+    return buildReadOnlyMetaStore('rl:meta-history-preview:');
+}
+
+function buildPagePostReferenceStore() {
+    return buildReadOnlyMetaStore('rl:meta-page-posts:');
 }
 
 const historyPreviewRateLimiter = rateLimit({
@@ -62,7 +70,7 @@ const pagePostReferenceRateLimiter = rateLimit({
     max: 20,
     standardHeaders: true,
     legacyHeaders: false,
-    store: buildHistoryPreviewStore(),
+    store: buildPagePostReferenceStore(),
     keyGenerator: (req) => String(req.user?.shopId || req.user?.shop_id || req.ip),
 });
 
