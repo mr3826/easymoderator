@@ -57,6 +57,15 @@ const historyPreviewRateLimiter = rateLimit({
     keyGenerator: (req) => String(req.user?.shopId || req.user?.shop_id || req.ip),
 });
 
+const pagePostReferenceRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: buildHistoryPreviewStore(),
+    keyGenerator: (req) => String(req.user?.shopId || req.user?.shop_id || req.ip),
+});
+
 const unsupportedPageSetting = (key) => Joi.any().forbidden().messages({
     'any.unknown': `${key} is not supported for Page settings; configure the business AI reply mode instead`,
 });
@@ -166,6 +175,12 @@ router.get(
     historyPreviewRateLimiter,
     validate(v.channelIdParam),
     channelController.historyPreview,
+);
+router.get(
+    '/:channelId/page-posts',
+    pagePostReferenceRateLimiter,
+    validate(v.channelIdParam),
+    channelController.pagePosts,
 );
 router.post(
     '/:channelId/disconnect',

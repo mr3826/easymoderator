@@ -45,6 +45,7 @@ import { formatRelative } from "./customers/customerDisplay";
 import { EmButton } from "./dashboard/EmButton";
 import { useDialogFocus } from "./inbox/useDialogFocus";
 import { HistoryPreviewPanel } from "./inbox/HistoryPreviewPanel";
+import { PagePostReferencePanel } from "./inbox/PagePostReferencePanel";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -1798,6 +1799,7 @@ export default function UnifiedInbox() {
       </div>
 
       <HistoryPreviewPanel />
+      <PagePostReferencePanel />
 
       {/* Offline banner */}
       {!sseConnected && (

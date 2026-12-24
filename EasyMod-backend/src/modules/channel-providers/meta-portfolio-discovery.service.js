@@ -144,6 +144,11 @@ function isHistoryPreviewGateEnabled() {
     return config.metaHistoryPreviewEnabled === true;
 }
 
+/** Raw gate helper for the read-only Page post reference switch. */
+function isPagePostReferenceGateEnabled() {
+    return config.metaPagePostReferenceEnabled === true;
+}
+
 /**
  * Effective portfolio availability (design §4). Never returns the raw
  * configuration value.
@@ -787,6 +792,7 @@ module.exports = {
     PORTFOLIO_RETRY_BACKOFF_MS,
     isPortfolioDiscoveryGateEnabled,
     isHistoryPreviewGateEnabled,
+    isPagePostReferenceGateEnabled,
     isPortfolioDiscoveryAvailable,
     discoverPortfolioPages,
     hydratePortfolioOwnedPages,

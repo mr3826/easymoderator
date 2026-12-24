@@ -1969,6 +1969,22 @@
       "title": "Earlier conversation preview",
       "unavailable": "Earlier conversations are temporarily unavailable."
     },
+    "pagePostReference": {
+      "channel": "Connected Page",
+      "description": "Read a short, read-only list of recent published posts from your own connected Page to reference while replying. Nothing here changes your catalog or sends a message.",
+      "empty": "No recent text posts were available for this Page.",
+      "hide": "Hide posts",
+      "loading": "Loading recent Page posts...",
+      "noPages": "No connected Pages",
+      "open": "View Page posts",
+      "partial": "Some posts could not be shown.",
+      "permissionDenied": "Facebook has not granted permission to read this Page's posts. Reconnect the Page to grant access, or ask your admin to review Page access.",
+      "readOnly": "Read-only reference. Posts cannot be edited, published or used to change products.",
+      "reconnect": "This Page connection has expired or was revoked. Reconnect the Page to view its recent posts.",
+      "sourceTruthNote": "Facebook posts are unverified reference text, not confirmed prices, stock or availability. Your product catalog remains the source of truth.",
+      "title": "Recent Page posts",
+      "unavailable": "Recent Page posts are temporarily unavailable."
+    },
     "agentBanner": "You're replying yourself — AI is paused for this conversation.",
     "agentHandling": "You're replying",
     "aiActive": "AI is replying",

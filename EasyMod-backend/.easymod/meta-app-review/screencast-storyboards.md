@@ -7,6 +7,10 @@ recording, uploaded against **all three** permissions.
 **Written against:** the shipped frontend. Every screen, button label, and toast
 named below exists in `EasyMod-frontend/src` today.
 
+> **2026-12-24 addendum — repo-side Page post reference is now available behind a default-off flag (recording still ABSENT):**
+> - The read-only `pages_read_engagement` Inbox panel is implemented behind `META_PAGE_POST_REFERENCE_ENABLED` (default off; production unchanged; local/mocked tests only). Its truthful storyboard is in `docs/meta-review-readiness-20261223/06-recordings.md` and `05-reviewer-steps.md` section D (labels: **Recent Page posts**, **View Page posts**, **Hide posts**; read-only and catalog source-of-truth notices; loading/empty/permission-denied/reconnect/error states; Bangla copy available). Record it only in the isolated reviewer environment after Meta confirms the standalone evidence requirement and the founder enables the flag there. Never record a mock, stitched, or production-flag-change screen.
+> - Portfolio flow frontend control and its granted/denied/partial/no-business outcomes now have repo tests; the `business_management` storyboard in `06-recordings.md` still applies and remains ABSENT/BLOCKED pending Meta's screencast-wording answer and the reviewer environment.
+>
 > **2026-12-23 addendum — none of these recordings exist; do not treat any as complete:**
 > - The original storyboard covers the three baseline permissions; line 6/line 261's instruction to upload the same video against all three permissions is **superseded** by current App Review guidance: each permission requires its own description/narration/recording; do not copy-paste one video across permissions.
 > - `business_management` (founder-approved target, not yet approved/requestable): draft storyboard context is in `docs/meta-review-readiness-20261223/06-recordings.md`. Support ticket asks Meta whether dependency framing (Business Portfolio owned-Page discovery) satisfies the screencast requirement, since generic guidance references ads performance data. Do not record ads screens or invent advertising functionality.

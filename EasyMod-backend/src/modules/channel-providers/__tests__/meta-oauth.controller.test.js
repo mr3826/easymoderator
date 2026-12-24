@@ -22,6 +22,7 @@ jest.mock('src/modules/channel-providers/meta-oauth.service', () => ({
 jest.mock('src/modules/channel-providers/meta-portfolio-discovery.service', () => ({
     isPortfolioDiscoveryAvailable: jest.fn(),
     isHistoryPreviewGateEnabled: jest.fn(),
+    isPagePostReferenceGateEnabled: jest.fn(),
 }));
 
 const oauthService = require('src/modules/channel-providers/meta-oauth.service');
@@ -46,6 +47,7 @@ describe('meta-oauth.controller', () => {
                 reason: 'PORTFOLIO_CONFIG_UNAVAILABLE',
             });
             portfolioDiscovery.isHistoryPreviewGateEnabled.mockReturnValue(true);
+            portfolioDiscovery.isPagePostReferenceGateEnabled.mockReturnValue(true);
             const res = mkRes();
             const next = jest.fn();
 
@@ -57,6 +59,7 @@ describe('meta-oauth.controller', () => {
                     portfolioDiscoveryEnabled: false,
                     portfolioReason: 'PORTFOLIO_CONFIG_UNAVAILABLE',
                     historyPreviewEnabled: true,
+                    pagePostReferenceEnabled: true,
                 },
             });
             expect(JSON.stringify(res.json.mock.calls[0][0])).not.toContain('654321');
@@ -66,6 +69,7 @@ describe('meta-oauth.controller', () => {
         test('returns null portfolioReason when the portfolio gate is off', async () => {
             portfolioDiscovery.isPortfolioDiscoveryAvailable.mockReturnValue({ available: false, reason: null });
             portfolioDiscovery.isHistoryPreviewGateEnabled.mockReturnValue(false);
+            portfolioDiscovery.isPagePostReferenceGateEnabled.mockReturnValue(false);
             const res = mkRes();
 
             await controller.capabilities({}, res, jest.fn());
@@ -76,6 +80,7 @@ describe('meta-oauth.controller', () => {
                     portfolioDiscoveryEnabled: false,
                     portfolioReason: null,
                     historyPreviewEnabled: false,
+                    pagePostReferenceEnabled: false,
                 },
             });
         });

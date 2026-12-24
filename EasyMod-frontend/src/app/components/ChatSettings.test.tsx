@@ -63,7 +63,7 @@ const {
 // ── Mock meta-channels client ─────────────────────────────────────────────
 vi.mock('@/api/domains/meta-channels', () => ({
   listMetaChannels:           mockListMetaChannels,
-  getMetaCapabilities:        vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }),
+  getMetaCapabilities:        vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false, pagePostReferenceEnabled: false }),
   disconnectMetaChannel:      mockDisconnectMetaChannel,
   reconnectMetaChannel:       mockReconnectMetaChannel,
   pingMetaChannel:            mockPingMetaChannel,

@@ -165,7 +165,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     : async (): Promise<MetaCapabilities> => ({
         portfolioDiscoveryEnabled: false,
         portfolioReason: null,
-        historyPreviewEnabled: false,
+        historyPreviewEnabled: false, pagePostReferenceEnabled: false,
       });
   const capabilitiesQuery = useQuery({
     queryKey: capabilitiesQueryKey,

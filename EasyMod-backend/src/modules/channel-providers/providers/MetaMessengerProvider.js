@@ -46,6 +46,11 @@ const logger = createLogger('MetaMessengerProvider');
 const GRAPH_VERSION = process.env.META_GRAPH_API_VERSION || 'v22.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
 const HISTORY_MAX_GRAPH_CALLS = 11;
+const PAGE_POSTS_FIELDS = 'id,message,created_time';
+const PAGE_POSTS_MAX_LIMIT = 10;
+const PAGE_POSTS_TOKEN_INVALID_CODES = new Set([190, 463]);
+const PAGE_POSTS_TOKEN_INVALID_SUBCODES = new Set([458, 460, 462, 463, 464, 467]);
+const PAGE_POSTS_PERMISSION_CODES = new Set([10, 200, 294]);
 
 // The permissions this integration runs on. Under Facebook Login for Business
 // these are OWNED BY THE META LOGIN CONFIGURATION (META_LOGIN_CONFIG_ID), not
@@ -1057,6 +1062,66 @@ class MetaMessengerProvider extends ChannelProvider {
             if (err?.code === 'HISTORY_PREVIEW_UNAVAILABLE') throw err;
             throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
         }
+    }
+
+    /**
+     * Read-only Page post reference adapter (pages_read_engagement).
+     *
+     * Lists a bounded set of the connected Page's own published posts using the
+     * server-held Page token. Never follows paging URLs, never reads comments,
+     * followers or insights, never writes and never returns raw provider ids.
+     * Failures collapse to sanitized AppError codes so the UI can distinguish
+     * permission denial from a revoked token without exposing Graph messages.
+     */
+    async listPagePosts({ channel, limit = PAGE_POSTS_MAX_LIMIT, timeoutMs = 10_000 }) {
+        const pageId = channel?.meta_asset_id ? String(channel.meta_asset_id) : null;
+        const pageToken = channel?.page_access_token_ct;
+        if (!pageId || !/^\d{1,32}$/.test(pageId) || typeof pageToken !== 'string' || pageToken.trim() === '') {
+            throw new AppError('Page posts are unavailable for this Page', 502, 'PAGE_POSTS_UNAVAILABLE');
+        }
+        const parsedLimit = Number.parseInt(limit, 10);
+        const requestedLimit = Math.min(
+            Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : PAGE_POSTS_MAX_LIMIT),
+            PAGE_POSTS_MAX_LIMIT,
+        );
+        let response;
+        try {
+            response = await axios.get(`${GRAPH_BASE}/${encodeURIComponent(pageId)}/posts`, {
+                params: {
+                    fields: PAGE_POSTS_FIELDS,
+                    limit: requestedLimit,
+                    access_token: pageToken,
+                    appsecret_proof: appsecretProof(pageToken),
+                },
+                timeout: Math.max(1, Number(timeoutMs) || 10_000),
+            });
+        } catch (err) {
+            const graphError = err?.response?.data?.error || {};
+            const metaCode = Number.isInteger(Number(graphError.code)) ? Number(graphError.code) : null;
+            const metaSubcode = Number.isInteger(Number(graphError.error_subcode))
+                ? Number(graphError.error_subcode)
+                : null;
+            const httpStatus = Number.isInteger(Number(err?.response?.status))
+                ? Number(err.response.status)
+                : null;
+            logger.warn('listPagePosts failed', { httpStatus, metaCode, metaSubcode });
+            if (PAGE_POSTS_TOKEN_INVALID_CODES.has(metaCode)
+                || PAGE_POSTS_TOKEN_INVALID_SUBCODES.has(metaSubcode)) {
+                throw new AppError('This Page needs to be reconnected before posts can be shown.', 409, 'PAGE_POSTS_TOKEN_INVALID');
+            }
+            if (PAGE_POSTS_PERMISSION_CODES.has(metaCode) || httpStatus === 403) {
+                throw new AppError('Facebook did not grant permission to read this Page\'s posts.', 409, 'PAGE_POSTS_PERMISSION_DENIED');
+            }
+            throw new AppError('Page posts are temporarily unavailable.', 502, 'PAGE_POSTS_UNAVAILABLE');
+        }
+        if (!Array.isArray(response?.data?.data)) {
+            throw new AppError('Page posts are temporarily unavailable.', 502, 'PAGE_POSTS_UNAVAILABLE');
+        }
+        const allRows = response.data.data;
+        return {
+            posts: allRows.slice(0, requestedLimit),
+            hasMore: Boolean(response.data?.paging?.next) || allRows.length > requestedLimit,
+        };
     }
 
     async refreshAssetToken({ channel }) {

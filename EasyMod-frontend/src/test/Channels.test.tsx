@@ -52,7 +52,7 @@ const {
 // Mock the meta-channels client — must include every named export ChatSettings imports
 vi.mock('@/api/domains/meta-channels', () => ({
   listMetaChannels:               mockListMetaChannels,
-  getMetaCapabilities:            vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }),
+  getMetaCapabilities:            vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false, pagePostReferenceEnabled: false }),
   initiateMetaOAuth:              mockInitiateMetaOAuth,
   handleMetaOAuthCallback:        mockHandleMetaOAuthCallback,
   connectMetaAsset:               mockConnectMetaAsset,

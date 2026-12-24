@@ -26,7 +26,11 @@ const {
 const metaChannelService = require('./meta-channel.service');
 const oauthService = require('./meta-oauth.service');
 const historyPreviewService = require('./meta-history-preview.service');
-const { isHistoryPreviewGateEnabled } = require('./meta-portfolio-discovery.service');
+const pagePostsService = require('./meta-page-posts.service');
+const {
+    isHistoryPreviewGateEnabled,
+    isPagePostReferenceGateEnabled,
+} = require('./meta-portfolio-discovery.service');
 const { getProvider } = require('./provider.registry');
 const { AppError } = require('../../utils/AppError');
 const { createLogger } = require('../../utils/structured-logger');
@@ -131,6 +135,33 @@ exports.historyPreview = async (req, res, next) => {
         }
 
         const data = await historyPreviewService.previewHistory({ channel, shopId });
+        res.json({ success: true, data });
+    } catch (err) {
+        next(err);
+    }
+};
+
+/**
+ * GET /api/channels/meta/:channelId/page-posts
+ * Read-only reference of the connected Page's recent published posts.
+ * Flag-off fails closed before any channel read; cross-tenant access is a 404
+ * (never reveals another shop's channel) and never reaches the provider.
+ */
+exports.pagePosts = async (req, res, next) => {
+    try {
+        if (!isPagePostReferenceGateEnabled()) {
+            throw new AppError('Page post reference is not enabled', 409, 'FEATURE_DISABLED');
+        }
+        const { channelId } = req.params;
+        const { shopId } = req.user;
+        const channel = await assertChannelBelongsToShop(channelId, shopId);
+        if (channel.platform !== 'facebook'
+            || channel.status !== 'CONNECTED'
+            || !channel.page_access_token_ct) {
+            throw new AppError('This Page is not connected', 409, 'CHANNEL_NOT_CONNECTED');
+        }
+
+        const data = await pagePostsService.listPagePosts({ channel, shopId });
         res.json({ success: true, data });
     } catch (err) {
         next(err);

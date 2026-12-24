@@ -15,6 +15,7 @@ const { serializeChannel } = require('./meta-channel.serializer');
 const {
     isPortfolioDiscoveryAvailable,
     isHistoryPreviewGateEnabled,
+    isPagePostReferenceGateEnabled,
 } = require('./meta-portfolio-discovery.service');
 
 const logger = createLogger('MetaOAuthController');
@@ -35,6 +36,7 @@ exports.capabilities = async (_req, res, next) => {
                 portfolioDiscoveryEnabled: portfolio.available === true,
                 portfolioReason: portfolio.reason || null,
                 historyPreviewEnabled: isHistoryPreviewGateEnabled() === true,
+                pagePostReferenceEnabled: isPagePostReferenceGateEnabled() === true,
             },
         });
     } catch (err) {
