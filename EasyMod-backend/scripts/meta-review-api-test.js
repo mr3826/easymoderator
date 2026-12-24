@@ -2,29 +2,34 @@
 'use strict';
 
 /**
- * Read-only Meta App Review API test script (GET only).
+ * Read-only Meta App Review API test script for the Main App (GET only).
  *
- * Runs the three mapped qualifying calls for the five-permission target with
- * tokens supplied through environment variables:
+ * App identity is pinned to the Main App `saas-easymod` (2040799330176198);
+ * TestApp tokens are rejected during config validation. Tokens are supplied
+ * through environment variables:
  *   - GET /me/businesses?fields=id,name                  (user token)
- *   - GET /{business-id}/owned_pages?fields=id,name       (user token)
- *   - GET /{page-id}/posts?fields=id,message&limit=1      (Page token)
+ *   - GET /{business-id}?fields=id,name                  (user token; Test Portfolio access)
+ *   - GET /{business-id}/owned_pages?fields=id,name      (user token)
+ *   - GET /{page-id}?fields=id,name                      (Page token; Test Page access)
+ *   - GET /{page-id}/posts?fields=id,message&limit=1     (Page token)
  *
  * Before any business/Page read, each token is checked with GET /debug_token
- * (app id, validity, expiry, required scope). Every request carries
- * appsecret_proof. Output is restricted to four fields per row: endpoint,
- * status, sanitized error code and timestamp — never tokens, secrets, names,
- * Page content, Graph messages or PII. `--dry-run` validates the configuration
- * and prints the plan without making any network call.
+ * (Main App app id, validity, expiry, scopes). The user token must carry all
+ * five Main App review scopes; the Page token must carry
+ * pages_read_engagement. Every request carries appsecret_proof. Output is
+ * restricted to four fields per row: endpoint template, status, sanitized
+ * error code and timestamp — never tokens, secrets, names, Page content,
+ * Graph messages, test asset ids or PII. `--dry-run` validates the
+ * configuration and prints the plan without making any network call.
  *
  * Required environment:
  *   META_GRAPH_API_VERSION    explicit Graph version, e.g. v27.0 (no default)
- *   META_REVIEW_APP_ID        parent app id (numeric)
- *   META_APP_SECRET           app secret (used for appsecret_proof/debug_token)
- *   META_REVIEW_BUSINESS_ID   controlled test Business Portfolio id
- *   META_REVIEW_PAGE_ID       controlled test Page id
+ *   META_REVIEW_APP_ID        Main App id (must be 2040799330176198)
+ *   META_APP_SECRET           Main App secret (appsecret_proof/debug_token)
+ *   META_REVIEW_BUSINESS_ID   Test Portfolio id (operator-supplied, never printed)
+ *   META_REVIEW_PAGE_ID       Test Page id (operator-supplied, never printed)
  *   META_REVIEW_USER_TOKEN    user access token (required unless --dry-run)
- *   META_REVIEW_PAGE_TOKEN    Page access token of the test Page (unless --dry-run)
+ *   META_REVIEW_PAGE_TOKEN    Page access token of the Test Page (unless --dry-run)
  */
 
 const crypto = require('crypto');
@@ -35,9 +40,17 @@ const VERSION_PATTERN = /^v\d{1,3}\.\d{1,3}$/;
 const NUMERIC_ID_PATTERN = /^\d{1,32}$/;
 const APP_ID_PATTERN = /^\d{6,32}$/;
 const NETWORK_CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,40}$/;
+const MAIN_APP_ID = '2040799330176198';
 
-const USER_REQUIRED_SCOPE = 'business_management';
+const REQUIRED_SCOPES = Object.freeze([
+    'pages_show_list',
+    'pages_messaging',
+    'pages_manage_metadata',
+    'pages_read_engagement',
+    'business_management',
+]);
 const PAGE_REQUIRED_SCOPE = 'pages_read_engagement';
+const PAGE_SCOPED_SCOPES = new Set(['pages_messaging', 'pages_manage_metadata', 'pages_read_engagement']);
 
 function appsecretProof(secret, token) {
     return crypto.createHmac('sha256', secret).update(token).digest('hex');
@@ -57,7 +70,11 @@ function validateConfig(env, dryRun) {
     const version = typeof env.META_GRAPH_API_VERSION === 'string' ? env.META_GRAPH_API_VERSION.trim() : '';
     if (!VERSION_PATTERN.test(version)) errors.push('CONFIG_META_GRAPH_API_VERSION');
     const appId = typeof env.META_REVIEW_APP_ID === 'string' ? env.META_REVIEW_APP_ID.trim() : '';
-    if (!APP_ID_PATTERN.test(appId)) errors.push('CONFIG_META_REVIEW_APP_ID');
+    if (!APP_ID_PATTERN.test(appId)) {
+        errors.push('CONFIG_META_REVIEW_APP_ID');
+    } else if (appId !== MAIN_APP_ID) {
+        errors.push('CONFIG_META_REVIEW_APP_ID_NOT_MAIN_APP');
+    }
     const appSecret = typeof env.META_APP_SECRET === 'string' ? env.META_APP_SECRET : '';
     if (appSecret.trim() === '') errors.push('CONFIG_META_APP_SECRET');
     const businessId = typeof env.META_REVIEW_BUSINESS_ID === 'string' ? env.META_REVIEW_BUSINESS_ID.trim() : '';
@@ -119,6 +136,14 @@ function tokenHasScope(data, scope, targetId) {
     });
 }
 
+function missingScopes(data, scopes, pageId) {
+    return scopes.filter((scope) => !tokenHasScope(
+        data,
+        scope,
+        PAGE_SCOPED_SCOPES.has(scope) ? pageId : null,
+    ));
+}
+
 /**
  * @param {{ argv?: string[], env?: object, log?: function, get?: function, now?: function }} options
  * @returns {Promise<number>} exit code: 0 all checks passed, 1 check failed, 2 config invalid
@@ -148,26 +173,26 @@ async function run(options = {}) {
     const { version, appId, appSecret, businessId, pageId, userToken, pageToken } = config;
     const base = `${GRAPH_ORIGIN}/${version}`;
     const appToken = `${appId}|${appSecret}`;
+    // Output endpoint templates never include the operator-supplied test asset
+    // ids, so a saved/runbook log stays sanitized.
     const endpoints = {
-        debugUser: `GET /${version}/debug_token`,
-        debugPage: `GET /${version}/debug_token`,
+        debugUser: `GET /${version}/debug_token (user token)`,
+        debugPage: `GET /${version}/debug_token (page token)`,
         businesses: `GET /${version}/me/businesses?fields=id,name`,
-        ownedPages: `GET /${version}/${businessId}/owned_pages?fields=id,name`,
-        posts: `GET /${version}/${pageId}/posts?fields=id,message&limit=1`,
+        testPortfolio: `GET /${version}/{business-id}?fields=id,name`,
+        ownedPages: `GET /${version}/{business-id}/owned_pages?fields=id,name`,
+        testPage: `GET /${version}/{page-id}?fields=id,name`,
+        posts: `GET /${version}/{page-id}/posts?fields=id,message&limit=1`,
     };
 
     if (dryRun) {
-        write(`${endpoints.debugUser} (user token)`, 'DRY_RUN', null);
-        write(`${endpoints.debugPage} (page token)`, 'DRY_RUN', null);
-        write(endpoints.businesses, 'DRY_RUN', null);
-        write(endpoints.ownedPages, 'DRY_RUN', null);
-        write(endpoints.posts, 'DRY_RUN', null);
+        for (const endpoint of Object.values(endpoints)) write(endpoint, 'DRY_RUN', null);
         return 0;
     }
 
     let failed = false;
 
-    async function debugToken(token, label, requiredScope, targetId) {
+    async function debugToken(token, label, requiredScopes) {
         const endpoint = label === 'user' ? endpoints.debugUser : endpoints.debugPage;
         try {
             const response = await get(`${base}/debug_token`, {
@@ -202,10 +227,9 @@ async function run(options = {}) {
                 write(endpoint, status, 'TOKEN_EXPIRED');
                 return { ok: false, code: 'TOKEN_EXPIRED' };
             }
-            if (!tokenHasScope(data, requiredScope, targetId)) {
-                const code = requiredScope === USER_REQUIRED_SCOPE
-                    ? 'SCOPE_MISSING_BUSINESS_MANAGEMENT'
-                    : 'SCOPE_MISSING_PAGES_READ_ENGAGEMENT';
+            const missing = missingScopes(data, requiredScopes, pageId);
+            if (missing.length > 0) {
+                const code = `SCOPE_MISSING_${missing[0].toUpperCase()}`;
                 write(endpoint, status, code);
                 return { ok: false, code };
             }
@@ -218,7 +242,7 @@ async function run(options = {}) {
         }
     }
 
-    async function graphRead(endpoint, path, params, token) {
+    async function graphRead(endpoint, path, params, token, expectedId = null) {
         try {
             const response = await get(`${base}/${path}`, {
                 params: {
@@ -238,6 +262,15 @@ async function run(options = {}) {
                 write(endpoint, status, sanitizedErrorCode({ response }));
                 return false;
             }
+            if (expectedId !== null) {
+                const body = response?.data?.data && !Array.isArray(response.data.data)
+                    ? response.data.data
+                    : response?.data;
+                if (String(body?.id ?? '') !== String(expectedId)) {
+                    write(endpoint, status, 'TARGET_ID_MISMATCH');
+                    return false;
+                }
+            }
             write(endpoint, status, null);
             return true;
         } catch (err) {
@@ -247,35 +280,57 @@ async function run(options = {}) {
     }
 
     // Tokens are checked with debug_token before any business/Page read.
-    const userCheck = await debugToken(userToken, 'user', USER_REQUIRED_SCOPE, null);
-    const pageCheck = await debugToken(pageToken, 'page', PAGE_REQUIRED_SCOPE, pageId);
+    const userCheck = await debugToken(userToken, 'user', REQUIRED_SCOPES);
+    const pageCheck = await debugToken(pageToken, 'page', [PAGE_REQUIRED_SCOPE]);
 
     if (!userCheck.ok) {
         failed = true;
-        write(endpoints.businesses, null, `NOT_EXECUTED_${userCheck.code}`);
-        write(endpoints.ownedPages, null, `NOT_EXECUTED_${userCheck.code}`);
+        for (const endpoint of [endpoints.businesses, endpoints.testPortfolio, endpoints.ownedPages]) {
+            write(endpoint, null, `NOT_EXECUTED_${userCheck.code}`);
+        }
     } else {
-        const businessesOk = await graphRead(endpoints.businesses, 'me/businesses', { fields: 'id,name' }, userToken);
+        const businessesOk = await graphRead(
+            endpoints.businesses,
+            'me/businesses',
+            { fields: 'id,name' },
+            userToken,
+        );
+        const portfolioOk = await graphRead(
+            endpoints.testPortfolio,
+            encodeURIComponent(businessId),
+            { fields: 'id,name' },
+            userToken,
+            businessId,
+        );
         const ownedOk = await graphRead(
             endpoints.ownedPages,
             `${encodeURIComponent(businessId)}/owned_pages`,
             { fields: 'id,name' },
             userToken,
         );
-        if (!businessesOk || !ownedOk) failed = true;
+        if (!businessesOk || !portfolioOk || !ownedOk) failed = true;
     }
 
     if (!pageCheck.ok) {
         failed = true;
-        write(endpoints.posts, null, `NOT_EXECUTED_${pageCheck.code}`);
+        for (const endpoint of [endpoints.testPage, endpoints.posts]) {
+            write(endpoint, null, `NOT_EXECUTED_${pageCheck.code}`);
+        }
     } else {
+        const pageOk = await graphRead(
+            endpoints.testPage,
+            encodeURIComponent(pageId),
+            { fields: 'id,name' },
+            pageToken,
+            pageId,
+        );
         const postsOk = await graphRead(
             endpoints.posts,
             `${encodeURIComponent(pageId)}/posts`,
             { fields: 'id,message', limit: 1 },
             pageToken,
         );
-        if (!postsOk) failed = true;
+        if (!pageOk || !postsOk) failed = true;
     }
 
     return failed ? 1 : 0;
@@ -307,6 +362,10 @@ module.exports = {
     parseArgs,
     sanitizedErrorCode,
     tokenHasScope,
+    missingScopes,
     appsecretProof,
+    MAIN_APP_ID,
+    REQUIRED_SCOPES,
+    PAGE_REQUIRED_SCOPE,
     _private: { GRAPH_ORIGIN, VERSION_PATTERN },
 };
