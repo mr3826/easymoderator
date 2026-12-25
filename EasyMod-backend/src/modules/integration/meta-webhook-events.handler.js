@@ -2031,6 +2031,7 @@ module.exports = {
     _private: {
         dispatchMessageJob,
         processInboundConsent,
+        storeIncomingMessage,
         QueueDispatchError,
         fallbackCustomerName,
         normalizeMetaTimestamp,

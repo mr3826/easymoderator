@@ -707,6 +707,45 @@ function updateCounters(rowPatch, counts) {
     };
 }
 
+function normalizePendingPage(value) {
+    let raw = value;
+    if (typeof raw === 'string') {
+        try {
+            raw = JSON.parse(raw);
+        } catch (_) {
+            return null;
+        }
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.conversations)) {
+        return null;
+    }
+    const conversations = raw.conversations
+        .filter((item) => item && typeof item === 'object')
+        .slice(0, 500)
+        .map((item) => ({
+            id: item.id ? String(item.id) : null,
+            updatedTime: typeof item.updatedTime === 'string' ? item.updatedTime : null,
+        }));
+    return {
+        nextCursor: typeof raw.nextCursor === 'string' && raw.nextCursor.trim() !== ''
+            ? raw.nextCursor
+            : null,
+        hasMore: raw.hasMore === true,
+        conversations,
+    };
+}
+
+function clonePendingPage(pendingPage) {
+    return {
+        nextCursor: pendingPage.nextCursor || null,
+        hasMore: pendingPage.hasMore === true,
+        conversations: pendingPage.conversations.map((item) => ({
+            id: item.id,
+            updatedTime: item.updatedTime,
+        })),
+    };
+}
+
 /**
  * BullMQ processor for `meta-history-import`. One job per channel walks the
  * conversations edge page-by-page (cursor persisted in meta_history_imports),
@@ -771,6 +810,11 @@ async function processHistoryImportJob(job) {
         messagesSkipped: Number(row.messages_skipped) || 0,
     };
     let cursor = row.next_cursor || null;
+    // A fetched page is persisted before processing and shrunk after each
+    // conversation. A retry mid-page resumes from the remaining conversations
+    // instead of refetching the page and counting the same conversations again
+    // towards the 200 cap.
+    let pendingPage = normalizePendingPage(row.pending_page);
     const delayMs = historyImportGraphDelayMs();
     let firstGraphCall = true;
     const pace = async () => {
@@ -796,20 +840,36 @@ async function processHistoryImportJob(job) {
                 return { skipped: 'CHANNEL_NOT_CONNECTED', counts };
             }
 
-            await pace();
-            const page = await provider.readHistoryConversationsPage({
-                channel: freshChannel,
-                after: cursor,
-                limit: HISTORY_IMPORT_CONVERSATIONS_PAGE_SIZE,
-            });
-            const pageConversations = Array.isArray(page?.conversations) ? page.conversations : [];
-            counts.pagesFetched += 1;
-            if (pageConversations.length === 0) {
-                done = true;
-                break;
+            if (!pendingPage) {
+                await pace();
+                const page = await provider.readHistoryConversationsPage({
+                    channel: freshChannel,
+                    after: cursor,
+                    limit: HISTORY_IMPORT_CONVERSATIONS_PAGE_SIZE,
+                });
+                const pageConversations = Array.isArray(page?.conversations) ? page.conversations : [];
+                counts.pagesFetched += 1;
+                if (pageConversations.length === 0) {
+                    done = true;
+                    break;
+                }
+                pendingPage = normalizePendingPage({
+                    nextCursor: page?.nextCursor || null,
+                    hasMore: page?.hasMore === true,
+                    conversations: pageConversations,
+                });
+                if (!pendingPage || pendingPage.conversations.length === 0) {
+                    done = true;
+                    break;
+                }
+                // Persist the fetched page (and pages_fetched) BEFORE processing
+                // its conversations so a failure on any conversation resumes
+                // from this saved page without fetching or counting it again.
+                await row.update(updateCounters({ pending_page: clonePendingPage(pendingPage) }, counts));
             }
 
-            for (const conversation of pageConversations) {
+            while (pendingPage.conversations.length > 0 && !done) {
+                const conversation = pendingPage.conversations[0];
                 if (counts.conversationsSeen >= HISTORY_IMPORT_MAX_CONVERSATIONS) {
                     done = true;
                     break;
@@ -821,6 +881,8 @@ async function processHistoryImportJob(job) {
                 }
                 if (!conversation?.id) {
                     counts.conversationsSkipped += 1;
+                    pendingPage.conversations.shift();
+                    await row.update(updateCounters({ pending_page: clonePendingPage(pendingPage) }, counts));
                     continue;
                 }
                 counts.conversationsSeen += 1;
@@ -846,22 +908,24 @@ async function processHistoryImportJob(job) {
                 counts.messagesSeen += Number(result.messagesSeen) || 0;
                 counts.messagesImported += Number(result.messagesImported) || 0;
                 counts.messagesSkipped += Number(result.messagesSkipped) || 0;
-                await row.update(updateCounters({}, counts));
-                if (done) break;
+                pendingPage.conversations.shift();
+                await row.update(updateCounters({ pending_page: clonePendingPage(pendingPage) }, counts));
             }
 
             if (done) break;
-            if (!page.hasMore || !page.nextCursor) {
+            if (!pendingPage.hasMore || !pendingPage.nextCursor) {
                 done = true;
                 break;
             }
-            cursor = page.nextCursor;
-            await row.update(updateCounters({ next_cursor: cursor }, counts));
+            cursor = pendingPage.nextCursor;
+            pendingPage = null;
+            await row.update(updateCounters({ next_cursor: cursor, pending_page: null }, counts));
         }
 
         await row.update(updateCounters({
             status: HISTORY_IMPORT_STATUSES.COMPLETED,
             next_cursor: null,
+            pending_page: null,
             completed_at: new Date(),
             error_code: null,
             error_kind: null,

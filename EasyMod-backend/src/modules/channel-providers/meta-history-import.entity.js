@@ -37,6 +37,13 @@ const MetaHistoryImport = sequelize.define('MetaHistoryImport', {
         type: DataTypes.TEXT,
         allowNull: true,
     },
+    // Fetched conversations page awaiting processing: { nextCursor, hasMore,
+    // conversations: [{ id, updatedTime }] }. Cleared on page completion so a
+    // mid-page retry never refetches/recounts already counted conversations.
+    pending_page: {
+        type: DataTypes.JSONB,
+        allowNull: true,
+    },
     pages_fetched: {
         type: DataTypes.INTEGER,
         allowNull: false,

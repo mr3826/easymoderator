@@ -821,6 +821,60 @@ describe('processHistoryImportJob — paging, limits, resume, pacing, errors', (
         expect(row.status).toBe('COMPLETED');
     });
 
+    test('retry mid-page resumes the saved page without recounting conversations (200 cap accurate)', async () => {
+        const row = setupRow();
+        const page = {
+            conversations: [recent('t_1'), recent('t_2'), recent('t_3')],
+            nextCursor: null,
+            hasMore: false,
+        };
+        mockProvider.readHistoryConversationsPage.mockResolvedValueOnce(page);
+        let t2Failures = 1;
+        mockProvider.readHistoryMessages.mockImplementation(async ({ conversationId }) => {
+            if (conversationId === 't_2' && t2Failures > 0) {
+                t2Failures -= 1;
+                throw Object.assign(new Error('temporary mid-page'), {
+                    code: 'HISTORY_IMPORT_UNAVAILABLE',
+                    details: { kind: 'transient', retryable: true },
+                });
+            }
+            return [];
+        });
+
+        await expect(service.processHistoryImportJob(job({ attemptsMade: 0, opts: { attempts: 4 } })))
+            .rejects.toThrow('temporary mid-page');
+
+        // First conversation persisted; the fetched page is saved with the
+        // remaining [t_2, t_3] and the count reflects only t_1.
+        expect(row.pages_fetched).toBe(1);
+        expect(row.conversations_seen).toBe(1);
+        expect(row.pending_page).toEqual({
+            nextCursor: null,
+            hasMore: false,
+            conversations: [
+                { id: 't_2', updatedTime: expect.any(String) },
+                { id: 't_3', updatedTime: expect.any(String) },
+            ],
+        });
+        expect(row.status).toBe('RUNNING');
+
+        // Retry: must consume the saved pending page and NOT refetch the
+        // conversations edge (which would recount t_1 towards the 200 cap).
+        mockProvider.readHistoryConversationsPage.mockClear();
+        const result = await service.processHistoryImportJob(job({ attemptsMade: 1, opts: { attempts: 4 } }));
+
+        expect(result.status).toBe('COMPLETED');
+        expect(mockProvider.readHistoryConversationsPage).not.toHaveBeenCalled();
+        expect(row.pages_fetched).toBe(1);
+        expect(row.conversations_seen).toBe(3); // t_1 counted once + t_2 + t_3
+        expect(row.pending_page).toBeNull();
+        expect(row.next_cursor).toBeNull();
+        const seenCalls = mockProvider.readHistoryMessages.mock.calls.map(([arg]) => arg.conversationId);
+        expect(seenCalls.filter((id) => id === 't_1')).toHaveLength(1);
+        expect(seenCalls.filter((id) => id === 't_2')).toHaveLength(2); // failed attempt + retry
+        expect(seenCalls.filter((id) => id === 't_3')).toHaveLength(1);
+    });
+
     test('marks FAILED with reconnect_required on permission and token errors (no retry throw)', async () => {
         for (const [errorCode, expected] of [
             ['HISTORY_IMPORT_PERMISSION_DENIED', 'PERMISSION_DENIED'],

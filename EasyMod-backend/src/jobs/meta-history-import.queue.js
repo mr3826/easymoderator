@@ -25,7 +25,8 @@ historyImportQueue.on('error', (err) => {
 });
 
 function historyImportJobId(channelId) {
-    return `history-import:${channelId}`;
+    // BullMQ rejects custom job ids containing ':' (Redis key separator).
+    return `history-import-${channelId}`;
 }
 
 async function enqueueHistoryImport({ shopId, channelId, delayMs = 0 }) {

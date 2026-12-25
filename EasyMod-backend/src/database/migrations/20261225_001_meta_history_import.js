@@ -58,6 +58,12 @@ module.exports = {
                 channel_id UUID NOT NULL REFERENCES meta_channels(id) ON DELETE CASCADE,
                 status VARCHAR(20) NOT NULL DEFAULT 'QUEUED',
                 next_cursor TEXT,
+                -- Fetched conversations page awaiting per-conversation processing
+                -- ({ nextCursor, hasMore, conversations:[{id,updatedTime}] }).
+                -- Persisted before processing and shrunk after each conversation
+                -- so a retry resumes mid-page without re-counting conversations
+                -- towards the 200 cap.
+                pending_page JSONB,
                 pages_fetched INTEGER NOT NULL DEFAULT 0,
                 conversations_seen INTEGER NOT NULL DEFAULT 0,
                 conversations_imported INTEGER NOT NULL DEFAULT 0,
@@ -73,6 +79,10 @@ module.exports = {
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+        `);
+        await sequelize.query(`
+            ALTER TABLE meta_history_imports
+                ADD COLUMN IF NOT EXISTS pending_page JSONB;
         `);
         await sequelize.query(`
             CREATE UNIQUE INDEX IF NOT EXISTS idx_meta_history_imports_channel
