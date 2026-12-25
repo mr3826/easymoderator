@@ -11,6 +11,31 @@ const { Customer } = require('../entities');
 const { sequelize } = require('../../utils/database/database-setup');
 
 /**
+ * Serialize first-time customer creation for one Page-scoped identity.
+ * The per-customer conversation lock needs an existing customer id, so two
+ * concurrent writers (live webhook + history import) creating the same new
+ * customer could otherwise race the unique index: PostgreSQL aborts the whole
+ * transaction on that unique violation, breaking the import transaction.
+ * Taking an identity-level transaction advisory lock BEFORE the lookup makes
+ * the second writer wait, then find the customer committed by the first.
+ */
+async function lockCustomerIdentity({ shopId, channelType, metaChannelId, channelUserId, transaction }) {
+    if (!transaction) return;
+    if (sequelize?.getDialect?.() !== 'postgres' || typeof sequelize.query !== 'function') return;
+    const key = [
+        'customer-identity',
+        shopId,
+        channelType,
+        metaChannelId || 'unbound',
+        String(channelUserId),
+    ].join(':');
+    await sequelize.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended(:customer_identity_key, 0))',
+        { replacements: { customer_identity_key: key }, transaction },
+    );
+}
+
+/**
  * Resolve a customer without allowing a Page-scoped identifier to create a
  * duplicate of a pre-Page legacy row. The conditional adoption update is the
  * ownership fence when two Pages receive the same historical PSID at once.
@@ -24,6 +49,16 @@ async function findOrAdoptCustomer({
     transaction = null,
     createIfMissing = true,
 }) {
+    // Serialize first-time creation of this Page-scoped customer identity
+    // across concurrent webhook/import/echo transactions.
+    await lockCustomerIdentity({
+        shopId,
+        channelType,
+        metaChannelId,
+        channelUserId,
+        transaction,
+    });
+
     const baseWhere = {
         shop_id: shopId,
         channel_type: channelType,
