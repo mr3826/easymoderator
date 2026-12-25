@@ -1,7 +1,7 @@
 import Seo from "./Seo";
 
 const EFFECTIVE_DATE = "March 18, 2026";
-const LAST_UPDATED = "December 24, 2026";
+const LAST_UPDATED = "December 25, 2026";
 const CONTACT_EMAIL = "privacy@easymod.tech";
 const APP_NAME = "EasyModerator";
 const COMPANY_NAME = "Hexabyte Technologies";
@@ -76,9 +76,12 @@ export default function PrivacyPolicy() {
                 <strong>Conditional (off by default):</strong> when enabled for a deployment and chosen by the
                 merchant, an optional Business Portfolio step during Facebook connection lists the Business
                 Portfolios and owned Pages the signed-in Facebook user manages so they can pick Pages to connect.
-                When enabled, the inbox may also show a read-only reference of the connected Page's own recent
-                published posts. Existing Page connections are not forced to reconnect; a Page connected without
-                the needed grant simply does not show the posts view.
+                When enabled for a shop and the Page was connected through that Business Portfolio path, the
+                inbox can import the connected Page's past Messenger conversations updated in the last 90 days
+                (up to 200 conversations per Page, latest 20 messages each) and store them as read-only partial
+                history (attachment metadata placeholder only; files are not downloaded). Existing Page
+                connections are not forced to reconnect; a Page connected without the needed grant shows
+                reconnect guidance instead of importing history.
               </li>
               <li>
                 <strong>Retired:</strong> the legacy Make.com and n8n event-forwarding integrations. Separately,
@@ -148,7 +151,7 @@ export default function PrivacyPolicy() {
             </p>
             <ul className="list-disc list-inside space-y-1 text-sm leading-relaxed ml-2">
               <li>Name, phone number, and email address</li>
-              <li>Messages sent and received through connected Facebook Messenger Pages</li>
+              <li>Messages sent and received through connected Facebook Messenger Pages, including past Messenger conversations imported from a connected Page when the optional history import is enabled for the business</li>
               <li>Platform-specific user identifiers (e.g., Facebook Page-scoped user ID)</li>
               <li>Order details: items, quantities, prices, delivery address, and payment method</li>
               <li>Language preference and last active timestamp</li>
@@ -225,10 +228,17 @@ export default function PrivacyPolicy() {
                 Manager.
               </li>
               <li>
-                <strong>Page post reference (pages_read_engagement):</strong> the text, ID and creation time of
-                the connected Page's own recent published posts (up to 10) so the merchant can read them as a
-                reference in the inbox. Posts are fetched live from Meta per request and are not stored in our
-                database. We do not read comments, follower data, insights or other Pages' posts.
+                <strong>Past Messenger chat history import (pages_read_engagement):</strong> when the optional
+                history import is enabled for a business and the merchant connects a Page through the Business
+                Portfolio login path, we read the connected Page's past Messenger conversations updated in the
+                last 90 days (at most 200 conversations per Page) and the latest 20 messages of each
+                conversation: message text, sender, timestamp, message ID and attachment metadata (type, file
+                name and MIME type only). Imported messages and placeholder attachment metadata are <strong>stored</strong> in
+                our database and shown in the merchant's normal {APP_NAME} inbox as view-only, partial past-chat
+                history; attachment files are never downloaded, and imported history is excluded from AI
+                suggestions, order flows, unread/needs-reply counters, usage billing, analytics, notifications
+                and live events. We do not read comments, follower lists, insights, ads data or other Pages'
+                conversations.
               </li>
             </ul>
 
@@ -240,7 +250,7 @@ export default function PrivacyPolicy() {
               <li>To associate conversations with customer profiles and order history</li>
               <li>To provide analytics on message volume and reply usage to the business</li>
               <li>To let a business select Pages to connect from a Business Portfolio it manages, when that optional path is enabled and chosen</li>
-              <li>To show a read-only reference of the connected Page's own recent published posts in the inbox, when that feature is enabled</li>
+              <li>To import and display recent past Messenger conversations (last 90 days, up to 200 conversations per Page, latest 20 messages each) as partial, view-only history in the inbox when the optional history import is enabled for the business</li>
             </ul>
 
             <h3 className="text-base font-semibold text-gray-800 mt-5 mb-2">What We Do Not Do with Meta Data</h3>
@@ -251,18 +261,21 @@ export default function PrivacyPolicy() {
               <li>We do <strong>not</strong> transfer Meta data to unauthorised third parties</li>
               <li>When a business disconnects a Page, we revoke and remove the stored Page access token and stop further processing. Previously received conversation and customer data may remain until the business requests deletion, closes its account, or a Meta/manual deletion request is completed, subject to legal and financial-retention requirements</li>
               <li>We do <strong>not</strong> use Meta platform data — including message content — to train or improve AI or machine learning models</li>
-              <li>We do <strong>not</strong> read Page comments, follower lists, or Page insights for the Page post reference; we do not publish or edit Page posts</li>
-              <li>We do <strong>not</strong> auto-fill or overwrite the shop catalog, prices or stock from Page posts; posts are shown only as unverified reference text, and the merchant's own catalog remains the source of truth</li>
+              <li>We do <strong>not</strong> read Page comments, follower lists, Page insights or other Pages' conversations for the past-chat history import; attachment files are not downloaded (placeholder metadata only); we do not publish or edit Page content</li>
+              <li>We do <strong>not</strong> use imported past chats for AI reply generation, order flows, unread/needs-reply counts, usage billing, analytics, notifications or live events; they are view-only partial history in the inbox</li>
               <li>We do <strong>not</strong> access advertising, billing or other Business Manager functions, and make no writes through business_management</li>
             </ul>
 
             <h3 className="text-base font-semibold text-gray-800 mt-5 mb-2">Meta Platform (Messenger)</h3>
             <p className="mb-2 text-sm leading-relaxed">
               {APP_NAME} connects to Facebook Pages through the Meta Graph API: Messenger messaging, plus the
-              optional Business Portfolio selection step and read-only Page post reference described above when
-              those features are enabled and chosen. Message content is used solely to deliver and display
-              conversations within your {APP_NAME} inbox. We comply with Meta's 24-hour messaging window, rate
-              limits, and messaging policy requirements.
+              optional Business Portfolio selection step and past Messenger chat history import described
+              above when those features are enabled and chosen. Message content is used solely to deliver and
+              display conversations within your {APP_NAME} inbox (including partial, view-only imported
+              history). Imported past chats do not create opt-in/opt-out consent, do not trigger automatic
+              replies or orders, and follow the same deletion and disconnect behavior as other conversation
+              data. We comply with Meta's 24-hour messaging window, rate limits, and messaging policy
+              requirements.
             </p>
 
             <h3 className="text-base font-semibold text-gray-800 mt-5 mb-2">Meta Permissions Used</h3>
@@ -290,11 +303,11 @@ export default function PrivacyPolicy() {
                   </tr>
                   <tr>
                     <td className="px-4 py-3 font-mono text-xs text-blue-700">pages_read_engagement</td>
-                    <td className="px-4 py-3 text-gray-600">Read the connected Page's own recent published posts (text, ID and time, up to 10) for a read-only reference in the inbox; no comments, followers, insights, writes or catalog changes</td>
+                    <td className="px-4 py-3 text-gray-600">Read the connected Page's past Messenger conversations and messages (updated in the last 90 days, up to 200 conversations per Page, latest 20 messages each) to import them as partial, view-only history into the inbox when enabled for the business. It is also a dependency of business_management. No comments, followers, insights, ads, writes or attachment downloads</td>
                   </tr>
                   <tr>
                     <td className="px-4 py-3 font-mono text-xs text-blue-700">business_management</td>
-                    <td className="px-4 py-3 text-gray-600">When the merchant chooses the optional portfolio connection path, list the Business Portfolios and owned Pages they manage so they can select Pages to connect; no ads, billing or write access</td>
+                    <td className="px-4 py-3 text-gray-600">When the merchant chooses the optional portfolio connection path, list the Business Portfolios and owned Pages they manage so they can select Pages to connect; no ads, billing or write access. Official Meta documentation lists pages_read_engagement as a prerequisite/dependency of business_management</td>
                   </tr>
                 </tbody>
               </table>
@@ -305,7 +318,8 @@ export default function PrivacyPolicy() {
               In compliance with Meta's Platform Terms, {APP_NAME} provides a{" "}
               <strong>Data Deletion Request Callback</strong>. When a user removes our app from their Facebook
               settings (Settings &rarr; Apps and Websites), Meta notifies us and we delete all data associated
-              with that user's Facebook account within 30 days.
+              with that user's Facebook account within 30 days, including imported past Messenger conversations
+              and messages matched to that user's Page-scoped identifiers.
             </p>
             <p className="text-sm leading-relaxed">
               You can also submit a manual deletion request by emailing{" "}
@@ -522,8 +536,8 @@ export default function PrivacyPolicy() {
                     <td className="px-4 py-3 text-gray-600">Until account deletion is requested</td>
                   </tr>
                   <tr>
-                    <td className="px-4 py-3 text-gray-800">Customer profiles and conversation history</td>
-                    <td className="px-4 py-3 text-gray-600">Until the business deletes them or closes their account; PII is nullified on deletion</td>
+                    <td className="px-4 py-3 text-gray-800">Customer profiles and conversation history (including past Messenger chats imported into the inbox)</td>
+                    <td className="px-4 py-3 text-gray-600">Until the business deletes them or closes their account; PII is nullified on deletion. Imported past chats are limited to conversations updated in the last 90 days (up to 200 per Page, latest 20 messages each) and are deleted with their conversation/customer on Meta data deletion or account deletion; disconnecting a Page keeps data until deletion</td>
                   </tr>
                   <tr>
                     <td className="px-4 py-3 text-gray-800">Order records</td>
@@ -554,8 +568,8 @@ export default function PrivacyPolicy() {
                     <td className="px-4 py-3 text-gray-600">Held only in the short-lived OAuth callback state (15 minutes), then discarded; selected Pages are stored as connected channel records until disconnected or deleted</td>
                   </tr>
                   <tr>
-                    <td className="px-4 py-3 text-gray-800">Connected Page posts shown in the read-only inbox reference</td>
-                    <td className="px-4 py-3 text-gray-600">Fetched live from Meta per request; not stored by EasyModerator</td>
+                    <td className="px-4 py-3 text-gray-800">Imported past Messenger chat history</td>
+                    <td className="px-4 py-3 text-gray-600">Stored in the inbox as read-only partial history (last 90 days, up to 200 conversations per Page, latest 20 messages each; attachment metadata only, files not downloaded) until the business deletes the data or closes its account; removed with the customer/conversation on Meta data deletion or account deletion. Disconnecting or deauthorizing a Page keeps imported data until deletion, matching existing behavior for conversation data. Import progress state contains no message content</td>
                   </tr>
                 </tbody>
               </table>
