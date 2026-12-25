@@ -289,16 +289,16 @@ export default function AdminShopDetail() {
                   <label className="inline-flex items-start gap-2">
                     <input
                       type="checkbox"
-                      checked={pilot.meta_page_post_reference}
+                      checked={pilot.meta_history_import}
                       disabled={!canMutate}
                       onChange={(e) => act(
-                        () => adminApi.setPilotFeatures(shopId, { meta_page_post_reference: e.target.checked }).then(setPilot),
-                        t('admin.shopDetail.pilot.metaPagePostReference'),
+                        () => adminApi.setPilotFeatures(shopId, { meta_history_import: e.target.checked }).then(setPilot),
+                        t('admin.shopDetail.pilot.metaHistoryImport'),
                       )}
                     />
                     <span>
-                      <span className="block font-medium">{t('admin.shopDetail.pilot.metaPagePostReference')}</span>
-                      <span className="block text-xs text-gray-500">{t('admin.shopDetail.pilot.metaPagePostReferenceHelp')}</span>
+                      <span className="block font-medium">{t('admin.shopDetail.pilot.metaHistoryImport')}</span>
+                      <span className="block text-xs text-gray-500">{t('admin.shopDetail.pilot.metaHistoryImportHelp')}</span>
                     </span>
                   </label>
                 </div>

@@ -48,29 +48,16 @@ function buildReadOnlyMetaStore(prefix) {
     }
 }
 
-function buildHistoryPreviewStore() {
-    return buildReadOnlyMetaStore('rl:meta-history-preview:');
+function buildHistoryImportStore() {
+    return buildReadOnlyMetaStore('rl:meta-history-import:');
 }
 
-function buildPagePostReferenceStore() {
-    return buildReadOnlyMetaStore('rl:meta-page-posts:');
-}
-
-const historyPreviewRateLimiter = rateLimit({
+const historyImportActionRateLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 10,
     standardHeaders: true,
     legacyHeaders: false,
-    store: buildHistoryPreviewStore(),
-    keyGenerator: (req) => String(req.user?.shopId || req.user?.shop_id || req.ip),
-});
-
-const pagePostReferenceRateLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 20,
-    standardHeaders: true,
-    legacyHeaders: false,
-    store: buildPagePostReferenceStore(),
+    store: buildHistoryImportStore(),
     keyGenerator: (req) => String(req.user?.shopId || req.user?.shop_id || req.ip),
 });
 
@@ -179,16 +166,15 @@ router.post('/oauth/connect-asset', validate(v.connectAsset), oauthController.co
 // ── Channel lifecycle ─────────────────────────────────────────────────────
 router.get('/', channelController.list);
 router.get(
-    '/:channelId/history-preview',
-    historyPreviewRateLimiter,
+    '/:channelId/history-import',
     validate(v.channelIdParam),
-    channelController.historyPreview,
+    channelController.getHistoryImport,
 );
-router.get(
-    '/:channelId/page-posts',
-    pagePostReferenceRateLimiter,
+router.post(
+    '/:channelId/history-import',
+    historyImportActionRateLimiter,
     validate(v.channelIdParam),
-    channelController.pagePosts,
+    channelController.startHistoryImport,
 );
 router.post(
     '/:channelId/disconnect',

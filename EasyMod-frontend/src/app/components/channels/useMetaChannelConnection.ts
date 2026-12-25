@@ -77,7 +77,7 @@ export interface UseMetaChannelConnectionResult {
   isConnectingPage: boolean;
   handleConnect: (connectionPath?: MetaConnectionPath) => Promise<void>;
   portfolioDiscoveryEnabled: boolean;
-  historyPreviewEnabled: boolean;
+  historyImportEnabled: boolean;
   handleCancelOAuth: () => void;
   handleRetryOAuthAssetLookup: () => void;
   togglePageSelection: (pageId: string) => void;
@@ -165,14 +165,14 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     : async (): Promise<MetaCapabilities> => ({
         portfolioDiscoveryEnabled: false,
         portfolioReason: null,
-        historyPreviewEnabled: false, pagePostReferenceEnabled: false,
+        historyImportEnabled: false,
       });
   const capabilitiesQuery = useQuery({
     queryKey: capabilitiesQueryKey,
     queryFn: capabilitiesQueryFn,
   });
   const portfolioDiscoveryEnabled = capabilitiesQuery.data?.portfolioDiscoveryEnabled === true;
-  const historyPreviewEnabled = capabilitiesQuery.data?.historyPreviewEnabled === true;
+  const historyImportEnabled = capabilitiesQuery.data?.historyImportEnabled === true;
 
   const [activeOAuth, setActiveOAuth] = useState<ActiveOAuth | null>(null);
   const [availablePages, setAvailablePages] = useState<MetaOAuthAsset[]>([]);
@@ -738,7 +738,7 @@ export function useMetaChannelConnection(): UseMetaChannelConnectionResult {
     isConnectingPage,
     handleConnect,
     portfolioDiscoveryEnabled,
-    historyPreviewEnabled,
+    historyImportEnabled,
     handleCancelOAuth,
     handleRetryOAuthAssetLookup,
     togglePageSelection,

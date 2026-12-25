@@ -14,8 +14,7 @@ const { createLogger } = require('../../utils/structured-logger');
 const { serializeChannel } = require('./meta-channel.serializer');
 const {
     isPortfolioDiscoveryAvailable,
-    isHistoryPreviewGateEnabled,
-    isPagePostReferenceAvailable,
+    isHistoryImportAvailable,
 } = require('./meta-portfolio-discovery.service');
 
 const logger = createLogger('MetaOAuthController');
@@ -31,14 +30,13 @@ exports.capabilities = async (req, res, next) => {
     try {
         const shopId = req.user?.shopId;
         const portfolio = await isPortfolioDiscoveryAvailable(shopId);
-        const pagePostReferenceEnabled = await isPagePostReferenceAvailable(shopId);
+        const historyImportEnabled = await isHistoryImportAvailable(shopId);
         res.json({
             success: true,
             data: {
                 portfolioDiscoveryEnabled: portfolio.available === true,
                 portfolioReason: portfolio.reason || null,
-                historyPreviewEnabled: isHistoryPreviewGateEnabled() === true,
-                pagePostReferenceEnabled: pagePostReferenceEnabled === true,
+                historyImportEnabled: historyImportEnabled === true,
             },
         });
     } catch (err) {

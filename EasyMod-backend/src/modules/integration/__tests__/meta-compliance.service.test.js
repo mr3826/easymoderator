@@ -365,6 +365,64 @@ describe('Meta compliance deletion transaction', () => {
         });
     });
 
+    test('deletes imported past-chat conversations/messages with their customer (no flag filter, no attachment download)', async () => {
+        const request = deletionRequest();
+        mockModels.MetaDataDeletionRequest.findOrCreate.mockResolvedValue([request, true]);
+        mockModels.MetaUserIdentity.findAll.mockResolvedValue([{
+            channel_id: 'channel-1',
+            shop_id: 'shop-1',
+            page_scoped_user_id: 'psid-imported-1',
+        }]);
+        mockModels.Customer.findOne.mockResolvedValue({ id: 'customer-imported', shop_id: 'shop-1' });
+        mockModels.Conversation.findAll.mockResolvedValue([
+            { id: 'conv-imported-1', is_history_import: true },
+            { id: 'conv-live-1', is_history_import: false },
+        ]);
+        mockModels.Message.findAll.mockResolvedValue([
+            {
+                id: 'msg-imported-1',
+                is_history_import: true,
+                metadata: {
+                    history_import: true,
+                    attachments: [{ type: 'image', name: 'photo.jpg', mime_type: 'image/jpeg', placeholder: true }],
+                },
+            },
+            {
+                id: 'msg-imported-2',
+                is_history_import: true,
+                metadata: { history_import: true },
+            },
+        ]);
+        mockModels.Order.findAll.mockResolvedValue([]);
+        mockModels.OrderInvoice.findAll.mockResolvedValue([]);
+        mockModels.DeliveryTracking.findAll.mockResolvedValue([]);
+
+        const result = await service.processDeletionRequest({
+            signedRequest: 'signed-imported',
+            appScopedUserId: 'app-user-imported',
+            appSecret: 'secret',
+        });
+
+        // Deletion selects by shop/customer — never excludes imported rows.
+        expect(mockModels.Conversation.findAll).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ shop_id: 'shop-1', customer_id: 'customer-imported' }),
+        }));
+        const conversationWhere = mockModels.Conversation.findAll.mock.calls[0][0].where;
+        expect(conversationWhere).not.toHaveProperty('is_history_import');
+        expect(mockModels.Conversation.destroy).toHaveBeenCalled();
+        expect(mockModels.Customer.destroy).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'customer-imported', shop_id: 'shop-1' },
+        }));
+        expect(result.request).toMatchObject({
+            status: 'COMPLETED',
+            conversations_deleted_count: 2,
+            messages_deleted_count: 2,
+            attachments_deleted_count: 0,
+        });
+        // Placeholder attachments carry no storage URL, so nothing is unlinked.
+        expect(mockUnlink).not.toHaveBeenCalled();
+    });
+
     test('deletes a matched customer safely when no orders exist', async () => {
         const request = deletionRequest();
         const mapping = {

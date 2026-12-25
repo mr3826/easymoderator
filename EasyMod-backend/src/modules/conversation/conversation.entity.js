@@ -33,6 +33,20 @@ const Conversation = sequelize.define('Conversation', {
         references: { model: 'meta_channels', key: 'id' },
         onDelete: 'SET NULL'
     },
+    // Provider thread id (Graph Page conversations edge `t_*`) for imported past
+    // chats. Null for live webhook conversations; unique per shop+Page when set.
+    provider_conversation_id: {
+        type: DataTypes.STRING(64),
+        allowNull: true,
+    },
+    // True when this conversation was created by (or contains) the read-only
+    // past-chat import. Imported messages are view-only context for AI/orders,
+    // unread and scanners; see messages.is_history_import.
+    is_history_import: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+    },
     title: {
         type: DataTypes.STRING(255),
         allowNull: true
@@ -139,6 +153,13 @@ const Message = sequelize.define('Message', {
         type: DataTypes.STRING,
         allowNull: true,
         comment: 'External platform message ID'
+    },
+    // Imported past-chat rows (read-only context). Excluded from AI/order
+    // context, unread/needs-reply, usage, analytics, scanners and live events.
+    is_history_import: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
     },
     ai_suggestion: {
         type: DataTypes.TEXT,

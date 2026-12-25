@@ -164,6 +164,8 @@ class MetaChannelService {
      * @param {Date|null} params.tokenExpiresAt
      * @param {string|null} params.webhookVerifyToken
      * @param {string[]|null} params.webhookSubscribedFields
+     * @param {'ordinary'|'portfolio'|null} [params.connectionPath] - which Login
+     *   configuration minted the Page token (history import eligibility)
      * @returns {Promise<MetaChannel>}
      */
     async upsertFromOAuth({
@@ -176,11 +178,15 @@ class MetaChannelService {
         pageAccessToken,
         tokenExpiresAt = null,
         webhookVerifyToken = null,
-        webhookSubscribedFields = []
+        webhookSubscribedFields = [],
+        connectionPath = null,
     }) {
         if (!shopId) throw new Error('MetaChannelService.upsertFromOAuth: shopId is required');
         if (!platform) throw new Error('MetaChannelService.upsertFromOAuth: platform is required');
         if (!metaAssetId) throw new Error('MetaChannelService.upsertFromOAuth: metaAssetId is required');
+        if (connectionPath !== null && !['ordinary', 'portfolio'].includes(connectionPath)) {
+            throw new Error('MetaChannelService.upsertFromOAuth: invalid connectionPath');
+        }
 
         const transaction = await sequelize.transaction();
         let committed = false;
@@ -265,6 +271,7 @@ class MetaChannelService {
                 channel.connected_by_user_id = userId;
                 channel.connected_at = now;
                 channel.disconnected_at = null;
+                if (connectionPath) channel.connection_path = connectionPath;
                 await channel.save({ transaction });
             } else {
                 // Create new row
@@ -282,7 +289,8 @@ class MetaChannelService {
                     webhook_subscribed_fields: webhookSubscribedFields || [],
                     status: 'CONNECTED',
                     connected_by_user_id: userId,
-                    connected_at: now
+                    connected_at: now,
+                    connection_path: connectionPath,
                 }, { transaction });
             }
 
