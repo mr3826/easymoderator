@@ -299,7 +299,7 @@ async function setupRoutes(page: Page, options: RouteOptions = {}): Promise<Rout
         return route.fulfill(jsonResponse({ csrfToken: 'csrf-test' }));
       }
       if (path === '/api/channels/meta/oauth/capabilities' && method === 'GET') {
-        return route.fulfill(jsonResponse({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }));
+        return route.fulfill(jsonResponse({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyImportEnabled: false }));
       }
 
       if (path === '/api/auth/signin' && method === 'POST') {

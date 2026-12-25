@@ -126,7 +126,7 @@ describe('M06 R5 — projection ordering, aliases, bounded scan', () => {
             transaction,
         });
         expect(findAll).toHaveBeenCalledWith(expect.objectContaining({
-            where: { conversation_id: 'conv-1' },
+            where: { conversation_id: 'conv-1', is_history_import: false },
             transaction,
         }));
         expect(projected).toHaveLength(1);
@@ -263,5 +263,20 @@ describe('M06 R5 — resolveEligibleReplyTarget scoping, expiry, provenance', ()
         expect(await resolveEligibleReplyTarget({ shopId: 'shop-1', conversationId: 'conv-1', replyContext: null, Message, Conversation })).toBeNull();
         expect(await resolveEligibleReplyTarget({ shopId: 'shop-1', conversationId: 'conv-1', replyContext: {}, Message, Conversation })).toBeNull();
         expect(Message.findOne).not.toHaveBeenCalled();
+    });
+});
+describe('imported past-chat rows are never AI/order history context', () => {
+    test('isHistoryEligibleMessage rejects rows flagged is_history_import or history_import metadata', () => {
+        expect(isHistoryEligibleMessage(row({ sender: 'customer', is_history_import: true }))).toBe(false);
+        expect(isHistoryEligibleMessage(row({ sender: 'business', metadata: { history_import: true } }))).toBe(false);
+        expect(isHistoryEligibleMessage(row({ sender: 'customer', is_history_import: false }))).toBe(true);
+    });
+
+    test('loadEligibleConversationHistory queries only live (non-imported) messages', async () => {
+        const findAll = jest.fn().mockResolvedValue([]);
+        await loadEligibleConversationHistory('conv-1', { Message: { findAll } });
+        expect(findAll).toHaveBeenCalledWith(expect.objectContaining({
+            where: { conversation_id: 'conv-1', is_history_import: false },
+        }));
     });
 });

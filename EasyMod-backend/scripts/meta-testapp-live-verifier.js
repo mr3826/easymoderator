@@ -170,7 +170,7 @@ function deriveRuntimeBindings(env = {}) {
         },
         flags: {
             portfolioDiscoveryEnabled: String(env.META_PORTFOLIO_DISCOVERY_ENABLED ?? 'false') === 'true',
-            historyPreviewEnabled: String(env.META_HISTORY_PREVIEW_ENABLED ?? 'false') === 'true',
+            historyImportEnabled: String(env.META_HISTORY_IMPORT_ENABLED ?? 'false') === 'true',
             standardLoginConfigPresent: standardConfig !== '',
             standardLoginConfigValid: LOGIN_CONFIG_ID_PATTERN.test(standardConfig),
             portfolioLoginConfigPresent: portfolioConfig !== '',

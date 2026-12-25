@@ -445,3 +445,85 @@ describe('conversation customer projection', () => {
         expect(mapped.customer.profile_pic).toBeNull();
     });
 });
+
+describe('imported past-chat rows are view-only context', () => {
+    const now = new Date().toISOString();
+    const importedCustomer = {
+        id: 'imp-customer-1',
+        sender: 'customer',
+        content: 'Old imported customer message',
+        created_at: now,
+        is_history_import: true,
+        metadata: { history_import: true },
+    };
+    const importedFailed = {
+        id: 'imp-failed-1',
+        sender: 'business',
+        content: 'Old imported page message',
+        created_at: now,
+        is_history_import: true,
+        delivery_state: 'FAILED',
+        metadata: { history_import: true },
+    };
+
+    it('deriveWorkflowProjection ignores imported customer/business rows for needs_reply', () => {
+        const liveConversation = { status: 'active', hitl: false, metadata: {}, is_history_import: false };
+        expect(conversationService.deriveWorkflowProjection(liveConversation, [importedCustomer, importedFailed], 'AUTO'))
+            .toMatchObject({ needs_merchant_reply: false, needs_merchant_reply_reason: null });
+
+        // Control: the same rows WITHOUT the imported flag still produce needs reply.
+        const liveCustomer = { ...importedCustomer, is_history_import: false, metadata: {} };
+        const liveFailed = { ...importedFailed, is_history_import: false, metadata: {} };
+        expect(conversationService.deriveWorkflowProjection(liveConversation, [liveCustomer, liveFailed], 'AUTO'))
+            .toMatchObject({ needs_merchant_reply: true, needs_merchant_reply_reason: 'PROVIDER_SEND_FAILED' });
+    });
+
+    it('latestCustomerInboundAt ignores imported message rows and never opens the window from them', () => {
+        expect(conversationService.latestCustomerInboundAt({ metadata: {} }, [importedCustomer])).toBeNull();
+
+        const metadataClock = '2026-12-25T10:00:00.000Z';
+        expect(conversationService.latestCustomerInboundAt(
+            { metadata: { last_inbound_at: metadataClock } },
+            [{ ...importedCustomer, created_at: '2026-12-25T12:00:00.000Z' }],
+        )).toBe(metadataClock);
+
+        const liveCustomer = { sender: 'customer', created_at: '2026-12-25T12:00:00.000Z', is_history_import: false, metadata: {} };
+        expect(conversationService.latestCustomerInboundAt({ metadata: {} }, [liveCustomer]))
+            .toBe('2026-12-25T12:00:00.000Z');
+    });
+
+    it('mapConversation exposes the partial history flags and message projection marks imported rows', () => {
+        const mappedConversation = conversationService.mapConversation({
+            id: 'conv-history-1',
+            shop_id: 'shop-1',
+            customer_id: 'cust-1',
+            channel: 'messenger',
+            status: 'closed',
+            is_history_import: true,
+            metadata: { history_import: { partial: true }, unreadCount: 0 },
+            customer: null,
+        });
+        expect(mappedConversation).toEqual(expect.objectContaining({
+            is_history_import: true,
+            history_import_partial: true,
+        }));
+
+        const mappedMessage = conversationService._mapMessage({
+            id: 'msg-history-1',
+            conversation_id: 'conv-history-1',
+            sender: 'business',
+            content: 'Old reply',
+            is_history_import: true,
+            created_at: new Date(now),
+            metadata: {
+                history_import: true,
+                message_type: 'image',
+                attachments: [{ type: 'image', name: 'photo.jpg', mime_type: 'image/jpeg', placeholder: true }],
+            },
+        }, 'shop-1');
+        expect(mappedMessage.is_history_import).toBe(true);
+        expect(mappedMessage.metadata.attachments).toEqual([
+            { type: 'image', name: 'photo.jpg', mime_type: 'image/jpeg' },
+        ]);
+    });
+});

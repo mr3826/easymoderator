@@ -29,6 +29,8 @@ class CustomerWaitingNotifier extends BaseJob {
         const customerMessages = await Message.findAll({
             where: {
                 sender: 'customer',
+                // Imported history must never trigger waiting-customer alerts.
+                is_history_import: false,
                 created_at: { [Op.gte]: lookback, [Op.lte]: cutoff }
             },
             include: [{
@@ -61,7 +63,7 @@ class CustomerWaitingNotifier extends BaseJob {
 
             try {
                 const latestMessage = await Message.findOne({
-                    where: { conversation_id: conversation.id },
+                    where: { conversation_id: conversation.id, is_history_import: false },
                     order: [['created_at', 'DESC']]
                 });
 

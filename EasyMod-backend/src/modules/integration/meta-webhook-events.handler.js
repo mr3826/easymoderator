@@ -23,6 +23,13 @@ const { Customer, AuditLog, InboxDeliveryOutbox } = require('../entities');
 const { Conversation, Message } = require('../conversation/conversation.entity');
 const { sequelize } = require('../../utils/database/database-setup');
 const { Op, literal } = require('sequelize');
+const {
+    findOrAdoptCustomer,
+    displayChannelForPlatform,
+    fallbackCustomerName,
+    fallbackCustomerMetadata,
+    lockInboundConversationKey,
+} = require('./meta-inbound.shared');
 const sseManager = require('../../utils/sse-manager');
 const consentService = require('../consent/consent.service');
 const { createLogger } = require('../../utils/structured-logger');
@@ -52,139 +59,6 @@ const logger = createLogger('MetaWebhookEvents');
  */
 const isEchoCoexistenceEnabled = () => String(process.env.META_ECHO_COEXISTENCE_ENABLED ?? 'false') === 'true';
 const EXTERNAL_ECHO_PAUSE_TTL_SECS = Number(process.env.AI_PAUSE_TTL_SECS || 1800);
-
-/**
- * Resolve a customer without allowing a Page-scoped identifier to create a
- * duplicate of a pre-Page legacy row. The conditional adoption update is the
- * ownership fence when two Pages receive the same historical PSID at once.
- */
-async function findOrAdoptCustomer({
-    shopId,
-    channelType,
-    channelUserId,
-    metaChannelId = null,
-    defaults,
-    transaction = null,
-    createIfMissing = true,
-}) {
-    const baseWhere = {
-        shop_id: shopId,
-        channel_type: channelType,
-        channel_user_id: String(channelUserId),
-    };
-
-    // Keep the fallback for narrow unit-test doubles and older callers. The
-    // production Customer model has all three explicit methods below.
-    if (typeof Customer.findOne !== 'function'
-        || typeof Customer.update !== 'function'
-        || (createIfMissing && typeof Customer.create !== 'function')) {
-        if (!createIfMissing || typeof Customer.findOrCreate !== 'function') return null;
-        const result = await Customer.findOrCreate({
-            where: {
-                ...baseWhere,
-                ...(metaChannelId ? { meta_channel_id: metaChannelId } : {}),
-            },
-            defaults: {
-                ...defaults,
-                ...baseWhere,
-                meta_channel_id: metaChannelId,
-            },
-            ...(transaction ? { transaction } : {}),
-        });
-        return Array.isArray(result) ? result[0] : result;
-    }
-
-    const findOptions = (where) => ({
-        where,
-        ...(transaction ? { transaction } : {}),
-        ...(transaction?.LOCK?.UPDATE ? { lock: transaction.LOCK.UPDATE } : {}),
-    });
-    const exactWhere = {
-        ...baseWhere,
-        meta_channel_id: metaChannelId || null,
-    };
-
-    let customer = await Customer.findOne(findOptions(exactWhere));
-    if (customer || !metaChannelId) return customer;
-
-    const legacyCustomer = await Customer.findOne(findOptions({
-        ...baseWhere,
-        meta_channel_id: null,
-    }));
-    if (legacyCustomer && !legacyCustomer.meta_channel_id) {
-        const [adoptedCount] = await Customer.update(
-            { meta_channel_id: metaChannelId },
-            {
-                where: {
-                    id: legacyCustomer.id,
-                    ...baseWhere,
-                    meta_channel_id: null,
-                },
-                ...(transaction ? { transaction } : {}),
-            },
-        );
-        if (adoptedCount === 1) {
-            if (typeof legacyCustomer.set === 'function') legacyCustomer.set({ meta_channel_id: metaChannelId });
-            else legacyCustomer.meta_channel_id = metaChannelId;
-            return legacyCustomer;
-        }
-
-        // Another Page may have won the conditional adoption. Re-read only
-        // the requested Page before deciding whether a new scoped row is safe.
-        customer = await Customer.findOne(findOptions(exactWhere));
-        if (customer) return customer;
-    }
-
-    if (!createIfMissing) return null;
-
-    try {
-        return await Customer.create({
-            ...defaults,
-            ...baseWhere,
-            meta_channel_id: metaChannelId,
-        }, transaction ? { transaction } : undefined);
-    } catch (err) {
-        // A concurrent create can win the Page-scoped unique index. Re-read
-        // that exact Page row; never fall back to a different Page's customer.
-        if (err?.name !== 'SequelizeUniqueConstraintError') throw err;
-        customer = await Customer.findOne(findOptions(exactWhere));
-        if (customer) return customer;
-        throw err;
-    }
-}
-
-const displayChannelForPlatform = (platform) => {
-    if (platform === 'facebook' || platform === 'messenger') return 'Facebook';
-    if (platform === 'instagram') return 'Instagram';
-    return platform || 'Unknown';
-};
-
-const fallbackCustomerName = (platform, providerId = null) => {
-    const prefix = platform === 'facebook' || platform === 'messenger'
-        ? 'Facebook customer'
-        : `${displayChannelForPlatform(platform)} customer`;
-    const normalizedId = typeof providerId === 'string' ? providerId.trim() : '';
-    const suffix = normalizedId.replace(/[^A-Za-z0-9]/g, '').slice(-4);
-    return suffix ? `${prefix} · …${suffix}` : prefix;
-};
-
-const fallbackCustomerMetadata = ({ platform, source = 'webhook' }) => ({
-    source,
-    platform: platform === 'messenger' ? 'facebook' : platform,
-    channel: displayChannelForPlatform(platform),
-});
-
-async function lockInboundConversationKey({ shopId, channelType, metaChannelId, customerId, transaction }) {
-    if (sequelize?.getDialect?.() !== 'postgres' || typeof sequelize.query !== 'function') return;
-    const key = [shopId, channelType, metaChannelId || 'unbound', customerId].join(':');
-    // The 24-hour conversation window is intentionally not a unique index: a
-    // shop may have multiple historical threads. Serialize only the
-    // find-or-create key so two first messages cannot open two live threads.
-    await sequelize.query(
-        'SELECT pg_advisory_xact_lock(hashtextextended(:conversation_key, 0))',
-        { replacements: { conversation_key: key }, transaction },
-    );
-}
 
 async function applyFallbackCustomerProfile({ customer, platform, psid, isPlaceholderName }) {
     if (!customer || typeof customer.update !== 'function') return;
@@ -1067,6 +941,46 @@ async function mergeConversationMetadata(shopId, conversationId, patch, metaChan
     });
 }
 
+function parseMetadataObject(value) {
+    if (typeof value === 'string') {
+        try {
+            const parsed = JSON.parse(value);
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch (_) {
+            return {};
+        }
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    return value;
+}
+
+/**
+ * Shape returned for an idempotent duplicate. `is_history_import` tells the
+ * caller that the stored message is read-only imported history, so a late or
+ * replayed webhook must not run consent, SSE, metering or AI dispatch.
+ */
+function buildDuplicateStoreResult({ existingMessage, existingConversation, shopId, metaChannelId }) {
+    const conversationMetadata = parseMetadataObject(existingConversation.metadata);
+    const withinAllowance = typeof conversationMetadata?.within_allowance === 'boolean'
+        ? conversationMetadata.within_allowance
+        : false;
+    const messageMetadata = parseMetadataObject(existingMessage.metadata);
+    return {
+        customer_id: existingConversation.customer_id,
+        customer_name: null,
+        conversation_id: existingMessage.conversation_id || existingConversation.id,
+        message_id: existingMessage.id,
+        message: existingMessage,
+        shop_id: shopId,
+        meta_channel_id: metaChannelId,
+        within_allowance: withinAllowance,
+        conversation_metadata: conversationMetadata,
+        duplicate: true,
+        is_history_import: existingMessage.is_history_import === true
+            || messageMetadata.history_import === true,
+    };
+}
+
 /**
  * Store incoming customer message in database.
  * Find-or-create customer → find-or-create conversation → create message.
@@ -1087,7 +1001,12 @@ async function storeIncomingMessage(event) {
             };
             if (meta_channel_id) duplicateConversationWhere.meta_channel_id = meta_channel_id;
             const existing = await Message.findOne({
-                where: { external_id: externalId },
+                where: {
+                    [Op.or]: [
+                        { external_id: externalId },
+                        { provider_message_id: externalId },
+                    ],
+                },
                 include: [{
                     model: Conversation,
                     as: 'conversation',
@@ -1122,25 +1041,12 @@ async function storeIncomingMessage(event) {
                     throw error;
                 }
 
-                let conversationMetadata = existingConversation.metadata || {};
-                if (typeof conversationMetadata === 'string') {
-                    try { conversationMetadata = JSON.parse(conversationMetadata); } catch (_) { conversationMetadata = {}; }
-                }
-                const withinAllowance = typeof conversationMetadata?.within_allowance === 'boolean'
-                    ? conversationMetadata.within_allowance
-                    : false;
-                return {
-                    customer_id: existingConversation.customer_id,
-                    customer_name: null,
-                    conversation_id: existing.conversation_id,
-                    message_id: existing.id,
-                    message: existing,
-                    shop_id: event.shop_id,
-                    meta_channel_id,
-                    within_allowance: withinAllowance,
-                    conversation_metadata: conversationMetadata,
-                    duplicate: true
-                };
+                return buildDuplicateStoreResult({
+                    existingMessage: existing,
+                    existingConversation,
+                    shopId: event.shop_id,
+                    metaChannelId: meta_channel_id,
+                });
             }
         }
 
@@ -1165,6 +1071,55 @@ async function storeIncomingMessage(event) {
                 customerId: customer.id,
                 transaction: t,
             });
+
+            // Re-check idempotency INSIDE the per-customer advisory lock. The
+            // pre-check above runs before the lock; a concurrent history import
+            // (or concurrent webhook) can commit the same provider id while we
+            // wait here. Dedupe against both external_id and provider_message_id
+            // across this customer's conversations on this Page.
+            if (externalId && typeof Conversation.findAll === 'function') {
+                const scopedConversations = await Conversation.findAll({
+                    where: {
+                        shop_id,
+                        customer_id: customer.id,
+                        channel: channelType,
+                        ...(meta_channel_id ? { meta_channel_id } : {}),
+                    },
+                    attributes: ['id'],
+                    transaction: t,
+                });
+                const scopedConversationIds = (scopedConversations || []).map((row) => row.id);
+                if (scopedConversationIds.length > 0) {
+                    const lockedDuplicate = await Message.findOne({
+                        where: {
+                            conversation_id: { [Op.in]: scopedConversationIds },
+                            [Op.or]: [
+                                { external_id: externalId },
+                                { provider_message_id: externalId },
+                            ],
+                        },
+                        transaction: t,
+                        ...(t?.LOCK?.UPDATE ? { lock: t.LOCK.UPDATE } : {}),
+                    });
+                    if (lockedDuplicate) {
+                        const duplicateConversation = await Conversation.findOne({
+                            where: {
+                                id: lockedDuplicate.conversation_id,
+                                shop_id,
+                                channel: channelType,
+                            },
+                            transaction: t,
+                        });
+                        if (duplicateConversation) {
+                            return {
+                                __duplicate: true,
+                                existingMessage: lockedDuplicate,
+                                existingConversation: duplicateConversation,
+                            };
+                        }
+                    }
+                }
+            }
 
             const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
             const conversationScope = {
@@ -1227,6 +1182,39 @@ async function storeIncomingMessage(event) {
                             transaction: t,
                         });
                     }
+                }
+            }
+
+            // One thread (history-import decision 3): a customer's next new
+            // message joins their imported past-chat conversation on this Page
+            // even when it is older than 24 hours and therefore missed the
+            // rolling-window lookup above. Only an imported conversation that
+            // has not yet received a live message is eligible; after that the
+            // normal rolling 24h rules apply.
+            if (!conversation && meta_channel_id) {
+                const importedCandidate = await Conversation.findOne({
+                    where: {
+                        shop_id,
+                        customer_id: customer.id,
+                        channel: channelType,
+                        meta_channel_id,
+                        is_history_import: true,
+                    },
+                    order: [['updated_at', 'DESC']],
+                    lock: t.LOCK.UPDATE,
+                    transaction: t,
+                });
+                if (importedCandidate) {
+                    const liveMessageCount = typeof Message.count === 'function'
+                        ? await Message.count({
+                            where: {
+                                conversation_id: importedCandidate.id,
+                                is_history_import: false,
+                            },
+                            transaction: t,
+                        })
+                        : 0;
+                    if (liveMessageCount === 0) conversation = importedCandidate;
                 }
             }
 
@@ -1370,6 +1358,9 @@ async function storeIncomingMessage(event) {
                 const unreadWhere = {
                     conversation_id: conversation.id,
                     sender: 'customer',
+                    // Imported past messages are view-only history and never
+                    // count toward unread.
+                    is_history_import: false,
                 };
                 const readAt = currentConversationMetadata.last_read_message_at
                     ? new Date(currentConversationMetadata.last_read_message_at)
@@ -1418,6 +1409,18 @@ async function storeIncomingMessage(event) {
                 unread_count: persistedUnreadCount,
             };
         });
+
+        // Duplicate discovered under the advisory lock: return the same
+        // duplicate shape as the pre-check without metering, enrichment or
+        // any other side effect.
+        if (storedMessage?.__duplicate) {
+            return buildDuplicateStoreResult({
+                existingMessage: storedMessage.existingMessage,
+                existingConversation: storedMessage.existingConversation,
+                shopId: shop_id,
+                metaChannelId: meta_channel_id,
+            });
+        }
 
         // Meter every inbound message using the conversation id as the
         // idempotency key. New conversations increment usage; later messages
@@ -1837,6 +1840,17 @@ async function processMessagingEvent({ messaging, channel, receipt, pageId, meta
             attachmentCount: attachments.length,
         });
         const storeResult = await storeIncomingMessage(normalizedEvent);
+        // Late / redelivered / replayed-held webhook for a message that came
+        // in through read-only history import: no SSE, no referral merge, no
+        // consent change, no usage meter, no AI dispatch. Mark the receipt
+        // processed so it is not retried forever.
+        if (storeResult?.duplicate === true && storeResult?.is_history_import === true) {
+            await receiptService.markProcessed(receipt, {
+                shopId: channel.shop_id,
+                metaChannelId: channel.id,
+            });
+            return 'processed';
+        }
         if (sanitizedReferralRef && storeResult?.conversation_id) {
             await mergeConversationMetadata(channel.shop_id, storeResult.conversation_id, {
                 referral_source: sanitizedReferralRef,
@@ -2017,6 +2031,7 @@ module.exports = {
     _private: {
         dispatchMessageJob,
         processInboundConsent,
+        storeIncomingMessage,
         QueueDispatchError,
         fallbackCustomerName,
         normalizeMetaTimestamp,

@@ -27,6 +27,11 @@ const { createLogger } = require('../../../utils/structured-logger');
 const { reserveSendSlot, releaseSendSlot } = require('../../policy/rules/rateLimit.rule');
 const { isAllowedMessageTag } = require('../../policy/rules/templateRequired.rule');
 const { evaluatePageEligibility } = require('../meta-page-eligibility');
+const { classifyMetaGraphError, extractMetaGraphError } = require('../meta-graph-errors');
+const {
+    HISTORY_IMPORT_CONVERSATIONS_PAGE_SIZE,
+    HISTORY_IMPORT_MAX_MESSAGES_PER_CONVERSATION,
+} = require('../meta-history-import.constants');
 const { getOrigins } = require('../../../config/origins');
 const {
     recordGraphError,
@@ -45,12 +50,6 @@ const logger = createLogger('MetaMessengerProvider');
 
 const GRAPH_VERSION = process.env.META_GRAPH_API_VERSION || 'v22.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
-const HISTORY_MAX_GRAPH_CALLS = 11;
-const PAGE_POSTS_FIELDS = 'id,message,created_time';
-const PAGE_POSTS_MAX_LIMIT = 10;
-const PAGE_POSTS_TOKEN_INVALID_CODES = new Set([190, 463]);
-const PAGE_POSTS_TOKEN_INVALID_SUBCODES = new Set([458, 460, 462, 463, 464, 467]);
-const PAGE_POSTS_PERMISSION_CODES = new Set([10, 200, 294]);
 
 // The permissions this integration runs on. Under Facebook Login for Business
 // these are OWNED BY THE META LOGIN CONFIGURATION (META_LOGIN_CONFIG_ID), not
@@ -150,14 +149,71 @@ function metaError(err, context) {
     return appError;
 }
 
-function isTransientHistoryError(err) {
-    const status = Number(err?.response?.status);
-    const graphCode = Number(err?.response?.data?.error?.code);
-    return status === 429
-        || status >= 500
-        || err?.response?.data?.error?.is_transient === true
-        || [1, 2, 4, 17].includes(graphCode)
-        || ['ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET', 'ENOTFOUND'].includes(err?.code);
+function historyImportProviderError(err, operation) {
+    const info = extractMetaGraphError(err);
+    const kind = classifyMetaGraphError(err);
+    logger.warn('History import Graph read failed', {
+        operation,
+        kind,
+        httpStatus: info.httpStatus,
+        metaCode: info.metaCode,
+        metaSubcode: info.metaSubcode,
+    });
+    if (kind === 'token_invalid') {
+        const error = new AppError(
+            'Reconnect this Page through Business Portfolio to continue importing past chats.',
+            409,
+            'HISTORY_IMPORT_TOKEN_INVALID',
+        );
+        error.details = { kind };
+        return error;
+    }
+    if (kind === 'permission') {
+        const error = new AppError(
+            'Reconnect this Page through Business Portfolio to continue importing past chats.',
+            409,
+            'HISTORY_IMPORT_PERMISSION_DENIED',
+        );
+        error.details = { kind };
+        return error;
+    }
+    const error = new AppError(
+        'Facebook past-chat history is temporarily unavailable. Try again shortly.',
+        kind === 'transient' ? 503 : 502,
+        'HISTORY_IMPORT_UNAVAILABLE',
+    );
+    error.details = { kind, retryable: kind === 'transient' };
+    return error;
+}
+
+function normalizeHistoryImportAttachment(attachment) {
+    const mimeType = typeof attachment?.mime_type === 'string'
+        ? attachment.mime_type.slice(0, 100)
+        : null;
+    const name = typeof attachment?.name === 'string' ? attachment.name.slice(0, 200) : null;
+    let type = 'file';
+    if (mimeType?.startsWith('image/')) type = 'image';
+    else if (mimeType?.startsWith('video/')) type = 'video';
+    else if (mimeType?.startsWith('audio/')) type = 'audio';
+    else if (typeof attachment?.type === 'string' && ['image', 'video', 'audio', 'file'].includes(attachment.type)) {
+        type = attachment.type;
+    }
+    // URLs are deliberately discarded: history import never downloads or
+    // proxies attachments; the inbox renders a placeholder from this metadata.
+    return { type, name, mime_type: mimeType };
+}
+
+function normalizeHistoryImportMessage(row) {
+    const rawAttachments = Array.isArray(row?.attachments)
+        ? row.attachments
+        : (Array.isArray(row?.attachments?.data) ? row.attachments.data : []);
+    return {
+        id: row?.id != null ? String(row.id) : null,
+        createdTime: typeof row?.created_time === 'string' ? row.created_time : null,
+        fromId: row?.from?.id != null ? String(row.from.id) : null,
+        text: typeof row?.message === 'string' ? row.message : '',
+        attachments: rawAttachments.slice(0, 10).map(normalizeHistoryImportAttachment),
+    };
 }
 
 function isOptionalTasksFieldError(err) {
@@ -967,161 +1023,142 @@ class MetaMessengerProvider extends ChannelProvider {
     }
 
     /**
-     * Read-only history adapter. It deliberately returns provider identifiers
-     * only to the isolated history service; the HTTP DTO replaces them with
-     * per-response opaque keys before anything reaches a client.
+     * Past-chat import adapter — conversations edge. Returns provider ids ONLY
+     * to the internal import service; they are never exposed to clients.
+     * Follows cursor paging via `after`; never follows a raw paging.next URL.
      */
-    async previewHistory({ channel, timeoutMs = 10_000, maxThreads = 10, maxMessages = 20 }) {
-        const pageId = channel?.meta_asset_id ? String(channel.meta_asset_id) : null;
-        const pageToken = channel?.page_access_token_ct;
-        if (!pageId || !pageToken) {
-            throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
-        }
-
-        const deadline = Date.now() + Math.max(1, Number(timeoutMs) || 10_000);
-        let graphCallCount = 0;
-        const request = async (path, params) => {
-            let attempt = 0;
-            while (true) {
-                const remaining = deadline - Date.now();
-                if (remaining <= 0) {
-                    throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
-                }
-                if (graphCallCount >= HISTORY_MAX_GRAPH_CALLS) {
-                    throw new AppError('History preview reached its read bound', 502, 'HISTORY_PREVIEW_CALL_CAP');
-                }
-                try {
-                    graphCallCount += 1;
-                    return await axios.get(`${GRAPH_BASE}/${path}`, {
-                        params: {
-                            ...params,
-                            access_token: pageToken,
-                            appsecret_proof: appsecretProof(pageToken),
-                        },
-                        timeout: Math.max(1, remaining),
-                    });
-                } catch (err) {
-                    if (attempt === 0 && isTransientHistoryError(err) && deadline - Date.now() > 0) {
-                        attempt += 1;
-                        continue;
-                    }
-                    throw err;
-                }
-            }
-        };
-
-        try {
-            const conversations = await request(`${encodeURIComponent(pageId)}/conversations`, {
-                fields: 'id,updated_time',
-                limit: maxThreads,
-            });
-            // A valid empty collection is { data: [] }. A malformed HTTP 200
-            // without an array body is UNAVAILABLE — never an honestly empty
-            // history success.
-            if (!Array.isArray(conversations.data?.data)) {
-                throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
-            }
-            const allConversationRows = conversations.data.data;
-            const conversationRows = allConversationRows.slice(0, maxThreads);
-            const malformedConversationRows = conversationRows.some((conversation) => !conversation?.id);
-            const threads = [];
-            for (const conversation of conversationRows) {
-                if (!conversation?.id) continue;
-                let messages;
-                try {
-                    messages = await request(`${encodeURIComponent(String(conversation.id))}/messages`, {
-                        fields: 'id,from,to,message,created_time',
-                        limit: maxMessages,
-                    });
-                } catch (err) {
-                    if (err?.code === 'HISTORY_PREVIEW_CALL_CAP') {
-                        return { threads, hasMoreThreads: true };
-                    }
-                    throw err;
-                }
-                if (!Array.isArray(messages.data?.data)) {
-                    throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
-                }
-                const allMessageRows = messages.data.data;
-                threads.push({
-                    id: String(conversation.id),
-                    updated_time: conversation.updated_time || null,
-                    messages: allMessageRows.slice(0, maxMessages),
-                    // Disclose truncation even when the provider ignored the
-                    // requested limit and omitted a paging.next marker.
-                    hasMore: Boolean(messages.data?.paging?.next) || allMessageRows.length > maxMessages,
-                });
-            }
-            return {
-                threads,
-                hasMoreThreads: Boolean(conversations.data?.paging?.next)
-                    || allConversationRows.length > maxThreads
-                    || malformedConversationRows,
-            };
-        } catch (err) {
-            if (err?.code === 'HISTORY_PREVIEW_UNAVAILABLE') throw err;
-            throw new AppError('History preview is unavailable for this Page', 502, 'HISTORY_PREVIEW_UNAVAILABLE');
-        }
-    }
-
-    /**
-     * Read-only Page post reference adapter (pages_read_engagement).
-     *
-     * Lists a bounded set of the connected Page's own published posts using the
-     * server-held Page token. Never follows paging URLs, never reads comments,
-     * followers or insights, never writes and never returns raw provider ids.
-     * Failures collapse to sanitized AppError codes so the UI can distinguish
-     * permission denial from a revoked token without exposing Graph messages.
-     */
-    async listPagePosts({ channel, limit = PAGE_POSTS_MAX_LIMIT, timeoutMs = 10_000 }) {
+    async readHistoryConversationsPage({
+        channel,
+        after = null,
+        limit = HISTORY_IMPORT_CONVERSATIONS_PAGE_SIZE,
+        timeoutMs = 15_000,
+    }) {
         const pageId = channel?.meta_asset_id ? String(channel.meta_asset_id) : null;
         const pageToken = channel?.page_access_token_ct;
         if (!pageId || !/^\d{1,32}$/.test(pageId) || typeof pageToken !== 'string' || pageToken.trim() === '') {
-            throw new AppError('Page posts are unavailable for this Page', 502, 'PAGE_POSTS_UNAVAILABLE');
+            const error = new AppError(
+                'Facebook past-chat history is temporarily unavailable. Try again shortly.',
+                502,
+                'HISTORY_IMPORT_UNAVAILABLE',
+            );
+            error.details = { kind: 'unavailable', retryable: false };
+            throw error;
         }
         const parsedLimit = Number.parseInt(limit, 10);
         const requestedLimit = Math.min(
-            Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : PAGE_POSTS_MAX_LIMIT),
-            PAGE_POSTS_MAX_LIMIT,
+            Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : HISTORY_IMPORT_CONVERSATIONS_PAGE_SIZE),
+            50,
         );
+        const params = {
+            fields: 'id,updated_time',
+            limit: requestedLimit,
+            access_token: pageToken,
+            appsecret_proof: appsecretProof(pageToken),
+        };
+        if (after) params.after = String(after);
         let response;
         try {
-            response = await axios.get(`${GRAPH_BASE}/${encodeURIComponent(pageId)}/posts`, {
+            response = await axios.get(`${GRAPH_BASE}/${encodeURIComponent(pageId)}/conversations`, {
+                params,
+                timeout: Math.max(1, Number(timeoutMs) || 15_000),
+            });
+        } catch (err) {
+            throw historyImportProviderError(err, 'conversations');
+        }
+        if (!Array.isArray(response?.data?.data)) {
+            const error = new AppError(
+                'Facebook past-chat history is temporarily unavailable. Try again shortly.',
+                502,
+                'HISTORY_IMPORT_UNAVAILABLE',
+            );
+            error.details = { kind: 'unavailable', retryable: false };
+            throw error;
+        }
+        const rows = response.data.data;
+        const page = rows.slice(0, requestedLimit);
+        const nextCursorRaw = response.data?.paging?.cursors?.after;
+        const nextCursor = typeof nextCursorRaw === 'string' && nextCursorRaw.trim() !== ''
+            ? nextCursorRaw
+            : null;
+        return {
+            conversations: page
+                .filter((row) => row?.id)
+                .map((row) => ({
+                    id: String(row.id),
+                    updatedTime: typeof row.updated_time === 'string' ? row.updated_time : null,
+                })),
+            nextCursor,
+            hasMore: (Boolean(response.data?.paging?.next) && Boolean(nextCursor)) || rows.length > requestedLimit,
+        };
+    }
+
+    /**
+     * Past-chat import adapter — latest messages of one provider conversation.
+     * Requests attachment metadata only (mime_type/name/size); URLs are dropped
+     * and files are never downloaded.
+     */
+    async readHistoryMessages({
+        channel,
+        conversationId,
+        limit = HISTORY_IMPORT_MAX_MESSAGES_PER_CONVERSATION,
+        timeoutMs = 15_000,
+    }) {
+        const pageToken = channel?.page_access_token_ct;
+        if (!conversationId || typeof pageToken !== 'string' || pageToken.trim() === '') {
+            const error = new AppError(
+                'Facebook past-chat history is temporarily unavailable. Try again shortly.',
+                502,
+                'HISTORY_IMPORT_UNAVAILABLE',
+            );
+            error.details = { kind: 'unavailable', retryable: false };
+            throw error;
+        }
+        const parsedLimit = Number.parseInt(limit, 10);
+        const requestedLimit = Math.min(
+            Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : HISTORY_IMPORT_MAX_MESSAGES_PER_CONVERSATION),
+            50,
+        );
+        const request = async (fields) => axios.get(
+            `${GRAPH_BASE}/${encodeURIComponent(String(conversationId))}/messages`,
+            {
                 params: {
-                    fields: PAGE_POSTS_FIELDS,
+                    fields,
                     limit: requestedLimit,
                     access_token: pageToken,
                     appsecret_proof: appsecretProof(pageToken),
                 },
-                timeout: Math.max(1, Number(timeoutMs) || 10_000),
-            });
+                timeout: Math.max(1, Number(timeoutMs) || 15_000),
+            },
+        );
+        let response;
+        try {
+            response = await request('id,from,to,message,created_time,attachments{mime_type,name,size}');
         } catch (err) {
-            const graphError = err?.response?.data?.error || {};
-            const metaCode = Number.isInteger(Number(graphError.code)) ? Number(graphError.code) : null;
-            const metaSubcode = Number.isInteger(Number(graphError.error_subcode))
-                ? Number(graphError.error_subcode)
-                : null;
-            const httpStatus = Number.isInteger(Number(err?.response?.status))
-                ? Number(err.response.status)
-                : null;
-            logger.warn('listPagePosts failed', { httpStatus, metaCode, metaSubcode });
-            if (PAGE_POSTS_TOKEN_INVALID_CODES.has(metaCode)
-                || PAGE_POSTS_TOKEN_INVALID_SUBCODES.has(metaSubcode)) {
-                throw new AppError('This Page needs to be reconnected before posts can be shown.', 409, 'PAGE_POSTS_TOKEN_INVALID');
+            // Older Graph versions may reject the attachments sub-field. Fall
+            // back to core fields once; import itself must not fail because
+            // attachment metadata is unavailable.
+            const info = extractMetaGraphError(err);
+            const rawGraphMessage = String(err?.response?.data?.error?.message || '');
+            if (info.metaCode === 100 && /attachment/i.test(rawGraphMessage)) {
+                try {
+                    response = await request('id,from,to,message,created_time');
+                } catch (fallbackErr) {
+                    throw historyImportProviderError(fallbackErr, 'messages');
+                }
+            } else {
+                throw historyImportProviderError(err, 'messages');
             }
-            if (PAGE_POSTS_PERMISSION_CODES.has(metaCode) || httpStatus === 403) {
-                throw new AppError('Facebook did not grant permission to read this Page\'s posts.', 409, 'PAGE_POSTS_PERMISSION_DENIED');
-            }
-            throw new AppError('Page posts are temporarily unavailable.', 502, 'PAGE_POSTS_UNAVAILABLE');
         }
         if (!Array.isArray(response?.data?.data)) {
-            throw new AppError('Page posts are temporarily unavailable.', 502, 'PAGE_POSTS_UNAVAILABLE');
+            const error = new AppError(
+                'Facebook past-chat history is temporarily unavailable. Try again shortly.',
+                502,
+                'HISTORY_IMPORT_UNAVAILABLE',
+            );
+            error.details = { kind: 'unavailable', retryable: false };
+            throw error;
         }
-        const allRows = response.data.data;
-        return {
-            posts: allRows.slice(0, requestedLimit),
-            hasMore: Boolean(response.data?.paging?.next) || allRows.length > requestedLimit,
-        };
+        return response.data.data.slice(0, requestedLimit).map(normalizeHistoryImportMessage);
     }
 
     async refreshAssetToken({ channel }) {

@@ -26,8 +26,7 @@ jest.mock('../../pilot-features/pilot-features.service', () => ({
 
 const ENV_KEYS = [
     'META_PORTFOLIO_DISCOVERY_ENABLED',
-    'META_HISTORY_PREVIEW_ENABLED',
-    'META_PAGE_POST_REFERENCE_ENABLED',
+    'META_HISTORY_IMPORT_ENABLED',
     'META_LOGIN_CONFIG_ID_PORTFOLIO',
     'META_LOGIN_CONFIG_ID',
 ];
@@ -54,6 +53,7 @@ beforeEach(() => {
     mockGetPilotFeatures.mockResolvedValue({
         metaPortfolioDiscovery: true,
         metaPagePostReference: true,
+        metaHistoryImport: true,
     });
 });
 
@@ -65,35 +65,30 @@ describe('M02 gate config defaults (fail-closed)', () => {
     test('both flags are false and the portfolio config id is null when env is absent', () => {
         const { config } = loadFresh();
         expect(config.metaPortfolioDiscoveryEnabled).toBe(false);
-        expect(config.metaHistoryPreviewEnabled).toBe(false);
-        expect(config.metaPagePostReferenceEnabled).toBe(false);
+        expect(config.metaHistoryImportEnabled).toBe(false);
         expect(config.metaLoginConfigIdPortfolio).toBeNull();
     });
 
     test('anything other than the literal string "true" stays off (Pattern A)', () => {
         const { config } = loadFresh({
             META_PORTFOLIO_DISCOVERY_ENABLED: 'TRUE',
-            META_HISTORY_PREVIEW_ENABLED: '1',
-            META_PAGE_POST_REFERENCE_ENABLED: 'TRUE',
+            META_HISTORY_IMPORT_ENABLED: '1',
             META_LOGIN_CONFIG_ID_PORTFOLIO: '',
         });
         expect(config.metaPortfolioDiscoveryEnabled).toBe(false);
-        expect(config.metaHistoryPreviewEnabled).toBe(false);
-        expect(config.metaPagePostReferenceEnabled).toBe(false);
+        expect(config.metaHistoryImportEnabled).toBe(false);
         expect(config.metaLoginConfigIdPortfolio).toBeNull();
     });
 
     test('exact "true" values and the portfolio id are read through', () => {
         const { config } = loadFresh({
             META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
-            META_HISTORY_PREVIEW_ENABLED: 'true',
-            META_PAGE_POST_REFERENCE_ENABLED: 'true',
+            META_HISTORY_IMPORT_ENABLED: 'true',
             META_LOGIN_CONFIG_ID_PORTFOLIO: '123456',
             META_LOGIN_CONFIG_ID: '999999999999',
         });
         expect(config.metaPortfolioDiscoveryEnabled).toBe(true);
-        expect(config.metaHistoryPreviewEnabled).toBe(true);
-        expect(config.metaPagePostReferenceEnabled).toBe(true);
+        expect(config.metaHistoryImportEnabled).toBe(true);
         expect(config.metaLoginConfigIdPortfolio).toBe('123456');
     });
 });
@@ -174,43 +169,35 @@ describe('isPortfolioDiscoveryAvailable() — effective availability (design §4
         expect(reason).toMatch(/^[A-Z][A-Z0-9_]{3,63}$/);
     });
 
-    test('history preview gate is raw config (no portfolio-config dependency)', () => {
-        const off = loadFresh({ META_HISTORY_PREVIEW_ENABLED: 'false' });
-        expect(off.service.isHistoryPreviewGateEnabled()).toBe(false);
-        const on = loadFresh({ META_HISTORY_PREVIEW_ENABLED: 'true' });
-        expect(on.service.isHistoryPreviewGateEnabled()).toBe(true);
+    test('history import master gate is raw config, default off (no portfolio-config dependency)', () => {
+        const off = loadFresh({ META_HISTORY_IMPORT_ENABLED: 'false' });
+        expect(off.service.isHistoryImportGateEnabled()).toBe(false);
+        const on = loadFresh({ META_HISTORY_IMPORT_ENABLED: 'true' });
+        expect(on.service.isHistoryImportGateEnabled()).toBe(true);
     });
 
-    test('page post reference gate is raw config, default off (no portfolio-config dependency)', () => {
-        const off = loadFresh({ META_PAGE_POST_REFERENCE_ENABLED: 'false' });
-        expect(off.service.isPagePostReferenceGateEnabled()).toBe(false);
-        const on = loadFresh({ META_PAGE_POST_REFERENCE_ENABLED: 'true' });
-        expect(on.service.isPagePostReferenceGateEnabled()).toBe(true);
-    });
-
-    test('page post reference is effective only when the env gate AND the shop allowlist flag are on', async () => {
-        const off = loadFresh({ META_PAGE_POST_REFERENCE_ENABLED: 'false' });
-        await expect(off.service.isPagePostReferenceAvailable('shop-allow')).resolves.toBe(false);
+    test('history import is effective only when the env gate AND the shop allowlist flag are on', async () => {
+        const off = loadFresh({ META_HISTORY_IMPORT_ENABLED: 'false' });
+        await expect(off.service.isHistoryImportAvailable('shop-allow')).resolves.toBe(false);
         expect(mockGetPilotFeatures).not.toHaveBeenCalled();
 
-        const on = loadFresh({ META_PAGE_POST_REFERENCE_ENABLED: 'true' });
-        mockGetPilotFeatures.mockResolvedValueOnce({ metaPagePostReference: true });
-        await expect(on.service.isPagePostReferenceAvailable('shop-allow')).resolves.toBe(true);
-        mockGetPilotFeatures.mockResolvedValueOnce({ metaPagePostReference: false });
-        await expect(on.service.isPagePostReferenceAvailable('shop-other')).resolves.toBe(false);
-        await expect(on.service.isPagePostReferenceAvailable()).resolves.toBe(false);
+        const on = loadFresh({ META_HISTORY_IMPORT_ENABLED: 'true' });
+        mockGetPilotFeatures.mockResolvedValueOnce({ metaHistoryImport: true });
+        await expect(on.service.isHistoryImportAvailable('shop-allow')).resolves.toBe(true);
+        mockGetPilotFeatures.mockResolvedValueOnce({ metaHistoryImport: false });
+        await expect(on.service.isHistoryImportAvailable('shop-other')).resolves.toBe(false);
     });
 
     test('a failed per-shop flag lookup fails closed to off', async () => {
         mockGetPilotFeatures.mockRejectedValue(new Error('flag store down'));
         const { service } = loadFresh({
             META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
-            META_PAGE_POST_REFERENCE_ENABLED: 'true',
+            META_HISTORY_IMPORT_ENABLED: 'true',
             META_LOGIN_CONFIG_ID: '999999999999',
             META_LOGIN_CONFIG_ID_PORTFOLIO: '123456',
         });
         await expect(service.isPortfolioDiscoveryAvailable('shop-1')).resolves.toEqual({ available: false, reason: null });
-        await expect(service.isPagePostReferenceAvailable('shop-1')).resolves.toBe(false);
+        await expect(service.isHistoryImportAvailable('shop-1')).resolves.toBe(false);
     });
 });
 
@@ -218,29 +205,25 @@ describe('render sites default every new knob OFF / empty', () => {
     test('.env.example ships all gates false and documents the portfolio id', () => {
         const text = fs.readFileSync(envExamplePath, 'utf8');
         expect(text).toMatch(/^META_PORTFOLIO_DISCOVERY_ENABLED=false$/m);
-        expect(text).toMatch(/^META_HISTORY_PREVIEW_ENABLED=false$/m);
-        expect(text).toMatch(/^META_PAGE_POST_REFERENCE_ENABLED=false$/m);
+        expect(text).toMatch(/^META_HISTORY_IMPORT_ENABLED=false$/m);
         expect(text).toMatch(/^#?\s*META_LOGIN_CONFIG_ID_PORTFOLIO=/m);
     });
 
     test('render-production-env.js defaults the flags to "false" and the id to empty', () => {
         const text = fs.readFileSync(rendererPath, 'utf8');
         expect(text).toMatch(/META_PORTFOLIO_DISCOVERY_ENABLED:\s*source\.META_PORTFOLIO_DISCOVERY_ENABLED \|\| 'false'/);
-        expect(text).toMatch(/META_HISTORY_PREVIEW_ENABLED:\s*source\.META_HISTORY_PREVIEW_ENABLED \|\| 'false'/);
-        expect(text).toMatch(/META_PAGE_POST_REFERENCE_ENABLED:\s*source\.META_PAGE_POST_REFERENCE_ENABLED \|\| 'false'/);
+        expect(text).toMatch(/META_HISTORY_IMPORT_ENABLED:\s*strictBooleanFlag\(/);
         expect(text).toMatch(/META_LOGIN_CONFIG_ID_PORTFOLIO:\s*source\.META_LOGIN_CONFIG_ID_PORTFOLIO \|\| ''/);
     });
 
     test('both ci-cd.yml default blocks render each gate from vars with an explicit false fallback', () => {
         const text = fs.readFileSync(workflowPath, 'utf8');
         const discoveryLines = text.match(/META_PORTFOLIO_DISCOVERY_ENABLED: \$\{\{ vars\.META_PORTFOLIO_DISCOVERY_ENABLED \|\| 'false' \}\}/g) || [];
-        const historyLines = text.match(/META_HISTORY_PREVIEW_ENABLED: \$\{\{ vars\.META_HISTORY_PREVIEW_ENABLED \|\| 'false' \}\}/g) || [];
-        const pagePostLines = text.match(/META_PAGE_POST_REFERENCE_ENABLED: \$\{\{ vars\.META_PAGE_POST_REFERENCE_ENABLED \|\| 'false' \}\}/g) || [];
+        const historyLines = text.match(/META_HISTORY_IMPORT_ENABLED: \$\{\{ vars\.META_HISTORY_IMPORT_ENABLED \|\| 'false' \}\}/g) || [];
         const portfolioIdLines = text.match(/META_LOGIN_CONFIG_ID_PORTFOLIO: \$\{\{ vars\.META_LOGIN_CONFIG_ID_PORTFOLIO( \|\| '')? \}\}/g) || [];
         // The workflow has exactly two backend-env render blocks (release + deploy).
         expect(discoveryLines).toHaveLength(2);
         expect(historyLines).toHaveLength(2);
-        expect(pagePostLines).toHaveLength(2);
         expect(portfolioIdLines).toHaveLength(2);
     });
 });
@@ -250,16 +233,14 @@ describe('production baseline requires no new secrets (mission §9.2)', () => {
         // eslint-disable-next-line global-require
         const { _private } = require('../../../config/production-config.validator');
         expect(_private.CORE_REQUIRED).not.toContain('META_PORTFOLIO_DISCOVERY_ENABLED');
-        expect(_private.CORE_REQUIRED).not.toContain('META_HISTORY_PREVIEW_ENABLED');
-        expect(_private.CORE_REQUIRED).not.toContain('META_PAGE_POST_REFERENCE_ENABLED');
+        expect(_private.CORE_REQUIRED).not.toContain('META_HISTORY_IMPORT_ENABLED');
         expect(_private.CORE_REQUIRED).not.toContain('META_LOGIN_CONFIG_ID_PORTFOLIO');
     });
 
     test('the validator source never mentions the new env names', () => {
         const text = fs.readFileSync(path.resolve(__dirname, '../../../config/production-config.validator.js'), 'utf8');
         expect(text).not.toContain('META_PORTFOLIO_DISCOVERY_ENABLED');
-        expect(text).not.toContain('META_HISTORY_PREVIEW_ENABLED');
-        expect(text).not.toContain('META_PAGE_POST_REFERENCE_ENABLED');
+        expect(text).not.toContain('META_HISTORY_IMPORT_ENABLED');
         expect(text).not.toContain('META_LOGIN_CONFIG_ID_PORTFOLIO');
     });
 });

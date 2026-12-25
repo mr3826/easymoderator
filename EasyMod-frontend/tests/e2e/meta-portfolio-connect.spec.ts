@@ -59,23 +59,29 @@ const connectedPage = {
   webhookSubscribedFields: ['messages'],
   webhookLastVerifiedAt: null,
   warnings: [],
+  connectionPath: 'portfolio' as const,
 };
 
-const historyPreview = {
-  threads: [{
-    threadKey: 'opaque-thread-key',
-    updatedTime: '2026-12-01T10:00:00.000Z',
-    participantLabel: 'Known buyer',
-    partial: false,
-    messages: [{
-      messageKey: 'opaque-message-key',
-      direction: 'inbound',
-      text: 'Earlier read-only message',
-      createdTime: '2026-12-01T09:59:00.000Z',
-    }],
-  }],
-  partial: false,
+const historyImportState = {
+  channelId: 'channel-1',
+  eligible: true,
   reason: null,
+  status: 'NOT_STARTED',
+  partial: true,
+  progress: {
+    pagesFetched: 0,
+    conversationsSeen: 0,
+    conversationsImported: 0,
+    conversationsSkipped: 0,
+    messagesSeen: 0,
+    messagesImported: 0,
+    messagesSkipped: 0,
+  },
+  error: null,
+  limits: { lookbackDays: 90, maxConversations: 200, maxMessagesPerConversation: 20 },
+  startedAt: null,
+  completedAt: null,
+  updatedAt: null,
 };
 
 function jsonResponse(data: unknown, status = 200) {
@@ -121,7 +127,7 @@ function isKnownApiPath(path: string): boolean {
 }
 
 function isKnownApiPattern(path: string): boolean {
-  return /^\/api\/channels\/meta\/[^/]+\/(settings|history-preview)$/.test(path)
+  return /^\/api\/channels\/meta\/[^/]+\/(settings|history-import)$/.test(path)
     || /^\/api\/conversation\/[^/]+\/messages$/.test(path)
     || /^\/api\/notifications\/in-app\/[\w-]+\/read$/.test(path);
 }
@@ -138,7 +144,7 @@ async function setupRoutes(
     signedIn: false,
     unexpected: [] as string[],
     initiateBodies: [] as string[],
-    historyCalls: 0,
+    historyImportStarts: 0,
   };
   const portfolioEnabled = options.portfolioEnabled ?? false;
   const historyEnabled = options.historyEnabled ?? false;
@@ -184,7 +190,7 @@ async function setupRoutes(
         return route.fulfill(jsonResponse({
           portfolioDiscoveryEnabled: portfolioEnabled,
           portfolioReason: portfolioEnabled ? null : null,
-          historyPreviewEnabled: historyEnabled,
+          historyImportEnabled: historyEnabled,
         }));
       }
       if (path === '/api/channels/meta/oauth/initiate' && method === 'POST') {
@@ -199,9 +205,12 @@ async function setupRoutes(
       if (path === '/api/channels/meta/oauth/callback' && method === 'POST') {
         return route.fulfill(jsonResponse(callbackResult));
       }
-      if (path.endsWith('/history-preview') && method === 'GET') {
-        state.historyCalls += 1;
-        return route.fulfill(jsonResponse(historyPreview));
+      if (path.endsWith('/history-import') && method === 'GET') {
+        return route.fulfill(jsonResponse(historyImportState));
+      }
+      if (path.endsWith('/history-import') && method === 'POST') {
+        state.historyImportStarts += 1;
+        return route.fulfill(jsonResponse({ ...historyImportState, status: 'QUEUED' }));
       }
       if (path === '/api/conversation' && method === 'GET') {
         return route.fulfill(jsonResponse({ conversations: [], pagination: { page: 1, totalPages: 1, total: 0, limit: 50 } }));
@@ -283,21 +292,18 @@ test('portfolio consent sends connectionPath and renders bounded partial selecti
   await popup.close();
 });
 
-test('history preview is separate, read-only, and has no mobile overflow in Bangla', async ({ page }) => {
+test('past-chat import panel is separate, read-only, and has no mobile overflow in Bangla', async ({ page }) => {
   const state = await setupRoutes(page, { historyEnabled: true, connected: true });
   await page.addInitScript(() => window.localStorage.setItem('easymod_lang', 'bn'));
   await page.setViewportSize({ width: 390, height: 844 });
   await loginAndGo(page, '/inbox');
 
-  await expect(page.getByTestId('history-preview-panel')).toBeVisible();
-  const open = page.getByRole('button', { name: /Open preview|প্রিভিউ খুলুন/i });
-  await expect(open).toBeEnabled();
-  await open.click();
-  await expect(page.getByText('Earlier read-only message')).toBeVisible();
-  await expect(page.getByText(/Read-only preview|শুধু-পড়ার প্রিভিউ/i)).toBeVisible();
-  await expect(page.getByTestId('history-preview-results').getByRole('button', { name: /send|reply|পাঠান|উত্তর/i })).toHaveCount(0);
+  await expect(page.getByTestId('history-import-panel')).toBeVisible();
+  const start = page.getByTestId('history-import-start-channel-1');
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect.poll(() => state.historyImportStarts).toBe(1);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
-  expect(state.historyCalls).toBe(1);
   expect(state.unexpected).toEqual([]);
 });

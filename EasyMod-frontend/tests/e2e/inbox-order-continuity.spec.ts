@@ -105,7 +105,7 @@ async function setupRoutes(page: Page): Promise<FixtureState> {
 
         if (path === '/api/csrf') return route.fulfill({ json: json({ csrfToken: 'csrf-test' }) });
         if (path === '/api/channels/meta/oauth/capabilities' && method === 'GET') {
-            return route.fulfill({ json: json({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }) });
+            return route.fulfill({ json: json({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyImportEnabled: false }) });
         }
         if (path === '/api/auth/me') {
             if (!state.signedIn) return route.fulfill({ status: 401, json: { success: false } });

@@ -32,6 +32,9 @@ function isPrivateNote(message) {
 
 function isHistoryEligibleMessage(message) {
     if (!message || isPrivateNote(message)) return false;
+    // Imported past-chat rows are read-only view context: never part of AI or
+    // order history/context, even after the thread receives live messages.
+    if (message.is_history_import === true || messageMetadata(message).history_import === true) return false;
     const sender = message.sender === 'agent' ? 'business' : message.sender;
     if (!['customer', 'business', 'ai'].includes(sender)) return false;
     if (sender === 'ai' && hasExplicitDeliveryLifecycle(message) && !isProviderConfirmed(message)) return false;
@@ -87,7 +90,7 @@ async function loadEligibleConversationHistory(conversationId, {
 } = {}) {
     if (!Message || typeof Message.findAll !== 'function' || !conversationId) return [];
     const rows = await Message.findAll({
-        where: { conversation_id: conversationId },
+        where: { conversation_id: conversationId, is_history_import: false },
         order: [['created_at', 'DESC'], ['id', 'DESC']],
         limit: Math.max(1, Number(limit) || 10) + (Array.isArray(excludeIds) ? excludeIds.length : 1),
         ...(transaction ? { transaction } : {}),

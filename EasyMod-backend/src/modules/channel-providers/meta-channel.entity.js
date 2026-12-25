@@ -137,6 +137,13 @@ const MetaChannel = sequelize.define('MetaChannel', {
     },
 
     // ----- Audit -----
+    // Which Facebook Login for Business configuration connected this Page:
+    // 'ordinary' (3 baseline permissions) or 'portfolio' (five permissions,
+    // includes pages_read_engagement). Null on legacy rows (do not assume).
+    connection_path: {
+        type: DataTypes.STRING(16),
+        allowNull: true,
+    },
     connected_by_user_id: {
         type: DataTypes.UUID,
         allowNull: true,

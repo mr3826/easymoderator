@@ -43,6 +43,9 @@ function serializeChannel(channel, options = {}) {
         webhookLastVerifiedAt: read('webhook_last_verified_at', 'webhookLastVerifiedAt'),
         connectedAt: read('connected_at', 'connectedAt'),
         disconnectedAt: read('disconnected_at', 'disconnectedAt'),
+        // 'portfolio' = connected through the five-permission portfolio Login
+        // configuration; null = legacy row (never assumed portfolio).
+        connectionPath: read('connection_path', 'connectionPath') ?? null,
         createdAt: read('created_at', 'createdAt'),
         updatedAt: read('updated_at', 'updatedAt'),
         purposeLabel: settings?.purpose_label ?? settings?.purposeLabel ?? null,

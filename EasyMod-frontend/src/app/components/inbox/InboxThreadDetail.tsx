@@ -8,6 +8,7 @@ import { memo, useRef, useState } from "react";
 import {
   Bot, User, CheckCircle2, Edit3, Loader2, UserCheck, AlertTriangle,
   Clock, ArrowLeft, ArrowUp, FileText, RotateCcw, PanelRight, RefreshCw, ShoppingBag, Volume2,
+  History, Paperclip,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -255,6 +256,12 @@ const MessageItem = memo(function MessageItem({
   const attachments = Array.isArray(message.metadata?.attachments)
     ? message.metadata.attachments
     : [];
+  // Imported past-chat attachments were never downloaded; render placeholders
+  // from their stored type/name metadata instead of trying to load media URLs.
+  const importedAttachments = message.is_history_import === true
+    && Array.isArray(message.metadata?.attachments)
+    ? message.metadata.attachments
+    : [];
   const productCards = normalizeProductCards(message.metadata?.product_card);
 
   return (
@@ -329,6 +336,34 @@ const MessageItem = memo(function MessageItem({
           <span role="status" className="text-sm italic text-em-text-secondary">
             {t("inbox.attachmentUnavailable")}
           </span>
+        ) : importedAttachments.length > 0 ? (
+          <div className="space-y-2" data-testid="history-import-attachment-placeholder">
+            {importedAttachments.map((attachment: { type?: string | null; name?: string | null }, index: number) => {
+              const type = String(attachment?.type || "file").toLowerCase();
+              const label = type === "image"
+                ? t("inbox.media.imageTag")
+                : type === "video"
+                  ? t("inbox.media.video")
+                  : type === "audio"
+                    ? t("inbox.media.voiceMessage")
+                    : t("inbox.media.attachment");
+              return (
+                <div
+                  key={`history-attachment-${type}-${index}`}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${
+                    message.sender === "agent" ? "bg-em-midnight-700 text-white" : "bg-em-bg-muted text-em-text-primary"
+                  }`}
+                >
+                  <Paperclip className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {attachment?.name
+                      ? t("inbox.historyImport.attachmentPlaceholderNamed", { type: label, name: attachment.name })
+                      : t("inbox.historyImport.attachmentPlaceholder", { type: label })}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         ) : attachments.length > 0 ? (
           <div className="space-y-2">
             {attachments.map((attachment: MessageAttachment, index: number) => {
@@ -1052,6 +1087,15 @@ export function InboxThreadDetail({
       )}
 
       {/* Banners */}
+      {selectedConversation.is_history_import && (
+        <div
+          data-testid="inbox-history-partial-banner"
+          className="bg-em-violet-50 border-b border-em-border px-6 py-2 flex items-center gap-2 text-sm text-em-text-secondary"
+        >
+          <History className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+          <span>{t("inbox.historyImport.partialLabel")}</span>
+        </div>
+      )}
       {selectedConversation.hitl && (
         <div className="bg-em-sunlight-100 border-b border-em-sunlight-600/30 px-6 py-2 flex items-center gap-2 text-sm text-em-sunlight-700">
           <UserCheck className="w-4 h-4 flex-shrink-0" aria-hidden="true" />

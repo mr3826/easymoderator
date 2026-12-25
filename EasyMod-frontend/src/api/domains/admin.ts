@@ -65,7 +65,7 @@ export const adminApi = {
   getPilotFeatures: (id: string) => get<AdminPilotFeatures>(`/api/admin/shops/${id}/pilot-features`),
   setPilotFeatures: (id: string, body: Partial<Pick<AdminPilotFeatures,
     'customer_intelligence' | 'order_confidence_mode' | 'ads_studio' | 'storefront' | 'ai_reply_shadow_meter'
-    | 'meta_portfolio_discovery' | 'meta_page_post_reference'>>) =>
+    | 'meta_portfolio_discovery' | 'meta_history_import'>>) =>
     patch<AdminPilotFeatures>(`/api/admin/shops/${id}/pilot-features`, body),
 };
 
@@ -77,7 +77,8 @@ export type AdminPilotFeatures = {
   ai_reply_shadow_meter: boolean;
   ai_reply_shadow_meter_enabled_at: string | null;
   meta_portfolio_discovery: boolean;
-  meta_page_post_reference: boolean;
+  meta_page_post_reference?: boolean;
+  meta_history_import: boolean;
   order_confidence_mode: 'off' | 'shadow' | 'enforce';
   order_confidence_config: { high_value_cod_threshold: number; address_min_length: number };
   updated_by: string | null;

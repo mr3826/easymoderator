@@ -36,6 +36,7 @@ const {
 } = require('./meta-discovery-canary');
 const {
     isPortfolioDiscoveryAvailable,
+    isHistoryImportAvailable,
     discoverPortfolioPages,
     hydratePortfolioOwnedPages,
     PORTFOLIO_DISCOVERY_STATUS,
@@ -278,24 +279,35 @@ async function runPortfolioDiscovery({ provider, userToken, pages, pageCredentia
  * @param {{ targetChannelId?: string, targetAssetId?: string }|null} [reconnectTarget]
  * @param {string|null} [requestId]
  * @param {'ordinary'|'portfolio'} [connectionPath] — M02 §5.1 consent selector;
- *   the browser never supplies a configuration ID. Reconnect always resolves
- *   the ordinary configuration (D1 ruling), regardless of this argument.
+ *   the browser never supplies a configuration ID. Reconnect resolves the
+ *   ordinary configuration (D1 ruling), EXCEPT for a shop with past-chat
+ *   history import enabled: an ordinary reconnect would silently drop the
+ *   pages_read_engagement grant, so reconnect uses the portfolio consent.
  * @returns {{ redirectUrl: string, state: string }}
  */
 async function initiateOAuth(userId, shopId, platform, reconnectTarget = null, requestId = null, connectionPath = 'ordinary') {
-    // M02 §5.1: resolve the Login configuration ID server-side. Reconnect is
-    // pinned to the ordinary consent (D1); only an explicit, recognized
-    // 'portfolio' selector can reach the portfolio configuration, and only
-    // after the SAME effective-availability predicate the UI uses passes —
-    // re-checked here independently of the UI. Fail closed with 409 rather
-    // than silently downgrading to a different consent (never a consent loop).
-    const effectiveConnectionPath = !reconnectTarget && connectionPath === 'portfolio'
+    // M02 §5.1: resolve the Login configuration ID server-side. Only an
+    // explicit, recognized 'portfolio' selector (new connect) or a reconnect
+    // for a history-import-enabled shop can reach the portfolio configuration,
+    // and only after the SAME effective-availability predicate the UI uses
+    // passes — re-checked here independently of the UI. Fail closed with 409
+    // rather than silently downgrading to a different consent.
+    const reconnectNeedsPortfolioGrant = Boolean(reconnectTarget)
+        && await isHistoryImportAvailable(shopId);
+    const effectiveConnectionPath = connectionPath === 'portfolio' && !reconnectTarget
         ? 'portfolio'
-        : 'ordinary';
+        : (reconnectNeedsPortfolioGrant ? 'portfolio' : 'ordinary');
     let loginConfigId;
     if (effectiveConnectionPath === 'portfolio') {
         const availability = await isPortfolioDiscoveryAvailable(shopId);
         if (!availability.available) {
+            if (reconnectNeedsPortfolioGrant) {
+                throw new AppError(
+                    'To reconnect without losing access to past chats, reconnect this Page through Business Portfolio.',
+                    409,
+                    'PORTFOLIO_CONFIG_UNAVAILABLE',
+                );
+            }
             throw availability.reason === 'PORTFOLIO_CONFIG_UNAVAILABLE'
                 ? new AppError(
                     'Portfolio connection is not available right now. Please connect your Page the usual way.',
@@ -465,6 +477,10 @@ async function handleCallback(code, state, userId, shopId, requestId = null) {
                 : null,
             reconnectChannelId: stored.reconnectChannelId || null,
             reconnectAssetId: stored.reconnectAssetId || null,
+            // Which consent configuration minted this callback's Page tokens.
+            // Persisted on the channel row at connectPage so history import
+            // only runs for Pages connected through the portfolio config.
+            connectionPath: stored.connectionPath === 'portfolio' ? 'portfolio' : 'ordinary',
         });
 
         const discoveryEmpty = pages.length === 0;
@@ -600,6 +616,7 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
     // token expiry is kept in the callback payload as informational-only
     // metadata for that work). Do NOT reintroduce a substituted expiry without
     // provider evidence.
+    const connectionPath = callbackPayload.connectionPath === 'portfolio' ? 'portfolio' : 'ordinary';
     let channel = await metaChannelService.upsertFromOAuth({
         shopId,
         platform,
@@ -608,6 +625,7 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
         pageAccessToken: pageCredential.token,
         tokenExpiresAt: pageCredential.expiresAt || null,
         userId,
+        connectionPath,
     });
 
     const metaIdentity = callbackPayload.metaIdentity;
@@ -742,6 +760,27 @@ async function connectPage(assetId, displayName, tempToken, userId, shopId, plat
         webhookWarning = 'webhook_subscription_failed';
         channel = await metaChannelService.updateStatus(channel.id, 'ERROR', 'webhook_subscription_failed');
         logger.warn('Webhook subscription failed', { channelId: channel.id, err: err.message });
+    }
+
+    // Past-chat import runs automatically after a portfolio connection when
+    // both server gates are on. Non-fatal: never blocks or fails connect.
+    if (channel.status === 'CONNECTED' && connectionPath === 'portfolio') {
+        try {
+            const historyImportService = require('./meta-history-import.service');
+            const auto = await historyImportService.autoEnqueueAfterConnect({ channel, shopId });
+            logger.info('History import auto-enqueue checked after connect', {
+                channelId: channel.id,
+                shopId,
+                enqueued: auto?.enqueued === true,
+                reason: auto?.reason || null,
+            });
+        } catch (autoErr) {
+            logger.warn('History import auto-enqueue failed (non-fatal)', {
+                channelId: channel.id,
+                shopId,
+                error: autoErr?.message,
+            });
+        }
     }
 
     logger.info('Asset connected', { shopId, assetId, channelId: channel.id, webhookWarning: !!webhookWarning });

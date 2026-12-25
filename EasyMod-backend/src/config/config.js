@@ -86,16 +86,14 @@ module.exports = {
     // specific: production must not inherit a developer's configuration.
     // Production boot refuses to start without it, so it is never defaulted here.
     metaLoginConfigId: process.env.META_LOGIN_CONFIG_ID,
-    // M02 (design docs/meta-portfolio-onboarding-20261221/01-design.md §4): the
-    // only two new switches. Both default OFF — a missing env exposes no new
+    // M02 (design docs/meta-portfolio-onboarding-20261221/01-design.md §4):
+    // portfolio discovery switch. Default OFF — a missing env exposes no new
     // control or data (fail-closed). Pattern A reads, same as the mobile flags.
     metaPortfolioDiscoveryEnabled: String(process.env.META_PORTFOLIO_DISCOVERY_ENABLED ?? 'false') === 'true',
-    metaHistoryPreviewEnabled: String(process.env.META_HISTORY_PREVIEW_ENABLED ?? 'false') === 'true',
-    // Read-only Page post reference (pages_read_engagement). Default OFF: with
-    // the gate off the endpoint returns 409 FEATURE_DISABLED, the capabilities
-    // endpoint reports false and the Inbox panel renders nothing. No writes,
-    // no catalog mutation and no post storage exist behind this gate.
-    metaPagePostReferenceEnabled: String(process.env.META_PAGE_POST_REFERENCE_ENABLED ?? 'false') === 'true',
+    // Past Messenger chat import master switch. Default OFF; effective
+    // availability also requires the per-shop allowlist flag
+    // shop_pilot_features.meta_history_import (enforced server-side).
+    metaHistoryImportEnabled: String(process.env.META_HISTORY_IMPORT_ENABLED ?? 'false') === 'true',
     // Distinct, allowlisted Facebook Login for Business configuration used ONLY
     // for portfolio-path Page discovery. Not a secret (it travels in the
     // authorization URL) and deliberately NOT required on the production

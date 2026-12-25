@@ -501,8 +501,12 @@ describe('transient queue failure keeps the event replayable', () => {
         // lookup mock is where-aware: a regression to the old mid-first
         // derivation (postback.mid) would miss this row and fail below.
         const replayExternalId = `postback:${r.id}`;
-        mockMessage.findOne.mockImplementation(async ({ where }) => (
-            where?.external_id === replayExternalId
+        const { Op } = require('sequelize');
+        mockMessage.findOne.mockImplementation(async ({ where }) => {
+            const queriedIds = where?.[Op.or]
+                ? where[Op.or].flatMap((clause) => [clause.external_id, clause.provider_message_id])
+                : [where?.external_id];
+            return queriedIds.includes(replayExternalId)
                 ? {
                     id: 'msg-1',
                     conversation_id: 'conv-1',
@@ -516,8 +520,8 @@ describe('transient queue failure keeps the event replayable', () => {
                         metadata: { within_allowance: true },
                     },
                 }
-                : null
-        ));
+                : null;
+        });
 
         dueNow(r);
         const result = await new WebhookReceiptReconcilerJob().execute();
@@ -526,9 +530,15 @@ describe('transient queue failure keeps the event replayable', () => {
         expect(r.status).toBe('QUEUED');
         expect(r.last_error_code).toBeNull();
         expect(r.payload_encrypted).toMatch(/^v1:/);
-        // Pin the replay lookup key itself, not just the outcome.
+        // Pin the replay lookup key itself, not just the outcome. Duplicate
+        // detection checks both provider-id columns (history import dedupe).
         expect(mockMessage.findOne).toHaveBeenCalledWith(expect.objectContaining({
-            where: expect.objectContaining({ external_id: replayExternalId }),
+            where: expect.objectContaining({
+                [Op.or]: [
+                    { external_id: replayExternalId },
+                    { provider_message_id: replayExternalId },
+                ],
+            }),
         }));
         expect(mockMessage.create).toHaveBeenCalledTimes(1); // no duplicate business action
         expect(mockScheduleBurstFlush).toHaveBeenCalledTimes(2);

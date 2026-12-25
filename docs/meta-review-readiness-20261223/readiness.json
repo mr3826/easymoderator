@@ -53,7 +53,7 @@
     "pagesReadEngagementDisposition": "included",
     "recordingMismatchResolved": false,
     "allowedUseConfirmed": false,
-    "note": "Founder approved the five-permission target (pages_read_engagement included; not HOLD). Meta administrative/ineligibility/API-testing/screencast decisions remain unresolved via the already-submitted support ticket. On 2026-12-24 the founder lifted the M03 suspension only for the bounded repo-side work items; the read-only Page post reference was built behind a default-off flag without waiting for Meta. See 00-decision.md, 01-permissions.md, 04-submission-copy.md, 15-conditional-product-opportunity.md."
+    "note": "Founder approved the five-permission target (pages_read_engagement included; not HOLD). Meta administrative/ineligibility/API-testing/screencast decisions remain unresolved via the already-submitted support ticket. On 2026-12-24 the founder lifted the M03 suspension only for the bounded repo-side work items; the read-only Page post reference was built behind a default-off flag without waiting for Meta. See 00-decision.md, 01-permissions.md, 04-submission-copy.md, 15-conditional-product-opportunity.md. 2026-12-25: past-Messenger-chat history import implemented behind META_HISTORY_IMPORT_ENABLED + per-shop meta_history_import (portfolio-connected Pages only); Page post reference and history preview removed (existing migrations/columns kept)."
   },
   "fivePermissionTarget": [
     "pages_show_list",
@@ -172,17 +172,17 @@
       "loginConfiguration": "server-selected portfolio/five-permission Login Configuration carries the grant into the stored Page credential via existing connectPage; no runtime scope; config ID NOT VERIFIED; existing merchants are not forced to reconnect",
       "grantOnToken": "NOT VERIFIED",
       "grantVerified": false,
-      "granularAssetRestrictions": "NOT VERIFIED against actual token; missing grant maps to 409 PAGE_POSTS_PERMISSION_DENIED and localized guidance",
-      "pageTasks": "N/A for read-only Page post reference (connected channel must have server-held token); standalone UI tested only locally",
-      "endpoint": "repo-side GET /api/channels/meta/:channelId/page-posts behind META_PAGE_POST_REFERENCE_ENABLED (default off); qualifying call GET /{page-id}/posts?fields=id,message&limit=1",
-      "fields": "reference: id,message,created_time (limit <= 10); qualifying call: id,message (limit=1)",
+      "granularAssetRestrictions": "NOT VERIFIED against actual token; missing grant fails the import with error_code PERMISSION_DENIED (job) / HISTORY_IMPORT_PERMISSION_DENIED (provider) and localized Business Portfolio reconnect guidance",
+      "pageTasks": "N/A for past-chat import (connected Page must have a server-held Page token); import runs only for Pages connected through the portfolio Login Configuration",
+      "endpoint": "repo-side GET/POST /api/channels/meta/:channelId/history-import behind META_HISTORY_IMPORT_ENABLED and per-shop shop_pilot_features.meta_history_import (both default off); background job reads GET /{page-id}/conversations and GET /{conversation-id}/messages",
+      "fields": "conversations: id,updated_time (25 per page, updated in last 90 days, max 200 per Page); messages: id,from,to,message,created_time,attachments{mime_type,name,size} (latest 20); attachment URLs discarded and files never downloaded",
       "tokenClass": "server-held Page access token for reference endpoint; qualifying call Page access token; NOT VERIFIED live",
-      "userAction": "when the server flag is enabled, merchant opens the optional Recent Page posts panel in the Inbox and clicks View Page posts to read their own connected Page's recent posts; dependency consent continues via the server-configured Login Configuration; no writes or reconnect requirement for existing merchants",
-      "returnedData": "up to 10 own connected Page posts: opaque per-response postKey, message text (<=2000 chars), createdTime ISO; fetched live, not stored; no comments/followers/insights/ad data",
-      "visibleResult": "Inbox panel with localized loading/empty/permission-denied/reconnect/error/partial states, read-only notice and catalog source-of-truth note; tested locally/mocked only",
-      "retention": "Page post content fetched live per request and not stored; dependency-only OAuth state 15 minutes in Redis; no post storage or catalog changes",
-      "deletion": "OAuth state expiry; post content not stored to delete; existing Page Disconnect and data-deletion/deauthorization mechanisms apply",
-      "negativeBehavior": "flag off: 409 FEATURE_DISABLED before channel read, capabilities false, panel hidden; cross-tenant: 404 before provider; missing token/channel: 409 CHANNEL_NOT_CONNECTED; missing grant: 409 PAGE_POSTS_PERMISSION_DENIED; revoked/expired token: 409 PAGE_POSTS_TOKEN_INVALID; no writes, no paging follow, no comments/followers/insights",
+      "userAction": "When env master switch and shop allowlist flag are on and the Page was connected through the portfolio Login Configuration, import runs automatically after connect or the merchant clicks Import past chats in the Inbox; progress and errors are shown. No Meta writes. Ordinary Reconnect for an enabled shop uses the portfolio configuration and never silently drops the grant.",
+      "returnedData": "Past Messenger chats of the connected Page: conversations updated in the last 90 days (max 200), latest 20 messages each, stored as read-only partial history in the normal inbox (Customer/Conversation/Message rows flagged is_history_import); attachments stored only as type/name/mime placeholder metadata; excluded from AI/order context, unread/needs-reply, usage billing, analytics, notifications and live events",
+      "visibleResult": "Inbox Past chats panel (Import past chats button, queued/running/completed/failed progress and errors) and imported threads labeled partial past-chat history with attachment placeholders; hidden when gate is off; permission/token errors show Business Portfolio reconnect guidance; locally/mocked tested only, not live verified",
+      "retention": "Imported conversation/message/customer rows are retained in the shop inbox until the business deletes them or closes the account; they follow existing disconnect/deletion/deauthorization behavior. meta_history_imports stores only progress/cursor/error state (no message content) and cascades when the channel/shop is deleted. Webhook receipt retention is unchanged.",
+      "deletion": "Existing Meta data-deletion/deauthorization behavior applies to imported Customer/Conversation/Message rows exactly like live rows (matched via MetaUserIdentity mapping); placeholder attachments have no stored file to delete; disconnect keeps imported data and cancels an unfinished import job",
+      "negativeBehavior": "Gate off (env or per-shop flag): 409 FEATURE_DISABLED before channel read, capabilities false, panel hidden; cross-tenant: 404 before service; non-portfolio/legacy channel: 409 HISTORY_IMPORT_PORTFOLIO_REQUIRED; permission/token errors (Graph 10, 200, 294, 403, 190, 463): clear Business Portfolio reconnect guidance; malformed 200/transient: retryable failure; caps enforced (90 days, 200 conversations, 20 messages); no Meta writes and no paging.next URL following",
       "verdict": "BLOCKED: provider eligibility/support response, dependency vs standalone evidence, API testing attribution, screencast, reviewer environment, isolation, App Review submit blocker",
       "lastSuccessfulCallAt": null,
       "callCredited": false,
@@ -215,14 +215,14 @@
       "fallback": "If the permission is denied or discovery is unavailable, the existing standard Page listing and connection flow remains available and unchanged."
     },
     "pages_read_engagement": {
-      "merchantProblem": "Requested as part of EasyModerator's five-permission Messenger baseline. Official permissions dependencies list pages_read_engagement as a prerequisite of business_management; merchants who handle customer inquiries also need to check what their own connected Page recently published without leaving the Inbox.",
-      "action": "The merchant grants it through the server-configured Facebook Login for Business consent path (no runtime scope). When the optional feature is enabled for a shop, the Inbox shows a Recent Page posts panel for the merchant's own connected Page; the merchant chooses View Page posts to read a short list of that Page's recent published posts. Nothing is published, copied to the catalog or sent automatically.",
-      "necessity": "pages_read_engagement is listed in the Messenger Platform five-permission overview and as a dependency/prerequisite of business_management in the Permissions reference; the read-only post reference also reads only the Page's own published posts (GET /{page-id}/posts with fields=id,message,created_time, at most 10), which requires this permission.",
-      "data": "Connected Page only: post text, post ID and creation time, fetched live from Meta per request and not stored. No comments, followers, insights, other Pages or ad data are read. The product catalog, prices and stock are never auto-filled from posts. Production activation remains a separate founder decision.",
-      "benefit": "Enables the dependent five-permission Messenger/portfolio discovery baseline, and where enabled lets the merchant read their own Page's recent published offers as unverified reference text beside the catalog without making captions the source of commercial truth.",
-      "retention": "Dependency-only consent: short-lived OAuth callback state only. Page post text is fetched live for the read-only panel and is not stored. Selected connected Page metadata follows the existing connection model.",
-      "deletion": "OAuth state expires automatically; Page Disconnect clears credentials; post content is not stored to delete; existing data-deletion/deauthorization mechanisms apply.",
-      "fallback": "If the permission is denied or dependency-only treatment is not accepted by Meta, the existing standard Page listing and connection flow remains available unchanged. If the feature is enabled and the token lacks the grant, the panel shows localized permission-denied guidance and messaging features continue; existing merchants are not forced to reconnect."
+      "merchantProblem": "Requested as part of EasyModerator's five-permission Messenger baseline. Official permissions dependencies list pages_read_engagement as a prerequisite of business_management; merchants also need earlier Messenger conversations available in the normal Inbox when they connect a Page so they can continue recent chats without switching tools.",
+      "action": "The merchant grants it through the server-configured Facebook Login for Business portfolio consent path (no runtime scope). When the opt-in history import is enabled for a shop and the Page was connected through that portfolio configuration, the app reads the Page's past Messenger conversations (updated in the last 90 days, max 200, latest 20 messages each) and stores them as read-only partial history in the normal Inbox; the merchant can click Import past chats or let it run after connection.",
+      "necessity": "pages_read_engagement is listed in the Messenger Platform five-permission overview and as a dependency/prerequisite of business_management in the Permissions reference; reading the Page conversations and messages edges for past-chat import requires this permission (Page access token with the Page MESSAGING task).",
+      "data": "Connected Page only: past Messenger conversation ids/updated_time and message id, sender, text, created_time, attachment type/name/mime metadata (URLs discarded; files never downloaded). Stored in the normal inbox as read-only partial history until the business deletes the data or closes the account; excluded from AI/order context, unread/needs-reply, billing, analytics, notifications and live events. No comments, followers, insights, other Pages or ad data are read.",
+      "benefit": "Enables the dependent five-permission Messenger/portfolio discovery baseline, and where enabled lets the merchant view and continue recent past Messenger conversations in the normal Inbox with partial-history labeling, instead of losing them when a Page is connected.",
+      "retention": "Short-lived OAuth callback state only. Imported past-chat conversation/message/customer rows are retained in the shop inbox under existing retention behavior until deleted by the business or on account closure; deletion/deauthorization/disconnect handle them like live rows. Import progress/cursor state contains no message content.",
+      "deletion": "OAuth state expires automatically; Page disconnect clears credentials and keeps imported inbox data; Meta data-deletion/deauthorization and account deletion apply existing Customer/Conversation/Message deletion to imported rows; placeholder attachments have no stored file to delete.",
+      "fallback": "If the permission is denied or dependency-only treatment is not accepted by Meta, the existing standard Page listing and connection flow remains available unchanged. If the import is enabled and the token lacks the grant, the panel shows clear Business Portfolio reconnect guidance and messaging features continue; existing merchants are not forced to reconnect."
     }
   },
   "dashboard": {
@@ -254,14 +254,14 @@
     "mainAppId": "2040799330176198",
     "webhookCallback": "https://api.easymod.tech/webhooks/meta",
     "webhookCallbackUnchanged": true,
-    "allowlist": "shop_pilot_features.meta_portfolio_discovery/meta_page_post_reference (default false; server-enforced; env flags are global master switches)",
+    "allowlist": "shop_pilot_features.meta_portfolio_discovery/meta_history_import (default false; server-enforced; env master switches META_PORTFOLIO_DISCOVERY_ENABLED/META_HISTORY_IMPORT_ENABLED are global and default false). Page post reference and history preview are removed; existing columns/migrations retained.",
     "isolatedReviewerBuildReplaced": true
   },
   "reviewerRehearsal": {
     "passed": false,
     "freshSession": false,
     "stepsRef": "05-reviewer-steps.md",
-    "pagePostReferenceStepsRef": "05-reviewer-steps.md#d-read-only-page-post-reference-conditional-pages_read_engagement-reviewer-environment-only",
+    "pagePostReferenceStepsRef": "05-reviewer-steps.md#d-past-chat-history-import",
     "pagePostReferencePassed": false
   },
   "isolation": {
@@ -331,7 +331,7 @@
     "founderLimitedM03SuspensionLift": true,
     "scope": [
       "read-only GET-only API test script (dry-run, env tokens, debug_token first, appsecret_proof, four-field sanitized output)",
-      "read-only Page post reference for pages_read_engagement behind default-off META_PAGE_POST_REFERENCE_ENABLED (explicitly authorized without waiting for Meta answer)",
+      "read-only past-Messenger-chat history import for pages_read_engagement behind default-off META_HISTORY_IMPORT_ENABLED plus per-shop meta_history_import (implemented 2026-12-25)",
       "portfolio flow verification and frontend coverage (granted/denied/partial/no-business)",
       "privacy policy draft for both permissions in a separate commit marked founder/legal approval",
       "GDPR webhook bad-signature tests",
@@ -345,10 +345,10 @@
       "pr": 450,
       "privacyDraftPr": 451,
       "scope": [
-        "fix Page post partial warning (malformed rows only)",
+        "live rehearsal of history import progress/partial labeling on the allowlisted review shop",
         "move privacy draft out of PR #450 into separate draft PR #451 with new commit; approval/merge/deploy required before submission",
         "Main App production review path replacing TestApp plan; webhook api.easymod.tech must not be redirected",
-        "reuse shop_pilot_features per-shop allowlist for META_PORTFOLIO_DISCOVERY_ENABLED and META_PAGE_POST_REFERENCE_ENABLED; default off; server enforced",
+        "reuse shop_pilot_features per-shop allowlist for META_PORTFOLIO_DISCOVERY_ENABLED and META_HISTORY_IMPORT_ENABLED; default off; server enforced",
         "document five-scope Main App Login Configuration as META_LOGIN_CONFIG_ID_PORTFOLIO; existing shops keep current config",
         "extend GET-only API test script/runbook for Main App identity, five scopes, Test Page/Test Portfolio access, sanitized output",
         "one continuous screencast flow; reviewer EasyModerator login with password entered privately in Meta form; no Facebook login credentials",
@@ -386,28 +386,43 @@
       ]
     },
     "pagePostReference": {
-      "flag": "META_PAGE_POST_REFERENCE_ENABLED",
+      "flag": "META_HISTORY_IMPORT_ENABLED + shop_pilot_features.meta_history_import",
       "defaultOff": true,
-      "endpoint": "GET /api/channels/meta/:channelId/page-posts",
+      "endpoint": "GET/POST /api/channels/meta/:channelId/history-import",
       "files": [
-        "EasyMod-backend/src/modules/channel-providers/meta-page-posts.service.js",
+        "EasyMod-backend/src/modules/channel-providers/meta-history-import.service.js",
+        "EasyMod-backend/src/modules/channel-providers/meta-history-import.constants.js",
+        "EasyMod-backend/src/modules/channel-providers/meta-history-import.entity.js",
+        "EasyMod-backend/src/modules/channel-providers/meta-graph-errors.js",
         "EasyMod-backend/src/modules/channel-providers/providers/MetaMessengerProvider.js",
         "EasyMod-backend/src/modules/channel-providers/meta-channel.controller.js",
         "EasyMod-backend/src/modules/channel-providers/meta-channel.routes.js",
-        "EasyMod-frontend/src/app/components/inbox/PagePostReferencePanel.tsx",
+        "EasyMod-backend/src/jobs/meta-history-import.queue.js",
+        "EasyMod-backend/src/modules/integration/meta-webhook-events.handler.js",
+        "EasyMod-frontend/src/app/components/inbox/HistoryImportPanel.tsx",
+        "EasyMod-frontend/src/app/components/inbox/replyWindow.ts",
+        "EasyMod-frontend/src/app/components/inbox/InboxThreadDetail.tsx",
         "EasyMod-frontend/src/i18n/locales/en.json",
         "EasyMod-frontend/src/i18n/locales/bn.json"
       ],
       "tests": [
-        "MetaMessengerProvider.page-posts.test.js",
-        "meta-page-posts.service.test.js",
-        "meta-page-posts.controller.test.js",
-        "PagePostReferencePanel.test.tsx"
+        "MetaMessengerProvider.history-import.test.js",
+        "meta-history-import.service.test.js",
+        "meta-history-import.controller.test.js",
+        "meta-history-import.exclusions.test.js",
+        "meta-graph-errors.test.js",
+        "meta-oauth.history-import.test.js",
+        "meta-webhook-history-import.test.js",
+        "meta-webhook.routes.test.js",
+        "meta-compliance.service.test.js",
+        "HistoryImportPanel.test.tsx",
+        "HistoryImportUI.test.tsx",
+        "replyWindow.test.ts"
       ],
-      "storage": "none (fetched live per request; no model/migration/catalog write)",
-      "grantPath": "server-side Login Configuration (config_id) carries pages_read_engagement into the stored Page token via existing connectPage; no runtime scope; env master switch META_PAGE_POST_REFERENCE_ENABLED AND per-shop allowlist flag meta_page_post_reference enforced server-side; unlisted shops see no panel/no reconnect prompt; missing grant degrades to localized permission-denied state",
-      "allowlistFlag": "shop_pilot_features.meta_page_post_reference",
-      "partialWarning": "only malformed provider rows set partial=true; truncation beyond 10 and posts with no text do not"
+      "storage": "conversations/messages imported markers (is_history_import, provider_conversation_id), meta_channels.connection_path, meta_history_imports progress/cursor state; existing migrations/columns retained",
+      "grantPath": "server-side portfolio Login Configuration (config_id) carries pages_read_engagement into the stored Page token via existing connectPage (connection_path persisted); no runtime scope; env master META_HISTORY_IMPORT_ENABLED AND per-shop allowlist flag meta_history_import enforced server-side; only Pages connected through the portfolio configuration are eligible; ordinary Reconnect for an enabled shop uses the portfolio consent and never silently drops the grant; missing grant shows Business Portfolio reconnect guidance",
+      "allowlistFlag": "shop_pilot_features.meta_history_import",
+      "partialWarning": "all imported conversations are partial by design (90 days, max 200 conversations per Page, latest 20 messages each) and labelled partial in the Inbox"
     },
     "portfolioFlowVerification": {
       "frontendTest": "EasyMod-frontend/src/app/components/channels/__tests__/PortfolioConnectionFlow.test.tsx",
@@ -474,7 +489,8 @@
       "migration": "EasyMod-backend/src/database/migrations/20261224_001_meta_review_pilot_flags.js",
       "columns": [
         "meta_portfolio_discovery",
-        "meta_page_post_reference"
+        "meta_page_post_reference",
+        "meta_history_import"
       ],
       "defaultOff": true,
       "serverEnforced": true,
@@ -484,13 +500,13 @@
         "meta-oauth.controller.test.js",
         "meta-oauth.service.test.js",
         "meta-oauth.service.portfolio.test.js",
-        "meta-page-posts.controller.test.js",
+        "meta-history-import.controller.test.js",
         "pilot-features.service.test.js",
         "AdminShopDetail.test.tsx",
         "PortfolioConnectionFlow.test.tsx",
         "PagePostReferencePanel.test.tsx"
       ],
-      "note": "Unlisted shops receive the exact pre-feature response (portfolio unavailable reason null; page-posts 409 FEATURE_DISABLED) and are not asked to reconnect; failed flag lookups fail closed."
+      "note": "Unlisted shops receive the pre-feature behavior (capabilities historyImportEnabled false; history-import 409 FEATURE_DISABLED) and are not asked to reconnect; failed flag lookups fail closed. Page post reference/history preview removed."
     },
     "mainAppReviewPath": {
       "app": "saas-easymod",
@@ -509,7 +525,7 @@
       ],
       "humanHandoffSteps": 10,
       "reviewerLogin": "EasyModerator test merchant login; password entered privately in the Meta form; no Facebook login credentials",
-      "screencast": "one continuous flow: sign in -> real consent dialog -> Test Portfolio/Test Page -> send/reply test message -> View Page posts -> same posts on Facebook",
+      "screencast": "one continuous flow: sign in -> real consent dialog -> Test Portfolio/Test Page -> Import past chats (or automatic import) -> partial-history imported chats in Inbox -> send/reply test message -> matching past Messenger thread on second device",
       "recorded": false
     }
   }

@@ -45,6 +45,7 @@ describe('message-worker first customer turn detection', () => {
             where: {
                 conversation_id: 'conv-1',
                 sender: 'customer',
+                is_history_import: false,
                 id: { [Op.notIn]: ['msg-1', 'msg-2'] },
             },
         });

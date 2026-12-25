@@ -1,5 +1,7 @@
 # 15 — Conditional product opportunity: read-only merchant Page post reference
 
+> **Superseded 2026-12-25:** the founder's past-chat history-import decision removed the read-only Page post reference (endpoint, provider method, service, panel, tests) and the history preview. The same `pages_read_engagement` capability is now **past Messenger chat import into the normal inbox** (read-only partial history, last 90 days / max 200 conversations / latest 20 messages, attachment placeholders only, env `META_HISTORY_IMPORT_ENABLED` + per-shop `shop_pilot_features.meta_history_import`, portfolio-connected Pages only). See `01-permissions.md`, `04-submission-copy.md`, `05-reviewer-steps.md`, `06-recordings.md`, `16-reviewer-environment.md`, `readiness.json`. Everything below is preserved as the historical 2026-12-24 record of the superseded Page-post approach.
+
 **Status (2026-12-24):** **IMPLEMENTED REPO-SIDE BEHIND A DEFAULT-OFF FLAG** under the founder's limited M03 suspension lift (authorization recorded in `00-decision.md` and below). No permission request, production flag, Login Configuration, Meta dashboard, App Review submission or deployment was changed. Live provider behavior remains **NOT VERIFIED**; all tests are local/mocked.
 
 **Earlier status (2026-12-23):** CONDITIONAL CANDIDATE — NOT IMPLEMENTED; awaiting Meta's answer and a separate founder decision under mission §17.

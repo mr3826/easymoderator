@@ -35,7 +35,7 @@ const channel: MetaChannel = {
 
 vi.mock('@/api/domains/meta-channels', () => ({
   listMetaChannels: vi.fn().mockResolvedValue([]),
-  getMetaCapabilities: vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false, pagePostReferenceEnabled: false }),
+  getMetaCapabilities: vi.fn().mockResolvedValue({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyImportEnabled: false }),
   initiateMetaOAuth: vi.fn(),
   handleMetaOAuthCallback: vi.fn(),
   connectMetaAsset: vi.fn(),

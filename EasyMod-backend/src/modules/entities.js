@@ -127,6 +127,7 @@ function loadGrowthOsProspectEntities() {
 // Phase 1 — Meta Integration Redesign: new unified channel entities
 const MetaChannel = require('./channel-providers/meta-channel.entity');
 const MetaChannelSettings = require('./channel-providers/meta-channel-settings.entity');
+const MetaHistoryImport = require('./channel-providers/meta-history-import.entity');
 const MetaChannelConsentEvent = require('./channel-providers/meta-channel-consent-event.entity');
 const MetaUserIdentity = require('./channel-providers/meta-user-identity.entity');
 const MetaDataDeletionRequest = require('./integration/meta-data-deletion-request.entity');
@@ -717,6 +718,7 @@ module.exports = {
     // Phase 1 — Meta Integration Redesign
     MetaChannel,
     MetaChannelSettings,
+    MetaHistoryImport,
     MetaChannelConsentEvent,
     MetaUserIdentity,
     MetaDataDeletionRequest,
