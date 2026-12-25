@@ -41,7 +41,9 @@ async function getDashboard() {
     Subscription.count({ where: { status: 'active' } }),
     Subscription.count({ where: { plan_code: 'SHURU', status: 'active' } }),
     Subscription.count({ where: { status: 'suspended' } }),
-    Message.count({ where: { created_at: { [Op.gte]: since } } }),
+    // Imported past-chat rows are backdated view-only history, not platform
+    // activity analytics.
+    Message.count({ where: { created_at: { [Op.gte]: since }, is_history_import: false } }),
     Message.count({ where: { created_at: { [Op.gte]: since }, sender: 'ai' } }),
     Order.count({ where: { created_at: { [Op.gte]: since } } }),
   ]);

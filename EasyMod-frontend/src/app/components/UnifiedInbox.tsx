@@ -44,8 +44,8 @@ import {
 import { formatRelative } from "./customers/customerDisplay";
 import { EmButton } from "./dashboard/EmButton";
 import { useDialogFocus } from "./inbox/useDialogFocus";
-import { HistoryPreviewPanel } from "./inbox/HistoryPreviewPanel";
-import { PagePostReferencePanel } from "./inbox/PagePostReferencePanel";
+import { HistoryImportPanel } from "./inbox/HistoryImportPanel";
+import { resolveReplyWindow } from "./inbox/replyWindow";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -609,7 +609,9 @@ export default function UnifiedInbox() {
       const projectedMessages = [...result.messages, ...(result.suggestions || [])]
         .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
       projectedMessages.forEach((message) => seenMessageIdsRef.current.add(message.id));
-      const latestInbound = [...projectedMessages].reverse().find((message) => message.sender === "customer");
+      const latestInbound = [...projectedMessages].reverse().find(
+        (message) => message.sender === "customer" && message.is_history_import !== true,
+      );
       const latestInboundAt = timestampMs(latestInbound?.created_at);
       if (Number.isFinite(latestInboundAt)) {
         latestInboundAtRef.current[conversationId] = Math.max(
@@ -1715,18 +1717,16 @@ export default function UnifiedInbox() {
   const inboxNarrative = deriveInboxNarrative(deriveInput, t, { lastSyncLabel });
 
 
-  const latestInboundAt = selectedConversation?.last_inbound_at
-    || (messages.length
-      ? [...messages].reverse().find((message) => message.sender === "customer")?.created_at
-      : undefined);
-  const hoursElapsed = selectedConversation
-    ? (Date.now() - new Date(latestInboundAt || selectedConversation.updated_at).getTime()) / 3600000
-    : 0;
+  // 24h clock agreement lives in resolveReplyWindow (shared with tests):
+  // server `last_inbound_at` first, imported rows never count as a live
+  // customer turn, and an imported conversation with no customer inbound
+  // never falls back to updated_at.
+  const replyWindow = resolveReplyWindow({ conversation: selectedConversation, messages });
   const is24hChannel = selectedConversation
     ? META_CHANNELS.includes(selectedConversation.channel)
     : false;
-  const is24hExpired = is24hChannel && hoursElapsed >= 24;
-  const is24hWarning = is24hChannel && hoursElapsed >= 23 && !is24hExpired;
+  const is24hExpired = is24hChannel && replyWindow.isExpired;
+  const is24hWarning = is24hChannel && !replyWindow.isExpired && replyWindow.isWarning;
   const selectedEffectiveMode = resolveEffectiveConversationMode(
     selectedConversation,
     aiReplyMode,
@@ -1798,8 +1798,7 @@ export default function UnifiedInbox() {
         />
       </div>
 
-      <HistoryPreviewPanel />
-      <PagePostReferencePanel />
+          <HistoryImportPanel />
 
       {/* Offline banner */}
       {!sseConnected && (

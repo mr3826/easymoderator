@@ -25,13 +25,12 @@ const {
 } = require('./channel-automation.resolver');
 const metaChannelService = require('./meta-channel.service');
 const oauthService = require('./meta-oauth.service');
-const historyPreviewService = require('./meta-history-preview.service');
-const pagePostsService = require('./meta-page-posts.service');
-const {
-    isHistoryPreviewGateEnabled,
-    isPagePostReferenceAvailable,
-} = require('./meta-portfolio-discovery.service');
+const { isHistoryImportAvailable } = require('./meta-portfolio-discovery.service');
 const { getProvider } = require('./provider.registry');
+
+// Lazy: keeps controller import lightweight for isolated unit tests and avoids
+// loading entity associations before a history-import route is actually used.
+const historyImportService = () => require('./meta-history-import.service');
 const { AppError } = require('../../utils/AppError');
 const { createLogger } = require('../../utils/structured-logger');
 const { serializeChannel } = require('./meta-channel.serializer');
@@ -116,25 +115,19 @@ exports.list = async (req, res, next) => {
 };
 
 /**
- * GET /api/channels/meta/:channelId/history-preview
- * Read-only, non-persistent preview of earlier conversations for one connected
- * Page. Gate and tenant checks intentionally happen before any provider call.
+ * GET /api/channels/meta/:channelId/history-import
+ * Progress/status for the past-chat import of one connected Page. Env + shop
+ * gate is enforced before the channel read; tenant mismatch is 404.
  */
-exports.historyPreview = async (req, res, next) => {
+exports.getHistoryImport = async (req, res, next) => {
     try {
-        if (!isHistoryPreviewGateEnabled()) {
-            throw new AppError('History preview is not enabled', 409, 'FEATURE_DISABLED');
-        }
         const { channelId } = req.params;
         const { shopId } = req.user;
-        const channel = await assertChannelBelongsToShop(channelId, shopId);
-        if (channel.platform !== 'facebook'
-            || channel.status !== 'CONNECTED'
-            || !channel.page_access_token_ct) {
-            throw new AppError('This Page is not connected', 409, 'CHANNEL_NOT_CONNECTED');
+        if (!(await isHistoryImportAvailable(shopId))) {
+            throw new AppError('Past chat import is not enabled for this shop', 409, 'FEATURE_DISABLED');
         }
-
-        const data = await historyPreviewService.previewHistory({ channel, shopId });
+        const channel = await assertChannelBelongsToShop(channelId, shopId);
+        const data = await historyImportService().getStatus({ shopId, channel });
         res.json({ success: true, data });
     } catch (err) {
         next(err);
@@ -142,26 +135,19 @@ exports.historyPreview = async (req, res, next) => {
 };
 
 /**
- * GET /api/channels/meta/:channelId/page-posts
- * Read-only reference of the connected Page's recent published posts.
- * Flag-off fails closed before any channel read; cross-tenant access is a 404
- * (never reveals another shop's channel) and never reaches the provider.
+ * POST /api/channels/meta/:channelId/history-import
+ * Starts or resumes the resumable import job. Server-side gate + tenant +
+ * portfolio-connection eligibility checks; idempotent while queued/running.
  */
-exports.pagePosts = async (req, res, next) => {
+exports.startHistoryImport = async (req, res, next) => {
     try {
         const { channelId } = req.params;
         const { shopId } = req.user;
-        if (!(await isPagePostReferenceAvailable(shopId))) {
-            throw new AppError('Page post reference is not enabled', 409, 'FEATURE_DISABLED');
+        if (!(await isHistoryImportAvailable(shopId))) {
+            throw new AppError('Past chat import is not enabled for this shop', 409, 'FEATURE_DISABLED');
         }
         const channel = await assertChannelBelongsToShop(channelId, shopId);
-        if (channel.platform !== 'facebook'
-            || channel.status !== 'CONNECTED'
-            || !channel.page_access_token_ct) {
-            throw new AppError('This Page is not connected', 409, 'CHANNEL_NOT_CONNECTED');
-        }
-
-        const data = await pagePostsService.listPagePosts({ channel, shopId });
+        const data = await historyImportService().startHistoryImport({ shopId, channel });
         res.json({ success: true, data });
     } catch (err) {
         next(err);
@@ -196,6 +182,12 @@ exports.disconnect = async (req, res, next) => {
         }
 
         const updated = await metaChannelService.disconnect(channelId);
+        // Imported history follows existing disconnect behaviour (data kept);
+        // any queued/running import job for this channel is cancelled so it
+        // cannot keep calling Graph after the token is cleared.
+        await historyImportService()
+            .cancelForChannel({ channelId, shopId, reason: 'CHANNEL_DISCONNECTED' })
+            .catch(() => {});
         res.json({ success: true, data: serializeChannel(updated) });
     } catch (err) {
         next(err);

@@ -213,7 +213,12 @@ async function collectConversationSignals(shopId, now) {
 
     const candidateIds = candidates.map((conversation) => conversation.id);
     const lastCustomerRows = await Message.findAll({
-        where: { conversation_id: { [Op.in]: candidateIds }, sender: 'customer' },
+        where: {
+            conversation_id: { [Op.in]: candidateIds },
+            sender: 'customer',
+            // Imported history never becomes a mobile attention "last customer" time.
+            is_history_import: false,
+        },
         attributes: ['conversation_id', [fn('MAX', col('created_at')), 'last_customer_at']],
         group: ['conversation_id'],
         raw: true,

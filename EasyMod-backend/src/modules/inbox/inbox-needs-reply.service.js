@@ -33,6 +33,7 @@ const MESSAGE_SCAN_ATTRIBUTES = Object.freeze([
     'id',
     'conversation_id',
     'sender',
+    'is_history_import',
     'created_at',
     'delivery_state',
     'delivery_source',
@@ -172,6 +173,9 @@ async function getNeedsReplyCount({
         const candidates = await Message.findAll({
             where: {
                 conversation_id: { [Op.in]: conversationIds },
+                // Imported past-chat rows are view-only: never count toward
+                // needs-reply badges/queues.
+                is_history_import: false,
             },
             attributes: MESSAGE_SCAN_ATTRIBUTES,
         }) || [];

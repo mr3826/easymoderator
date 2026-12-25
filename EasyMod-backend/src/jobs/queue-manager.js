@@ -4,6 +4,7 @@ const { Queue, Worker } = require('bullmq');
 const config = require('../config/config');
 const { isRuntimeFlagEnabled } = require('../config/ai-runtime-flags');
 const { connection, messageQueue } = require('./message-queue');
+const { historyImportQueue } = require('./meta-history-import.queue');
 
 const {
     MonthlyUsageReset,
@@ -98,6 +99,9 @@ class QueueManager {
         // No worker is attached — message-dlq is intentionally a manual-drain sink.
         this.queues.messageProcessing = messageQueue;
         this.queues.messageDlq = new Queue('message-dlq', { connection });
+        // Past Messenger chat import (one resumable job per channel).
+        // Worker is attached only in startWorkers() (dedicated worker process).
+        this.queues.metaHistoryImport = historyImportQueue;
 
         console.log('✅ BullMQ queue handles initialized');
     }
@@ -124,6 +128,17 @@ class QueueManager {
         }, {
             connection,
             limiter: { max: 50, duration: 10000 },
+        });
+
+        // Past-chat import worker. The processor paces its own Graph calls
+        // (META_HISTORY_IMPORT_GRAPH_DELAY_MS, default 250ms) and persists
+        // cursor/progress after every conversation so retries resume safely.
+        this.workers.metaHistoryImport = new Worker('meta-history-import', async (job) => {
+            const { processHistoryImportJob } = require('../modules/channel-providers/meta-history-import.service');
+            return processHistoryImportJob(job);
+        }, {
+            connection,
+            concurrency: 2,
         });
 
         for (const [name, worker] of Object.entries(this.workers)) {

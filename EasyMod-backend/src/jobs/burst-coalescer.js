@@ -286,7 +286,12 @@ async function loadPendingCustomerTurn(conversationId, { transaction = null } = 
     const { Message } = require('../modules/conversation/conversation.entity');
     const { isProviderConfirmed } = require('../modules/conversation/message-lifecycle');
     const recent = await Message.findAll({
-        where: { conversation_id: conversationId },
+        where: {
+            conversation_id: conversationId,
+            // Imported past messages are view-only context; they must not join
+            // a live burst turn or act as the last customer-visible reply.
+            is_history_import: false,
+        },
         order: [['created_at', 'DESC']],
         limit: 30,
         ...(transaction ? { transaction, lock: transaction.LOCK?.UPDATE } : {}),
@@ -295,6 +300,7 @@ async function loadPendingCustomerTurn(conversationId, { transaction = null } = 
     const pending = [];
     for (const m of recent) { // newest → oldest
         const metadata = m.metadata && typeof m.metadata === 'object' ? m.metadata : {};
+        if (m.is_history_import === true || metadata.history_import === true) continue;
         const hasExplicitDeliveryLifecycle = m.delivery_state != null
             || m.provider_message_id != null
             || metadata.delivery_state != null

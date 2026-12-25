@@ -244,6 +244,10 @@ const latestCustomerInboundAt = (conversation, messages = []) => {
     }
     for (const msg of Array.isArray(messages) ? messages : []) {
         if (msg?.sender !== 'customer') continue;
+        // Imported past messages are view-only: the 24h window clock only
+        // moves from real live messages (or metadata.last_inbound_at advanced
+        // together with the consent clock by the history importer).
+        if (msg?.is_history_import === true || normalizeObject(msg?.metadata).history_import === true) continue;
         const ts = workflowTimestamp(msg);
         if (Number.isFinite(ts)) candidates.push(ts);
     }
@@ -582,7 +586,7 @@ const dismissedMetadata = (message, actorId, dismissedAt, duplicateOf = null) =>
 const loadDismissalCandidates = async (conversationId, transaction, candidate) => {
     if (typeof Message.findAll !== 'function') return [candidate];
     const rows = await Message.findAll({
-        where: { conversation_id: conversationId },
+        where: { conversation_id: conversationId, is_history_import: false },
         transaction,
         lock: transaction.LOCK?.UPDATE,
     });
@@ -631,7 +635,12 @@ const deriveWorkflowProjection = (conversation, messages, aiReplyMode) => {
     const metadata = normalizeObject(conversation?.metadata);
     const status = conversation?.status || metadata.status || 'active';
     const open = !['closed', 'archived'].includes(status);
-    const rows = Array.isArray(messages) ? messages : [];
+    // Imported past-chat rows are view-only history: they never create
+    // needs-reply/unanswered/draft/failed workflow state or AI counters.
+    const rows = (Array.isArray(messages) ? messages : []).filter((message) => (
+        message?.is_history_import !== true
+        && normalizeObject(message?.metadata).history_import !== true
+    ));
     const customerTimes = rows
         .filter((message) => message?.sender === 'customer')
         .map(workflowTimestamp)
@@ -877,6 +886,9 @@ const mapMessage = (message, shopId) => {
             }
             : null),
         is_transcript_message: sender !== 'ai' || isProviderConfirmed(message),
+        // Read-only past-chat marker for view-only rendering (partial-history
+        // label, attachment placeholders, no reply effects).
+        is_history_import: message?.is_history_import === true || metadata.history_import === true,
         created_at: message.created_at,
         updated_at: message.updated_at || message.created_at,
     };
@@ -955,6 +967,11 @@ class ConversationService {
             unreadCount: Math.max(0, Number(meta.unreadCount) || 0),
             lastReadMessageId: meta.last_read_message_id || null,
             lastReadMessageAt: meta.last_read_message_at || null,
+            // Partial past-chat history (imported via Graph conversations).
+            // `is_history_import` may stay true after a live message joins the
+            // imported thread; message-level flags keep imported rows view-only.
+            is_history_import: conversation.is_history_import === true || Boolean(meta.history_import),
+            history_import_partial: meta.history_import?.partial === true,
             // Sequelize timestamps with `underscored: true` are exposed on the
             // instance as camelCase accessors (createdAt/updatedAt) even though
             // the DB columns are snake_case. Reading conversation.created_at
@@ -1110,11 +1127,14 @@ class ConversationService {
                 const candidates = await Message.findAll({
                     where: {
                         conversation_id: { [Op.in]: conversationIds },
+                        // List workflow/suggestion projection is live-only.
+                        is_history_import: false,
                     },
                     attributes: [
                         'id',
                         'conversation_id',
                         'sender',
+                        'is_history_import',
                         'created_at',
                         'delivery_state',
                         'delivery_source',
@@ -1240,11 +1260,12 @@ class ConversationService {
                 loadShopAutomationContext(shopId),
                 typeof Message.findAll === 'function'
                     ? Message.findAll({
-                        where: { conversation_id: conversationId },
+                        where: { conversation_id: conversationId, is_history_import: false },
                         attributes: [
                             'id',
                             'conversation_id',
                             'sender',
+                            'is_history_import',
                             'created_at',
                             'delivery_state',
                             'delivery_source',
@@ -1329,11 +1350,12 @@ class ConversationService {
             const transcriptMessages = projectedMessages.filter((message) => message.is_transcript_message);
             const allProjectionRows = typeof Message.findAll === 'function'
                 ? (await Message.findAll({
-                    where: { conversation_id: conversationId },
+                    where: { conversation_id: conversationId, is_history_import: false },
                     attributes: [
                         'id',
                         'conversation_id',
                         'sender',
+                        'is_history_import',
                         'content',
                         'ai_suggestion',
                         'ai_confidence',
@@ -1351,6 +1373,8 @@ class ConversationService {
                 : [];
             const projectionRows = allProjectionRows.length ? allProjectionRows : results.rows;
             const projectedSuggestions = projectionRows
+                .filter((message) => message?.is_history_import !== true
+                    && normalizeObject(message?.metadata).history_import !== true)
                 .filter(isReviewableSuggestion)
                 .filter((message) => isCurrentTurnSuggestion(message, projectionRows))
                 .map((message) => mapMessage(message, shopId));
@@ -1589,11 +1613,12 @@ class ConversationService {
             // newer customer message or a newer confirmed outbound answer.
             if (typeof Message.findAll === 'function') {
                 const turnRows = await Message.findAll({
-                    where: { conversation_id: conversationId },
+                    where: { conversation_id: conversationId, is_history_import: false },
                     attributes: [
                         'id',
                         'conversation_id',
                         'sender',
+                        'is_history_import',
                         'created_at',
                         'delivery_state',
                         'delivery_source',
@@ -1849,6 +1874,7 @@ class ConversationService {
                     where: {
                         conversation_id: conversationId,
                         sender: 'customer',
+                        is_history_import: false,
                         created_at: { [Op.gt]: readThrough.created_at },
                     },
                     transaction,
@@ -2328,6 +2354,7 @@ class ConversationService {
                         where: {
                             conversation_id: conversationId,
                             sender: 'customer',
+                            is_history_import: false,
                             created_at: { [Op.gt]: lastSeenMessage.created_at },
                         },
                         attributes: ['id'],
@@ -2587,11 +2614,12 @@ class ConversationService {
                 loadShopAutomationContext(shopId),
                 typeof Message.findAll === 'function'
                     ? Message.findAll({
-                        where: { conversation_id: conversationId },
+                        where: { conversation_id: conversationId, is_history_import: false },
                         attributes: [
                             'id',
                             'conversation_id',
                             'sender',
+                            'is_history_import',
                             'created_at',
                             'delivery_state',
                             'delivery_source',
@@ -2882,7 +2910,8 @@ class ConversationService {
                 const agentMessage = await Message.findOne({
                     where: {
                         conversation_id: conversationId,
-                        sender: 'business'
+                        sender: 'business',
+                        is_history_import: false,
                     },
                     order: [['created_at', 'DESC']],
                     limit: 1
@@ -2895,7 +2924,8 @@ class ConversationService {
                     const lastCustomerMessage = await Message.findOne({
                         where: {
                             conversation_id: conversationId,
-                            sender: 'customer'
+                            sender: 'customer',
+                            is_history_import: false,
                         },
                         order: [['created_at', 'DESC']],
                         limit: 1
@@ -2981,6 +3011,7 @@ module.exports = new ConversationService();
 // Inbox verdict instead of re-deriving it. No restructuring, no behavior
 // change for the class instance contract.
 module.exports.deriveWorkflowProjection = deriveWorkflowProjection;
+module.exports.latestCustomerInboundAt = latestCustomerInboundAt;
 module.exports.loadShopAutomationContext = loadShopAutomationContext;
 module.exports.buildAutomationByChannel = buildAutomationByChannel;
 module.exports.normalizeSearchDigits = normalizeSearchDigits;

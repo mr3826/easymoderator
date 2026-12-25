@@ -52,8 +52,7 @@ function capabilities(overrides: Record<string, unknown> = {}) {
   return {
     portfolioDiscoveryEnabled: true,
     portfolioReason: null,
-    historyPreviewEnabled: false,
-    pagePostReferenceEnabled: false,
+    historyImportEnabled: false,
     ...overrides,
   };
 }

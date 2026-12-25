@@ -188,6 +188,8 @@ export interface Message {
   delivery_source?: string | null;
   reply_to?: ReplyContext | null;
   is_transcript_message?: boolean;
+  /** Read-only imported past-chat row (attachments render as placeholders). */
+  is_history_import?: boolean;
   idempotency_replay?: boolean;
   created_at: string;
   updated_at: string;
@@ -249,6 +251,10 @@ export interface Conversation {
   emergency_stop?: EmergencyStopState | null;
   billing_ai_active?: boolean;
   last_inbound_at?: string | null;
+  /** True when the thread was created by / contains imported past chats. */
+  is_history_import?: boolean;
+  /** Imported history is always partial (90 days, 200 chats, latest 20). */
+  history_import_partial?: boolean;
   customer_opted_out?: boolean;
   matchSnippet?: string | null;
   active_checkout_session?: ActiveCheckoutSessionSummary | null;

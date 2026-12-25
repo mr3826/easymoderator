@@ -34,6 +34,7 @@ const OFF = Object.freeze({
     aiReplyShadowMeterEnabledAt: null,
     metaPortfolioDiscovery: false,
     metaPagePostReference: false,
+    metaHistoryImport: false,
 });
 
 const getModel = () => {
@@ -74,6 +75,7 @@ function toFeatures(row) {
             : null,
         metaPortfolioDiscovery: row.meta_portfolio_discovery === true,
         metaPagePostReference: row.meta_page_post_reference === true,
+        metaHistoryImport: row.meta_history_import === true,
     };
 }
 
@@ -140,6 +142,7 @@ function serialize(row, shopId) {
         ai_reply_shadow_meter_enabled_at: features.aiReplyShadowMeterEnabledAt,
         meta_portfolio_discovery: features.metaPortfolioDiscovery,
         meta_page_post_reference: features.metaPagePostReference,
+        meta_history_import: features.metaHistoryImport,
         updated_by: row?.updated_by || null,
         updated_at: row?.updated_at || null,
     };
@@ -197,6 +200,9 @@ async function setPilotFeatures(shopId, updates, actorUserId, { transaction = nu
         meta_page_post_reference: typeof updates.meta_page_post_reference === 'boolean'
             ? updates.meta_page_post_reference
             : previous.meta_page_post_reference,
+        meta_history_import: typeof updates.meta_history_import === 'boolean'
+            ? updates.meta_history_import
+            : previous.meta_history_import,
         ai_reply_shadow_meter_enabled_at: false,
         updated_by: actorUserId || null,
     };
@@ -235,6 +241,7 @@ async function disableAll(actorUserId, { transaction = null } = {}) {
             ai_reply_shadow_meter_enabled_at: null,
             meta_portfolio_discovery: false,
             meta_page_post_reference: false,
+            meta_history_import: false,
             updated_by: actorUserId || null,
         },
         { where: {}, ...(transaction ? { transaction } : {}) },
@@ -256,6 +263,7 @@ module.exports = {
     isAiReplyShadowMeterEnabled: async (shopId) => (await getPilotFeatures(shopId)).aiReplyShadowMeter,
     isMetaPortfolioDiscoveryEnabled: async (shopId) => (await getPilotFeatures(shopId)).metaPortfolioDiscovery,
     isMetaPagePostReferenceEnabled: async (shopId) => (await getPilotFeatures(shopId)).metaPagePostReference,
+    isMetaHistoryImportEnabled: async (shopId) => (await getPilotFeatures(shopId)).metaHistoryImport,
     getForAdmin,
     setPilotFeatures,
     disableAll,

@@ -576,6 +576,139 @@ describe('storeIncomingMessage', () => {
         expect(result.customer_id).toBe(CUSTOMER_ID);
     });
 
+    it('dedupes against provider_message_id too and flags imported duplicates', async () => {
+        const existingMsg = buildMessage({
+            id: 'existing-imported',
+            conversation_id: CONV_ID,
+            is_history_import: true,
+            metadata: { history_import: true },
+        });
+        mockMessage.findOne.mockResolvedValueOnce(existingMsg);
+        mockConversation.findOne.mockResolvedValue({ ...conversation, meta_channel_id: 'mc-1' });
+
+        const result = await storeIncomingMessage(baseEvent);
+
+        const query = mockMessage.findOne.mock.calls[0][0];
+        const { Op } = require('sequelize');
+        expect(query.where[Op.or]).toEqual([
+            { external_id: 'mid.ABCDE' },
+            { provider_message_id: 'mid.ABCDE' },
+        ]);
+        expect(result).toMatchObject({
+            duplicate: true,
+            is_history_import: true,
+            message_id: 'existing-imported',
+        });
+        expect(mockMessage.create).not.toHaveBeenCalled();
+        expect(mockCustomer.findOrCreate).not.toHaveBeenCalled();
+        expect(mockCustomerProfileService.enrichCustomerNameFromMeta).not.toHaveBeenCalled();
+    });
+
+    it('re-checks duplicates inside the advisory lock (concurrent import/webhook race)', async () => {
+        const lockedDup = {
+            id: 'dup-imported-locked',
+            conversation_id: CONV_ID,
+            external_id: 'mid.ABCDE',
+            is_history_import: true,
+            metadata: { history_import: true },
+        };
+        mockMessage.findOne
+            .mockResolvedValueOnce(null) // pre-lock check misses the racing writer
+            .mockResolvedValueOnce(lockedDup); // in-lock re-check finds it
+        mockConversation.findAll = jest.fn().mockResolvedValue([{ id: CONV_ID }]);
+        mockConversation.findOne.mockResolvedValue({
+            ...conversation,
+            meta_channel_id: 'mc-1',
+            metadata: { history_import: { partial: true } },
+            is_history_import: true,
+        });
+        try {
+            const result = await storeIncomingMessage(baseEvent);
+            expect(mockConversation.findAll).toHaveBeenCalled();
+            expect(mockMessage.create).not.toHaveBeenCalled();
+            expect(mockCustomerProfileService.enrichCustomerNameFromMeta).not.toHaveBeenCalled();
+            expect(result).toMatchObject({
+                duplicate: true,
+                is_history_import: true,
+                message_id: 'dup-imported-locked',
+                conversation_id: CONV_ID,
+            });
+        } finally {
+            delete mockConversation.findAll;
+        }
+    });
+
+    it('joins an imported (closed, older than 24h) conversation with no live messages on the next real message', async () => {
+        const importedConversation = {
+            ...buildConversation({
+                id: 'imported-conv',
+                status: 'closed',
+                is_history_import: true,
+                metadata: {
+                    source: 'history_import',
+                    history_import: { partial: true },
+                    last_message_at: '2026-12-01T10:00:00.000Z',
+                    last_actual_message: 'Old imported preview',
+                    unreadCount: 0,
+                },
+            }),
+            update: jest.fn().mockResolvedValue(undefined),
+        };
+        mockConversation.findOne.mockImplementation(async ({ where }) => (
+            where?.is_history_import === true ? importedConversation : null
+        ));
+        mockMessage.count = jest.fn().mockResolvedValue(0); // no live messages yet
+        try {
+            const result = await storeIncomingMessage({
+                ...baseEvent,
+                message: 'New live message',
+            });
+
+            expect(mockConversation.create).not.toHaveBeenCalled();
+            expect(mockMessage.create).toHaveBeenCalledWith(expect.objectContaining({
+                conversation_id: 'imported-conv',
+                sender: 'customer',
+                content: 'New live message',
+                external_id: 'mid.ABCDE',
+            }), expect.objectContaining({ transaction: mockTransaction }));
+            expect(importedConversation.update).toHaveBeenCalledWith(
+                expect.objectContaining({ status: 'active' }),
+                expect.anything(),
+            );
+            expect(result).toMatchObject({ conversation_id: 'imported-conv', customer_id: CUSTOMER_ID });
+            // Unread recount explicitly ignores imported messages.
+            const unreadCountCall = mockMessage.count.mock.calls.find(([arg]) => arg?.where?.sender === 'customer');
+            expect(unreadCountCall[0].where.is_history_import).toBe(false);
+        } finally {
+            delete mockMessage.count;
+        }
+    });
+
+    it('uses normal 24h rules after the imported conversation already received a live message', async () => {
+        const importedConversation = {
+            ...buildConversation({
+                id: 'imported-live-conv',
+                status: 'active',
+                is_history_import: true,
+                metadata: { history_import: { partial: true }, last_message_at: '2026-12-01T10:00:00.000Z' },
+            }),
+            update: jest.fn().mockResolvedValue(undefined),
+        };
+        mockConversation.findOne.mockImplementation(async ({ where }) => (
+            where?.is_history_import === true ? importedConversation : null
+        ));
+        mockMessage.count = jest.fn().mockResolvedValue(1); // already has a live message
+        try {
+            await storeIncomingMessage(baseEvent);
+            expect(mockConversation.create).toHaveBeenCalledWith(
+                expect.objectContaining({ shop_id: SHOP_ID, customer_id: CUSTOMER_ID, channel: 'messenger' }),
+                expect.objectContaining({ transaction: mockTransaction }),
+            );
+        } finally {
+            delete mockMessage.count;
+        }
+    });
+
     it('proceeds without idempotency check when raw_event has no message ID', async () => {
         const eventNoMid = { ...baseEvent, raw_event: { message: { text: 'hi' } } };
         await storeIncomingMessage(eventNoMid);

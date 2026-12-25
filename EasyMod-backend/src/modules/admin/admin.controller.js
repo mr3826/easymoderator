@@ -226,6 +226,7 @@ const shopIdSchema = Joi.string().guid({ version: ['uuidv4', 'uuidv5', 'uuidv1']
         ai_reply_shadow_meter: Joi.boolean(),
         meta_portfolio_discovery: Joi.boolean(),
         meta_page_post_reference: Joi.boolean(),
+        meta_history_import: Joi.boolean(),
         order_confidence_mode: Joi.string().valid(...pilotFeatures.ORDER_CONFIDENCE_MODES),
   order_confidence_config: Joi.object({
     high_value_cod_threshold: Joi.number().integer().min(0).max(1000000),

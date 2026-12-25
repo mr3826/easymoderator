@@ -138,7 +138,7 @@ async function setup(page: Page, { role = 'owner', pilot = true }: { role?: Role
 
     if (path === '/api/csrf') return route.fulfill(json({ csrfToken: 'csrf-test' }));
     if (path === '/api/channels/meta/oauth/capabilities' && method === 'GET') {
-      return route.fulfill(json({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyPreviewEnabled: false }));
+      return route.fulfill(json({ portfolioDiscoveryEnabled: false, portfolioReason: null, historyImportEnabled: false }));
     }
     if (path === '/api/auth/signin' && method === 'POST') {
       authenticated = true;

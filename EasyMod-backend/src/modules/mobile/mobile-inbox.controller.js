@@ -100,11 +100,21 @@ const replyConversation = asyncHandler(async (req, res) => {
     let validTag = null;
     if (isMeta) {
         let lastCustomerAt = NaN;
-        if (conversation.last_customer_message_at) {
+        // Conversation projection last_inbound_at is the same clock the web UI
+        // and server policy use (metadata.last_inbound_at advanced by the
+        // history importer only together with the consent clock).
+        if (conversation.last_inbound_at) {
+            lastCustomerAt = new Date(conversation.last_inbound_at).getTime();
+        } else if (conversation.last_customer_message_at) {
             lastCustomerAt = new Date(conversation.last_customer_message_at).getTime();
         } else if (Message && typeof Message.findOne === 'function') {
             const lastCustMsg = await Message.findOne({
-                where: { conversation_id: conversationId, sender: 'customer' },
+                where: {
+                    conversation_id: conversationId,
+                    sender: 'customer',
+                    // Imported history does not by itself open the reply window.
+                    is_history_import: false,
+                },
                 order: [['created_at', 'DESC']],
                 attributes: ['created_at'],
             }).catch(() => null);

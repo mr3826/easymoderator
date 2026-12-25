@@ -75,7 +75,7 @@
 - TestApp roles/testers, scoped business assignment, one eligible Page plus where possible a second owned Page without direct tasks; dedicated consented test assets. Never copy production credentials/settings.
 - Separate app identity and distinct standard/portfolio Login Configurations; fixed Graph version `v22.0` (per brief; effective runtime values **UNKNOWN**).
 - Isolated PostgreSQL database, queues/workers, dedicated storage, outbound destination fencing (no production sends/webhooks/AI), secret injection (secret manager; not args/logs), host-only cookies (`COOKIE_DOMAIN` unset), session signing secret, OAuth state single-use Redis, webhook signature rejection before side effects.
-- Production flags `META_PORTFOLIO_DISCOVERY_ENABLED=false`, `META_HISTORY_PREVIEW_ENABLED=false` in normal production. Effective production runtime booleans are **UNKNOWN**; public health/defaults cannot prove them. No public diagnostics endpoint was added.
+- Production flags `META_PORTFOLIO_DISCOVERY_ENABLED=false`, `META_HISTORY_IMPORT_ENABLED=false` in normal production (Page post reference and history preview removed; `META_HISTORY_PREVIEW_ENABLED`/`META_PAGE_POST_REFERENCE_ENABLED` removed from code/renderer). Effective production runtime booleans are **UNKNOWN**; public health/defaults cannot prove them. No public diagnostics endpoint was added.
 
 ## Synthetic/offline verification commands (no production traffic)
 

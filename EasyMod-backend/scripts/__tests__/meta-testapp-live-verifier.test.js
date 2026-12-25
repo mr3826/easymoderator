@@ -48,7 +48,7 @@ function isolatedEnv(overrides = {}) {
         META_LOGIN_CONFIG_ID_PORTFOLIO: '222222222222222',
         META_GRAPH_API_VERSION: 'v22.0',
         META_PORTFOLIO_DISCOVERY_ENABLED: 'true',
-        META_HISTORY_PREVIEW_ENABLED: 'true',
+        META_HISTORY_IMPORT_ENABLED: 'true',
         CHANNEL_ENCRYPTION_KEY: 'a'.repeat(64),
         SESSION_SECRET: 'testapp-session-secret-value',
         ...overrides,

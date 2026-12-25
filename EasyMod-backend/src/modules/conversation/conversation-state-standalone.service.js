@@ -466,13 +466,15 @@ class ConversationStateService {
             let history = [];
             if (includeHistory) {
                 const messages = await Message.findAll({
-                    where: { conversation_id: conversationId },
+                    where: { conversation_id: conversationId, is_history_import: false },
                     order: [['created_at', 'ASC']],
                     limit: 20
                 });
                 history = messages
                     .filter(msg => {
+                        if (msg.is_history_import === true) return false;
                         const metadata = msg.metadata && typeof msg.metadata === 'object' ? msg.metadata : {};
+                        if (metadata.history_import === true) return false;
                         const hasExplicitDeliveryLifecycle = msg.delivery_state != null
                             || msg.provider_message_id != null
                             || metadata.delivery_state != null

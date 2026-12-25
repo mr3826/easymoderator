@@ -49,8 +49,8 @@ jest.mock('../meta-channel.controller', () => ({
     updateChannelSettings: mockUpdateChannelSettings,
     updatePurposeLabel: jest.fn(),
     consentSummary: jest.fn(),
-    historyPreview: jest.fn(),
-    pagePosts: jest.fn(),
+    getHistoryImport: jest.fn(),
+    startHistoryImport: jest.fn(),
 }));
 
 const metaChannelRoutes = require('../meta-channel.routes');

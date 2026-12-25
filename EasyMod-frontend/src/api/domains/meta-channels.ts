@@ -56,6 +56,8 @@ export interface MetaChannel {
   webhookLastVerifiedAt: string | null;
   connectedAt: string | null;
   disconnectedAt: string | null;
+  /** 'portfolio' = connected through the five-permission Login configuration. */
+  connectionPath?: MetaConnectionPath | null;
   createdAt: string;
   updatedAt: string;
   /** Cosmetic merchant-facing tag (e.g. "Sales", "Support"). Display only. */
@@ -110,42 +112,46 @@ export interface MetaPortfolioDiscovery {
 export interface MetaCapabilities {
   portfolioDiscoveryEnabled: boolean;
   portfolioReason: 'PORTFOLIO_CONFIG_UNAVAILABLE' | null;
-  historyPreviewEnabled: boolean;
-  pagePostReferenceEnabled: boolean;
+  historyImportEnabled: boolean;
 }
 
-export interface MetaHistoryPreviewMessage {
-  messageKey: string;
-  direction: 'inbound' | 'outbound';
-  text: string;
-  createdTime: string;
+export type MetaHistoryImportStatus =
+  | 'NOT_STARTED'
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'FAILED';
+
+export interface MetaHistoryImportProgress {
+  pagesFetched: number;
+  conversationsSeen: number;
+  conversationsImported: number;
+  conversationsSkipped: number;
+  messagesSeen: number;
+  messagesImported: number;
+  messagesSkipped: number;
 }
 
-export interface MetaHistoryPreviewThread {
-  threadKey: string;
-  updatedTime: string | null;
-  participantLabel: string;
+export interface MetaHistoryImportState {
+  channelId: string;
+  eligible: boolean;
+  reason: string | null;
+  status: MetaHistoryImportStatus;
   partial: boolean;
-  messages: MetaHistoryPreviewMessage[];
-}
-
-export interface MetaHistoryPreview {
-  threads: MetaHistoryPreviewThread[];
-  partial: boolean;
-  reason: 'HISTORY_PREVIEW_PARTIAL' | null;
-}
-
-/** Read-only reference of the connected Page's recent published posts. */
-export interface MetaPagePost {
-  postKey: string;
-  message: string;
-  createdTime: string | null;
-}
-
-export interface MetaPagePostReference {
-  posts: MetaPagePost[];
-  partial: boolean;
-  reason: 'PAGE_POSTS_PARTIAL' | null;
+  progress: MetaHistoryImportProgress;
+  error: {
+    code: string;
+    kind: string | null;
+    reconnectRequired: boolean;
+  } | null;
+  limits: {
+    lookbackDays: number;
+    maxConversations: number;
+    maxMessagesPerConversation: number;
+  };
+  startedAt: string | null;
+  completedAt: string | null;
+  updatedAt: string | null;
 }
 
 /**
@@ -244,16 +250,16 @@ export async function getMetaCapabilities(): Promise<MetaCapabilities> {
   return res.data.data;
 }
 
-export async function getMetaHistoryPreview(channelId: string): Promise<MetaHistoryPreview> {
-  const res: AxiosResponse<ApiResponse<MetaHistoryPreview>> = await httpClient.get(
-    `${BASE}/${encodeURIComponent(channelId)}/history-preview`,
+export async function getMetaHistoryImport(channelId: string): Promise<MetaHistoryImportState> {
+  const res: AxiosResponse<ApiResponse<MetaHistoryImportState>> = await httpClient.get(
+    `${BASE}/${encodeURIComponent(channelId)}/history-import`,
   );
   return res.data.data;
 }
 
-export async function getMetaPagePosts(channelId: string): Promise<MetaPagePostReference> {
-  const res: AxiosResponse<ApiResponse<MetaPagePostReference>> = await httpClient.get(
-    `${BASE}/${encodeURIComponent(channelId)}/page-posts`,
+export async function startMetaHistoryImport(channelId: string): Promise<MetaHistoryImportState> {
+  const res: AxiosResponse<ApiResponse<MetaHistoryImportState>> = await httpClient.post(
+    `${BASE}/${encodeURIComponent(channelId)}/history-import`,
   );
   return res.data.data;
 }

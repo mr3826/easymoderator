@@ -316,6 +316,9 @@ const getAutomaticSendGuard = async (shopId, conversationId) => {
                 where: {
                     conversation_id: conversationId,
                     sender: { [Op.in]: ['customer', 'business'] },
+                    // Imported past messages are view-only context and must
+                    // never act as the latest live customer/business turn.
+                    is_history_import: false,
                 },
                 order: [['created_at', 'DESC']],
                 limit: 2,
@@ -755,7 +758,12 @@ async function loadConversationHistory(conversationId, excludeIds) {
  */
 async function isFirstCustomerTurn(conversationId, currentTurnMessageIds) {
     const excludeIds = (Array.isArray(currentTurnMessageIds) ? currentTurnMessageIds : [currentTurnMessageIds]).filter(Boolean);
-    const where = { conversation_id: conversationId, sender: 'customer' };
+    const where = {
+        conversation_id: conversationId,
+        sender: 'customer',
+        // Imported history never counts as a prior live customer turn.
+        is_history_import: false,
+    };
     if (excludeIds.length > 0) {
         where.id = { [Op.notIn]: excludeIds };
     }
@@ -888,13 +896,13 @@ async function claimAutomaticCandidate(message, idempotencyKey, shopId) {
                 if (typeof Message.findOne === 'function') {
                     const [latestBusiness, latestCustomer] = await Promise.all([
                         Message.findOne({
-                            where: { conversation_id: message.conversation_id, sender: 'business' },
+                            where: { conversation_id: message.conversation_id, sender: 'business', is_history_import: false },
                             order: [['created_at', 'DESC']],
                             attributes: ['created_at'],
                             ...(transaction ? { transaction } : {}),
                         }),
                         Message.findOne({
-                            where: { conversation_id: message.conversation_id, sender: 'customer' },
+                            where: { conversation_id: message.conversation_id, sender: 'customer', is_history_import: false },
                             order: [['created_at', 'DESC']],
                             attributes: ['created_at'],
                             ...(transaction ? { transaction } : {}),
@@ -1029,13 +1037,13 @@ async function claimProviderSendBoundary(message, idempotencyKey, shopId, fallba
         if (typeof Message.findOne === 'function') {
             const [latestBusiness, latestCustomer] = await Promise.all([
                 Message.findOne({
-                    where: { conversation_id: message.conversation_id, sender: 'business' },
+                    where: { conversation_id: message.conversation_id, sender: 'business', is_history_import: false },
                     order: [['created_at', 'DESC']],
                     attributes: ['created_at'],
                     ...(transaction ? { transaction } : {}),
                 }),
                 Message.findOne({
-                    where: { conversation_id: message.conversation_id, sender: 'customer' },
+                    where: { conversation_id: message.conversation_id, sender: 'customer', is_history_import: false },
                     order: [['created_at', 'DESC']],
                     attributes: ['created_at'],
                     ...(transaction ? { transaction } : {}),

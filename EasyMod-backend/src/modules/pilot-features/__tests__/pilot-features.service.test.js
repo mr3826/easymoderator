@@ -28,6 +28,7 @@ describe('getPilotFeatures', () => {
             aiReplyShadowMeterEnabledAt: null,
             metaPortfolioDiscovery: false,
             metaPagePostReference: false,
+            metaHistoryImport: false,
         });
     });
 
@@ -51,6 +52,7 @@ describe('getPilotFeatures', () => {
             aiReplyShadowMeterEnabledAt: null,
             metaPortfolioDiscovery: false,
             metaPagePostReference: false,
+            metaHistoryImport: false,
         });
     });
 
@@ -58,21 +60,30 @@ describe('getPilotFeatures', () => {
         mockModel.findByPk.mockResolvedValue({
             meta_portfolio_discovery: true,
             meta_page_post_reference: true,
+            meta_history_import: true,
         });
         const features = await service.getPilotFeatures('shop-1');
         expect(features.metaPortfolioDiscovery).toBe(true);
         expect(features.metaPagePostReference).toBe(true);
+        expect(features.metaHistoryImport).toBe(true);
         expect(await service.isMetaPortfolioDiscoveryEnabled('shop-1')).toBe(true);
         expect(await service.isMetaPagePostReferenceEnabled('shop-1')).toBe(true);
-        mockModel.findByPk.mockResolvedValue({ meta_portfolio_discovery: true, meta_page_post_reference: false });
+        expect(await service.isMetaHistoryImportEnabled('shop-1')).toBe(true);
+        mockModel.findByPk.mockResolvedValue({
+            meta_portfolio_discovery: true,
+            meta_page_post_reference: false,
+            meta_history_import: false,
+        });
         expect(await service.getForAdmin('shop-1')).toEqual(expect.objectContaining({
             meta_portfolio_discovery: true,
             meta_page_post_reference: false,
+            meta_history_import: false,
         }));
 
         mockModel.findByPk.mockResolvedValue(null);
         expect(await service.isMetaPortfolioDiscoveryEnabled('shop-2')).toBe(false);
         expect(await service.isMetaPagePostReferenceEnabled('shop-2')).toBe(false);
+        expect(await service.isMetaHistoryImportEnabled('shop-2')).toBe(false);
     });
 
     test('an unknown stored mode is treated as off', async () => {

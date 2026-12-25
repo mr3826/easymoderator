@@ -140,14 +140,9 @@ function isPortfolioDiscoveryGateEnabled() {
     return config.metaPortfolioDiscoveryEnabled === true;
 }
 
-/** Raw gate helper for the history-preview switch (no config dependency). */
-function isHistoryPreviewGateEnabled() {
-    return config.metaHistoryPreviewEnabled === true;
-}
-
-/** Raw gate helper for the read-only Page post reference switch. */
-function isPagePostReferenceGateEnabled() {
-    return config.metaPagePostReferenceEnabled === true;
+/** Raw gate helper for the past-chat history import master switch. */
+function isHistoryImportGateEnabled() {
+    return config.metaHistoryImportEnabled === true;
 }
 
 /**
@@ -165,18 +160,18 @@ async function readShopPilotFeatures(shopId) {
 }
 
 /**
- * Effective Page post reference availability for one shop: the env master
+ * Effective past-chat history import availability for one shop: the env master
  * switch must be ON and the shop must be on the per-shop allowlist
- * (shop_pilot_features.meta_page_post_reference). Unlisted shops keep the
- * pre-feature UI/API with no reconnect requirement.
+ * (shop_pilot_features.meta_history_import). Enforced on the server for every
+ * history-import endpoint and job; unlisted shops see no control or data.
  *
  * @param {string} shopId
  * @returns {Promise<boolean>}
  */
-async function isPagePostReferenceAvailable(shopId) {
-    if (!isPagePostReferenceGateEnabled()) return false;
+async function isHistoryImportAvailable(shopId) {
+    if (!isHistoryImportGateEnabled()) return false;
     const features = await readShopPilotFeatures(shopId);
-    return features?.metaPagePostReference === true;
+    return features?.metaHistoryImport === true;
 }
 
 /**
@@ -831,9 +826,8 @@ module.exports = {
     PORTFOLIO_GRAPH_CONCURRENCY,
     PORTFOLIO_RETRY_BACKOFF_MS,
     isPortfolioDiscoveryGateEnabled,
-    isHistoryPreviewGateEnabled,
-    isPagePostReferenceGateEnabled,
-    isPagePostReferenceAvailable,
+    isHistoryImportGateEnabled,
+    isHistoryImportAvailable,
     isPortfolioDiscoveryAvailable,
     discoverPortfolioPages,
     hydratePortfolioOwnedPages,

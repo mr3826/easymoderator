@@ -79,6 +79,13 @@ const ShopPilotFeatures = sequelize.define('ShopPilotFeatures', {
         allowNull: false,
         defaultValue: false,
     },
+    // Past Messenger chat import (read-only history). Default OFF; effective
+    // availability also requires META_HISTORY_IMPORT_ENABLED on the server.
+    meta_history_import: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+    },
     updated_by: {
         type: DataTypes.UUID,
         allowNull: true,

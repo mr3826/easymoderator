@@ -140,12 +140,14 @@ async function detectForShop(shopId, { now = new Date() } = {}) {
                 transaction,
             });
             const conversationIds = conversations.map((c) => c.id);
-            const messages = await Message.findAll({
-                where: {
-                    conversation_id: { [Op.in]: conversationIds },
-                    sender: 'customer',
-                    created_at: { [Op.gte]: lookbackStart },
-                },
+  const messages = await Message.findAll({
+    where: {
+      conversation_id: { [Op.in]: conversationIds },
+      sender: 'customer',
+      // Imported past messages are view-only context, never opportunity signals.
+      is_history_import: false,
+      created_at: { [Op.gte]: lookbackStart },
+    },
                 attributes: ['id', 'conversation_id', 'content', 'metadata', 'created_at'],
                 order: [['created_at', 'DESC']],
                 limit: CONFIG.MAX_MESSAGES,

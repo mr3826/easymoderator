@@ -224,8 +224,14 @@ function buildRenderedEnv(source = process.env) {
         // baseline boots with zero new secrets, and a missing/invalid id keeps
         // the portfolio path fail-closed at runtime (never at boot).
         META_PORTFOLIO_DISCOVERY_ENABLED: source.META_PORTFOLIO_DISCOVERY_ENABLED || 'false',
-        META_HISTORY_PREVIEW_ENABLED: source.META_HISTORY_PREVIEW_ENABLED || 'false',
-        META_PAGE_POST_REFERENCE_ENABLED: source.META_PAGE_POST_REFERENCE_ENABLED || 'false',
+        // Past Messenger chat import master switch (per-shop flag
+        // shop_pilot_features.meta_history_import is also required). Strict
+        // allowlist: malformed values fail the deploy render; absent = false.
+        META_HISTORY_IMPORT_ENABLED: strictBooleanFlag(
+            source.META_HISTORY_IMPORT_ENABLED,
+            'META_HISTORY_IMPORT_ENABLED',
+            'false',
+        ),
         META_LOGIN_CONFIG_ID_PORTFOLIO: source.META_LOGIN_CONFIG_ID_PORTFOLIO || '',
         ...bkashSection,
         ...telegramSection,
