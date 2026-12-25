@@ -365,6 +365,7 @@ describe('24h window clock agreement (server consent clock + UI metadata clock)'
             whatsapp: { opted_in: false },
         };
         consentCustomer.messaging_consent = JSON.parse(JSON.stringify(oldConsent));
+        consentCustomer.updatedAt = new Date('2026-11-15T00:00:00.000Z');
 
         await service.importConversationThread({
             shopId: SHOP_ID,
@@ -379,8 +380,11 @@ describe('24h window clock agreement (server consent clock + UI metadata clock)'
             last_inbound_at: customerAt,
         });
         expect(consentCustomer.messaging_consent.whatsapp).toEqual({ opted_in: false });
-        const meta = mockConversation.create.mock.calls[0][0].metadata;
-        expect(meta.last_inbound_at).toBe(customerAt);
+        // Saving consent must not stamp import-time onto customer.updated_at.
+        const customerTimestampPin = mockSequelize.query.mock.calls.find(([sql]) => /UPDATE customers SET updated_at/.test(sql));
+        expect(customerTimestampPin).toBeTruthy();
+        expect(customerTimestampPin[1].replacements.updatedAt.toISOString()).toBe('2026-11-15T00:00:00.000Z');
+        expect(mockConversation.create.mock.calls[0][0].metadata.last_inbound_at).toBe(customerAt);
     });
 
     test('never moves last_inbound_at backwards when existing consent/UI clock is newer', async () => {
@@ -512,8 +516,13 @@ describe('importConversationThread — dedupe under the shared advisory lock', (
         ]);
         expect(mockMessage.create).not.toHaveBeenCalled();
         expect(mockConversation.create).not.toHaveBeenCalled();
-        // Same newest timestamp: updated_at is not rewritten (and never set to now).
-        expect(mockSequelize.query.mock.calls.some(([sql]) => /UPDATE conversations\s+SET updated_at/.test(sql))).toBe(false);
+        // Same newest timestamp: updated_at is pinned to the real stored time
+        // (never import-time NOW()) rather than moving backwards or forwards.
+        const pinnedUpdates = mockSequelize.query.mock.calls.filter(([sql]) => /SET updated_at = :updatedAt/.test(sql));
+        expect(pinnedUpdates.length).toBeGreaterThanOrEqual(1);
+        for (const [, options] of pinnedUpdates) {
+            expect(options.replacements.updatedAt.toISOString()).toBe('2026-12-20T10:05:00.000Z');
+        }
     });
 
     test('rerun is idempotent after importing new messages (no duplicates, updated_at stays real)', async () => {
@@ -577,7 +586,11 @@ describe('importConversationThread — dedupe under the shared advisory lock', (
         });
         expect(secondRun.messagesImported).toBe(0);
         expect(mockMessage.create).not.toHaveBeenCalled();
-        expect(mockSequelize.query.mock.calls.some(([sql]) => /SET updated_at/.test(sql))).toBe(false);
+        const rerunUpdates = mockSequelize.query.mock.calls.filter(([sql]) => /SET updated_at = :updatedAt/.test(sql));
+        expect(rerunUpdates.length).toBeGreaterThanOrEqual(1);
+        for (const [, options] of rerunUpdates) {
+            expect(options.replacements.updatedAt.toISOString()).toBe(fixedRaw[1].createdTime);
+        }
     });
 
     test('reuses an existing live conversation that already owns a provider mid and links the thread id', async () => {
@@ -660,7 +673,12 @@ describe('importConversationThread — dedupe under the shared advisory lock', (
         expect(patch.metadata.last_message_at).toBe('2026-12-24T00:00:00.000Z');
         expect(patch.metadata.last_inbound_at).toBe('2026-12-24T00:00:00.000Z');
         expect(patch.metadata.unreadCount).toBe(2);
-        expect(mockSequelize.query.mock.calls.some(([sql]) => /SET updated_at = :updatedAt/.test(sql))).toBe(false);
+        const pinnedUpdates = mockSequelize.query.mock.calls.filter(([sql]) => /SET updated_at = :updatedAt/.test(sql));
+        expect(pinnedUpdates.length).toBeGreaterThanOrEqual(1);
+        for (const [, options] of pinnedUpdates) {
+            // Never moved back to the older imported time and never set to import-time now.
+            expect(options.replacements.updatedAt.toISOString()).toBe('2026-12-24T00:00:00.000Z');
+        }
     });
 });
 

@@ -311,7 +311,23 @@ async function advanceConsentLastInboundAt({ customerId, shopId, atMs, transacti
         },
     };
     if (typeof customer.changed === 'function') customer.changed('messaging_consent', true);
+    // Preserve the customer's real updated_at: saving consent must not stamp
+    // import-time onto a row whose real timeline is historical.
+    const previousCustomerUpdatedAt = customer.updatedAt || customer.updated_at;
     await customer.save({ transaction });
+    if (previousCustomerUpdatedAt && Number.isFinite(new Date(previousCustomerUpdatedAt).getTime())) {
+        await sequelize.query(
+            'UPDATE customers SET updated_at = :updatedAt WHERE id = :id AND shop_id = :shopId',
+            {
+                replacements: {
+                    updatedAt: new Date(previousCustomerUpdatedAt),
+                    id: customer.id,
+                    shopId,
+                },
+                transaction,
+            },
+        );
+    }
     return { allowed: true, at: nextAt };
 }
 
@@ -613,7 +629,10 @@ async function importConversationThread({ shopId, channel, providerConversationI
         const existingLastMessageMs = currentMetadata.last_message_at
             ? Date.parse(currentMetadata.last_message_at)
             : NaN;
-        const shouldAdvancePreview = !Number.isFinite(existingLastMessageMs) || newestAtMs >= existingLastMessageMs;
+        const previewBaselineMs = Number.isFinite(existingLastMessageMs)
+            ? existingLastMessageMs
+            : existingUpdatedMs;
+        const shouldAdvancePreview = !Number.isFinite(previewBaselineMs) || newestAtMs >= previewBaselineMs;
         const nextUpdatedMs = Number.isFinite(existingUpdatedMs)
             ? Math.max(existingUpdatedMs, newestAtMs)
             : newestAtMs;
@@ -650,19 +669,20 @@ async function importConversationThread({ shopId, channel, providerConversationI
             silent: true,
             transaction,
         });
-        if (Number.isFinite(existingUpdatedMs) && nextUpdatedMs > existingUpdatedMs) {
-            await sequelize.query(
-                'UPDATE conversations SET updated_at = :updatedAt WHERE id = :id AND shop_id = :shopId',
-                {
-                    replacements: {
-                        updatedAt: new Date(nextUpdatedMs),
-                        id: conversation.id,
-                        shopId,
-                    },
-                    transaction,
+        // Always pin updated_at to the real computed timestamp after the model
+        // update, so even an ORM that ignores `silent` can never leave
+        // import-time NOW() on the conversation row.
+        await sequelize.query(
+            'UPDATE conversations SET updated_at = :updatedAt WHERE id = :id AND shop_id = :shopId',
+            {
+                replacements: {
+                    updatedAt: new Date(nextUpdatedMs),
+                    id: conversation.id,
+                    shopId,
                 },
-            );
-        }
+                transaction,
+            },
+        );
 
         return {
             createdConversation: false,
