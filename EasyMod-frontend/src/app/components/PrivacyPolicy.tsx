@@ -569,7 +569,7 @@ export default function PrivacyPolicy() {
                   </tr>
                   <tr>
                     <td className="px-4 py-3 text-gray-800">Imported past Messenger chat history</td>
-                    <td className="px-4 py-3 text-gray-600">Stored in the inbox as read-only partial history (last 90 days, up to 200 conversations per Page, latest 20 messages each; attachment metadata only, files not downloaded) until the business deletes the data or closes its account; removed with the customer/conversation on Meta data deletion or deauthorization where applicable. Import progress state contains no message content</td>
+                    <td className="px-4 py-3 text-gray-600">Stored in the inbox as read-only partial history (last 90 days, up to 200 conversations per Page, latest 20 messages each; attachment metadata only, files not downloaded) until the business deletes the data or closes its account; removed with the customer/conversation on Meta data deletion or account deletion. Disconnecting or deauthorizing a Page keeps imported data until deletion, matching existing behavior for conversation data. Import progress state contains no message content</td>
                   </tr>
                 </tbody>
               </table>
