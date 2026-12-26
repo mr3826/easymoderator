@@ -131,7 +131,10 @@ class ConversationValidator {
             conversationId: Joi.string().uuid().required()
         }),
         body: Joi.object({
-            status: Joi.string().valid('active', 'closed', 'archived').required()
+            status: Joi.string().valid('active', 'closed', 'archived').required(),
+            // Privileged manager override; honoured only for owner/admin and
+            // recorded in the ownership audit. Staff force:true is inert.
+            force: Joi.boolean(),
         })
     };
 

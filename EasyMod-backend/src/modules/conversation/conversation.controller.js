@@ -1613,7 +1613,13 @@ class ConversationController {
             if (status === 'closed') {
                 deliveryLock = await acquireDeliveryLock(conversationId);
             }
-            const conversation = await conversationService.updateConversationStatus(conversationId, shopId, status);
+            const conversation = await conversationService.updateConversationStatus(conversationId, shopId, status, {
+                actor: req.user ? {
+                    userId: req.user.userId || req.user.id || null,
+                    role: req.user.role || null,
+                } : null,
+                force: req.body?.force === true,
+            });
             if (status === 'closed' || status === 'active') {
                 await Promise.resolve(cacheRedis.del(`ai:pause:${conversationId}`)).catch(() => {});
             }
@@ -1806,8 +1812,14 @@ class ConversationController {
                 });
             }
 
-            const { conversationIds, status } = req.body;
-            const result = await conversationService.bulkUpdateStatus(shopId, conversationIds, status);
+            const { conversationIds, status, force } = req.body;
+            const result = await conversationService.bulkUpdateStatus(shopId, conversationIds, status, {
+                actor: req.user ? {
+                    userId: req.user.userId || req.user.id || null,
+                    role: req.user.role || null,
+                } : null,
+                force: force === true,
+            });
 
             res.json({ success: true, data: result });
         } catch (error) {
