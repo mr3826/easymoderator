@@ -1402,7 +1402,7 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
             await expect(page.getByTestId('ai-draft-bar')).toHaveCount(0);
             // Let the draft-generated toast clear before the acceptance screenshot.
             await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10000 });
-            await shot(page, `${prefix}-01-ai-draft-offer`);
+            await shot(page, `${prefix}-rule1-ai-draft-offer`);
 
             // Confirm → text replaced by the draft; undo is offered.
             await page.getByTestId('ai-draft-load').click();
@@ -1413,7 +1413,7 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
             await expect(bar.getByRole('button', { name: 'বাদ দিন', exact: true })).toBeVisible();
             await expect(bar.getByRole('button', { name: 'নতুন খসড়া', exact: true })).toBeVisible();
             expect(await page.getByTestId('ai-draft-bar-label').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-            await shot(page, `${prefix}-01-ai-draft-loaded-undo`);
+            await shot(page, `${prefix}-rule1-ai-draft-loaded-undo`);
 
             // Undo restores the merchant's text and offers the draft again.
             await page.getByTestId('ai-draft-undo').click();
@@ -1461,7 +1461,7 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
             await expect(notice).toContainText('নতুন মেসেজ এসেছে');
             await expect(input).toHaveValue(editedText);
             await expect(page.getByTestId('ai-draft-bar')).toHaveCount(0);
-            await shot(page, `${prefix}-02-draft-new-message-kept`);
+            await shot(page, `${prefix}-rule2-draft-new-message-kept`);
         };
         await goBangla(page);
         await run(1440, 900, 'bn-1440');
