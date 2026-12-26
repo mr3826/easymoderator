@@ -23,6 +23,32 @@ export function isBkashEnabled(): boolean {
   return import.meta.env.VITE_BKASH_ENABLED === 'true';
 }
 
+/**
+ * Inbox bulk resolve/archive (queue row checkboxes + bulk action bar).
+ *
+ * OFF for this release: the server has no role check for
+ * PATCH /api/conversation/bulk-status, a closed-status batch can stop partway
+ * without reporting which rows failed, and undo cannot clear resolved_at.
+ * Opt-in only — the exact string "true" enables it. Single-conversation
+ * resolve stays available.
+ */
+export function isInboxBulkActionsEnabled(): boolean {
+  return import.meta.env.VITE_INBOX_BULK_ACTIONS === 'true';
+}
+
+/**
+ * Inbox top-actions queue panel (GET /api/inbox/actions).
+ *
+ * The server gates that endpoint with the shop pilot flag `action_queue`
+ * (default off) and answers 409 FEATURE_DISABLED when off, which the browser
+ * logs as a failed resource on every inbox load. No merchant-facing capability
+ * exposes that flag yet, so the client must opt in explicitly; unset stays off
+ * and the request is not made at all. Enable together with the server flag.
+ */
+export function isInboxActionsEnabled(): boolean {
+  return import.meta.env.VITE_INBOX_ACTIONS_ENABLED === 'true';
+}
+
 const productionDefaults = {
   apiBaseUrl: 'https://api.easymod.tech',
   appUrl: 'https://app.easymod.tech',

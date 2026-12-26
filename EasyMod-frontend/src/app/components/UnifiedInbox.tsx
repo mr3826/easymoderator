@@ -28,6 +28,7 @@ import {
 import type { Opportunity } from "@/api/types/customer-intelligence";
 import { useSubscriptionFeatures } from "../lib/useSubscriptionFeatures";
 import { useInboxSSE } from "../lib/useInboxSSE";
+import { isInboxActionsEnabled, isInboxBulkActionsEnabled } from "../lib/config";
 import { InboxThreadList } from "./inbox/InboxThreadList";
 import { InboxThreadDetail } from "./inbox/InboxThreadDetail";
 import CustomerContextPanel from "./inbox/CustomerContextPanel";
@@ -355,12 +356,10 @@ export default function UnifiedInbox() {
   // PATCH /api/conversation/bulk-status endpoint.
   const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
-  // Global counts that cover ALL conversations, not only the loaded page:
-  //  - allConversationsTotal: server pagination.total for the unfiltered list
-  //    (kept when search/channel/customer/archived scopes are active)
-  //  - serverNeedsReplyCount: the same GET /api/conversation/needs-reply-count
-  //    reading the side-nav badge uses (same D2/D3 predicate)
-  const [allConversationsTotal, setAllConversationsTotal] = useState<number | null>(null);
+  // Global needs-reply count: the same GET /api/conversation/needs-reply-count
+  // reading the side-nav badge uses (same D2/D3 predicate, all conversations).
+  // (The "All" tab shows no count: the server total includes archived rows
+  // while the list hides them, so no number would match the list.)
   const [serverNeedsReplyCount, setServerNeedsReplyCount] = useState<{ count: number; lowerBound: boolean } | null>(null);
   const refreshNeedsReplyCountRef = useRef<() => void>(() => {});
   const refreshNeedsReplyCount = useCallback(async () => {
@@ -589,10 +588,6 @@ export default function UnifiedInbox() {
       if (channelFilter) queryParams.meta_channel_id = channelFilter;
       if (debouncedSearch) queryParams.search = debouncedSearch;
       if (filterTabRef.current === "archived") queryParams.status = "archived";
-      // Only an unfiltered (non-archived) scope reports the global total of all
-      // conversations; filtered/archived scopes must not overwrite the tab count.
-      const unfilteredAllScope = filterTabRef.current !== "archived"
-        && !customerIdFilter && !channelFilter && !debouncedSearch;
       const result = await apiClient.getConversations(queryParams);
       if (requestId !== conversationRequestRef.current) return;
 
@@ -644,7 +639,6 @@ export default function UnifiedInbox() {
       setCurrentPage(effectivePage);
       currentPageRef.current = effectivePage;
       setTotalConversations(effectiveTotal);
-      if (unfilteredAllScope) setAllConversationsTotal(effectiveTotal);
       setConversationPageSize(effectivePageSize);
       // Keep the global needs-reply tab count aligned with the nav badge.
       refreshNeedsReplyCountRef.current();
@@ -2044,14 +2038,16 @@ export default function UnifiedInbox() {
     return conv.status !== "closed" && conv.status !== "archived";
   });
 
-  // Global counts: the "Needs reply" tab uses the same server reading as the
-  // side-nav badge; "All" uses the server total for the unfiltered list.
+  // "Needs reply" tab count uses the same server reading as the side-nav badge.
   const pageNeedsReviewCount = conversations.filter(needsMerchantReply).length;
   const needsReviewCount = serverNeedsReplyCount?.count ?? pageNeedsReviewCount;
   const needsReviewCountLowerBound = serverNeedsReplyCount?.lowerBound === true;
   const closedCount = conversations.filter((c) => c.status === "closed").length;
-  const allCount = allConversationsTotal ?? conversations.filter((c) => c.status !== "archived").length;
   const unreadTotal = conversations.reduce((total, conversation) => total + (conversation.unreadCount || 0), 0);
+  // Release flags (off by default): bulk actions have server-side gaps; the
+  // action-queue panel must not call its 409 endpoint while the server flag is off.
+  const bulkActionsEnabled = isInboxBulkActionsEnabled();
+  const inboxActionsEnabled = isInboxActionsEnabled();
 
   // ─── Guardrails derivation (pure; page-scoped honesty) ─────────────────────
   const draftCount = conversations.filter((conversation) => conversation.hasAiSuggestion === true).length;
@@ -2150,7 +2146,6 @@ export default function UnifiedInbox() {
           availableChannels={availableChannels}
           needsReviewCount={needsReviewCount}
           needsReviewCountLowerBound={needsReviewCountLowerBound}
-          allCount={allCount}
           closedCount={closedCount}
           loadError={error}
           currentPage={currentPage}
@@ -2178,17 +2173,19 @@ export default function UnifiedInbox() {
             }),
             onClear: clearCustomerFilter,
           } : null}
-          pickedIds={pickedIds}
-          onTogglePick={handleTogglePick}
-          onBulkResolve={() => void handleBulkStatus("closed")}
-          onBulkArchive={() => void handleBulkStatus("archived")}
-          onClearPicks={() => setPickedIds([])}
+          pickedIds={bulkActionsEnabled ? pickedIds : []}
+          onTogglePick={bulkActionsEnabled ? handleTogglePick : undefined}
+          onBulkResolve={bulkActionsEnabled ? () => void handleBulkStatus("closed") : undefined}
+          onBulkArchive={bulkActionsEnabled ? () => void handleBulkStatus("archived") : undefined}
+          onClearPicks={bulkActionsEnabled ? () => setPickedIds([]) : undefined}
           bulkBusy={bulkBusy}
           outboundPreviewIds={outboundPreviewIds}
           onLeadChipClick={handleLeadChipClick}
           auxPanels={(
             <>
-              <ActionQueuePanel compact onSseRefresh={registerActionQueueRefresh} />
+              {inboxActionsEnabled && (
+                <ActionQueuePanel compact onSseRefresh={registerActionQueueRefresh} />
+              )}
               <HistoryImportPanel compact />
             </>
           )}

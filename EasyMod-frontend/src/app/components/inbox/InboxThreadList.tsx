@@ -68,8 +68,6 @@ interface InboxThreadListProps {
   onLeadChipClick?: (conv: Conversation) => void;
   /** URL customer filter chip (from the customer profile "Open conversation" link). */
   customerFilter?: { label: string; onClear: () => void } | null;
-  /** Global conversation total from the server (covers all pages, not the loaded page). */
-  allCount?: number;
   /** Server needs-reply count is a lower bound (scan cap hit) → show "N+". */
   needsReviewCountLowerBound?: boolean;
   /** Flag-gated operational panels (ActionQueue / HistoryImport) docked under the rows. */
@@ -116,7 +114,6 @@ export function CustomerAvatar({
 const SKELETON_ROWS = 8;
 
 export function InboxThreadList({
-  conversations = [],
   filteredConversations,
   selectedConversationId,
   loading,
@@ -146,7 +143,6 @@ export function InboxThreadList({
   outboundPreviewIds = {},
   onLeadChipClick,
   customerFilter = null,
-  allCount: allCountProp,
   needsReviewCountLowerBound = false,
   auxPanels,
 }: InboxThreadListProps) {
@@ -154,7 +150,6 @@ export function InboxThreadList({
   const lang = i18n.language || "en";
   const rangeStart = totalConversations === 0 ? 0 : (currentPage - 1) * pageSize + 1;
   const rangeEnd = Math.min(currentPage * pageSize, totalConversations);
-  const allCount = allCountProp ?? conversations.filter((c) => c.status !== "archived").length;
   const picking = pickedIds.length > 0;
   // Counts format with Bangla digits in bn; over 99 or a capped server count is
   // shown as "N+" (never presented as exhaustive).
@@ -174,7 +169,7 @@ export function InboxThreadList({
 
   const tabs = (
     [
-      { key: "all", label: t("inbox.tabAll"), count: allCount },
+      { key: "all", label: t("inbox.tabAll") },
       { key: "needs_review", label: t("inbox.tabNeedsReview"), count: needsReviewCount },
       { key: "closed", label: t("inbox.tabClosed") },
       { key: "archived", label: t("inbox.tabArchived") },
@@ -402,7 +397,9 @@ export function InboxThreadList({
             const unread = unreadCount > 0;
             const picked = pickedIds.includes(conversation.id);
             const rowName = conversationRowName(conversation, t);
-            const preview = conversationPreview(conversation, t, outboundPreviewIds[conversation.id] === true);
+            // A row without a lastMessage never stays blank or repeats the name.
+            const preview = conversationPreview(conversation, t, outboundPreviewIds[conversation.id] === true)
+              || t("inbox.preview.openToView");
             const badge = rowBadgeModel(conversation, filterTab, t);
             const pageLabel = conversationPageLabel(conversation);
             const ownerLabel = conversation.assignee?.name
@@ -491,7 +488,7 @@ export function InboxThreadList({
                         unread ? "text-em-text-primary" : "text-em-text-secondary",
                       )}
                     >
-                      {preview || "\u00A0"}
+                      {preview}
                     </p>
 
                     <div className="mt-px flex h-5 items-center gap-1.5 overflow-hidden text-xs text-em-text-secondary">

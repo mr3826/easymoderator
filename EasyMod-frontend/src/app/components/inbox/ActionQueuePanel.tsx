@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, RefreshCw, TriangleAlert } from "lucide-react";
+import { ArrowRight, ChevronDown, RefreshCw, TriangleAlert } from "lucide-react";
 import { motion } from "motion/react";
 import { convertCheckoutSession, getInboxActions, type InboxActionsResult } from "@/api/domains/inbox";
 import {
@@ -178,9 +178,9 @@ export function ActionQueuePanel({ onSseRefresh, compact = false }: ActionQueueP
     .map((bucket) => ({ bucket, bucketItems: items.filter((item) => item.bucket === bucket) }))
     .filter((group) => group.bucketItems.length > 0);
 
-  return (
+  const content = (
     <section
-      data-testid="action-queue"
+      data-testid={compact ? undefined : "action-queue"}
       aria-live="polite"
       className={compact ? "shrink-0 bg-em-bg-surface" : "shrink-0 bg-em-bg-surface border-b border-em-border"}
     >
@@ -336,5 +336,41 @@ export function ActionQueuePanel({ onSseRefresh, compact = false }: ActionQueueP
         ))}
       </div>
     </section>
+  );
+
+  if (!compact) return content;
+
+  // Docked under the queue rows: collapsed to ONE line by default so the row
+  // targets (8 at 1440×900, 6 at 1366×768) are kept; expanding is opt-in.
+  const total = counts?.total ?? items.length;
+  return (
+    <details
+      data-testid="action-queue"
+      className="group shrink-0 border-b border-em-border/70 bg-em-bg-surface last:border-b-0"
+    >
+      <summary
+        data-testid="action-queue-toggle"
+        className="flex h-9 cursor-pointer list-none items-center gap-2 px-3 text-xs font-semibold text-em-text-primary [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-em-focus-light"
+      >
+        {payload.partial === true && (
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-em-sunlight-700" aria-hidden="true" />
+        )}
+        <span className="min-w-0 flex-1 truncate">
+          {t("inbox.actions.title", { total })}
+        </span>
+        {payload.partial === true && (
+          <span className="shrink-0 text-xs font-medium text-em-sunlight-700">
+            {t("inbox.actions.partialShort")}
+          </span>
+        )}
+        <ChevronDown
+          className="h-3.5 w-3.5 shrink-0 text-em-text-secondary transition-transform group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="max-h-56 overflow-y-auto border-t border-em-border/60">
+        {content}
+      </div>
+    </details>
   );
 }
