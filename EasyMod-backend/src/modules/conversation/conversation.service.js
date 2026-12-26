@@ -914,6 +914,73 @@ async function markMissingAttachments(messages) {
     });
 }
 
+const CANONICAL_SHOP_ROLES = new Set(['owner', 'admin', 'staff']);
+
+/**
+ * Single server-authoritative permission gate for conversation status,
+ * ownership and takeover mutations (role + per-conversation ownership).
+ *
+ * Approved matrix:
+ *  - owner/admin: all transitions on any conversation in the shop; an explicit
+ *    force:true override is honoured and recorded in the ownership audit.
+ *  - staff: resolve/reopen/archive/unarchive and takeover on unassigned or
+ *    self-owned conversations only. Another member's assignment yields 409
+ *    (HUMAN_TAKEOVER_CONFLICT for takeover/reassignment, HANDOFF_RESOLUTION_CONFLICT
+ *    for closing/resolving, CONVERSATION_OWNED_BY_ANOTHER_MEMBER for
+ *    reopen/archive transitions). Staff force:true is inert.
+ *  - no actor: internal/system caller path, unchanged.
+ */
+function assertConversationStatusPermission(conversation, actor, updates = {}, opts = {}) {
+    if (!actor) return { privileged: false, forced: false, role: null };
+    const role = String(actor.role || '').toLowerCase();
+    if (!CANONICAL_SHOP_ROLES.has(role)) {
+        throw new AppError(
+            'You do not have permission to change this conversation status',
+            403,
+            'CONVERSATION_STATUS_FORBIDDEN',
+        );
+    }
+    const privileged = role === 'owner' || role === 'admin';
+    const forced = opts.force === true && privileged;
+    if (privileged) return { privileged, forced, role };
+
+    const assigneeId = conversation.assignee_id !== undefined && conversation.assignee_id !== null
+        ? String(conversation.assignee_id)
+        : null;
+    if (!assigneeId) return { privileged, forced, role };
+    const actorId = actor.userId !== undefined && actor.userId !== null ? String(actor.userId) : null;
+    if (actorId && actorId === assigneeId) return { privileged, forced, role };
+
+    // Staff on a conversation assigned to another member.
+    const takeoverRequested = updates.hitl === true;
+    const reassignRequested = updates.assignee_id !== undefined
+        && (updates.assignee_id === null ? 'null' : String(updates.assignee_id)) !== assigneeId;
+    if (takeoverRequested || reassignRequested) {
+        throw new AppError(
+            'This conversation is already assigned to another team member',
+            409,
+            'HUMAN_TAKEOVER_CONFLICT',
+        );
+    }
+    const currentStatus = String(conversation.status || 'active');
+    const requestedStatus = updates.status !== undefined ? String(updates.status) : null;
+    if (requestedStatus === 'closed' || (updates.hitl === false && conversation.hitl === true)) {
+        throw new AppError(
+            'Only the assigned teammate (or an admin/owner) can resolve this handoff',
+            409,
+            'HANDOFF_RESOLUTION_CONFLICT',
+        );
+    }
+    if (requestedStatus !== null && requestedStatus !== currentStatus) {
+        throw new AppError(
+            'Only the assigned teammate (or an admin/owner) can change this conversation status',
+            409,
+            'CONVERSATION_OWNED_BY_ANOTHER_MEMBER',
+        );
+    }
+    return { privileged, forced, role };
+}
+
 class ConversationService {
     mapMessage(message, shopId) {
         return mapMessage(message, shopId);
@@ -2368,35 +2435,16 @@ class ConversationService {
                 }
             }
             const resuming = updates.hitl === false && !closing;
-            // P+03 (spec §9.4/9.5): ownership is server-authoritative. A
-            // takeover while another agent already owns an OPEN handoff is an
-            // explicit conflict (409), never a silent overwrite — same for a
-            // resolution written over another owner's pending work. Owner and
+            // P+03 (spec §9.4/9.5): ownership is server-authoritative. One
+            // helper enforces role + ownership for takeover, resolve, reopen,
+            // archive and unarchive on both PATCH and PUT /status. Owner and
             // admin members may force (manager escalation); a forced action
             // still records the new owner below.
             const actor = opts.actor || null;
-            const privileged = actor && ['owner', 'admin'].includes(String(actor.role || '').toLowerCase());
-            const sameOwner = actor && conversation.assignee_id
-                && String(conversation.assignee_id) === String(actor.userId);
-            // A client-supplied force is only meaningful for privileged members;
-            // staff must never self-escalate over another owner's handoff (FlowGuard).
-            const forced = opts.force === true && privileged;
-            if (actor && conversation.assignee_id && !sameOwner && !privileged && !forced) {
-                if (updates.hitl === true && conversation.hitl === true) {
-                    throw new AppError(
-                        'This conversation is already assigned to another team member',
-                        409,
-                        'HUMAN_TAKEOVER_CONFLICT',
-                    );
-                }
-                if ((updates.hitl === false || updates.status === 'closed') && conversation.hitl === true) {
-                    throw new AppError(
-                        'Only the assigned teammate (or an admin/owner) can resolve this handoff',
-                        409,
-                        'HANDOFF_RESOLUTION_CONFLICT',
-                    );
-                }
-            }
+            const permission = assertConversationStatusPermission(conversation, actor, updates, {
+                force: opts.force === true,
+            });
+            const forced = permission.forced;
             // MW-V1 D2: an explicit assignment must reference an ACTIVE MEMBER
             // of the acting shop — never any UUID. (Actor-self claims are already
             // covered by JWT + verifyShopAccess; null unassign needs no lookup.)
@@ -2442,7 +2490,14 @@ class ConversationService {
             const fields = {};
             if (updates.hitl !== undefined) fields.hitl = updates.hitl;
             if (updates.status !== undefined) {
-                const nextStatus = closing ? updates.status : 'active';
+                // Resolve → closed; archive/unarchive preserve the archived or
+                // active state explicitly (previously any non-closing status was
+                // silently coerced to active, so single-row archive never stuck).
+                const nextStatus = updates.status === 'closed'
+                    ? (closing ? 'closed' : 'active')
+                    : updates.status === 'archived'
+                        ? 'archived'
+                        : 'active';
                 fields.status = nextStatus;
                 fields.metadata = { ...currentConversationMetadata, status: nextStatus };
                 if (closing && updates.status === 'closed') {
@@ -2512,7 +2567,12 @@ class ConversationService {
                         idempotency_key: crypto.createHash('sha256')
                             .update([conversationId, JSON.stringify(beforeOwnership), JSON.stringify(afterOwnership), actor.userId || 'system'].join('|'))
                             .digest('hex'),
-                        metadata: { from: beforeOwnership, to: afterOwnership, forced: forced === true },
+                        metadata: {
+                            from: beforeOwnership,
+                            to: afterOwnership,
+                            forced: forced === true,
+                            actor_role: permission.role || null,
+                        },
                     }
                 : null;
 
@@ -2683,8 +2743,8 @@ class ConversationService {
         }
     }
 
-    async updateConversationStatus(conversationId, shopId, status) {
-        return this.updateConversation(conversationId, shopId, { status: status || 'active' });
+    async updateConversationStatus(conversationId, shopId, status, opts = {}) {
+        return this.updateConversation(conversationId, shopId, { status: status || 'active' }, opts);
     }
 
     async bulkUpdateStatus(shopId, conversationIds = [], status) {

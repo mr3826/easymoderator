@@ -1613,7 +1613,13 @@ class ConversationController {
             if (status === 'closed') {
                 deliveryLock = await acquireDeliveryLock(conversationId);
             }
-            const conversation = await conversationService.updateConversationStatus(conversationId, shopId, status);
+            const conversation = await conversationService.updateConversationStatus(conversationId, shopId, status, {
+                actor: req.user ? {
+                    userId: req.user.userId || req.user.id || null,
+                    role: req.user.role || null,
+                } : null,
+                force: req.body?.force === true,
+            });
             if (status === 'closed' || status === 'active') {
                 await Promise.resolve(cacheRedis.del(`ai:pause:${conversationId}`)).catch(() => {});
             }
