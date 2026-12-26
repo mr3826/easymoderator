@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { InboxThreadDetail } from "../InboxThreadDetail";
@@ -90,8 +91,9 @@ const deliveredMsg = (productCard: unknown) => ({
   is_transcript_message: true,
 });
 
-const renderThread = (messages: unknown[]) =>
-  render(
+function ThreadHarness({ messages }: { messages: unknown[] }) {
+  const [draft, setDraft] = React.useState("");
+  return (
     <MemoryRouter>
       <InboxThreadDetail
         selectedConversation={conversation}
@@ -115,6 +117,8 @@ const renderThread = (messages: unknown[]) =>
         is24hWarning={false}
         customerOptedOut={false}
         onRegenerateDraft={vi.fn()}
+        draftText={draft}
+        onDraftChange={setDraft}
         mobilePanelOpen={true}
         onMobileBack={vi.fn()}
         onToggleHITL={vi.fn()}
@@ -127,8 +131,11 @@ const renderThread = (messages: unknown[]) =>
         onSendFailed={vi.fn()}
         onTemplatesChanged={vi.fn().mockResolvedValue(undefined)}
       />
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+}
+
+const renderThread = (messages: unknown[]) => render(<ThreadHarness messages={messages} />);
 
 describe("M06 R7 — product-card normalization (1–3 cards, invalid metadata, overflow)", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -165,20 +172,24 @@ describe("M06 R7 — product-card normalization (1–3 cards, invalid metadata, 
   });
 });
 
-describe("M06 R7 — draft preview cards", () => {
+describe("M06 R7 — draft lives only in the reply box (no separate preview card)", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("shows the draft-product-card preview for a held draft with cards", () => {
+  it("shows the held draft in the reply box without a draft-product-card or card send buttons", () => {
     renderThread([customerMsg, draftMsg([card(1), card(2)])]);
-    const preview = screen.getByTestId("draft-product-card");
-    expect(preview).toBeInTheDocument();
-    expect(screen.getAllByText("M06 Product 1").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("ai-draft-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("message-input")).toHaveValue("Draft reply");
+    expect(screen.queryByTestId("draft-product-card")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "inbox.useThis" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "inbox.editAndUse" })).not.toBeInTheDocument();
+    expect(screen.queryByText("M06 Product 1")).not.toBeInTheDocument();
   });
 
-  it("hides the draft preview while editing the suggestion", () => {
+  it("keeps the draft editable in the reply box", () => {
     renderThread([customerMsg, draftMsg(card(1))]);
-    expect(screen.getByTestId("draft-product-card")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("inbox.editAndUse"));
-    expect(screen.queryByTestId("draft-product-card")).not.toBeInTheDocument();
+    const input = screen.getByTestId("message-input");
+    fireEvent.change(input, { target: { value: "Edited reply" } });
+    expect(input).toHaveValue("Edited reply");
+    expect(screen.getByTestId("ai-draft-bar")).toBeInTheDocument();
   });
 });

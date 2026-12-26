@@ -2042,6 +2042,10 @@
       "editTemplateAria": "Edit {{name}}",
       "deleteTemplateAria": "Delete {{name}}",
       "aiDraft": "AI draft",
+      "aiDraftBar": {
+        "label": "AI draft — review before sending",
+        "newDraft": "New draft"
+      },
       "buyLink": "Buy link",
       "file": "File",
       "productCard": "Product card",
@@ -2124,6 +2128,7 @@
       "phoneMatchAmbiguous": "Shared phone number detected across multiple customers — phone-matched orders are unverified.",
       "opportunityHistory": "Sales opportunity history",
       "currentOrder": "Current order",
+      "lastOrder": "Latest order",
       "quickActions": "Quick actions",
       "assignment": "Assignment",
       "lastActive": "Last active",
@@ -4282,7 +4287,8 @@
       "delivered": "Delivered",
       "draft": "Draft",
       "pending": "Pending",
-      "processing": "Processing"
+      "processing": "Processing",
+      "returned": "Returned"
     },
     "statusAll": "All",
     "statusCancelled": "Cancelled",

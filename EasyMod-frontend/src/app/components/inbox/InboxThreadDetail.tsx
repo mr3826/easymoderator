@@ -3,9 +3,9 @@
  * 56px header (never grows), at most one 36px status line, grouped messages
  * with date separators, and a pinned composer as a sibling of the transcript.
  */
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  Bot, User, CheckCircle2, Check, Edit3, Loader2, UserCheck, AlertTriangle,
+  Bot, User, CheckCircle2, Check, Loader2, UserCheck, AlertTriangle,
   ArrowLeft, ArrowUp, FileText, RotateCcw, PanelRight, RefreshCw, ShoppingBag, Volume2,
   History, Paperclip, MoreHorizontal,
 } from "lucide-react";
@@ -36,8 +36,8 @@ import { cn } from "../ui/utils";
 import { CustomerAvatar } from "./InboxThreadList";
 import {
   ROW_TONE_CLASS,
-  conversationDisplayName,
   conversationPageLabel,
+  conversationRowName,
   formatDayLabel,
   formatDhakaClock,
   isOutboundSender,
@@ -249,6 +249,9 @@ const MessageBubble = memo(function MessageBubble({
     ? message.metadata.attachments
     : [];
   const productCards = normalizeProductCards(message.metadata?.product_card);
+  const bubbleEvidenceSignal = message.sender === "ai" && isProviderConfirmed(message)
+    ? deriveConfidenceSignal(message.metadata)
+    : null;
 
   const bubbleClass = cn(
     "max-w-[min(76%,560px)] px-3 py-2 text-[14.5px] leading-[1.6] shadow-[0_1px_2px_rgba(11,18,34,0.04)]",
@@ -437,13 +440,13 @@ const MessageBubble = memo(function MessageBubble({
       ) : (
         <p className="whitespace-pre-wrap break-words">{message.content}</p>
       )}
-      {message.sender === "ai" && isProviderConfirmed(message) && (
+      {bubbleEvidenceSignal && bubbleEvidenceSignal.key !== CONFIDENCE_SIGNAL_KEYS.notRecorded && (
         <p
           className={cn("mt-1 text-xs", failed ? "text-em-text-secondary" : "text-white/80")}
           data-testid="ai-confidence-evidence"
           aria-label={t("inbox.confidenceSignal.evidenceSignalLabel")}
         >
-          {t(deriveConfidenceSignal(message.metadata).key)}
+          {t(bubbleEvidenceSignal.key)}
         </p>
       )}
     </div>
@@ -470,20 +473,6 @@ const CONFIDENCE_SIGNAL_KEYS = {
 } as const;
 
 type ConfidenceSignalTier = "success" | "warning" | "danger" | "neutral";
-
-const CONFIDENCE_SIGNAL_DOT: Record<ConfidenceSignalTier, string> = {
-  success: "bg-em-success-700",
-  warning: "bg-em-sunlight-500",
-  danger: "bg-em-danger-700",
-  neutral: "bg-em-text-secondary",
-};
-
-const CONFIDENCE_SIGNAL_PANEL: Record<ConfidenceSignalTier, string> = {
-  success: "bg-em-success-100 border-em-success-700/20",
-  warning: "bg-em-sunlight-100 border-em-sunlight-600/30",
-  danger: "bg-em-danger-100 border-em-danger-700/20",
-  neutral: "bg-em-bg-surface border-em-border",
-};
 
 function deriveConfidenceSignal(
   meta: MessageMetadata | undefined
@@ -626,9 +615,6 @@ export function InboxThreadDetail({
 }: InboxThreadDetailProps) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language || "en";
-  const [editingSuggestion, setEditingSuggestion] = useState(false);
-  const [editedSuggestion, setEditedSuggestion] = useState("");
-  const [sendingSuggestion, setSendingSuggestion] = useState(false);
   const [convertingCheckout, setConvertingCheckout] = useState(false);
   const [retryingMessageId, setRetryingMessageId] = useState<string | null>(null);
   const retryInFlightRef = useRef(new Set<string>());
@@ -660,14 +646,50 @@ export function InboxThreadDetail({
   }, []);
   const compactHeader = threadWidth > 0 && threadWidth <= 460;
 
-  const displayName = conversationDisplayName(selectedConversation, t);
+  const rowName = conversationRowName(selectedConversation, t);
+  const displayName = rowName.suffix ? `${rowName.primary} · ${rowName.suffix}` : rowName.primary;
   const pageLabel = conversationPageLabel(selectedConversation);
   const headerBadge = threadBadgeModel(selectedConversation, t);
+
+  // The page name in the header's second line is hidden when it cannot fit
+  // next to the status badge (e.g. 390px phone header) instead of showing a
+  // clipped fragment. Measured against the real label width.
+  const metaRowRef = useRef<HTMLDivElement | null>(null);
+  const badgeRef = useRef<HTMLSpanElement | null>(null);
+  const pageMeasureRef = useRef<HTMLSpanElement | null>(null);
+  const [pageLabelFits, setPageLabelFits] = useState(true);
+  useLayoutEffect(() => {
+    const row = metaRowRef.current;
+    if (!row) return;
+    const recompute = () => {
+      const measure = pageMeasureRef.current;
+      if (!measure) return;
+      const rowWidth = row.clientWidth;
+      const naturalWidth = measure.getBoundingClientRect().width;
+      if (rowWidth === 0 && naturalWidth === 0) {
+        setPageLabelFits(true);
+        return;
+      }
+      const badgeWidth = badgeRef.current ? badgeRef.current.getBoundingClientRect().width + 6 : 0;
+      setPageLabelFits(naturalWidth <= rowWidth - badgeWidth + 0.5);
+    };
+    recompute();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(recompute);
+      observer.observe(row);
+      if (badgeRef.current) observer.observe(badgeRef.current);
+    }
+    window.addEventListener("resize", recompute);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", recompute);
+    };
+  }, [threadWidth, pageLabel, headerBadge?.label, lang, selectedConversation.id]);
 
   const heldAiMsg =
     [...messages].reverse().find((m) => isReviewableSuggestion(m)) ?? null;
   const heldMeta = heldAiMsg?.metadata as MessageMetadata | undefined;
-  const draftProductCards = normalizeProductCards(heldMeta?.product_card);
   const aiSuggestion = heldAiMsg?.ai_suggestion || heldAiMsg?.content || "";
   const lastCustomerMsg = [...messages].reverse().find((m) => m.sender === "customer") ?? null;
   const lastAgentMsg = [...messages].reverse().find((m) => m.sender === "agent") ?? null;
@@ -708,11 +730,6 @@ export function InboxThreadDetail({
       ? t("inbox.status.failed")
       : null;
 
-  const suggestionVisibility = heldMeta?.suggestion_visibility as SuggestionVisibility | undefined;
-  const isDraftReview = aiReplyMode === "DRAFT"
-    || suggestionVisibility === "VISIBLE_DRAFT_REVIEW"
-    || (aiReplyMode !== "AUTO" && heldMeta?.held_reason === "draft_mode");
-  const suggestionHeading = isDraftReview ? t("inbox.status.draftReady") : t("inbox.status.humanReviewRequired");
   const providerSendFailed = getDeliveryState(heldAiMsg || ({} as Message)) === "FAILED"
     || heldMeta?.held_reason === "provider_send_failed";
   // MW-V1 §11.1: a policy-blocked candidate gets the same blocked treatment
@@ -727,9 +744,39 @@ export function InboxThreadDetail({
   ));
   const transcriptGroups = buildMessageGroups(transcriptMessages);
 
-  const confidenceSignal = deriveConfidenceSignal(heldMeta);
-  const confidenceDot = CONFIDENCE_SIGNAL_DOT[confidenceSignal.tier];
-  const confidencePanelClass = CONFIDENCE_SIGNAL_PANEL[confidenceSignal.tier];
+  const aiDraftBlockedMessage = messagingBlocked
+    ? t(isPolicyBlocked && !providerSendFailed ? "inbox.status.policyBlocked" : "inbox.status.providerBlocked")
+    : null;
+
+  // A held AI draft lives only in the reply box. Load it once per message id;
+  // edits survive thread switches until the draft is handled.
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  const loadedAiDraftIdsRef = useRef(new Set<string>());
+  const activeAiDraftRef = useRef<{ convId: string; messageId: string } | null>(null);
+  useEffect(() => {
+    if (!planFeaturesAdvancedAI) {
+      activeAiDraftRef.current = null;
+      return;
+    }
+    const convId = selectedConversation.id;
+    const activeId = hasAiSuggestion && heldAiMsg ? heldAiMsg.id : null;
+    const prev = activeAiDraftRef.current;
+    if (activeId) {
+      activeAiDraftRef.current = { convId, messageId: activeId };
+      if (!loadedAiDraftIdsRef.current.has(activeId)) {
+        loadedAiDraftIdsRef.current.add(activeId);
+        onDraftChangeRef.current?.(aiSuggestion);
+      }
+      return;
+    }
+    if (prev && prev.convId === convId) {
+      activeAiDraftRef.current = null;
+      onDraftChangeRef.current?.("");
+    } else if (prev && prev.convId !== convId) {
+      activeAiDraftRef.current = null;
+    }
+  }, [planFeaturesAdvancedAI, hasAiSuggestion, heldAiMsg, aiSuggestion, selectedConversation.id]);
 
   // ── Scroll handling: open at latest; keep position on new inbound while scrolled up
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -783,44 +830,26 @@ export function InboxThreadDetail({
     if (nearBottom && showNewMessages) setShowNewMessages(false);
   };
 
-  const handleUseAiSuggestion = async (edit: boolean) => {
-    if (!aiSuggestion || !heldAiMsg) return;
-    if (edit) {
-      if (editingSuggestion) {
-        setEditingSuggestion(false);
-        setEditedSuggestion("");
-        return;
-      }
-      setEditedSuggestion(aiSuggestion);
-      setEditingSuggestion(true);
-      return;
-    }
-    if (is24hExpired) {
-      toast.error(t("inbox.errors.outsideWindowDisabled"));
-      return;
-    }
+  // Send/Approve from the reply box. Unedited drafts use the approve endpoint;
+  // edited drafts pass the new text to the same endpoint (edit-and-send), so
+  // the approval record is always kept server-side.
+  const handleApproveAiDraft = async (editedText?: string): Promise<void> => {
+    if (!heldAiMsg) return;
+    const conversationId = selectedConversation.id;
     try {
-      setSendingSuggestion(true);
-      const message = await apiClient.approveAiDraft(
-        selectedConversation.id,
-        heldAiMsg.id,
-        editingSuggestion ? editedSuggestion : undefined,
-      );
+      const message = await apiClient.approveAiDraft(conversationId, heldAiMsg.id, editedText);
       onMessageSent(message);
-      setEditingSuggestion(false);
-      setEditedSuggestion("");
       if (getDeliveryState(message) === "FAILED" || message.metadata?.delivery_status === "failed") {
         toast.error(t("inbox.taskOutcome.replyFailed"));
       } else if (!isProviderConfirmed(message)) {
         toast.warning(t("inbox.taskOutcome.replyPending"));
       }
     } catch (err: unknown) {
-      onSendFailed(err, selectedConversation.id);
-      if (selectedConversationIdRef.current === selectedConversation.id) {
+      onSendFailed(err, conversationId);
+      if (selectedConversationIdRef.current === conversationId) {
         toast.error((err as { message?: string })?.message || t("inbox.errors.sendSuggestionFailed"));
       }
-    } finally {
-      setSendingSuggestion(false);
+      throw err;
     }
   };
 
@@ -938,6 +967,14 @@ export function InboxThreadDetail({
     const pending = showDelivery && (state === "SEND_PENDING" || rawStatus === "pending");
     const confirmed = showDelivery && last ? isProviderConfirmed(last) : false;
     const retrySafe = failedMsg ? isRetrySafeDelivery(failedMsg) : false;
+    const tickEvidenceNote = confirmed
+      && last?.sender === "ai"
+      && deriveConfidenceSignal(last.metadata).key === CONFIDENCE_SIGNAL_KEYS.notRecorded
+      ? t(CONFIDENCE_SIGNAL_KEYS.notRecorded)
+      : null;
+    const tickLabel = tickEvidenceNote
+      ? `${t("inbox.deliveryStatus.sent")} · ${tickEvidenceNote}`
+      : t("inbox.deliveryStatus.sent");
 
     return (
       <div className={cn(
@@ -952,8 +989,9 @@ export function InboxThreadDetail({
         {pending && <span>{t("inbox.deliveryStatus.pending")}</span>}
         {confirmed && (
           <span
-            title={t("inbox.deliveryStatus.sent")}
-            aria-label={t("inbox.deliveryStatus.sent")}
+            data-testid="inbox-delivery-tick"
+            title={tickLabel}
+            aria-label={tickLabel}
             role="img"
             tabIndex={0}
             className="inline-flex text-em-success-700"
@@ -1014,7 +1052,7 @@ export function InboxThreadDetail({
       {/* Thread header — 56px, never grows */}
       <div
         data-testid="inbox-thread-header"
-        className="flex h-14 flex-none items-center gap-2 border-b border-em-border bg-em-bg-surface pl-1 pr-2 min-[900px]:pl-4 min-[900px]:pr-3"
+        className="flex h-14 flex-none items-center gap-1 border-b border-em-border bg-em-bg-surface pl-1 pr-2 min-[900px]:gap-2 min-[900px]:pl-4 min-[900px]:pr-3"
       >
         <button
           type="button"
@@ -1032,21 +1070,43 @@ export function InboxThreadDetail({
           key={selectedConversation.customer?.profile_pic || selectedConversation.id}
           name={displayName}
           profilePic={selectedConversation.customer?.profile_pic}
-          size={34}
+          size={compactHeader ? 32 : 34}
         />
 
         <div className="min-w-0 flex-1 leading-tight">
-          <h2 className="truncate text-[15px] font-bold leading-[21px] text-em-text-primary">{displayName}</h2>
-          <div className="flex h-5 min-w-0 items-center gap-1.5 text-xs text-em-text-secondary">
+          <h2
+            data-testid="inbox-thread-name"
+            className="flex min-w-0 items-baseline gap-1 text-[14px] font-bold leading-[21px] text-em-text-primary min-[900px]:text-[15px]"
+          >
+            <span className="min-w-0 truncate">{rowName.primary}</span>
+            {rowName.suffix && (
+              <span className="flex-none whitespace-nowrap">· {rowName.suffix}</span>
+            )}
+          </h2>
+          <div
+            ref={metaRowRef}
+            data-testid="inbox-thread-meta"
+            className="relative flex h-5 min-w-0 items-center gap-1.5 text-xs text-em-text-secondary"
+          >
             {headerBadge && (
               <span
+                ref={badgeRef}
                 data-testid="inbox-thread-status-badge"
                 className={cn("inline-flex h-5 flex-none items-center rounded-full px-2 text-xs font-semibold", ROW_TONE_CLASS[headerBadge.tone])}
               >
                 {headerBadge.label}
               </span>
             )}
-            <span className="truncate">{pageLabel}</span>
+            <span
+              ref={pageMeasureRef}
+              aria-hidden="true"
+              className="pointer-events-none invisible absolute whitespace-nowrap text-xs"
+            >
+              {pageLabel}
+            </span>
+            {pageLabelFits && (
+              <span data-testid="inbox-header-page-label" className="truncate">{pageLabel}</span>
+            )}
           </div>
         </div>
 
@@ -1071,7 +1131,7 @@ export function InboxThreadDetail({
               title={t("inbox.resolve")}
               aria-label={t("inbox.resolve")}
               className={cn(
-                "inbox-thread-action inline-flex h-11 min-[900px]:h-9 items-center justify-center gap-1.5 rounded-[10px] border border-em-border-strong bg-em-bg-surface px-2.5 text-[13px] font-semibold text-em-text-primary transition-colors hover:border-em-violet-600 hover:bg-em-violet-50 disabled:opacity-60",
+                "inbox-thread-action inline-flex h-11 min-[900px]:h-9 items-center justify-center gap-1 rounded-[10px] border border-em-border-strong bg-em-bg-surface px-2 text-[11px] font-semibold text-em-text-primary transition-colors hover:border-em-violet-600 hover:bg-em-violet-50 disabled:opacity-60 min-[900px]:gap-1.5 min-[900px]:px-2.5 min-[900px]:text-[13px]",
                 FOCUS_RING,
               )}
             >
@@ -1367,112 +1427,6 @@ export function InboxThreadDetail({
         </div>
       )}
 
-      {/* AI suggestion panel — unsent draft awaiting review */}
-      {planFeaturesAdvancedAI && hasAiSuggestion && (
-        <div className={cn("mx-3 mt-2 flex-none rounded-xl border px-3 py-2.5", confidencePanelClass)}>
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <Bot className="h-4 w-4 shrink-0 text-em-violet-700" aria-hidden="true" />
-              <span className="truncate text-sm font-semibold text-em-text-primary">{suggestionHeading}</span>
-            </div>
-            <span className="flex flex-none items-center gap-1.5">
-              <span className={cn("inline-block h-2.5 w-2.5 rounded-full", confidenceDot)} aria-hidden="true" />
-              <span className="text-xs font-medium text-em-text-secondary">{t(confidenceSignal.key)}</span>
-            </span>
-          </div>
-          <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-em-text-secondary">
-            {isDraftReview ? t("inbox.draftNotSent") : t("inbox.aiSuggestionNotSent")}
-          </p>
-          {editingSuggestion ? (
-            <textarea
-              aria-label={t("inbox.editedSuggestionLabel")}
-              value={editedSuggestion}
-              onChange={(event) => setEditedSuggestion(event.target.value)}
-              rows={4}
-              className={cn(
-                "mb-2 w-full rounded-lg border border-em-border-strong bg-em-bg-surface p-2 text-sm text-em-text-primary focus:outline-none",
-                FOCUS_RING,
-              )}
-            />
-          ) : (
-            <p className="mb-2 whitespace-pre-wrap text-sm italic text-em-text-primary">"{aiSuggestion}"</p>
-          )}
-          {!editingSuggestion && draftProductCards.length > 0 && (
-            <div data-testid="draft-product-card" className="mb-2 space-y-2 rounded-xl border border-em-border bg-em-bg-muted p-2.5">
-              {draftProductCards.map((card, index) => (
-                <div key={`${card.product_id || card.title || "draft-product"}-${index}`} className={index > 0 ? "border-t border-em-border/60 pt-2" : ""}>
-                  {isValidMediaUrl(card.image_url) && (
-                    <AttachmentImage
-                      url={card.image_url}
-                      alt={card.title || t("inbox.media.attachment")}
-                      className="max-h-32 w-full rounded-lg object-cover"
-                      fallbackLabel={t("inbox.attachmentUnavailable")}
-                      retryLabel={t("inbox.retry")}
-                    />
-                  )}
-                  <p className="text-sm font-semibold text-em-text-primary">{card.title || t("inbox.media.attachment")}</p>
-                  {card.subtitle && <p className="text-xs text-em-text-secondary">{card.subtitle}</p>}
-                </div>
-              ))}
-            </div>
-          )}
-          {isLowConfidence && (
-            <p className="mb-2 flex items-center gap-1 text-xs text-em-sunlight-700">
-              <AlertTriangle className="h-3 w-3" aria-hidden="true" /> {t("inbox.lowConfidence")}
-            </p>
-          )}
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            {messagingBlocked ? (
-              <p className="flex-1 rounded-lg border border-em-danger-700/20 bg-em-danger-100 px-3 py-2 text-xs text-em-danger-700">
-                {t(isPolicyBlocked && !providerSendFailed ? "inbox.status.policyBlocked" : "inbox.status.providerBlocked")}
-              </p>
-            ) : (
-              <>
-                <EmButton
-                  variant="attention"
-                  onClick={() => handleUseAiSuggestion(false)}
-                  disabled={sendingSuggestion || (editingSuggestion && !editedSuggestion.trim())}
-                  loading={sendingSuggestion}
-                  className="flex-1 justify-center gap-1.5"
-                >
-                  <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  {sendingSuggestion ? t("inbox.sending") : editingSuggestion ? t("inbox.sendEdited") : t("inbox.useThis")}
-                </EmButton>
-                <EmButton
-                  variant="secondary"
-                  onClick={() => handleUseAiSuggestion(true)}
-                  disabled={sendingSuggestion}
-                  className="flex-1 justify-center gap-1.5"
-                >
-                  <Edit3 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  {editingSuggestion ? t("common.cancel") : t("inbox.editAndUse")}
-                </EmButton>
-              </>
-            )}
-            <EmButton
-              variant="ghost"
-              onClick={() => heldAiMsg && void onDismissSuggestion(heldAiMsg.id)}
-              className="flex-1 justify-center"
-            >
-              {t("inbox.ignore")}
-            </EmButton>
-            {onRegenerateDraft && (
-              <EmButton
-                variant="secondary"
-                data-testid="regenerate-draft-button"
-                onClick={() => void onRegenerateDraft(heldAiMsg?.id ?? null)}
-                disabled={sendingSuggestion || regeneratingDraft}
-                loading={regeneratingDraft}
-                className="justify-center gap-1.5"
-              >
-                <RefreshCw className="h-3 w-3 shrink-0" aria-hidden="true" />
-                {t("inbox.regenerateDraft")}
-              </EmButton>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Composer — keyed per conversation so attachments and pickers never leak. */}
       <InboxComposer
         key={selectedConversation.id}
@@ -1489,6 +1443,17 @@ export function InboxThreadDetail({
         onDraftChange={onDraftChange}
         onRequestAiDraft={aiDraftRequest}
         regeneratingDraft={regeneratingDraft}
+        aiDraftReview={planFeaturesAdvancedAI && hasAiSuggestion && heldAiMsg ? {
+          messageId: heldAiMsg.id,
+          originalText: aiSuggestion,
+          lowConfidence: isLowConfidence,
+          blockedMessage: aiDraftBlockedMessage,
+        } : null}
+        onApproveAiDraft={handleApproveAiDraft}
+        onDismissAiDraft={() => {
+          if (heldAiMsg) void onDismissSuggestion(heldAiMsg.id);
+        }}
+        onNewAiDraft={onRegenerateDraft ? () => void onRegenerateDraft(heldAiMsg?.id ?? null) : undefined}
         onMessageSent={onMessageSent}
         onSendFailed={(err) => onSendFailed(err, selectedConversation.id)}
         onTemplatesChanged={onTemplatesChanged}

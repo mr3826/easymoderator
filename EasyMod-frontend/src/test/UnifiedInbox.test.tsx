@@ -317,14 +317,10 @@ describe('UnifiedInbox 24h window behavior', () => {
     render(<UnifiedInbox />)
 
     await waitFor(() => {
-      expect(screen.getByText(/Draft ready for review/i)).toBeInTheDocument()
+      expect(screen.getByTestId('inbox-composer-closed')).toBeInTheDocument()
     })
-
-    fireEvent.click(screen.getByRole('button', { name: /Send this/i }))
-
-    await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('This Messenger conversation is outside the 24-hour reply window.')
-    })
+    expect(screen.queryByTestId('inbox-send')).not.toBeInTheDocument()
+    expect(apiClient.approveAiDraft).not.toHaveBeenCalled()
     expect(apiClient.createMessage).not.toHaveBeenCalled()
   })
 
@@ -539,7 +535,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     setInboxData('DRAFT', [customerMessage, heldMessage])
     render(<UnifiedInbox />)
 
-    expect(await screen.findByText('Draft ready for review')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
     expect(screen.queryByText('AI is replying')).not.toBeInTheDocument()
   })
 
@@ -548,7 +544,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     render(<UnifiedInbox />)
 
     expect(await screen.findByPlaceholderText(/Type your reply here/i)).toBeInTheDocument()
-    expect(screen.queryByText('Draft ready for review')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument()
   })
 
   it('marks the latest visible inbound read through the server and clears the global unread badge', async () => {
@@ -579,7 +575,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     render(<UnifiedInbox />)
 
     expect(await screen.findByPlaceholderText(/Type your reply here/i)).toBeInTheDocument()
-    expect(screen.queryByText('Draft ready for review')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument()
   })
 
   it('keeps the manual composer and HITL control without an automatic-reply claim', async () => {
@@ -639,8 +635,8 @@ describe('UnifiedInbox 24h window behavior', () => {
       .mockResolvedValue({ messages: [customerMessage], pagination: { page: 1, totalPages: 1 } })
     render(<UnifiedInbox />)
 
-    expect(await screen.findByText('Draft ready for review')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Dismiss/i }))
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('ai-draft-dismiss'))
     await waitFor(() => {
       expect(screen.getByTestId('inbox-tab-needs_review')).toHaveTextContent('1')
     })
@@ -760,9 +756,9 @@ describe('UnifiedInbox 24h window behavior', () => {
       .mockResolvedValueOnce({ messages: [customerMessage, heldMessage], pagination: { page: 1, totalPages: 1 } })
       .mockResolvedValue({ messages: [customerMessage], pagination: { page: 1, totalPages: 1 } })
     render(<UnifiedInbox />)
-    expect(await screen.findByText('Draft ready for review')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Dismiss/i }))
-    await waitFor(() => expect(screen.queryByText('Draft ready for review')).not.toBeInTheDocument())
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('ai-draft-dismiss'))
+    await waitFor(() => expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument())
   })
 
   it('clears the active claim and exposes the failed terminal state on delivery failure', async () => {
@@ -862,8 +858,8 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
     await waitFor(() => {
       expect(screen.getByText('Do you have this in red?')).toBeInTheDocument()
     })
-    // …then the redundant "Send this" suggestion panel must NOT be present.
-    expect(screen.queryByRole('button', { name: /Send this/i })).not.toBeInTheDocument()
+    // …then the redundant draft review bar must NOT be present.
+    expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument()
   })
 
   it('keeps an unsent AI candidate out of the normal transcript', async () => {
@@ -872,8 +868,82 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
       aiMsg({ delivery_state: 'DRAFT_READY', delivered: false, held_reason: 'draft_mode', suggestion_visibility: 'VISIBLE_DRAFT_REVIEW' }),
     ])
 
-    await waitFor(() => expect(screen.getByText('DRAFT — NOT SENT')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('ai-draft-bar')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('message-input')).toHaveValue('AI draft reply'))
     expect(screen.queryByText('AI Assistant')).not.toBeInTheDocument()
+  })
+
+  it('sends the held draft from the reply box via approve API only once on double click', async () => {
+    ;(apiClient.approveAiDraft as any).mockResolvedValue({
+      id: 'msg-ai-1', conversation_id: 'conv-1', content: 'AI draft reply', sender: 'ai', message_type: 'text',
+      delivery_state: 'SENT', provider_message_id: 'mid-approved',
+      metadata: { delivery_state: 'SENT', delivered: true, provider_message_id: 'mid-approved' },
+      created_at: newerTs, updated_at: newerTs,
+    })
+    renderWith({ ...baseConversation, ai_reply_mode: 'DRAFT' }, [
+      customerMsg,
+      aiMsg({ delivery_state: 'DRAFT_READY', delivered: false, held_reason: 'draft_mode', suggestion_visibility: 'VISIBLE_DRAFT_REVIEW' }),
+    ])
+
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('message-input')).toHaveValue('AI draft reply'))
+    // One place to send from: no card buttons, no separate preview.
+    expect(screen.queryByRole('button', { name: /Send this/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Edit & send/i })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('draft-product-card')).not.toBeInTheDocument()
+
+    const send = screen.getByTestId('inbox-send')
+    expect(send).toBeEnabled()
+    fireEvent.click(send)
+    fireEvent.click(send)
+
+    await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalledTimes(1))
+    expect(apiClient.approveAiDraft).toHaveBeenCalledWith('conv-1', 'msg-ai-1', undefined)
+    expect(apiClient.createMessage).not.toHaveBeenCalled()
+  })
+
+  it('Enter plus click sends the draft only once', async () => {
+    ;(apiClient.approveAiDraft as any).mockResolvedValue({
+      id: 'msg-ai-1', conversation_id: 'conv-1', content: 'AI draft reply', sender: 'ai', message_type: 'text',
+      delivery_state: 'SENT', provider_message_id: 'mid-approved',
+      metadata: { delivery_state: 'SENT', delivered: true, provider_message_id: 'mid-approved' },
+      created_at: newerTs, updated_at: newerTs,
+    })
+    renderWith({ ...baseConversation, ai_reply_mode: 'DRAFT' }, [
+      customerMsg,
+      aiMsg({ delivery_state: 'DRAFT_READY', delivered: false, held_reason: 'draft_mode', suggestion_visibility: 'VISIBLE_DRAFT_REVIEW' }),
+    ])
+
+    const input = await screen.findByTestId('message-input')
+    await waitFor(() => expect(input).toHaveValue('AI draft reply'))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(screen.getByTestId('inbox-send'))
+
+    await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalledTimes(1))
+    expect(apiClient.approveAiDraft).toHaveBeenCalledWith('conv-1', 'msg-ai-1', undefined)
+    expect(apiClient.createMessage).not.toHaveBeenCalled()
+  })
+
+  it('sends an edited draft through the edit-and-send path (same approve endpoint)', async () => {
+    ;(apiClient.approveAiDraft as any).mockResolvedValue({
+      id: 'msg-ai-1', conversation_id: 'conv-1', content: 'Edited draft', sender: 'ai', message_type: 'text',
+      delivery_state: 'SENT', provider_message_id: 'mid-approved',
+      metadata: { delivery_state: 'SENT', delivered: true, provider_message_id: 'mid-approved' },
+      created_at: newerTs, updated_at: newerTs,
+    })
+    renderWith({ ...baseConversation, ai_reply_mode: 'DRAFT' }, [
+      customerMsg,
+      aiMsg({ delivery_state: 'DRAFT_READY', delivered: false, held_reason: 'draft_mode', suggestion_visibility: 'VISIBLE_DRAFT_REVIEW' }),
+    ])
+
+    const input = await screen.findByTestId('message-input')
+    await waitFor(() => expect(input).toHaveValue('AI draft reply'))
+    fireEvent.change(input, { target: { value: 'Edited draft' } })
+    fireEvent.click(screen.getByTestId('inbox-send'))
+
+    await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalledTimes(1))
+    expect(apiClient.approveAiDraft).toHaveBeenCalledWith('conv-1', 'msg-ai-1', 'Edited draft')
+    expect(apiClient.createMessage).not.toHaveBeenCalled()
   })
 
   // MW-V1 §11.1: a policy-blocked candidate is explained truthfully — the
@@ -885,6 +955,9 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
     ])
 
     expect(await screen.findByText(/messaging rules/i)).toBeInTheDocument()
+    expect(screen.getByTestId('ai-draft-bar')).toBeInTheDocument()
+    expect(screen.getByTestId('ai-draft-blocked')).toBeInTheDocument()
+    expect(screen.getByTestId('inbox-send')).toBeDisabled()
     expect(screen.queryByText(/window closed/i)).not.toBeInTheDocument() // never invents the specific reason
     expect(screen.queryByText(/stack|token|secret|provider error id/i)).not.toBeInTheDocument()
   })
@@ -895,7 +968,7 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
       aiMsg({ delivery_state: 'SEND_PENDING', delivery_status: 'pending', delivered: false, suggestion_visibility: 'HIDDEN_AUTO_PROCESSING' }),
     ])
     await waitFor(() => expect(screen.getByTestId('inbox-reply-status')).toHaveTextContent('AI is preparing a reply'))
-    expect(screen.queryByRole('button', { name: /Send this/i })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /AI is replying/i })).not.toBeInTheDocument()
   })
 
@@ -954,8 +1027,8 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
       customerMsg,
       aiMsg({ delivery_state: 'HELD', delivered: false, held_reason: 'low_confidence', suggestion_visibility: 'VISIBLE_HITL_REVIEW' }),
     ])
-    expect(await screen.findByText('Human review required')).toBeInTheDocument()
-    expect(screen.getByText('AI suggestion — NOT SENT')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('message-input')).toHaveValue('AI draft reply'))
   })
 
   it('removes a stale HITL suggestion immediately when Resume emits terminal dismissal', async () => {
@@ -965,8 +1038,7 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
       aiMsg({ delivery_state: 'HELD', delivered: false, held_reason: 'human_active', suggestion_visibility: 'VISIBLE_HITL_REVIEW' }),
     ])
 
-    expect(await screen.findByText('Human review required')).toBeInTheDocument()
-    expect(screen.getByText('AI suggestion — NOT SENT')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Resume AI/i }))
     await waitFor(() => expect(apiClient.updateConversation).toHaveBeenCalledWith('conv-1', { hitl: false }))
 
@@ -986,8 +1058,7 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
     })
 
     await waitFor(() => {
-      expect(screen.queryByText('Human review required')).not.toBeInTheDocument()
-      expect(screen.queryByText('AI suggestion — NOT SENT')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument()
     })
   })
 
@@ -1155,7 +1226,7 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
       aiMsg({ delivered: false, held_reason: 'draft_mode' }),
     ])
 
-    expect(await screen.findByRole('button', { name: /Send this/i })).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
   })
 
   it('shows the low-confidence note only when held_reason is low_confidence', async () => {
@@ -1184,9 +1255,10 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
       holdingMsg,
     ])
 
-    // Even though the newest AI message is a delivered holding message, the panel
-    // must surface the earlier HELD draft (with its low-confidence note).
-    expect(await screen.findByRole('button', { name: /Send this/i })).toBeInTheDocument()
+    // Even though the newest AI message is a delivered holding message, the reply
+    // box must surface the earlier HELD draft (with its low-confidence note).
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('message-input')).toHaveValue('AI draft reply'))
     expect(screen.getByText(/Low confidence/i)).toBeInTheDocument()
   })
 
@@ -1941,7 +2013,8 @@ describe('ADR-0013 inbox contract (reasons, owner, effective mode, stop, takeove
     })
     render(<UnifiedInbox />)
 
-    expect(await screen.findByText('Draft ready for review')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('message-input')).toHaveValue('Here is a draft reply.'))
   })
 
   it('treats a PAUSED-billing conversation as manual mode for the thread workflow', async () => {
@@ -1962,7 +2035,7 @@ describe('ADR-0013 inbox contract (reasons, owner, effective mode, stop, takeove
     })
     render(<UnifiedInbox />)
 
-    expect(await screen.findByText('Draft ready for review')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-draft-bar')).toBeInTheDocument()
     expect(screen.queryByText('AI is replying')).not.toBeInTheDocument()
   })
 

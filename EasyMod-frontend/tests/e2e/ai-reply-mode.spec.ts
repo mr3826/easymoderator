@@ -753,14 +753,16 @@ test('Scenario D: Draft mode shows draft-ready only when an undelivered held mes
 
   await expect(page.getByPlaceholder('Type your reply here...', { exact: true })).toBeVisible();
   await expectAiActiveCleared(page);
-  await expect(page.getByText('Draft ready for review', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('ai-draft-bar')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send this', exact: true })).toHaveCount(0);
 
   fixture.state.messages['conv-1'] = [customerMessage(), heldDraftMessage()];
   await page.reload();
-  await expect(page.getByText('Draft ready for review', { exact: true })).toBeVisible();
-  await expect(page.getByText('"The draft reply is ready for your review."', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send this', exact: true })).toBeVisible();
+  await expect(page.getByTestId('ai-draft-bar')).toBeVisible();
+  await expect(page.getByTestId('ai-draft-bar')).toContainText('AI draft — review before sending');
+  await expect(page.getByTestId('message-input')).toHaveValue('The draft reply is ready for your review.');
+  await expect(page.getByRole('button', { name: 'Send this', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit & send', exact: true })).toHaveCount(0);
   fixture.assertNoUnexpectedApiRequests();
 });
 
@@ -880,10 +882,11 @@ test('Scenario G: a merchant-requested AI suggestion is visible and explicitly u
   });
   await loginAndGo(page, '/inbox');
 
-  await expect(page.getByText('Human review required', { exact: true })).toBeVisible();
-  await expect(page.getByText('AI suggestion — NOT SENT', { exact: true })).toBeVisible();
-  await expect(page.getByText('"Here is the requested answer."', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send this', exact: true })).toBeVisible();
+  await expect(page.getByTestId('ai-draft-bar')).toBeVisible();
+  await expect(page.getByTestId('ai-draft-bar')).toContainText('AI draft — review before sending');
+  await expect(page.getByTestId('message-input')).toHaveValue('Here is the requested answer.');
+  await expect(page.getByRole('button', { name: 'Send this', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit & send', exact: true })).toHaveCount(0);
   await expect(page.getByText('AI Assistant', { exact: true })).toHaveCount(0);
   fixture.assertNoUnexpectedApiRequests();
 });

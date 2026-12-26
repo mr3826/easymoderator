@@ -82,6 +82,7 @@ const KNOWN_PATHS = new Set([
 const KNOWN_PATTERNS = [
     /^\/api\/conversation\/[\w-]+$/,
     /^\/api\/conversation\/[\w-]+\/messages$/,
+    /^\/api\/conversation\/[\w-]+\/messages\/[\w-]+\/approve$/,
     /^\/api\/conversation\/[\w-]+\/read$/,
     /^\/api\/channels\/meta\/[\w-]+\/settings$/,
 ];
@@ -113,7 +114,12 @@ interface FixtureOptions {
 }
 
 async function setupRoutes(page: Page, options: FixtureOptions = {}) {
-    const state = { signedIn: false, unexpected: [] as string[], conversationFetches: 0 };
+    const state = {
+        signedIn: false,
+        unexpected: [] as string[],
+        conversationFetches: 0,
+        approveCalls: [] as Array<{ conversationId: string; messageId: string; content?: string }>,
+    };
     const conversations = options.conversations ?? baseConversations;
     await page.route((url) => url.pathname.startsWith('/api/'), async (route: Route) => {
         const request = route.request();
@@ -205,6 +211,33 @@ async function setupRoutes(page: Page, options: FixtureOptions = {}) {
             const id = path.split('/')[3];
             const target = conversations.find((c) => c.id === id);
             return route.fulfill({ json: json({ ...target, unreadCount: 0 }) });
+        }
+        if (/^\/api\/conversation\/[\w-]+\/messages\/[\w-]+\/approve$/.test(path) && method === 'POST') {
+            const [, , , conversationId, , messageId] = path.split('/');
+            let body: { content?: string } = {};
+            try { body = request.postDataJSON() ?? {}; } catch { body = {}; }
+            state.approveCalls.push({ conversationId, messageId, content: body.content });
+            const draft = (options.messagesFor?.(conversationId) ?? []).find((m) => (m as { id?: string }).id === messageId) as { content?: string; ai_suggestion?: string } | undefined;
+            const message = {
+                id: messageId,
+                conversation_id: conversationId,
+                sender: 'ai',
+                content: body.content ?? draft?.ai_suggestion ?? draft?.content ?? '',
+                message_type: 'text',
+                delivery_state: 'SENT',
+                provider_message_id: `mid-${messageId}`,
+                metadata: {
+                    delivery_state: 'SENT',
+                    provider_message_id: `mid-${messageId}`,
+                    provider_send_confirmed: true,
+                    delivered: true,
+                    delivery_source: 'DRAFT_APPROVAL',
+                },
+                created_at: iso(0),
+                updated_at: iso(0),
+                is_transcript_message: true,
+            };
+            return route.fulfill({ json: json({ message }) });
         }
         if (path === '/api/conversation/events') {
             if (options.sseOffline) return route.abort();
@@ -310,16 +343,24 @@ test('no header CTA: zero violet primaries on the base screen', async ({ page })
     expect(count).toBe(0);
 });
 
-test('held draft approval is sunlight, never a violet primary', async ({ page }) => {
+test('held draft is reviewed and sent only from the reply box (no card send CTA)', async ({ page }) => {
     const state = await setupRoutes(page, {
         messagesFor: (id) => [customerMessage(id), heldDraft(id)],
     });
     await loginAndGo(page);
     await page.getByRole('button', { name: /Alice/ }).first().click();
-    await expect(page.getByRole('button', { name: 'Send this', exact: true })).toBeVisible();
+    await expect(page.getByTestId('ai-draft-bar')).toBeVisible();
+    await expect(page.getByTestId('message-input')).toHaveValue('Here is the requested answer.');
+    await expect(page.getByRole('button', { name: 'Send this', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Edit & send', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('inbox-send')).toBeEnabled();
+    // The reply-box Send is the only violet primary; no extra CTA from a draft card.
     const count = await page.evaluate(
         () => [...document.querySelectorAll('.em-inbox button.bg-em-violet-600')]
-            .filter((el) => !el.getAttribute('data-testid')?.startsWith('inbox-tab-')).length,
+            .filter((el) => {
+                const testid = el.getAttribute('data-testid') ?? '';
+                return !testid.startsWith('inbox-tab-') && testid !== 'inbox-send';
+            }).length,
     );
     expect(count).toBe(0);
     expect(state.unexpected).toEqual([]);
@@ -473,25 +514,62 @@ test('200% zoom-equivalent (1280×1024 content at 640 CSS px): no page overflow,
     })).toBe(true);
 });
 
-test('keyboard-only draft review: Send this → Edit & send → Dismiss are tabbed in order', async ({ page }) => {
+test('reply-box Send approves the held draft once on double click and on Enter+click', async ({ page }) => {
+    const state = await setupRoutes(page, {
+        messagesFor: (id) => [customerMessage(id), heldDraft(id)],
+    });
+    await loginAndGo(page);
+    await page.getByRole('button', { name: /Alice/ }).first().click();
+    const input = page.getByTestId('message-input');
+    await expect(input).toHaveValue('Here is the requested answer.');
+
+    // Double click: two click events in one task before React can disable Send.
+    await page.getByTestId('inbox-send').evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+    });
+    await expect.poll(() => state.approveCalls.length).toBe(1);
+    expect(state.approveCalls[0]).toMatchObject({ conversationId: 'conv-1', messageId: 'msg-d-conv-1' });
+    expect(state.approveCalls[0].content).toBeUndefined(); // unedited draft → approve path
+
+    // Fresh draft: Enter (keyboard) immediately followed by a Send click.
+    await page.reload();
+    await page.getByRole('button', { name: /Alice/ }).first().click();
+    const input2 = page.getByTestId('message-input');
+    await expect(input2).toHaveValue('Here is the requested answer.');
+    await input2.evaluate((el) => {
+        el.focus();
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+        (document.querySelector('[data-testid="inbox-send"]') as HTMLButtonElement | null)?.click();
+    });
+    await expect.poll(() => state.approveCalls.length).toBe(2);
+    expect(state.approveCalls[1]).toMatchObject({ conversationId: 'conv-1', messageId: 'msg-d-conv-1' });
+    expect(state.unexpected).toEqual([]);
+});
+
+test('keyboard-only draft review: Dismiss → New draft → reply box → Send are tabbed in order', async ({ page }) => {
     await setupRoutes(page, {
         messagesFor: (id) => [customerMessage(id), heldDraft(id)],
     });
     await loginAndGo(page);
     await page.getByRole('button', { name: /Alice/ }).first().click();
-    const sendThis = page.getByRole('button', { name: 'Send this', exact: true });
-    const editSend = page.getByRole('button', { name: 'Edit & send', exact: true });
-    const dismiss = page.getByRole('button', { name: 'Dismiss', exact: true });
-    await expect(sendThis).toBeEnabled();
-    await expect(editSend).toBeEnabled();
+    const bar = page.getByTestId('ai-draft-bar');
+    const dismiss = bar.getByRole('button', { name: 'Dismiss', exact: true });
+    const newDraft = bar.getByRole('button', { name: 'New draft', exact: true });
+    const input = page.getByTestId('message-input');
+    const send = page.getByTestId('inbox-send');
+    await expect(input).toHaveValue('Here is the requested answer.');
     await expect(dismiss).toBeEnabled();
+    await expect(newDraft).toBeEnabled();
+    await expect(send).toBeEnabled();
 
-    // Start inside the draft card, then walk the group with Tab only.
-    await sendThis.focus();
+    await dismiss.focus();
     await page.keyboard.press('Tab');
-    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Edit & send');
+    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('regenerate-draft-button');
     await page.keyboard.press('Tab');
-    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Dismiss');
+    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('message-input');
+    await page.keyboard.press('Tab');
+    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('inbox-send');
     // And keyboard focus paints a real ring (no color-only indication).
     await expect.poll(async () => page.evaluate(() => {
         const style = getComputedStyle(document.activeElement as Element);
@@ -499,7 +577,7 @@ test('keyboard-only draft review: Send this → Edit & send → Dismiss are tabb
     })).toBe(true);
 });
 
-// ── M06 R7: draft product-card preview (1–3 cards, hide-on-edit, BN 390px) ────
+// ── M06 R7: held draft is reviewed only in the reply box (BN 390px) ──────────
 const m06Cards = [
     { product_id: 'p-m06-1', title: 'Classic Blue Denim Jeans', subtitle: 'Blue / 32 — ৳1,290' },
     { product_id: 'p-m06-2', title: 'EM M06 Plain Tee', subtitle: 'White — ৳450' },
@@ -513,29 +591,28 @@ const heldDraftWithCards = (conversationId: string) => {
     };
 };
 
-test('M06: draft preview shows product cards and hides them while editing', async ({ page }) => {
+test('M06: draft with product cards lives only in the reply box (no separate preview card)', async ({ page }) => {
     const state = await setupRoutes(page, {
         messagesFor: (id) => [customerMessage(id), heldDraftWithCards(id)],
     });
     await loginAndGo(page);
     await page.getByRole('button', { name: /Alice/ }).first().click();
-    const preview = page.getByTestId('draft-product-card');
-    await expect(preview).toBeVisible();
-    await expect(preview.getByText('Classic Blue Denim Jeans')).toBeVisible();
-    await expect(preview.getByText('EM M06 Plain Tee')).toBeVisible();
-    await page.getByRole('button', { name: 'Edit & send', exact: true }).click();
-    await expect(preview).toHaveCount(0);
+    await expect(page.getByTestId('ai-draft-bar')).toBeVisible();
+    await expect(page.getByTestId('message-input')).toHaveValue('Here is the requested answer.');
+    await expect(page.getByTestId('draft-product-card')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send this', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Edit & send', exact: true })).toHaveCount(0);
     expect(state.unexpected).toEqual([]);
 });
 
-test('M06 BN 390×844: draft card preview renders without horizontal overflow', async ({ page }) => {
+test('M06 BN 390×844: draft in reply box renders without horizontal overflow', async ({ page }) => {
     const state = await setupRoutes(page, {
         messagesFor: (id) => [customerMessage(id), heldDraftWithCards(id)],
     });
     // Sign in with the default EN chrome first: loginAndGo matches English
     // label/role selectors, and the signin form renders Bangla labels under
     // lang=bn. The BN locale + 390px viewport are applied to the inbox surface
-    // actually under test (draft-card overflow), not to the login funnel.
+    // actually under test (draft reply box overflow), not to the login funnel.
     await loginAndGo(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => {
@@ -543,7 +620,8 @@ test('M06 BN 390×844: draft card preview renders without horizontal overflow', 
     });
     await page.goto('/inbox');
     await page.getByRole('button', { name: /Alice/ }).first().click();
-    await expect(page.getByTestId('draft-product-card')).toBeVisible();
+    await expect(page.getByTestId('ai-draft-bar')).toContainText('এআই খসড়া — পাঠানোর আগে দেখুন');
+    await expect(page.getByTestId('message-input')).toHaveValue('Here is the requested answer.');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     expect(state.unexpected).toEqual([]);

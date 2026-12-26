@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, ChangeEvent } from "react";
 import {
   Send, Loader2, X, Paperclip, Zap, AlertTriangle, Search, Pencil,
-  Trash2, Plus, Save, FileText, Image as ImageIcon, Package, Bot, Clock, Phone,
+  Trash2, Plus, Save, FileText, Image as ImageIcon, Package, Bot, Clock, Phone, RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
@@ -29,6 +29,14 @@ const FOCUS_RING =
 
 const MAX_MESSAGE_HEIGHT = 132;
 
+export interface AiDraftReview {
+  messageId: string;
+  originalText: string;
+  lowConfidence?: boolean;
+  /** Server copy explaining why this draft cannot be sent (policy/provider block). */
+  blockedMessage?: string | null;
+}
+
 interface InboxComposerProps {
   selectedConversation: Conversation;
   is24hExpired: boolean;
@@ -47,6 +55,11 @@ interface InboxComposerProps {
   /** Composer "AI draft" tool: request a draft (inserted into the textarea, never sent). */
   onRequestAiDraft?: () => void | Promise<void>;
   regeneratingDraft?: boolean;
+  /** Held AI draft loaded into the reply box (edited via the textarea, sent via approve API). */
+  aiDraftReview?: AiDraftReview | null;
+  onApproveAiDraft?: (editedText?: string) => Promise<void>;
+  onDismissAiDraft?: () => void;
+  onNewAiDraft?: () => void;
   /** Hours remaining in the 24h window (Meta channels, open window). */
   hoursLeft?: number;
   /** Single-source live 24h window from the customer's latest inbound message. */
@@ -101,6 +114,10 @@ export function InboxComposer({
   onDraftChange,
   onRequestAiDraft,
   regeneratingDraft = false,
+  aiDraftReview = null,
+  onApproveAiDraft,
+  onDismissAiDraft,
+  onNewAiDraft,
   hoursLeft,
   replyWindow,
   onMessageSent,
@@ -354,9 +371,42 @@ export function InboxComposer({
   };
 
   const handleSendMessage = async () => {
+    // Single-place send: the synchronous ref blocks a double click and
+    // Enter+click before React re-renders the disabled button.
+    if (isSendingRef.current) return;
     const trimmed = editingMessage.trim();
+    if (aiDraftReview) {
+      if (!trimmed || aiDraftReview.blockedMessage) return;
+      if (customerOptedOut) {
+        toast.error(t("inbox.errors.optedOutDisabled"));
+        return;
+      }
+      if (is24hExpired) {
+        toast.error(t("inbox.errors.outsideWindowDisabled"));
+        return;
+      }
+      isSendingRef.current = true;
+      try {
+        setIsSending(true);
+        setSendError(null);
+        setSendPhase("sending");
+        // Unedited → approve endpoint; edited → edit-and-send on the same
+        // approve endpoint. Either way the approval record is kept.
+        const editedText = trimmed !== aiDraftReview.originalText.trim() ? trimmed : undefined;
+        await onApproveAiDraft?.(editedText);
+        setEditingMessage("");
+      } catch (err: unknown) {
+        const fallback = t("inbox.errors.sendSuggestionFailed");
+        setSendError(getErrorMessage(err, fallback) || fallback);
+      } finally {
+        isSendingRef.current = false;
+        setIsSending(false);
+        setSendPhase("idle");
+      }
+      return;
+    }
     const hasAttachment = !!selectedAttachment;
-    if (!selectedConversation || (!trimmed && !hasAttachment) || isSendingRef.current) return;
+    if (!selectedConversation || (!trimmed && !hasAttachment)) return;
     isSendingRef.current = true;
     if (customerOptedOut) {
       toast.error(t("inbox.errors.optedOutDisabled"));
@@ -524,7 +574,11 @@ export function InboxComposer({
     : sendPhase === "sending"
       ? t("inbox.sending")
       : t("inbox.send");
-  const sendDisabled = isSending || (!editingMessage.trim() && !selectedAttachment) || outboundBlocked;
+  const sendDisabled = isSending
+    || outboundBlocked
+    || (aiDraftReview
+      ? !editingMessage.trim() || Boolean(aiDraftReview.blockedMessage)
+      : !editingMessage.trim() && !selectedAttachment);
   const phone = selectedConversation.customer?.phone?.trim();
   const callHref = phone ? `tel:${phone.replace(/[^\d+]/g, "")}` : null;
 
@@ -918,6 +972,65 @@ export function InboxComposer({
                 )}
               </div>
             </div>
+          )}
+
+          {aiDraftReview && (
+            <>
+              <div
+                data-testid="ai-draft-bar"
+                className="mb-1.5 flex min-w-0 flex-nowrap items-center gap-x-1.5"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-semibold leading-4 text-em-violet-700 sm:text-xs">
+                  <Bot className="hidden h-3.5 w-3.5 flex-none sm:block" aria-hidden="true" />
+                  <span data-testid="ai-draft-bar-label" className="min-w-0 truncate">
+                    {t("inbox.composer.aiDraftBar.label")}
+                  </span>
+                </div>
+                <div className="flex flex-none items-center gap-0.5 sm:gap-1">
+                  <button
+                    type="button"
+                    data-testid="ai-draft-dismiss"
+                    onClick={() => onDismissAiDraft?.()}
+                    disabled={isSending}
+                    className={cn(
+                      "inline-flex min-h-8 items-center whitespace-nowrap rounded-md px-1 text-[11px] font-semibold leading-4 text-em-text-secondary hover:bg-em-bg-muted hover:text-em-text-primary disabled:opacity-50 sm:px-1.5 sm:text-xs",
+                      FOCUS_RING,
+                    )}
+                  >
+                    {t("inbox.ignore")}
+                  </button>
+                  {onNewAiDraft && (
+                    <button
+                      type="button"
+                      data-testid="regenerate-draft-button"
+                      onClick={() => onNewAiDraft()}
+                      disabled={isSending || regeneratingDraft}
+                      className={cn(
+                        "inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded-md px-1 text-[11px] font-semibold leading-4 text-em-violet-700 hover:bg-em-violet-50 disabled:opacity-50 sm:px-1.5 sm:text-xs",
+                        FOCUS_RING,
+                      )}
+                    >
+                      <RefreshCw className={cn("hidden h-3 w-3 flex-none sm:block", regeneratingDraft && "animate-spin")} aria-hidden="true" />
+                      {t("inbox.composer.aiDraftBar.newDraft")}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {aiDraftReview.lowConfidence && !aiDraftReview.blockedMessage && (
+                <p className="mb-1.5 flex items-center gap-1 text-xs text-em-sunlight-700">
+                  <AlertTriangle className="h-3 w-3 flex-none" aria-hidden="true" />
+                  {t("inbox.lowConfidence")}
+                </p>
+              )}
+              {aiDraftReview.blockedMessage && (
+                <p
+                  data-testid="ai-draft-blocked"
+                  className="mb-1.5 rounded-lg border border-em-danger-700/20 bg-em-danger-100 px-3 py-1.5 text-xs text-em-danger-700"
+                >
+                  {aiDraftReview.blockedMessage}
+                </p>
+              )}
+            </>
           )}
 
           <div className="flex items-end gap-2">

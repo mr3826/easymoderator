@@ -270,14 +270,16 @@ async function driveInboxFlows() {
   const input = screen.getByTestId("message-input");
   fireEvent.change(input, { target: { value: `Thanks ${PII.customerName}, checking order 5544.` } });
 
-  const sendThis = screen.queryByRole("button", { name: "Send this" });
-  if (sendThis) {
-    // DRAFT_READY approval goes through the canonical approve endpoint
-    // (InboxThreadDetail.handleUseAiSuggestion → apiClient.approveAiDraft).
+  const draftBar = screen.queryByTestId("ai-draft-bar");
+  if (draftBar) {
+    // DRAFT_READY approval goes through the reply-box Send → canonical approve
+    // endpoint (InboxThreadDetail.handleApproveAiDraft → apiClient.approveAiDraft).
     vi.mocked(apiClient.approveAiDraft).mockResolvedValue({
       id: "msg-sent", delivery_state: "SENT", conversation_id: "conv-1",
     } as never);
-    fireEvent.click(sendThis);
+    const send = screen.getByTestId("inbox-send");
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
     await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalled());
   }
 

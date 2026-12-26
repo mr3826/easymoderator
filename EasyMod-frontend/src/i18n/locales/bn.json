@@ -2042,6 +2042,10 @@
       "editTemplateAria": "{{name}} সম্পাদনা করুন",
       "deleteTemplateAria": "{{name}} মুছুন",
       "aiDraft": "এআই খসড়া",
+      "aiDraftBar": {
+        "label": "এআই খসড়া — পাঠানোর আগে দেখুন",
+        "newDraft": "নতুন খসড়া"
+      },
       "buyLink": "কেনার লিংক",
       "file": "ফাইল",
       "productCard": "প্রোডাক্ট কার্ড",
@@ -2124,6 +2128,7 @@
       "phoneMatchAmbiguous": "একই ফোন নম্বর একাধিক ক্রেতার সাথে মিলেছে — ফোন-ম্যাচ অর্ডার যাচাইকৃত নয়।",
       "opportunityHistory": "বিক্রয় সুযোগের ইতিহাস",
       "currentOrder": "চলমান অর্ডার",
+      "lastOrder": "সর্বশেষ অর্ডার",
       "quickActions": "দ্রুত অ্যাকশন",
       "assignment": "দায়িত্ব",
       "lastActive": "শেষ সক্রিয়",
@@ -4282,7 +4287,8 @@
       "delivered": "ডেলিভারি সম্পন্ন",
       "draft": "খসড়া",
       "pending": "অপেক্ষমাণ",
-      "processing": "প্রক্রিয়াধীন"
+      "processing": "প্রক্রিয়াধীন",
+      "returned": "ফেরত দেওয়া হয়েছে"
     },
     "statusAll": "সব",
     "statusCancelled": "বাতিল",

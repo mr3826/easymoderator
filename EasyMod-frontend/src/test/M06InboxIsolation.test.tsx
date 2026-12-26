@@ -254,7 +254,9 @@ describe('M06 R7 — 409 DRAFT_SUPERSEDED send failure recovery', () => {
     const messagesCallsBefore = (apiClient.getMessages as any).mock.calls.length
     const conversationsCallsBefore = (apiClient.getConversations as any).mock.calls.length
 
-    fireEvent.click(await screen.findByRole('button', { name: /Send this/i }))
+    const sendDraft = await screen.findByTestId('inbox-send')
+    await waitFor(() => expect(sendDraft).toBeEnabled())
+    fireEvent.click(sendDraft)
 
     await waitFor(() => {
       expect((apiClient.getMessages as any).mock.calls.length).toBeGreaterThan(messagesCallsBefore)
@@ -272,7 +274,9 @@ describe('M06 R7 — 409 DRAFT_SUPERSEDED send failure recovery', () => {
     render(<UnifiedInbox />)
     await waitFor(() => expect(screen.getByText('Alice question')).toBeInTheDocument())
 
-    fireEvent.click(await screen.findByRole('button', { name: /Send this/i }))
+    const sendDraft = await screen.findByTestId('inbox-send')
+    await waitFor(() => expect(sendDraft).toBeEnabled())
+    fireEvent.click(sendDraft)
     await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalled())
     // Give any (incorrect) refresh a chance to fire, then assert it did not.
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -290,7 +294,9 @@ describe('M06 R7 — 409 DRAFT_SUPERSEDED send failure recovery', () => {
 
     render(<UnifiedInbox />)
     await waitFor(() => expect(screen.getByText('Alice question')).toBeInTheDocument())
-    fireEvent.click(await screen.findByRole('button', { name: /Send this/i }))
+    const sendDraft = await screen.findByTestId('inbox-send')
+    await waitFor(() => expect(sendDraft).toBeEnabled())
+    fireEvent.click(sendDraft)
 
     await waitFor(() => {
       const convACalls = (apiClient.getMessages as any).mock.calls.filter((c: unknown[]) => c[0] === 'conv-a')
@@ -334,7 +340,9 @@ describe('M06 R7 — pending-action thread interleavings (review #9)', () => {
 
     render(<UnifiedInbox />)
     await waitFor(() => expect(screen.getByText('Alice question')).toBeInTheDocument())
-    fireEvent.click(await screen.findByRole('button', { name: /Send this/i }))
+    const sendDraft = await screen.findByTestId('inbox-send')
+    await waitFor(() => expect(sendDraft).toBeEnabled())
+    fireEvent.click(sendDraft)
     await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalled())
 
     fireEvent.click(screen.getAllByText('Bob')[0])
