@@ -374,7 +374,16 @@ test('axe: no critical or serious violations inside .em-inbox', async ({ page })
     expect(bad).toEqual([]);
 });
 
-test('partial queue is labeled, never fabricated', async ({ page }) => {
+test('action queue flag off (default): no /api/inbox/actions request, so no 409 console error', async ({ page }) => {
+    // The queue fixture would render a partial queue if the panel called the
+    // API. With the client flag off (default for this release) the panel is not
+    // mounted and the endpoint is never requested — that 409 used to log a
+    // failed resource on every inbox load. (Partial-queue labelling stays
+    // covered by ActionQueuePanel.test / ActionQueuePartial tests.)
+    const actionsRequests: string[] = [];
+    page.on('request', (request) => {
+        if (request.url().includes('/api/inbox/actions')) actionsRequests.push(request.url());
+    });
     const state = await setupRoutes(page, {
         queuePartial: true,
         queueItems: [{
@@ -392,8 +401,11 @@ test('partial queue is labeled, never fabricated', async ({ page }) => {
         }],
     });
     await loginAndGo(page);
-    await expect(page.getByTestId('action-queue-partial')).toBeVisible();
-    await expect(page.getByTestId('action-item')).toHaveCount(1);
+    await expect(page.getByTestId('inbox-row').first()).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(actionsRequests).toEqual([]);
+    await expect(page.getByTestId('action-queue')).toHaveCount(0);
+    await expect(page.getByTestId('action-queue-partial')).toHaveCount(0);
     expect(state.unexpected).toEqual([]);
 });
 

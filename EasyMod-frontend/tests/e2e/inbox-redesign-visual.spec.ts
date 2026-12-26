@@ -822,8 +822,10 @@ test.describe('Inbox redesign layout', () => {
         await page.reload();
         await expect(page.getByTestId('inbox-row').first()).toBeVisible();
 
-        const allTabText = await page.getByTestId('inbox-tab-all').innerText();
-        expect(allTabText).toMatch(/[০-৯]/);
+        // "All" carries no count; the Needs reply tab shows the server count in Bangla digits.
+        expect((await page.getByTestId('inbox-tab-all').innerText()).trim()).toBe('সব');
+        const needsTabText = await page.getByTestId('inbox-tab-needs_review').innerText();
+        expect(needsTabText).toMatch(/[০-৯]/);
         await assertHealthyConnection(page);
 
         await selectRow(page, /Nusrat Jahan/);
@@ -1143,11 +1145,20 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await assertNoHorizontalOverflow(page);
     });
 
-    test('10. Bulk selection with the action bar (desktop rows)', async ({ page }) => {
+    test('10. Bulk selection is flag-gated: off by default, flag-on proof captured when enabled', async ({ page }) => {
+        const flagOn = process.env.VITE_INBOX_BULK_ACTIONS === 'true';
         await page.setViewportSize({ width: 1440, height: 900 });
         await goBangla(page);
         const rows = page.locator('[data-testid="inbox-row"]');
-        // Checkboxes reveal on row hover / focus.
+        if (!flagOn) {
+            // Default for this release: no row checkboxes, no bulk bar.
+            await expect(page.locator('[data-testid^="inbox-pick-"]')).toHaveCount(0);
+            await expect(page.getByTestId('inbox-bulk-bar')).toHaveCount(0);
+            await expect(page.getByTestId('inbox-bulk-resolve')).toHaveCount(0);
+            await shot(page, 'bn-1440-10-bulk-disabled');
+            return;
+        }
+        // Flag-on proof: checkboxes reveal on hover, action bar lists count + actions.
         await rows.nth(0).hover();
         await page.getByTestId('inbox-pick-conv-open').check();
         await rows.nth(3).hover();
@@ -1163,17 +1174,33 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await expect(bulkBar).toHaveCount(0);
     });
 
-    test('11. ActionQueuePanel + HistoryImportPanel switched on — search stays first, messages ≥ 600px', async ({ page }) => {
+    test('11. Docked ActionQueue + HistoryImport stay one line by default; search first; row + message targets hold', async ({ page }) => {
+        const actionsFlagOn = process.env.VITE_INBOX_ACTIONS_ENABLED === 'true';
+        const actionsRequests: string[] = [];
+        page.on('request', (request) => {
+            if (request.url().includes('/api/inbox/actions')) actionsRequests.push(request.url());
+        });
         await page.setViewportSize({ width: 1440, height: 900 });
         await goBangla(page, { actionsEnabled: true, historyImportEnabled: true });
         await selectRow(page, /Nusrat Jahan/);
         await ensureContext(page, false);
 
-        await expect(page.getByTestId('action-queue')).toBeVisible();
-        await expect(page.getByTestId('action-queue-partial')).toBeVisible();
-        await expect(page.getByTestId('action-item')).toHaveCount(1);
-        await expect(page.getByTestId('history-import-panel')).toBeVisible();
-        await expect(page.getByTestId('history-import-start-mc-1')).toBeVisible();
+        // Both panels dock under the queue rows, collapsed to ONE line by default.
+        const historyPanel = page.getByTestId('history-import-panel');
+        await expect(historyPanel).toBeVisible();
+        await expect(page.getByTestId('history-import-toggle')).toBeVisible();
+        await expect(page.getByTestId('history-import-start-mc-1')).not.toBeVisible();
+        if (actionsFlagOn) {
+            await expect(page.getByTestId('action-queue')).toBeVisible();
+            await expect(page.getByTestId('action-queue-toggle')).toBeVisible();
+            await expect(page.getByTestId('action-queue-partial')).not.toBeVisible();
+            await expect(page.getByTestId('action-item')).not.toBeVisible();
+            expect(actionsRequests.length).toBeGreaterThan(0);
+        } else {
+            // Client flag off: panel not mounted and the 409 endpoint never called.
+            await expect(page.getByTestId('action-queue')).toHaveCount(0);
+            expect(actionsRequests).toHaveLength(0);
+        }
 
         // Search is still the first item in the left column (panels dock under the rows).
         const queueFirstInput = await page.evaluate(() => {
@@ -1181,26 +1208,52 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
             return queue?.firstElementChild?.querySelector('input[type="search"]') !== null;
         });
         expect(queueFirstInput).toBe(true);
-        const panelsInQueue = await page.evaluate(() => {
-            const queue = document.querySelector('.mw-inbox-workbench > section');
-            return Boolean(queue?.querySelector('[data-testid="inbox-aux-panels"] [data-testid="action-queue"]'))
-                && Boolean(queue?.querySelector('[data-testid="inbox-aux-panels"] [data-testid="history-import-panel"]'));
-        });
+        const panelsInQueue = await page.evaluate(() => Boolean(
+            document.querySelector('.mw-inbox-workbench > section [data-testid="inbox-aux-panels"] [data-testid="history-import-panel"]'),
+        ));
         expect(panelsInQueue).toBe(true);
+
+        // Row targets with the docked (collapsed) panels on.
+        const rows1440 = await fullRowsVisible(page);
+        console.log(`[inbox] full rows at 1440x900 with docked panels: ${rows1440}`);
+        expect(rows1440).toBeGreaterThanOrEqual(8);
         expect((await box(page, 'inbox-messages')).height).toBeGreaterThanOrEqual(600);
         await assertHealthyConnection(page);
-        await shot(page, 'bn-1440-11-action-queue-history-import-on');
+        await shot(page, actionsFlagOn ? 'bn-1440-11-action-queue-history-import-on' : 'bn-1440-11-history-import-on');
+
+        // Expand to prove content; then collapse again for the 1366 row measurement.
+        await page.getByTestId('history-import-toggle').click();
+        await expect(page.getByTestId('history-import-start-mc-1')).toBeVisible();
+        if (actionsFlagOn) {
+            await page.getByTestId('action-queue-toggle').click();
+            await expect(page.getByTestId('action-queue-partial')).toBeVisible();
+            await expect(page.getByTestId('action-item')).toHaveCount(1);
+        }
+        await page.waitForTimeout(200);
+        await shot(page, actionsFlagOn ? 'bn-1440-11-panels-expanded' : 'bn-1440-11-history-expanded');
+        await page.getByTestId('history-import-toggle').click();
+        if (actionsFlagOn) await page.getByTestId('action-queue-toggle').click();
+        await page.waitForTimeout(200);
+
+        await page.setViewportSize({ width: 1366, height: 768 });
+        await page.waitForTimeout(300);
+        await expect(page.getByTestId('history-import-panel')).toBeVisible();
+        const rows1366 = await fullRowsVisible(page);
+        console.log(`[inbox] full rows at 1366x768 with docked panels: ${rows1366}`);
+        expect(rows1366).toBeGreaterThanOrEqual(6);
+        expect((await box(page, 'inbox-messages')).height).toBeGreaterThanOrEqual(480);
+        await shot(page, actionsFlagOn ? 'bn-1366-11-action-queue-history-import-on' : 'bn-1366-11-history-import-on');
 
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto('/inbox');
         await expect(page.getByTestId('history-import-panel')).toBeVisible();
-        await expect(page.getByTestId('action-queue')).toBeVisible();
+        if (actionsFlagOn) await expect(page.getByTestId('action-queue')).toBeVisible();
         const queueFirstInput390 = await page.evaluate(() => {
             const queue = document.querySelector('.mw-inbox-workbench > section');
             return queue?.firstElementChild?.querySelector('input[type="search"]') !== null;
         });
         expect(queueFirstInput390).toBe(true);
-        await shot(page, 'bn-390-11-action-queue-history-import-on');
+        await shot(page, actionsFlagOn ? 'bn-390-11-action-queue-history-import-on' : 'bn-390-11-history-import-on');
         await selectRow(page, /Nusrat Jahan/);
         await expect(page.getByTestId('inbox-messages')).toBeVisible();
         expect((await box(page, 'inbox-messages')).height).toBeGreaterThanOrEqual(430);

@@ -2,11 +2,12 @@
  * Follow-up contracts for counts (global, matching the nav badge source) and
  * bulk resolve/archive (partial reporting + per-conversation undo).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import UnifiedInbox from "@/app/components/UnifiedInbox";
 import { apiClient } from "@/api";
+import { getInboxActions } from "@/api/domains/inbox";
 import { useInboxSSE } from "@/app/lib/useInboxSSE";
 import { toast } from "sonner";
 
@@ -127,8 +128,8 @@ beforeEach(() => {
   } as never);
 });
 
-describe("Inbox counts cover all conversations and match the nav badge source", () => {
-  it("All uses the server total and Needs reply uses GET /api/conversation/needs-reply-count", async () => {
+describe("Inbox counts — Needs reply matches the nav badge source; All shows no number", () => {
+  it("All has no count (server total includes archived) and Needs reply uses GET /api/conversation/needs-reply-count", async () => {
     vi.mocked(apiClient.getConversations).mockResolvedValue(
       listResult([conv("conv-1", { needs_merchant_reply: true })], 57) as never,
     );
@@ -142,14 +143,19 @@ describe("Inbox counts cover all conversations and match the nav badge source", 
 
     render(<MemoryRouter><UnifiedInbox /></MemoryRouter>);
 
-    await waitFor(() => expect(screen.getByTestId("inbox-tab-all")).toHaveTextContent("57"));
+    // "সব" / "All" never carries a number unless it matches the list; the
+    // server total (57) includes archived rows the list hides → no count.
+    await waitFor(() => expect(screen.getByTestId("inbox-row")).toBeInTheDocument());
+    expect(screen.getByTestId("inbox-tab-all").textContent).toBe("All");
+    expect(screen.getByTestId("inbox-tab-all").querySelector("b")).toBeNull();
+    expect(screen.getByTestId("inbox-tab-all").textContent).not.toContain("57");
     // Page has 1 needs-reply row; the server reading (7) wins so the tab
     // matches the side-nav badge.
     await waitFor(() => expect(screen.getByTestId("inbox-tab-needs_review")).toHaveTextContent("7"));
     expect(apiClient.getNeedsReplyCount).toHaveBeenCalled();
   });
 
-  it("shows a lower bound (N+) when the server scan is capped", async () => {
+  it("shows a lower bound (N+) when the server scan is capped, and still no All count", async () => {
     vi.mocked(apiClient.getConversations).mockResolvedValue(listResult([conv("conv-1")], 20) as never);
     vi.mocked(apiClient.getNeedsReplyCount).mockResolvedValue({
       count: 120,
@@ -162,11 +168,65 @@ describe("Inbox counts cover all conversations and match the nav badge source", 
     render(<MemoryRouter><UnifiedInbox /></MemoryRouter>);
 
     await waitFor(() => expect(screen.getByTestId("inbox-tab-needs_review")).toHaveTextContent("99+"));
-    expect(screen.getByTestId("inbox-tab-all")).toHaveTextContent("20");
+    expect(screen.getByTestId("inbox-tab-all").textContent).toBe("All");
+    expect(screen.getByTestId("inbox-tab-all").querySelector("b")).toBeNull();
+  });
+});
+
+describe("Bulk actions flag — OFF by default for this release", () => {
+  it("renders no row checkboxes and no bulk bar when the flag is unset", async () => {
+    vi.stubEnv("VITE_INBOX_BULK_ACTIONS", "");
+    vi.mocked(apiClient.getConversations).mockResolvedValue(
+      listResult([conv("conv-1"), conv("conv-2")], 2) as never,
+    );
+
+    render(<MemoryRouter><UnifiedInbox /></MemoryRouter>);
+    await screen.findAllByTestId("inbox-row");
+
+    expect(screen.queryByTestId("inbox-pick-conv-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inbox-pick-conv-2")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inbox-bulk-bar")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inbox-bulk-resolve")).not.toBeInTheDocument();
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("Action queue flag — no /api/inbox/actions call while off", () => {
+  it("does not mount the panel or call getInboxActions when the flag is unset", async () => {
+    vi.stubEnv("VITE_INBOX_ACTIONS_ENABLED", "");
+    vi.mocked(getInboxActions).mockClear();
+    vi.mocked(apiClient.getConversations).mockResolvedValue(listResult([conv("conv-1")], 1) as never);
+
+    render(<MemoryRouter><UnifiedInbox /></MemoryRouter>);
+    await screen.findAllByTestId("inbox-row");
+    await waitFor(() => expect(apiClient.getConversations).toHaveBeenCalled());
+
+    expect(getInboxActions).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("action-queue")).not.toBeInTheDocument();
+    vi.unstubAllEnvs();
+  });
+
+  it("calls getInboxActions only when the flag is explicitly 'true'", async () => {
+    vi.stubEnv("VITE_INBOX_ACTIONS_ENABLED", "true");
+    vi.mocked(getInboxActions).mockClear();
+    vi.mocked(apiClient.getConversations).mockResolvedValue(listResult([conv("conv-1")], 1) as never);
+
+    render(<MemoryRouter><UnifiedInbox /></MemoryRouter>);
+    await screen.findAllByTestId("inbox-row");
+
+    await waitFor(() => expect(getInboxActions).toHaveBeenCalled());
+    vi.unstubAllEnvs();
   });
 });
 
 describe("Bulk resolve — partial reporting and per-conversation undo", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_INBOX_BULK_ACTIONS", "true");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("reports skipped conversations and undo restores each previous status and takeover", async () => {
     const rows = [
       conv("conv-1", { hitl: true, needs_merchant_reply: true, needs_merchant_reply_reason: "HITL_REQUIRED" }),

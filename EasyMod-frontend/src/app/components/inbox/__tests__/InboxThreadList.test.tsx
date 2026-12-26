@@ -120,9 +120,28 @@ describe("InboxThreadList rows", () => {
     expect(within(row).getByText("· …8455")).toBeInTheDocument();
   });
 
-  it("uses the global count props for the All / Needs reply tabs", () => {
-    renderList([conversation({ needs_merchant_reply: true })]);
-    // Default page fallbacks: 1 all, 0 server needs count in this direct render.
-    expect(screen.getByTestId("inbox-tab-all")).toHaveTextContent("1");
+  it("shows no count on the All tab (server total includes archived rows)", () => {
+    renderList([conversation({ needs_merchant_reply: true }), conversation({ id: "conv-2", needs_merchant_reply: true })]);
+    expect(screen.getByTestId("inbox-tab-all").textContent).toBe("All");
+    expect(screen.getByTestId("inbox-tab-all").querySelector("b")).toBeNull();
+    // Needs reply keeps its count pill in the direct render.
+    const needs = screen.getByTestId("inbox-tab-needs_review");
+    expect(needs.textContent).toContain("Needs reply");
+  });
+
+  it("rows with no lastMessage show 'Open to see messages' — never blank or the name again", () => {
+    renderList([conversation({ lastMessage: "", needs_merchant_reply: false })]);
+    const row = screen.getByTestId("inbox-row");
+    expect(within(row).getByText("Open to see messages")).toBeInTheDocument();
+    expect(within(row).getAllByText("Farzana Rahman")).toHaveLength(1);
+    // The page name / status area stays on line 3; line 2 is the helper copy.
+    expect(row.textContent).not.toContain("হিজাব সেটের দাম কত?");
+  });
+
+  it("Bangla no-preview copy is 'মেসেজ দেখতে খুলুন'", async () => {
+    await i18n.changeLanguage("bn");
+    renderList([conversation({ lastMessage: "", needs_merchant_reply: false })]);
+    expect(within(screen.getByTestId("inbox-row")).getByText("মেসেজ দেখতে খুলুন")).toBeInTheDocument();
+    await i18n.changeLanguage("en");
   });
 });
