@@ -853,6 +853,50 @@ async function goBangla(page: Page, options: FixtureOptions = {}) {
     await assertHealthyConnection(page);
 }
 
+test.describe('Inbox redesign — console health', () => {
+    test('no console errors/warnings or page errors on the inbox (production-like flags, healthy SSE)', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await setupRoutes(page);
+        await loginAndGo(page);
+
+        const problems: string[] = [];
+        let actionQueueFlagDisabled409 = false;
+        page.on('response', (response) => {
+            if (response.url().includes('/api/inbox/actions') && response.status() === 409) {
+                actionQueueFlagDisabled409 = true;
+            }
+        });
+        page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
+        page.on('console', (msg) => {
+            const type = msg.type();
+            if (type !== 'error' && type !== 'warning') return;
+            const text = msg.text();
+            // App-shell noise unrelated to the inbox redesign (pre-existing).
+            if (text.includes('React Router Future Flag Warning') || text.includes('HydrateFallback')) return;
+            // Known pre-existing console error: GET /api/inbox/actions answers 409
+            // FEATURE_DISABLED when the Action Queue flag is off; the browser logs
+            // every non-2xx resource. The frontend maps it to `featureDisabled`.
+            // Reported as an open backend/gating item — not filtered unless the
+            // 409 actually came from that call.
+            if (actionQueueFlagDisabled409 && text.includes('status of 409')) return;
+            problems.push(`${type}: ${text}`);
+        });
+
+        await page.reload();
+        await expect(page.getByTestId('inbox-row').first()).toBeVisible();
+        await selectRow(page, /Nusrat Jahan/);
+        await openContextFromHeader(page);
+        await selectRow(page, /Farhana Yasmin/);
+        await page.getByTestId('request-ai-draft-button').click();
+        await page.getByTestId('inbox-evidence-rail').locator('summary').click();
+        await selectRow(page, /Ariful Islam/);
+        await selectRow(page, /Tanvir Hasan/);
+        await page.waitForTimeout(500);
+
+        expect(problems).toEqual([]);
+    });
+});
+
 test.describe('Inbox redesign — Bangla state proofs', () => {
     test('1. Resolve + Take over in the header with the context column open', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
