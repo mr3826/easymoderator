@@ -203,6 +203,7 @@ export const apiClient = {
 
   // Conversation methods
   getConversations: conversationDomain.getConversations,
+  getNeedsReplyCount: conversationDomain.getNeedsReplyCount,
   getConversation: conversationDomain.getConversation,
   getMessages: conversationDomain.getMessages,
   createMessage: conversationDomain.createMessage,
@@ -211,6 +212,7 @@ export const apiClient = {
   dismissAiDraft: conversationDomain.dismissAiDraft,
   markConversationRead: conversationDomain.markConversationRead,
   updateConversation: conversationDomain.updateConversation,
+  bulkUpdateConversationStatus: conversationDomain.bulkUpdateConversationStatus,
   transcribeVoice: conversationDomain.transcribeVoice,
   getResponseTemplates: conversationDomain.getResponseTemplates,
   createTemplate: conversationDomain.createTemplate,

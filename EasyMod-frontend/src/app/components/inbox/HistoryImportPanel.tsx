@@ -41,7 +41,10 @@ function reconnectErrorCode(code: string | undefined, kind: string | null | unde
  * other connected Pages get reconnect guidance because the ordinary consent
  * does not grant pages_read_engagement.
  */
-export function HistoryImportPanel() {
+export function HistoryImportPanel({ compact = false }: { compact?: boolean } = {}) {
+  const panelClass = compact
+    ? "shrink-0 border-b border-em-border bg-em-bg-surface p-3"
+    : "mx-4 mb-3 shrink-0 rounded-xl border border-em-border bg-em-bg-surface p-4 md:mx-6";
   const { t } = useTranslation();
   const [shopScope, setShopScope] = useState(() => authService.getCurrentShopId() ?? "");
   const [capabilities, setCapabilities] = useState<MetaCapabilities | null>(null);
@@ -194,7 +197,7 @@ export function HistoryImportPanel() {
       <section
         data-testid="history-import-panel"
         aria-labelledby="history-import-title"
-        className="mx-4 mb-3 shrink-0 rounded-xl border border-em-border bg-em-bg-surface p-4 md:mx-6"
+        className={panelClass}
       >
         <div className="flex items-center gap-2 text-sm text-em-text-secondary" role="status">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -209,7 +212,7 @@ export function HistoryImportPanel() {
     <section
       data-testid="history-import-panel"
       aria-labelledby="history-import-title"
-      className="mx-4 mb-3 shrink-0 rounded-xl border border-em-border bg-em-bg-surface p-4 md:mx-6"
+      className={panelClass}
     >
       <div className="flex items-start gap-3">
         <div className="mt-0.5 rounded-lg bg-em-bg-muted p-2 text-em-text-secondary" aria-hidden="true">
@@ -246,7 +249,7 @@ export function HistoryImportPanel() {
               data-testid={`history-import-channel-${channel.id}`}
               className="rounded-lg border border-em-border bg-em-bg-muted p-3"
             >
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className={compact ? "flex flex-col gap-2" : "flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"}>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-em-text-primary">{channel.displayName}</p>
                   <p className="text-[11px] text-em-text-secondary">{t("inbox.historyImport.partialNote")}</p>

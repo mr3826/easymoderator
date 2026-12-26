@@ -495,3 +495,61 @@
   outline: 2px solid var(--em-focus-dark) !important;
   outline-offset: 2px !important;
 }
+
+/* ===== Inbox workspace =====
+   Container queries scoped to the thread column (never the viewport):
+   - under 720px the last three composer tools become icon-only with tooltips
+     (AI draft + quick replies keep their labels);
+   - under 460px every composer tool label collapses to a 44px icon button;
+   - the Resolve label only collapses under 360px so it stays readable at
+     390px (when collapsed the button keeps its aria-label/title and opens a
+     confirmation dialog — never an irreversible one-tap action). */
+.em-inbox .inbox-thread-col {
+  container-type: inline-size;
+  container-name: thread;
+}
+@container thread (max-width: 720px) {
+  .em-inbox .inbox-hide-tight {
+    display: none !important;
+  }
+  .em-inbox .inbox-tool-optional .inbox-tool-label {
+    display: none;
+  }
+  .em-inbox .inbox-tool-optional.inbox-tool-btn {
+    width: 36px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+@container thread (max-width: 460px) {
+  .em-inbox .inbox-tool-label {
+    display: none;
+  }
+  .em-inbox .inbox-tool-btn {
+    width: 44px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+@container thread (max-width: 360px) {
+  .em-inbox .inbox-thread-action-label {
+    display: none;
+  }
+  .em-inbox .inbox-thread-action {
+    width: 44px;
+    padding-inline: 0;
+  }
+}
+.em-inbox .mw-inbox-workbench.ctx-open .scrim {
+  display: block;
+}
+
+@media (pointer: coarse) {
+  .em-inbox .inbox-tool-btn,
+  .em-inbox .inbox-tool-optional.inbox-tool-btn {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+}

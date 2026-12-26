@@ -1,36 +1,41 @@
 /**
- * InboxThreadList — Left pane: conversation list with search + filter tabs.
- * Extracted from UnifiedInbox.tsx (D2 split). Restyled to the guardrails
- * --em-* scope; row structure (h3 name, role=button, aria-pressed) and the
- * lg:w-80/lg:flex pane classes are pinned by tests and stay verbatim.
+ * InboxThreadList — Queue column of the 3-column inbox workspace.
+ * Starts directly with the search box; rows are 76px, 3 lines:
+ * name + relative time / last message / status + page order + owner.
  */
-import { useState } from "react";
-import { motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 import {
   Search,
-  UserCheck,
-  CheckCircle2,
-  Loader2,
-  MessageCircle,
   Sparkles,
   ChevronLeft,
   ChevronRight,
-  Facebook,
-  Send,
-  Smartphone,
-  Globe,
-  type LucideIcon,
+  X,
+  MessageCircle,
+  UserCheck,
 } from "lucide-react";
 import type { Conversation } from "@/api/types/conversation";
-import { Badge } from "@/app/components/ui/badge";
 import { strengthStyles } from "../customers/customerDisplay";
 import { useTranslation } from "react-i18next";
-import { fadeUp } from "@/lib/motion";
+import { cn } from "../ui/utils";
+import {
+  ROW_TONE_CLASS,
+  conversationPageLabel,
+  conversationPreview,
+  conversationRowName,
+  formatInboxNumber,
+  formatInboxRelative,
+  latestMessageAtForRow,
+  rowBadgeModel,
+  type RowTone,
+} from "./inboxUi";
 
-const ANIMATE = import.meta.env.MODE !== "test";
+export {
+  REPLY_REASON_LABEL_KEYS,
+  replyReasonLabel,
+} from "./inboxUi";
 
 interface InboxThreadListProps {
-  conversations: Conversation[];
+  conversations?: Conversation[];
   selectedConversationId: string | null;
   filteredConversations: Conversation[];
   loading: boolean;
@@ -52,82 +57,37 @@ interface InboxThreadListProps {
   onPageChange: (page: number) => void;
   onRetry: () => void;
   onSelectConversation: (conv: Conversation) => void;
+  pickedIds?: string[];
+  onTogglePick?: (id: string, checked: boolean) => void;
+  onBulkResolve?: () => void;
+  onBulkArchive?: () => void;
+  onClearPicks?: () => void;
+  bulkBusy?: boolean;
+  outboundPreviewIds?: Record<string, boolean>;
+  leadOpen?: boolean;
+  onLeadChipClick?: (conv: Conversation) => void;
+  /** URL customer filter chip (from the customer profile "Open conversation" link). */
+  customerFilter?: { label: string; onClear: () => void } | null;
+  /** Global conversation total from the server (covers all pages, not the loaded page). */
+  allCount?: number;
+  /** Server needs-reply count is a lower bound (scan cap hit) → show "N+". */
+  needsReviewCountLowerBound?: boolean;
+  /** Flag-gated operational panels (ActionQueue / HistoryImport) docked under the rows. */
+  auxPanels?: React.ReactNode;
 }
 
-/** Channel identity as icon + title, never emoji (guardrails §8/§9). */
-const CHANNEL_ICONS: Record<string, LucideIcon> = {
-  facebook: Facebook,
-  telegram: Send,
-  messenger: Smartphone,
-  web: Globe,
-};
-
-type TFunc = (key: string, opts?: Record<string, unknown>) => string;
-
-const formatDate = (dateString: string, t: TFunc): string => {
-  const date = new Date(dateString);
-  const now = new Date();
-  const diff = now.getTime() - date.getTime();
-  const minutes = Math.floor(diff / 60000);
-  const hours = Math.floor(diff / 3600000);
-  const days = Math.floor(diff / 86400000);
-  if (minutes < 1) return t("inbox.timeJustNow");
-  if (minutes < 60) return t("inbox.timeMinutes", { count: minutes });
-  if (hours < 24) return t("inbox.timeHours", { count: hours });
-  if (days < 7) return t("inbox.timeDays", { count: days });
-  return date.toLocaleDateString();
-};
-
-const displayTitle = (conversation: Conversation, fallback: string): string => {
-  const title = conversation.title?.trim();
-  if (title && !/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(title) && title.toLowerCase() !== "no title") return title;
-  return conversation.customer?.name || fallback;
-};
-
-/**
- * Literal display map for `needs_merchant_reply_reason` (ADR-0013 §9).
- * Server codes are SCREAMING_SNAKE; the display keys are camelCase literals so
- * the translation-coverage test can verify both locales. Never build a `t()`
- * key by interpolation — that is the bug this map replaces.
- */
-export const REPLY_REASON_LABEL_KEYS: Record<string, string> = {
-  HITL_REQUIRED: "inbox.replyReason.hitlRequired",
-  HUMAN_REQUIRED: "inbox.replyReason.humanRequired",
-  CUSTOMER_UNANSWERED: "inbox.replyReason.customerUnanswered",
-  AI_PAUSED: "inbox.replyReason.aiPaused",
-  PROVIDER_SEND_FAILED: "inbox.replyReason.providerSendFailed",
-  LOW_CONFIDENCE: "inbox.replyReason.lowConfidence",
-  SENTIMENT_NEGATIVE: "inbox.replyReason.sentimentNegative",
-  MANUAL_TAKEOVER: "inbox.replyReason.manualTakeover",
-  DRAFT_REVIEW_REQUIRED: "inbox.replyReason.draftReviewRequired",
-  AI_FAILED: "inbox.replyReason.aiFailed",
-  SEND_FAILED: "inbox.replyReason.sendFailed",
-  NO_REPLY_NEEDED: "inbox.replyReason.noReplyNeeded",
-  UNAVAILABLE: "inbox.replyReason.unavailable",
-  hitlRequired: "inbox.replyReason.hitlRequired",
-  humanRequired: "inbox.replyReason.humanRequired",
-  customerUnanswered: "inbox.replyReason.customerUnanswered",
-  aiPaused: "inbox.replyReason.aiPaused",
-  providerSendFailed: "inbox.replyReason.providerSendFailed",
-  lowConfidence: "inbox.replyReason.lowConfidence",
-  sentimentNegative: "inbox.replyReason.sentimentNegative",
-  manualTakeover: "inbox.replyReason.manualTakeover",
-};
-
-export function replyReasonLabel(t: TFunc, reason: string | null | undefined): string {
-  const key = REPLY_REASON_LABEL_KEYS[String(reason ?? "")];
-  return key ? t(key) : t("inbox.replyReason.needsReply");
-}
-
-/** True when the conversation is assigned to a named owner (or has an id). */
-function hasOwner(conversation: Conversation): boolean {
-  return Boolean(conversation.assignee_id || conversation.assignee?.name);
-}
-
-const ROW_FOCUS =
+const FOCUS =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
 
-function CustomerAvatar({ name, profilePic }: { name?: string; profilePic?: string | null }) {
+export function CustomerAvatar({
+  name,
+  profilePic,
+  size = 36,
+}: {
+  name?: string;
+  profilePic?: string | null;
+  size?: number;
+}) {
   const [failed, setFailed] = useState(false);
   if (profilePic && !failed) {
     return (
@@ -137,18 +97,26 @@ function CustomerAvatar({ name, profilePic }: { name?: string; profilePic?: stri
         referrerPolicy="no-referrer"
         loading="lazy"
         onError={() => setFailed(true)}
-        className="w-10 h-10 rounded-full object-cover flex-shrink-0 bg-em-bg-muted"
+        style={{ width: size, height: size }}
+        className="rounded-full object-cover flex-none bg-em-bg-muted"
       />
     );
   }
   return (
-    <div className="w-10 h-10 bg-em-violet-100 text-em-violet-700 rounded-full flex items-center justify-center flex-shrink-0 text-sm font-semibold">
+    <div
+      style={{ width: size, height: size, fontSize: Math.max(12, Math.round(size * 0.4)) }}
+      className="rounded-full bg-em-violet-100 text-em-violet-700 flex items-center justify-center flex-none font-bold"
+      aria-hidden="true"
+    >
       {name?.charAt(0) || "C"}
     </div>
   );
 }
 
+const SKELETON_ROWS = 8;
+
 export function InboxThreadList({
+  conversations = [],
   filteredConversations,
   selectedConversationId,
   loading,
@@ -157,7 +125,6 @@ export function InboxThreadList({
   channelFilter = "",
   availableChannels = [],
   needsReviewCount,
-  closedCount,
   loadError,
   currentPage,
   pageSize,
@@ -170,10 +137,31 @@ export function InboxThreadList({
   onPageChange,
   onRetry,
   onSelectConversation,
+  pickedIds = [],
+  onTogglePick,
+  onBulkResolve,
+  onBulkArchive,
+  onClearPicks,
+  bulkBusy = false,
+  outboundPreviewIds = {},
+  onLeadChipClick,
+  customerFilter = null,
+  allCount: allCountProp,
+  needsReviewCountLowerBound = false,
+  auxPanels,
 }: InboxThreadListProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language || "en";
   const rangeStart = totalConversations === 0 ? 0 : (currentPage - 1) * pageSize + 1;
   const rangeEnd = Math.min(currentPage * pageSize, totalConversations);
+  const allCount = allCountProp ?? conversations.filter((c) => c.status !== "archived").length;
+  const picking = pickedIds.length > 0;
+  // Counts format with Bangla digits in bn; over 99 or a capped server count is
+  // shown as "N+" (never presented as exhaustive).
+  const formatTabCount = (value: number, lowerBound = false) => {
+    const capped = Math.min(Math.max(0, value), 99);
+    return `${formatInboxNumber(capped, lang)}${value > 99 || lowerBound ? "+" : ""}`;
+  };
   const emptyMessageKey = searchQuery && filterTab === "needs_review"
     ? "inbox.empty.searchAndFilter"
     : searchQuery
@@ -184,72 +172,106 @@ export function InboxThreadList({
           ? "inbox.empty.page"
           : "inbox.noConversations";
 
+  const tabs = (
+    [
+      { key: "all", label: t("inbox.tabAll"), count: allCount },
+      { key: "needs_review", label: t("inbox.tabNeedsReview"), count: needsReviewCount },
+      { key: "closed", label: t("inbox.tabClosed") },
+      { key: "archived", label: t("inbox.tabArchived") },
+    ] as const
+  );
+
+  const tabRowRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const active = tabRowRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (!active) return;
+    const row = tabRowRef.current;
+    if (row && active.offsetLeft + active.offsetWidth > row.clientWidth + row.scrollLeft - 26) {
+      row.scrollLeft = active.offsetLeft + active.offsetWidth - row.clientWidth + 40;
+    }
+  }, [filterTab]);
+
   return (
-    <div
-      className={`bg-em-bg-surface border-r border-em-border overflow-y-auto flex flex-col w-full lg:w-80 ${
-        mobilePanelOpen ? "hidden" : "flex"
-      } lg:flex`}
+    <section
+      aria-label={t("inbox.title")}
+      className={cn(
+        "flex min-h-0 min-w-0 flex-col border-r border-em-border bg-em-bg-app w-full min-[900px]:w-[304px] min-[900px]:flex-none",
+        mobilePanelOpen ? "hidden" : "flex",
+        "min-[900px]:flex",
+      )}
     >
-      <div className="p-4 border-b border-em-border space-y-2">
+      <div className="flex-none grid gap-2 border-b border-em-border px-3 pb-2 pt-2.5">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-em-text-disabled" aria-hidden="true" />
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-em-text-secondary"
+            aria-hidden="true"
+          />
           <input
-            type="text"
+            type="search"
             placeholder={t("inbox.searchPlaceholder")}
             aria-label={t("inbox.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            className={`w-full min-h-11 pl-9 pr-4 py-2 border border-em-border-input bg-em-bg-surface rounded-lg text-sm text-em-text-primary placeholder:text-em-text-secondary focus:outline-none ${ROW_FOCUS}`}
+            className={cn(
+              "h-11 min-[900px]:h-[38px] w-full rounded-[10px] border border-em-border-input bg-em-bg-surface pl-9 pr-3 text-sm text-em-text-primary placeholder:text-em-text-secondary focus:border-em-violet-600 focus:outline-none",
+              FOCUS,
+            )}
           />
         </div>
-        <div className="flex gap-1">
-          {(["all", "needs_review", "closed", "archived"] as const).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => onFilterChange(tab)}
-              aria-pressed={filterTab === tab}
-              className={`flex-1 min-h-11 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1 ${ROW_FOCUS} ${
-                filterTab === tab
-                  ? tab === "needs_review"
-                    ? "bg-em-sunlight-100 text-em-sunlight-700"
-                    : tab === "closed" || tab === "archived"
-                    ? "bg-em-midnight-100 text-em-midnight-700"
-                    : "bg-em-violet-100 text-em-violet-700"
-                  : "text-em-text-secondary hover:bg-em-bg-muted"
-              }`}
-            >
-              {tab === "all" && t("inbox.tabAll")}
-              {tab === "needs_review" && (
-                <>
-                  {t("inbox.tabNeedsReview")}
-                  {needsReviewCount > 0 && (
-                    <span className="em-tabular bg-em-sunlight-500 text-em-midnight-900 text-xs rounded-full px-1.5 py-0.5 leading-none">
-                      {needsReviewCount}
-                    </span>
-                  )}
-                </>
-              )}
-              {tab === "closed" && (
-                <>
-                  {t("inbox.tabClosed")}
-                  {closedCount > 0 && (
-                    <span className="em-tabular bg-em-midnight-200 text-em-midnight-900 text-xs rounded-full px-1.5 py-0.5 leading-none">
-                      {closedCount}
-                    </span>
-                  )}
-                </>
-              )}
-              {tab === "archived" && t("inbox.tabArchived")}
-            </button>
-          ))}
+
+        <div
+          ref={tabRowRef}
+          role="group"
+          aria-label={t("inbox.title")}
+          className="flex gap-1.5 overflow-x-auto pr-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(90deg,#000_calc(100%-26px),transparent)]"
+        >
+          {tabs.map((tab) => {
+            const selected = filterTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                data-testid={`inbox-tab-${tab.key}`}
+                onClick={() => onFilterChange(tab.key)}
+                aria-pressed={selected}
+                className={cn(
+                  "flex h-11 min-[900px]:h-[30px] flex-none items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs font-semibold transition-colors",
+                  selected
+                    ? "border-em-violet-600 bg-em-violet-600 text-white"
+                    : "border-em-border bg-em-bg-surface text-em-text-secondary hover:bg-em-violet-50",
+                  FOCUS,
+                )}
+              >
+                {tab.label}
+                {"count" in tab && tab.count !== undefined && (
+                  <b
+                    className={cn(
+                      "em-tabular rounded-full px-1.5 text-xs font-semibold leading-[18px]",
+                      selected
+                        ? "bg-white/25 text-white"
+                        : tab.key === "needs_review"
+                          ? "bg-em-sunlight-500 text-em-midnight-900"
+                          : "bg-em-bg-muted text-em-text-secondary",
+                    )}
+                  >
+                    {formatTabCount(tab.count, tab.key === "needs_review" && needsReviewCountLowerBound)}
+                  </b>
+                )}
+              </button>
+            );
+          })}
         </div>
+
         {availableChannels.length > 1 && onChannelFilterChange && (
           <select
             data-testid="inbox-page-filter"
             aria-label={t("inbox.pageFilterLabel")}
             value={channelFilter}
             onChange={(e) => onChannelFilterChange(e.target.value)}
-            className={`w-full min-h-11 rounded-lg border border-em-border-input bg-em-bg-surface px-3 py-1.5 text-xs font-medium text-em-text-primary ${ROW_FOCUS}`}
+            className={cn(
+              "h-11 min-[900px]:h-7 w-full min-w-0 rounded-lg border border-em-border bg-em-bg-surface px-2 text-xs text-em-text-secondary",
+              FOCUS,
+            )}
           >
             <option value="">{t("inbox.allPages")}</option>
             {availableChannels.map((ch) => (
@@ -259,13 +281,86 @@ export function InboxThreadList({
         )}
       </div>
 
+      {customerFilter && (
+        <div
+          data-testid="inbox-customer-filter"
+          className="flex flex-none items-center gap-2 border-b border-em-border bg-em-bg-muted px-3 py-1.5 text-xs text-em-text-secondary"
+        >
+          <span className="min-w-0 flex-1 truncate">{customerFilter.label}</span>
+          <button
+            type="button"
+            onClick={customerFilter.onClear}
+            className={cn(
+              "min-h-8 flex-none rounded-full px-2 font-semibold text-em-text-primary hover:bg-em-bg-surface",
+              FOCUS,
+            )}
+          >
+            {t("inbox.clearFilter")}
+          </button>
+        </div>
+      )}
+
+      {picking && (
+        <div
+          data-testid="inbox-bulk-bar"
+          className="flex flex-none items-center gap-1.5 bg-em-violet-100 px-3 py-1.5 text-xs font-semibold text-em-violet-900"
+        >
+          <span className="em-tabular mr-auto">
+            {t("inbox.bulk.selected", { count: formatInboxNumber(pickedIds.length, lang) })}
+          </span>
+          <button
+            type="button"
+            data-testid="inbox-bulk-resolve"
+            disabled={bulkBusy || !onBulkResolve}
+            onClick={onBulkResolve}
+            className={cn(
+              "flex h-11 min-[900px]:h-8 items-center rounded-lg border border-em-border-strong bg-em-bg-surface px-2.5 text-xs font-semibold text-em-text-primary hover:border-em-violet-600 disabled:opacity-50",
+              FOCUS,
+            )}
+          >
+            {t("inbox.bulk.resolve")}
+          </button>
+          <button
+            type="button"
+            data-testid="inbox-bulk-archive"
+            disabled={bulkBusy || !onBulkArchive}
+            onClick={onBulkArchive}
+            className={cn(
+              "flex h-11 min-[900px]:h-8 items-center rounded-lg border border-em-border-strong bg-em-bg-surface px-2.5 text-xs font-semibold text-em-text-primary hover:border-em-violet-600 disabled:opacity-50",
+              FOCUS,
+            )}
+          >
+            {t("inbox.bulk.archive")}
+          </button>
+          <button
+            type="button"
+            data-testid="inbox-bulk-clear"
+            disabled={bulkBusy}
+            aria-label={t("inbox.bulk.clear")}
+            onClick={onClearPicks}
+            className={cn(
+              "flex h-11 w-11 min-[900px]:h-8 min-[900px]:w-8 items-center justify-center rounded-lg text-em-text-secondary hover:bg-em-bg-surface",
+              FOCUS,
+            )}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {loadError && (
-        <div role="alert" className="mx-4 mt-3 rounded-lg border border-em-danger-700/20 bg-em-danger-100 p-3 text-sm text-em-danger-700">
+        <div
+          role="alert"
+          className="mx-3 mt-3 rounded-xl border border-em-danger-700/20 bg-em-danger-100 p-3 text-sm text-em-danger-700"
+        >
           <p>{loadError}</p>
           <button
             type="button"
             onClick={onRetry}
-            className={`mt-2 min-h-11 rounded-lg border border-em-border-strong bg-em-bg-surface px-3 font-semibold text-em-text-primary hover:bg-em-bg-muted ${ROW_FOCUS}`}
+            className={cn(
+              "mt-2 min-h-11 rounded-lg border border-em-border-strong bg-em-bg-surface px-3 font-semibold text-em-text-primary hover:bg-em-bg-muted",
+              FOCUS,
+            )}
           >
             {t("inbox.tryAgain")}
           </button>
@@ -273,170 +368,226 @@ export function InboxThreadList({
       )}
 
       {loading ? (
-        <div className="flex-1 flex items-center justify-center">
-          <Loader2 className="w-6 h-6 animate-spin text-em-violet-600" aria-hidden="true" />
+        <div className="flex-1 overflow-hidden px-1.5 pb-3 pt-1.5" aria-busy="true">
+          <span className="sr-only">{t("inbox.context.loading")}</span>
+          {Array.from({ length: SKELETON_ROWS }).map((_, i) => (
+            <div key={i} className="mb-0.5 flex h-[76px] items-start gap-2.5 rounded-[11px] px-2.5 py-[7px]" aria-hidden="true">
+              <div className="h-9 w-9 flex-none animate-pulse rounded-full bg-em-bg-muted" />
+              <div className="min-w-0 flex-1 space-y-2 pt-1">
+                <div className="h-3.5 w-1/2 animate-pulse rounded bg-em-bg-muted" />
+                <div className="h-3 w-4/5 animate-pulse rounded bg-em-bg-muted" />
+                <div className="h-3 w-1/3 animate-pulse rounded bg-em-bg-muted" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : filteredConversations.length === 0 ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-em-text-secondary gap-3 p-6">
-          <MessageCircle className="w-10 h-10 text-em-border-strong" aria-hidden="true" />
-          <p role="status" aria-live="polite" className="text-sm text-center">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-em-text-secondary">
+          <MessageCircle className="h-10 w-10 text-em-border-strong" aria-hidden="true" />
+          <p role="status" aria-live="polite" className="text-sm">
             {t(emptyMessageKey)}
           </p>
           {(searchQuery || filterTab !== "all") && (
-            <p className="text-xs text-center text-em-text-secondary">{t("inbox.empty.currentPageOnly")}</p>
+            <p className="text-xs text-em-text-secondary">{t("inbox.empty.currentPageOnly")}</p>
           )}
         </div>
       ) : (
-        <div className="divide-y divide-em-border flex-1 overflow-y-auto pb-20 md:pb-0">
+        <div
+          data-testid="inbox-rows"
+          className={cn("min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1.5 pb-20 pt-1.5 min-[900px]:pb-3", picking && "picking")}
+        >
           {filteredConversations.map((conversation) => {
-            const isHITL = conversation.hitl === true;
-            const needsReply = conversation.needs_merchant_reply
-              ?? (conversation.hitl === true || conversation.hasAiSuggestion === true);
-            const ChannelIcon = CHANNEL_ICONS[conversation.channel] || MessageCircle;
+            const selected = selectedConversationId === conversation.id;
+            const unreadCount = conversation.unreadCount || 0;
+            const unread = unreadCount > 0;
+            const picked = pickedIds.includes(conversation.id);
+            const rowName = conversationRowName(conversation, t);
+            const preview = conversationPreview(conversation, t, outboundPreviewIds[conversation.id] === true);
+            const badge = rowBadgeModel(conversation, filterTab, t);
+            const pageLabel = conversationPageLabel(conversation);
+            const ownerLabel = conversation.assignee?.name
+              || (conversation.assignee_id || conversation.hitl ? t("inbox.owner.you") : null);
+            const closed = conversation.status === "closed";
+            // Row time comes from the latest message, never updated_at.
+            const rowTimeAt = latestMessageAtForRow(conversation);
 
             return (
-              <motion.div
+              <div
                 key={conversation.id}
-                variants={fadeUp}
-                initial={ANIMATE ? "hidden" : false}
-                animate="visible"
-                onClick={() => onSelectConversation(conversation)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    onSelectConversation(conversation);
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-                aria-pressed={selectedConversationId === conversation.id}
-                className={[
-                  `p-4 cursor-pointer hover:bg-em-bg-muted transition-colors relative ${ROW_FOCUS}`,
-                  selectedConversationId === conversation.id ? "bg-em-violet-50" : "",
-                  isHITL ? "border-l-4 border-destructive" : "",
-                ].join(" ")}
+                data-testid="inbox-row"
+                data-conversation-id={conversation.id}
+                className={cn(
+                  "group relative mb-0.5 flex h-[76px] items-stretch rounded-[11px] border transition-colors",
+                  selected
+                    ? "border-em-violet-600 bg-em-bg-surface"
+                    : "border-transparent hover:bg-em-bg-surface",
+                  picked && "bg-em-violet-100",
+                )}
               >
-                <div className="flex items-start justify-between mb-2">
-                  <div className="flex items-center gap-2 flex-1">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-current={selected ? "true" : undefined}
+                  aria-pressed={selected}
+                  onClick={() => onSelectConversation(conversation)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onSelectConversation(conversation);
+                    }
+                  }}
+                  className={cn(
+                    "flex h-full w-full cursor-pointer items-start gap-2.5 rounded-[11px] py-[7px] pl-[9px] pr-2.5 text-left",
+                    FOCUS,
+                  )}
+                >
+                  <div className="relative flex-none">
                     <CustomerAvatar
                       key={conversation.customer?.profile_pic || conversation.id}
-                      name={conversation.customer?.name}
+                      name={rowName.primary}
                       profilePic={conversation.customer?.profile_pic}
                     />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1 flex-wrap">
-                        <h3
-                          className={`font-semibold truncate text-sm ${
-                            conversation.status === "closed"
-                              ? "text-em-text-secondary"
-                              : "text-em-text-primary"
-                          }`}
+                    {unread && (
+                      <span
+                        data-testid="unread-badge"
+                        aria-label={t("inbox.unread", { count: unreadCount })}
+                        className="absolute -right-px -top-px h-[11px] w-[11px] rounded-full bg-em-violet-600 ring-2 ring-em-bg-app"
+                      >
+                        <span className="sr-only">{unreadCount}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2 leading-[21px]">
+                      <h3
+                        className={cn(
+                          "min-w-0 flex-1 truncate text-sm",
+                          unread ? "font-bold" : "font-medium",
+                          closed ? "text-em-text-secondary" : "text-em-text-primary",
+                        )}
+                      >
+                        {rowName.primary}
+                      </h3>
+                      {rowName.suffix && (
+                        <span className="flex-none text-sm font-medium text-em-text-primary">
+                          · {rowName.suffix}
+                        </span>
+                      )}
+                      {rowTimeAt && (
+                        <time
+                          className="em-tabular flex-none text-xs text-em-text-secondary"
+                          dateTime={rowTimeAt}
                         >
-                          {conversation.customer?.name || t("inbox.unknownCustomer")}
-                        </h3>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-em-bg-muted px-2 py-0.5 text-xs font-medium text-em-text-secondary">
-                          {conversation.status === "closed" && <CheckCircle2 className="h-3 w-3 text-em-success-700" aria-hidden="true" />}
-                          {conversation.status === "closed"
-                            ? t("inbox.conversationState.resolved")
-                            : t("inbox.conversationState.open")}
+                          {formatInboxRelative(rowTimeAt, lang)}
+                        </time>
+                      )}
+                    </div>
+
+                    <p
+                      className={cn(
+                        "truncate text-[13px] leading-[19px]",
+                        unread ? "text-em-text-primary" : "text-em-text-secondary",
+                      )}
+                    >
+                      {preview || "\u00A0"}
+                    </p>
+
+                    <div className="mt-px flex h-5 items-center gap-1.5 overflow-hidden text-xs text-em-text-secondary">
+                      {badge && (
+                        <span
+                          className={cn(
+                            "inline-flex h-5 flex-none items-center rounded-full px-2 text-xs font-semibold",
+                            ROW_TONE_CLASS[badge.tone as RowTone],
+                          )}
+                        >
+                          {badge.label}
                         </span>
-                        {isHITL && (
-                          <span title={t("inbox.humanTooltip")} className="inline-flex">
-                            <UserCheck className="w-3 h-3 text-em-sunlight-600 flex-shrink-0" aria-hidden="true" />
-                          </span>
-                        )}
-                        {hasOwner(conversation) && (
-                          <span
-                            data-testid="inbox-owner-chip"
-                            title={t("inbox.owner.assigned", {
-                              name: conversation.assignee?.name || t("inbox.owner.teammate"),
-                            })}
-                            className="inline-flex max-w-[9rem] items-center gap-1 rounded-full bg-em-violet-50 px-1.5 py-0.5 text-xs font-medium text-em-violet-700"
-                          >
-                            <UserCheck className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                            <span className="truncate">
-                              {conversation.assignee?.name || t("inbox.owner.teammate")}
-                            </span>
-                          </span>
-                        )}
-                        {conversation.open_opportunity && (
-                          <span
-                            data-testid="lead-chip"
-                            title={t(`customer360.strength.${conversation.open_opportunity.strength}`)}
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs font-semibold flex-shrink-0 ${strengthStyles[conversation.open_opportunity.strength]}`}
-                          >
-                            <Sparkles className="w-2.5 h-2.5" aria-hidden="true" />
-                            {t(`customer360.strength.${conversation.open_opportunity.strength}`)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1 text-xs text-em-text-secondary">
-                        <span title={conversation.channel} className="inline-flex">
-                          <ChannelIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {!ownerLabel && <span className="truncate">{pageLabel}</span>}
+                      {conversation.open_opportunity && (
+                        <button
+                          type="button"
+                          data-testid="lead-chip"
+                          title={t(`customer360.strength.${conversation.open_opportunity.strength}`)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            (onLeadChipClick ?? onSelectConversation)(conversation);
+                          }}
+                          className={cn(
+                            "inline-flex flex-none items-center gap-1 rounded-full px-1.5 text-xs font-semibold",
+                            FOCUS,
+                            strengthStyles[conversation.open_opportunity.strength],
+                          )}
+                        >
+                          <Sparkles className="h-3 w-3" aria-hidden="true" />
+                          {t(`customer360.strength.${conversation.open_opportunity.strength}`)}
+                        </button>
+                      )}
+                      {conversation.matchSnippet && (
+                        <span data-testid="inbox-search-snippet" className="truncate text-em-violet-700">
+                          {conversation.matchSnippet}
                         </span>
-                        {conversation.metaChannel?.displayName && (
-                          <>
-                            <span className="text-em-border-strong">·</span>
-                            <span className="truncate">
-                              {conversation.metaChannel.displayName}
-                            </span>
-                            {conversation.metaChannel.purposeLabel && (
-                              <span className="px-1 py-0.5 rounded bg-em-bg-muted text-em-text-secondary text-xs leading-none">
-                                {conversation.metaChannel.purposeLabel}
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </div>
+                      )}
+                      {ownerLabel && (
+                        <span
+                          data-testid="inbox-owner-chip"
+                          title={t("inbox.owner.assigned", { name: ownerLabel })}
+                          className="ml-auto inline-flex max-w-[9rem] flex-none items-center gap-1 rounded-full bg-em-violet-50 px-1.5 text-xs font-medium text-em-violet-700"
+                        >
+                          <UserCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{ownerLabel}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
-                  {/* Merchant action badge. Human ownership is shown separately. */}
-                  {needsReply && (
-                    <Badge variant="destructive" className="text-xs shrink-0">
-                      {t("inbox.needsReplyBadge")}
-                    </Badge>
-                  )}
-                  {(conversation.unreadCount || 0) > 0 && (
-                    <span data-testid="unread-badge" className="em-tabular rounded-full bg-em-violet-600 px-1.5 py-0.5 text-xs font-bold text-white">
-                      {conversation.unreadCount}
-                    </span>
-                  )}
                 </div>
-                <p className="text-sm text-em-text-secondary truncate">
-                  {displayTitle(conversation, t("inbox.unknownCustomer"))}
-                </p>
-                {conversation.lastMessage && (
-                  <p className="text-xs text-em-text-secondary truncate mt-0.5">{conversation.lastMessage}</p>
-                )}
-                {conversation.matchSnippet && (
-                  <p
-                    data-testid="inbox-search-snippet"
-                    className="mt-0.5 truncate rounded bg-em-violet-50 px-1.5 py-0.5 text-xs text-em-violet-700"
+
+                {onTogglePick && (
+                  <label
+                    className={cn(
+                      "absolute left-[9px] top-[7px] grid h-9 w-9 cursor-pointer place-items-center rounded-full bg-em-bg-surface opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100",
+                      (picking || picked) && "opacity-100",
+                      "max-[899px]:hidden",
+                    )}
                   >
-                    {conversation.matchSnippet}
-                  </p>
+                    <input
+                      type="checkbox"
+                      data-testid={`inbox-pick-${conversation.id}`}
+                      aria-label={t("inbox.row.select", { name: rowName.primary })}
+                      checked={picked}
+                      onChange={(e) => onTogglePick(conversation.id, e.target.checked)}
+                      className="h-[17px] w-[17px] accent-em-violet-600"
+                    />
+                  </label>
                 )}
-                {needsReply && conversation.needs_merchant_reply_reason && (
-                  <p
-                    data-testid="inbox-handoff-reason"
-                    className="mt-0.5 truncate text-xs font-medium text-em-sunlight-700"
-                  >
-                    {replyReasonLabel(t, conversation.needs_merchant_reply_reason)}
-                  </p>
-                )}
-                <p className="em-tabular text-xs text-em-text-secondary mt-1">
-                  {formatDate(conversation.updated_at, t)}
-                </p>
-              </motion.div>
+              </div>
             );
           })}
         </div>
       )}
 
+      {auxPanels && (
+        <div
+          data-testid="inbox-aux-panels"
+          className="empty:hidden flex-none max-h-[60%] overflow-y-auto border-t border-em-border bg-em-bg-surface"
+        >
+          {auxPanels}
+        </div>
+      )}
+
       {totalConversations > pageSize && (
-        <nav aria-label={t("inbox.pagination.label")} className="mt-auto border-t border-em-border bg-em-bg-surface p-3">
+        <nav
+          aria-label={t("inbox.pagination.label")}
+          className="mt-auto flex-none border-t border-em-border bg-em-bg-app p-3"
+        >
           <p className="em-tabular mb-2 text-center text-xs text-em-text-secondary" aria-live="polite">
-            {t("inbox.pagination.range", { start: rangeStart, end: rangeEnd, total: totalConversations })}
+            {t("inbox.pagination.range", {
+              start: formatInboxNumber(rangeStart, lang),
+              end: formatInboxNumber(rangeEnd, lang),
+              total: formatInboxNumber(totalConversations, lang),
+            })}
           </p>
           <div className="flex items-center justify-between gap-2">
             <button
@@ -444,20 +595,29 @@ export function InboxThreadList({
               aria-label={t("inbox.pagination.previousPage")}
               disabled={currentPage <= 1 || loading}
               onClick={() => onPageChange(currentPage - 1)}
-              className={`inline-flex min-h-11 items-center gap-1 rounded-md border border-em-border-strong bg-em-bg-surface px-2 text-sm text-em-text-primary hover:bg-em-bg-muted disabled:opacity-50 ${ROW_FOCUS}`}
+              className={cn(
+                "inline-flex h-11 min-[900px]:h-8 items-center gap-1 rounded-lg border border-em-border bg-em-bg-surface px-2 text-xs text-em-text-primary hover:bg-em-bg-muted disabled:opacity-50",
+                FOCUS,
+              )}
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
               {t("inbox.pagination.previousPage")}
             </button>
             <span className="em-tabular text-xs font-medium text-em-text-primary" aria-current="page">
-              {t("inbox.pagination.page", { current: currentPage, total: totalPages })}
+              {t("inbox.pagination.page", {
+                current: formatInboxNumber(currentPage, lang),
+                total: formatInboxNumber(totalPages, lang),
+              })}
             </span>
             <button
               type="button"
               aria-label={t("inbox.pagination.nextPage")}
               disabled={currentPage >= totalPages || loading}
               onClick={() => onPageChange(currentPage + 1)}
-              className={`inline-flex min-h-11 items-center gap-1 rounded-md border border-em-border-strong bg-em-bg-surface px-2 text-sm text-em-text-primary hover:bg-em-bg-muted disabled:opacity-50 ${ROW_FOCUS}`}
+              className={cn(
+                "inline-flex h-11 min-[900px]:h-8 items-center gap-1 rounded-lg border border-em-border bg-em-bg-surface px-2 text-xs text-em-text-primary hover:bg-em-bg-muted disabled:opacity-50",
+                FOCUS,
+              )}
             >
               {t("inbox.pagination.nextPage")}
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -465,6 +625,8 @@ export function InboxThreadList({
           </div>
         </nav>
       )}
-    </div>
+    </section>
   );
 }
+
+export default InboxThreadList;

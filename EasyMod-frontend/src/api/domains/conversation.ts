@@ -240,6 +240,30 @@ export async function updateConversation(
   return response.data.data;
 }
 
+export interface BulkConversationStatusResult {
+  requested?: number;
+  updated?: number;
+  skipped?: number;
+  status?: string;
+  updated_conversation_ids?: string[];
+}
+
+/**
+ * PATCH /api/conversation/bulk-status — existing shop-scoped server endpoint
+ * used by the queue's bulk Resolve / Archive actions and by Undo (the server
+ * accepts every previous status, including active/archived).
+ */
+export async function bulkUpdateConversationStatus(
+  conversationIds: string[],
+  status: 'active' | 'closed' | 'archived',
+): Promise<BulkConversationStatusResult> {
+  const response: AxiosResponse<ApiResponse<BulkConversationStatusResult>> = await httpClient.patch(
+    '/api/conversation/bulk-status',
+    { conversationIds, status },
+  );
+  return response.data.data;
+}
+
 export async function transcribeVoice(
   request: VoiceTranscriptionRequest
 ): Promise<VoiceTranscriptionResponse> {

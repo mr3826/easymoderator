@@ -100,9 +100,12 @@ interface ActionQueuePanelProps {
    * conversation_updated). Optional — the panel works unparented.
    */
   onSseRefresh?: (refresh: () => void) => void;
+  /** Queue-column presentation: tighter horizontal padding and list height. */
+  compact?: boolean;
 }
 
-export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
+export function ActionQueuePanel({ onSseRefresh, compact = false }: ActionQueuePanelProps) {
+  const px = compact ? "px-3" : "px-4 md:px-8";
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [result, setResult] = useState<InboxActionsResult | null>(null);
@@ -179,7 +182,7 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
     <section
       data-testid="action-queue"
       aria-live="polite"
-      className="shrink-0 bg-em-bg-surface border-b border-em-border"
+      className={compact ? "shrink-0 bg-em-bg-surface" : "shrink-0 bg-em-bg-surface border-b border-em-border"}
     >
       {/* Degraded-data honesty: a fail-closed source bucket contributed nothing.
           Only rendered once the queue itself is renderable (fail-closed first). */}
@@ -187,13 +190,13 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
         <div
           role="status"
           data-testid="action-queue-partial"
-          className="flex items-center gap-2 border-b border-em-sunlight-600/30 bg-em-sunlight-100 px-4 md:px-8 py-2 text-xs font-medium text-em-sunlight-700"
+          className={`flex items-center gap-2 border-b border-em-sunlight-600/30 bg-em-sunlight-100 ${px} py-2 text-xs font-medium text-em-sunlight-700`}
         >
           <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{t("inbox.actions.partial")}</span>
         </div>
       )}
-      <div className="flex items-center justify-between gap-2 px-4 md:px-8 pt-2.5 pb-1">
+      <div className={`flex items-center justify-between gap-2 ${px} pt-2.5 pb-1`}>
         <h2 className="text-sm font-semibold text-em-text-primary">
           {t("inbox.actions.title", { total: counts?.total ?? items.length })}
         </h2>
@@ -214,7 +217,7 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
         <div
           role="tablist"
           aria-label={t("inbox.actions.views.label")}
-          className="flex gap-1.5 overflow-x-auto px-4 md:px-8 pb-1.5"
+          className={`flex gap-1.5 overflow-x-auto ${px} pb-1.5`}
         >
           {counts && QUEUE_VIEWS.filter((v) => (counts.views?.[v] ?? 0) > 0 || v === "attention" || v === view).map((v) => {
             const n = counts.views?.[v] ?? 0;
@@ -241,7 +244,7 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
       )}
 
       <div
-        className="max-h-56 overflow-y-auto px-4 md:px-8 pb-3"
+        className={`${compact ? "max-h-44" : "max-h-56"} overflow-y-auto ${px} pb-3`}
         tabIndex={0}
         aria-label={t("inbox.actions.title", { total: counts?.total ?? items.length })}
       >

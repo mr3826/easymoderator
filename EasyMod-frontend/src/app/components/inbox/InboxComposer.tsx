@@ -1,14 +1,13 @@
 /**
- * InboxComposer — Message input bar with attachments and quick replies.
- * Restyled to the guardrails --em-* scope. Send/attachment/idempotency/
- * template logic is verbatim; successPulse/errorShake motion removed (§19
- * duration bands), the composer input keeps its exact placeholders and gains
- * data-testid="message-input" for the shared-inbox proof locator.
+ * InboxComposer — pinned composer, sibling of the message list.
+ * Window open: tool row (AI draft, quick replies, buy link, product card, file),
+ * a 1–5 line textarea and the single filled violet Send button.
+ * Window closed: the whole composer is replaced by one amber panel.
  */
 import { useEffect, useRef, useState, ChangeEvent } from "react";
 import {
   Send, Loader2, X, Paperclip, Zap, AlertTriangle, Search, Pencil,
-  Trash2, Plus, Save, FileText, Image as ImageIcon, Package,
+  Trash2, Plus, Save, FileText, Image as ImageIcon, Package, Bot, Clock, Phone,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
@@ -20,14 +19,20 @@ import { getProductVariants } from "@/api/domains/product";
 import { getDenyMessage } from "@/lib/policy/deny-messages";
 import { getErrorMessage } from "@shared/lib/http/errors";
 import { EmButton } from "../dashboard/EmButton";
+import { cn } from "../ui/utils";
+import { StorefrontHandoffButton } from "./StorefrontHandoffButton";
+import type { ReplyWindowState } from "./replyWindow";
+import { formatInboxNumber } from "./inboxUi";
 
 const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
 
+const MAX_MESSAGE_HEIGHT = 132;
+
 interface InboxComposerProps {
   selectedConversation: Conversation;
   is24hExpired: boolean;
-  is24hWarning: boolean;
+  is24hWarning?: boolean;
   customerOptedOut?: boolean;
   interactionChoicesEnabled?: boolean;
   externalInsertText?: string | null;
@@ -35,7 +40,17 @@ interface InboxComposerProps {
   templates: ResponseTemplate[];
   quickReplyTemplates: ResponseTemplate[];
   loadingTemplates: boolean;
-  planFeaturesAdvancedAI: boolean;
+  planFeaturesAdvancedAI?: boolean;
+  /** Unsent text kept per conversation (controlled when provided). */
+  draft?: string;
+  onDraftChange?: (text: string) => void;
+  /** Composer "AI draft" tool: request a draft (inserted into the textarea, never sent). */
+  onRequestAiDraft?: () => void | Promise<void>;
+  regeneratingDraft?: boolean;
+  /** Hours remaining in the 24h window (Meta channels, open window). */
+  hoursLeft?: number;
+  /** Single-source live 24h window from the customer's latest inbound message. */
+  replyWindow?: ReplyWindowState;
   onMessageSent: (message: Message) => void;
   onSendFailed?: (error?: unknown) => void;
   onTemplatesChanged: () => Promise<void>;
@@ -43,9 +58,7 @@ interface InboxComposerProps {
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 // D-A3-1: picker search is debounced and executed SERVER-side through the
-// authorized catalog endpoint (GET /api/product with the `search` param —
-// the same WP-04/#283 path the Products page uses), so the match set is the
-// full authorized tenant catalog, not the first page filtered in memory.
+// authorized catalog endpoint (GET /api/product with the `search` param).
 const PRODUCT_SEARCH_DEBOUNCE_MS = 300;
 const SUPPORTED_ATTACHMENT_TYPES = new Set([
   "image/jpeg",
@@ -71,10 +84,11 @@ const fileToDataUrl = (file: File): Promise<string> =>
     reader.readAsDataURL(file);
   });
 
+const META_CHANNELS = ["facebook", "messenger"];
+
 export function InboxComposer({
   selectedConversation,
   is24hExpired,
-  is24hWarning,
   customerOptedOut = false,
   interactionChoicesEnabled = false,
   externalInsertText = null,
@@ -82,15 +96,29 @@ export function InboxComposer({
   templates,
   quickReplyTemplates,
   loadingTemplates,
+  planFeaturesAdvancedAI = false,
+  draft,
+  onDraftChange,
+  onRequestAiDraft,
+  regeneratingDraft = false,
+  hoursLeft,
+  replyWindow,
   onMessageSent,
   onSendFailed,
   onTemplatesChanged,
 }: InboxComposerProps) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language === "bn" ? "bn" : "en";
-  const outboundBlocked = is24hExpired || customerOptedOut;
+  const closedForPanel = replyWindow ? replyWindow.isExpired : is24hExpired;
+  const outboundBlocked = closedForPanel || customerOptedOut;
 
-  const [editingMessage, setEditingMessage] = useState("");
+  const [localDraft, setLocalDraft] = useState("");
+  const editingMessage = draft !== undefined ? draft : localDraft;
+  const setEditingMessage = (value: string) => {
+    if (draft !== undefined) onDraftChange?.(value);
+    else setLocalDraft(value);
+  };
+
   const [isSending, setIsSending] = useState(false);
   const [sendPhase, setSendPhase] = useState<"idle" | "uploading" | "sending">("idle");
   const [sendError, setSendError] = useState<string | null>(null);
@@ -106,7 +134,6 @@ export function InboxComposer({
   const [showProductPicker, setShowProductPicker] = useState(false);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
-  // D-A3-2/DC-1: a failed catalog read must never render as "no products".
   const [productsError, setProductsError] = useState(false);
   const [productSearch, setProductSearch] = useState("");
   const [sendingProductId, setSendingProductId] = useState<string | null>(null);
@@ -114,14 +141,51 @@ export function InboxComposer({
   const [variantsByProduct, setVariantsByProduct] = useState<Record<string, ProductVariant[]>>({});
   const [loadingVariantsId, setLoadingVariantsId] = useState<string | null>(null);
 
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const grow = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "42px";
+    const next = Math.max(42, Math.min(MAX_MESSAGE_HEIGHT, el.scrollHeight + 2));
+    el.style.height = `${next}px`;
+  };
+  useEffect(() => {
+    grow();
+  }, [editingMessage]);
+
   useEffect(() => {
     if (!externalInsertText) return;
-    setEditingMessage((prev) => (prev.trim() ? `${prev.trim()} ${externalInsertText}` : externalInsertText));
+    const current = draft !== undefined ? draft : localDraft;
+    setEditingMessage(current.trim() ? `${current.trim()} ${externalInsertText}` : externalInsertText);
     onExternalInsertConsumed?.();
-  }, [externalInsertText, onExternalInsertConsumed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalInsertText]);
 
   const isMessengerThread =
-    selectedConversation.channel === "messenger" || selectedConversation.channel === "facebook";
+    selectedConversation.channel === "messenger"
+    || selectedConversation.channel === "facebook"
+    || META_CHANNELS.includes(String(selectedConversation.metaChannel?.platform || "").toLowerCase());
+
+  // Remaining reply time, never overstated:
+  //  - under one hour: whole minutes rounded DOWN ("45m left"), or
+  //    "Less than a minute left" when under 60 seconds;
+  //  - otherwise: whole hours rounded DOWN ("22h left").
+  // Driven by the single-source live window; `hoursLeft` remains a legacy
+  // override used by isolated component tests.
+  const remainingLabel: string | null = replyWindow
+    ? replyWindow.isExpired
+      ? null
+      : replyWindow.remainingMs < 3_600_000
+        ? replyWindow.minutesLeft >= 1
+          ? t("inbox.composer.minutesLeft", { n: formatInboxNumber(replyWindow.minutesLeft, i18n.language) })
+          : t("inbox.composer.lessThanMinute")
+        : t("inbox.composer.hoursLeft", { n: formatInboxNumber(replyWindow.hoursLeft, i18n.language) })
+    : isMessengerThread && !is24hExpired && typeof hoursLeft === "number" && hoursLeft > 0
+      ? t("inbox.composer.hoursLeft", { n: formatInboxNumber(hoursLeft, i18n.language) })
+      : null;
+  const hoursSoon = replyWindow
+    ? !replyWindow.isExpired && replyWindow.remainingMs < 3 * 3_600_000
+    : typeof hoursLeft === "number" && hoursLeft <= 3;
 
   const productQueryGenRef = useRef(0);
   const productSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,7 +211,7 @@ export function InboxComposer({
   };
 
   const handleToggleProductPicker = () => {
-    if (is24hExpired) return;
+    if (closedForPanel) return;
     const next = !showProductPicker;
     setShowProductPicker(next);
     if (!next) return;
@@ -168,7 +232,6 @@ export function InboxComposer({
   };
 
   useEffect(() => () => {
-    // Drop any pending debounced search and invalidate in-flight catalog reads.
     if (productSearchTimerRef.current) clearTimeout(productSearchTimerRef.current);
     productQueryGenRef.current += 1;
   }, []);
@@ -206,7 +269,7 @@ export function InboxComposer({
       Number.isFinite(unitPrice) ? `৳${unitPrice}` : null,
     ].filter(Boolean);
     const line = parts.join(" · ");
-    setEditingMessage((prev) => (prev.trim() ? `${prev.trim()}\n${line}` : line));
+    setEditingMessage(editingMessage.trim() ? `${editingMessage.trim()}\n${line}` : line);
     setShowProductPicker(false);
   };
 
@@ -461,29 +524,30 @@ export function InboxComposer({
     : sendPhase === "sending"
       ? t("inbox.sending")
       : t("inbox.send");
+  const sendDisabled = isSending || (!editingMessage.trim() && !selectedAttachment) || outboundBlocked;
+  const phone = selectedConversation.customer?.phone?.trim();
+  const callHref = phone ? `tel:${phone.replace(/[^\d+]/g, "")}` : null;
+
+  const toolButtonClass = cn(
+    "inbox-tool-btn inline-flex h-11 min-[900px]:h-8 flex-none items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold text-em-text-secondary transition-colors hover:bg-em-violet-50 hover:text-em-violet-700 disabled:opacity-50",
+    FOCUS_RING,
+  );
 
   return (
-    <div className="bg-em-bg-surface border-t border-em-border p-4 shrink-0">
-      {(is24hWarning || is24hExpired) && (
-        <div className={`mb-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
-          is24hExpired
-            ? "border-em-danger-700/20 bg-em-danger-100 text-em-danger-700"
-            : "border-em-sunlight-600/30 bg-em-sunlight-100 text-em-sunlight-700"
-        }`}>
-          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
-          <span>{is24hExpired ? t("inbox.outsideWindowDisabled") : t("inbox.windowWarning")}</span>
-        </div>
-      )}
+    <div className="relative flex-none border-t border-em-border bg-em-bg-surface px-3 pb-3 pt-2">
       {selectedAttachment && (
-        <div className="mb-3 inline-flex items-center gap-2 rounded-lg border border-em-info-700/20 bg-em-info-100 px-3 py-2 text-sm text-em-info-700">
-          {selectedAttachment.type.startsWith("image/") ? <ImageIcon className="w-4 h-4" aria-hidden="true" /> : <FileText className="w-4 h-4" aria-hidden="true" />}
+        <div className="mb-2 inline-flex max-w-full items-center gap-2 rounded-lg border border-em-info-700/20 bg-em-info-100 px-3 py-1.5 text-sm text-em-info-700">
+          {selectedAttachment.type.startsWith("image/")
+            ? <ImageIcon className="h-4 w-4 flex-none" aria-hidden="true" />
+            : <FileText className="h-4 w-4 flex-none" aria-hidden="true" />}
           <span className="max-w-56 truncate">{selectedAttachment.name}</span>
           <button
+            type="button"
             onClick={handleAttachmentClear}
-            className={`min-h-11 min-w-11 inline-flex items-center justify-center text-em-info-700 hover:text-em-midnight-900 ${FOCUS_RING}`}
+            className={cn("inline-flex min-h-11 min-w-11 items-center justify-center text-em-info-700 hover:text-em-midnight-900", FOCUS_RING)}
             aria-label={t("inbox.composer.removeAttachment")}
           >
-            <X className="w-4 h-4" aria-hidden="true" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -495,357 +559,444 @@ export function InboxComposer({
         onChange={handleAttachmentPick}
       />
       {sendError && (
-        <div
-          role="alert"
-          className="mb-3 text-sm text-em-danger-700 flex items-center gap-1"
-        >
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+        <div role="alert" className="mb-2 flex items-center gap-1 text-sm text-em-danger-700">
+          <AlertTriangle className="h-4 w-4 flex-none" aria-hidden="true" />
           <span>{sendError}</span>
         </div>
       )}
 
-      <div className="flex items-center gap-2 md:gap-3 relative">
-        {showQuickReplies && (
-          <div
-            ref={quickReplyRef}
-            className="absolute bottom-full left-0 mb-2 w-80 max-w-[calc(100vw-2rem)] bg-em-bg-surface border border-em-border rounded-lg shadow-xl z-20 overflow-hidden"
-          >
-            <div className="px-3 py-2 border-b border-em-border bg-em-bg-muted flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-em-text-secondary">{t("inbox.composer.quickReplies")}</span>
-              <button
-                onClick={() => setShowTemplateManager(true)}
-                className={`min-h-11 text-xs text-em-violet-700 hover:text-em-violet-900 font-medium ${FOCUS_RING}`}
-              >
-                {t("inbox.composer.manageQuickReplies")}
-              </button>
-              <button
-                onClick={() => setShowQuickReplies(false)}
-                className={`min-h-11 min-w-11 inline-flex items-center justify-center text-em-text-secondary hover:text-em-text-primary ${FOCUS_RING}`}
-                aria-label={t("inbox.composer.closeQuickReplies")}
-              >
-                <X className="w-3 h-3" aria-hidden="true" />
-              </button>
-            </div>
-            <div className="p-2 border-b border-em-border">
-              <div className="relative">
-                <Search className="w-4 h-4 absolute left-2 top-3.5 text-em-text-disabled" aria-hidden="true" />
-                <input
-                  value={quickSearch}
-                  onChange={(e) => setQuickSearch(e.target.value)}
-                  placeholder={t("inbox.composer.searchQuickReplies")}
-                  className={`w-full min-h-11 pl-8 pr-3 py-2 text-sm border border-em-border rounded-lg bg-em-bg-surface text-em-text-primary focus:outline-none ${FOCUS_RING}`}
-                />
-              </div>
-            </div>
-            <div className="max-h-56 overflow-y-auto divide-y divide-em-border">
-              {loadingTemplates && (
-                <div className="px-3 py-2 text-xs text-em-text-secondary">{t("inbox.composer.loadingQuickReplies")}</div>
-              )}
-              {filteredQuickTemplates.map((template) => (
-                <button
-                  key={template.id}
-                  onClick={() => handleTemplateInsert(template)}
-                  className={`w-full text-left px-3 py-2.5 text-sm text-em-text-primary hover:bg-em-violet-50 hover:text-em-violet-700 transition-colors leading-snug ${FOCUS_RING}`}
-                >
-                  <div className="font-medium text-em-text-primary">{template.name}</div>
-                  <div className="line-clamp-2 text-xs text-em-text-secondary mt-1">{template.content}</div>
-                </button>
-              ))}
-              {!loadingTemplates && filteredQuickTemplates.length === 0 && (
-                <div className="px-3 py-3 text-xs text-em-text-secondary">{t("inbox.composer.noQuickRepliesHint")}</div>
-              )}
-            </div>
+      {customerOptedOut ? (
+        <div
+          data-testid="inbox-composer-closed"
+          className="flex items-center gap-3 rounded-xl border border-em-sunlight-300 bg-em-sunlight-50 p-3 text-em-sunlight-700"
+        >
+          <AlertTriangle className="h-5 w-5 flex-none" aria-hidden="true" />
+          <div className="min-w-0 flex-1 text-[13px] leading-5">
+            <b className="block text-sm">{t("inbox.optedOutPlaceholder")}</b>
           </div>
-        )}
+          {callHref && phone && (
+            <a
+              href={callHref}
+              className={cn("inline-flex h-11 flex-none items-center gap-1.5 rounded-[10px] border border-em-border-strong bg-em-bg-surface px-3 text-[13px] font-semibold text-em-text-primary hover:border-em-violet-600", FOCUS_RING)}
+            >
+              <Phone className="h-4 w-4" aria-hidden="true" />
+              {t("inbox.call")}
+            </a>
+          )}
+        </div>
+      ) : closedForPanel ? (
+        <div
+          data-testid="inbox-composer-closed"
+          className="flex items-center gap-3 rounded-xl border border-em-sunlight-300 bg-em-sunlight-50 p-3 text-em-sunlight-700"
+        >
+          <Clock className="h-5 w-5 flex-none" aria-hidden="true" />
+          <div className="min-w-0 flex-1 text-[13px] leading-5">
+            <b className="block text-sm">{t("inbox.composer.windowClosed")}</b>
+            <span>{t("inbox.composer.windowClosedBody")}</span>
+          </div>
+          {callHref && phone && (
+            <a
+              href={callHref}
+              className={cn("inline-flex h-11 flex-none items-center gap-1.5 rounded-[10px] border border-em-border-strong bg-em-bg-surface px-3 text-[13px] font-semibold text-em-text-primary hover:border-em-violet-600", FOCUS_RING)}
+            >
+              <Phone className="h-4 w-4" aria-hidden="true" />
+              {t("inbox.call")}
+            </a>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="mb-1.5 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {planFeaturesAdvancedAI && onRequestAiDraft && (
+              <button
+                type="button"
+                data-testid="request-ai-draft-button"
+                onClick={() => void onRequestAiDraft()}
+                disabled={regeneratingDraft}
+                title={t("inbox.composer.aiDraft")}
+                aria-label={t("inbox.composer.aiDraft")}
+                className={toolButtonClass}
+              >
+                {regeneratingDraft
+                  ? <Loader2 className="h-4 w-4 flex-none animate-spin" aria-hidden="true" />
+                  : <Bot className="h-4 w-4 flex-none" aria-hidden="true" />}
+                <span className="inbox-tool-label">{t("inbox.composer.aiDraft")}</span>
+              </button>
+            )}
 
-        <button
-          onClick={() => setShowQuickReplies((v) => !v)}
-          title={t("inbox.composer.quickReplies")}
-          aria-label={t("inbox.composer.quickReplies")}
-          className={`p-2.5 text-em-sunlight-600 hover:text-em-sunlight-700 hover:bg-em-sunlight-50 border border-em-border-strong rounded-lg transition-colors flex-shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center ${FOCUS_RING}`}
-        >
-          <Zap className="w-4 h-4" aria-hidden="true" />
-        </button>
-        <button
-          onClick={() => fileInputRef.current?.click()}
-          title={t("inbox.composer.attachFile")}
-          aria-label={t("inbox.composer.attachFile")}
-          className={`p-2.5 text-em-text-secondary hover:text-em-violet-700 hover:bg-em-violet-50 border border-em-border-strong rounded-lg transition-colors flex-shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center ${FOCUS_RING}`}
-        >
-          <Paperclip className="w-4 h-4" aria-hidden="true" />
-        </button>
-        {interactionChoicesEnabled && isMessengerThread && (
-          <div className="relative flex-shrink-0">
             <button
               type="button"
-              data-testid="inbox-product-card-button"
-              onClick={handleToggleProductPicker}
-              disabled={is24hExpired}
-              title={
-                is24hExpired
-                  ? t("inbox.composer.productCardWindowExpired")
-                  : t("inbox.composer.sendProductCard")
-              }
-              aria-label={t("inbox.composer.sendProductCard")}
-              className={`p-2.5 text-em-text-secondary hover:text-em-violet-700 hover:bg-em-violet-50 border border-em-border-strong rounded-lg transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed ${FOCUS_RING}`}
+              onClick={() => setShowQuickReplies((v) => !v)}
+              title={t("inbox.composer.quickReplies")}
+              aria-label={t("inbox.composer.quickReplies")}
+              aria-expanded={showQuickReplies}
+              className={toolButtonClass}
             >
-              <Package className="w-4 h-4" aria-hidden="true" />
+              <Zap className="h-4 w-4 flex-none text-em-sunlight-600" aria-hidden="true" />
+              <span className="inbox-tool-label">{t("inbox.composer.quickReplies")}</span>
             </button>
-            {showProductPicker && (
-              <div
-                data-testid="inbox-product-card-popover"
-                role="dialog"
-                aria-label={t("inbox.composer.productCardTitle")}
-                className="absolute bottom-full left-0 mb-2 w-80 bg-em-bg-surface border border-em-border rounded-xl shadow-lg z-30 overflow-hidden"
-              >
-                <div className="px-3 py-2.5 border-b border-em-border flex items-center justify-between">
-                  <span className="text-xs font-semibold text-em-text-secondary uppercase">
-                    {t("inbox.composer.productCardTitle")}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowProductPicker(false)}
-                    className={`min-h-8 min-w-8 inline-flex items-center justify-center text-em-text-secondary hover:text-em-text-primary ${FOCUS_RING}`}
-                    aria-label={t("inbox.composer.closeProductPicker")}
+
+            <StorefrontHandoffButton
+              conversationId={selectedConversation.id}
+              variant="tool"
+              label={t("inbox.composer.buyLink")}
+              onInsertLink={(url) => setEditingMessage(editingMessage.trim() ? `${editingMessage.trim()} ${url}` : url)}
+            />
+
+            {interactionChoicesEnabled && isMessengerThread && (
+              <div className="relative flex-none">
+                <button
+                  type="button"
+                  data-testid="inbox-product-card-button"
+                  onClick={handleToggleProductPicker}
+                  disabled={is24hExpired}
+                  title={
+                    is24hExpired
+                      ? t("inbox.composer.productCardWindowExpired")
+                      : t("inbox.composer.sendProductCard")
+                  }
+                  aria-label={t("inbox.composer.sendProductCard")}
+                  className={cn(toolButtonClass, "inbox-tool-optional")}
+                >
+                  <Package className="h-4 w-4 flex-none" aria-hidden="true" />
+                  <span className="inbox-tool-label">{t("inbox.composer.productCard")}</span>
+                </button>
+                {showProductPicker && (
+                  <div
+                    data-testid="inbox-product-card-popover"
+                    role="dialog"
+                    aria-label={t("inbox.composer.productCardTitle")}
+                    className="absolute bottom-full left-0 z-30 mb-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-em-border bg-em-bg-surface shadow-lg"
                   >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-                <div className="p-2 border-b border-em-border">
-                  <input
-                    type="text"
-                    value={productSearch}
-                    onChange={(e) => handleProductSearchChange(e.target.value)}
-                    placeholder={t("inbox.composer.productCardSearch")}
-                    className={`w-full min-h-10 px-3 py-1.5 text-sm border border-em-border-strong rounded-lg bg-em-bg-surface text-em-text-primary focus:outline-none ${FOCUS_RING}`}
-                  />
-                </div>
-                <div className="max-h-60 overflow-y-auto divide-y divide-em-border">
-                  {loadingProducts && (
-                    <div className="px-3 py-3 text-xs text-em-text-secondary">
-                      {t("inbox.composer.productCardLoading")}
-                    </div>
-                  )}
-                  {!loadingProducts && productsError && (
-                    <div role="alert" className="px-3 py-3 text-xs text-em-danger-700">
-                      <div className="flex items-start gap-1">
-                        <AlertTriangle className="mt-0.5 w-4 h-4 flex-shrink-0" aria-hidden="true" />
-                        <span>{t("inbox.composer.productCardError")}</span>
-                      </div>
+                    <div className="flex items-center justify-between border-b border-em-border px-3 py-2.5">
+                      <span className="text-xs font-semibold uppercase text-em-text-secondary">
+                        {t("inbox.composer.productCardTitle")}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => void loadProducts(productSearch)}
-                        className={`mt-2 min-h-11 text-xs font-medium text-em-violet-700 hover:text-em-violet-900 ${FOCUS_RING}`}
+                        onClick={() => setShowProductPicker(false)}
+                        className={cn("inline-flex min-h-8 min-w-8 items-center justify-center text-em-text-secondary hover:text-em-text-primary", FOCUS_RING)}
+                        aria-label={t("inbox.composer.closeProductPicker")}
                       >
-                        {t("inbox.composer.productCardRetry")}
+                        <X className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
-                  )}
-                  {!loadingProducts && !productsError && products.length === 0 && (
-                    <div className="px-3 py-3 text-xs text-em-text-secondary">
-                      {productSearch.trim()
-                        ? t("inbox.composer.productCardNoResults")
-                        : t("inbox.composer.productCardEmpty")}
+                    <div className="border-b border-em-border p-2">
+                      <input
+                        type="text"
+                        value={productSearch}
+                        onChange={(e) => handleProductSearchChange(e.target.value)}
+                        placeholder={t("inbox.composer.productCardSearch")}
+                        className={cn("min-h-10 w-full rounded-lg border border-em-border-strong bg-em-bg-surface px-3 py-1.5 text-sm text-em-text-primary focus:outline-none", FOCUS_RING)}
+                      />
                     </div>
-                  )}
-                  {!loadingProducts &&
-                    !productsError &&
-                    products.map((product) => {
-                      // D-A3-4: the server catalog read carries `in_stock`
-                      // (product.entity.js); an explicit false is shown as an
-                      // honest out-of-stock label. The server stays the send
-                      // authority (stock policy rejects regardless), so the
-                      // row remains enabled; variant-level detail is not
-                      // rendered here.
-                      const row = product as Product & { in_stock?: boolean };
-                      const hasVariants = Array.isArray(product.product_variants) && product.product_variants.length > 0;
-                      const isExpanded = expandedProductId === product.id;
-                      const variants = variantsByProduct[product.id] ?? [];
-                      const thumbUrl = product.image_url || (Array.isArray(product.images) ? product.images[0] : null);
-                      return (
-                        <div key={product.id} className="px-3 py-2.5 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              {thumbUrl && (
-                                <img
-                                  src={thumbUrl}
-                                  alt=""
-                                  className="h-9 w-9 shrink-0 rounded-md border border-em-border object-cover"
-                                />
-                              )}
-                              <div className="min-w-0">
-                                <div className="text-sm font-medium text-em-text-primary truncate">
-                                  {product.name}
-                                </div>
-                                {product.name_bn && (
-                                  <div className="text-xs text-em-text-secondary truncate">{product.name_bn}</div>
-                                )}
-                                <div className="em-tabular text-xs text-em-text-secondary">
-                                  ৳{Number(product.price)}
-                                  {row.in_stock === false && (
-                                    <span
-                                      data-testid="product-card-out-of-stock"
-                                      className="ml-2 font-medium text-em-danger-700"
-                                    >
-                                      {t("inbox.composer.productCardOutOfStock")}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {hasVariants && (
-                                <button
-                                  type="button"
-                                  data-testid={`product-card-variants-${product.id}`}
-                                  onClick={() => void handleToggleProductVariants(product)}
-                                  className={`min-h-9 px-2 py-1 text-xs font-medium border border-em-border-strong bg-em-bg-surface text-em-text-primary rounded-lg hover:bg-em-bg-muted ${FOCUS_RING}`}
-                                >
-                                  {t("inbox.composer.selectVariant")}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleInsertProductText(product, null)}
-                                title={t("inbox.composer.insertProductDetails")}
-                                className={`min-h-9 px-2 py-1 text-xs font-medium border border-em-border-strong bg-em-bg-surface text-em-text-primary rounded-lg hover:bg-em-bg-muted ${FOCUS_RING}`}
-                              >
-                                {t("inbox.composer.insertShort")}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleSendProductCard(product)}
-                                disabled={sendingProductId === product.id}
-                                className={`min-h-9 px-3 py-1.5 text-xs font-medium bg-em-violet-600 text-white rounded-lg hover:bg-em-violet-700 disabled:opacity-50 ${FOCUS_RING}`}
-                              >
-                                {sendingProductId === product.id ? "..." : t("inbox.composer.productCardSend")}
-                              </button>
-                            </div>
+                    <div className="max-h-60 divide-y divide-em-border overflow-y-auto">
+                      {loadingProducts && (
+                        <div className="px-3 py-3 text-xs text-em-text-secondary">
+                          {t("inbox.composer.productCardLoading")}
+                        </div>
+                      )}
+                      {!loadingProducts && productsError && (
+                        <div role="alert" className="px-3 py-3 text-xs text-em-danger-700">
+                          <div className="flex items-start gap-1">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" aria-hidden="true" />
+                            <span>{t("inbox.composer.productCardError")}</span>
                           </div>
-                          {isExpanded && (
-                            <div className="space-y-1 border-t border-em-border pt-2" data-testid={`product-variants-list-${product.id}`}>
-                              {loadingVariantsId === product.id ? (
-                                <p className="text-xs text-em-text-secondary">{t("inbox.context.loading")}</p>
-                              ) : variants.length === 0 ? (
-                                <p className="text-xs text-em-text-secondary">{t("inbox.composer.noActiveVariants")}</p>
-                              ) : variants.map((variant) => {
-                                const vPrice = variant.price != null ? Number(variant.price) : Number(product.price);
-                                const vLabel = [variant.option_name, variant.option_value].filter(Boolean).join(": ");
-                                const sendKey = `${product.id}:${variant.id}`;
-                                const vOut = product.track_quantity !== false && Number(variant.quantity ?? 0) <= 0;
-                                return (
-                                  <div key={variant.id} className="flex items-center justify-between gap-2 rounded-md bg-em-bg-muted px-2 py-1.5 text-xs">
-                                    <span className="min-w-0 truncate text-em-text-primary">
-                                      {vLabel} · <span className="em-tabular">৳{vPrice}</span>
-                                      {vOut && (
-                                        <span className="ml-1.5 font-medium text-em-danger-700">
+                          <button
+                            type="button"
+                            onClick={() => void loadProducts(productSearch)}
+                            className={cn("mt-2 min-h-11 text-xs font-medium text-em-violet-700 hover:text-em-violet-900", FOCUS_RING)}
+                          >
+                            {t("inbox.composer.productCardRetry")}
+                          </button>
+                        </div>
+                      )}
+                      {!loadingProducts && !productsError && products.length === 0 && (
+                        <div className="px-3 py-3 text-xs text-em-text-secondary">
+                          {productSearch.trim()
+                            ? t("inbox.composer.productCardNoResults")
+                            : t("inbox.composer.productCardEmpty")}
+                        </div>
+                      )}
+                      {!loadingProducts &&
+                        !productsError &&
+                        products.map((product) => {
+                          const row = product as Product & { in_stock?: boolean };
+                          const hasVariants = Array.isArray(product.product_variants) && product.product_variants.length > 0;
+                          const isExpanded = expandedProductId === product.id;
+                          const variants = variantsByProduct[product.id] ?? [];
+                          const thumbUrl = product.image_url || (Array.isArray(product.images) ? product.images[0] : null);
+                          return (
+                            <div key={product.id} className="space-y-2 px-3 py-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  {thumbUrl && (
+                                    <img
+                                      src={thumbUrl}
+                                      alt=""
+                                      className="h-9 w-9 flex-none rounded-md border border-em-border object-cover"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="truncate text-sm font-medium text-em-text-primary">
+                                      {product.name}
+                                    </div>
+                                    {product.name_bn && (
+                                      <div className="truncate text-xs text-em-text-secondary">{product.name_bn}</div>
+                                    )}
+                                    <div className="em-tabular text-xs text-em-text-secondary">
+                                      ৳{Number(product.price)}
+                                      {row.in_stock === false && (
+                                        <span
+                                          data-testid="product-card-out-of-stock"
+                                          className="ml-2 font-medium text-em-danger-700"
+                                        >
                                           {t("inbox.composer.productCardOutOfStock")}
                                         </span>
                                       )}
-                                    </span>
-                                    <div className="flex items-center gap-1 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleInsertProductText(product, variant)}
-                                        className="min-h-8 rounded border border-em-border-strong bg-em-bg-surface px-2 py-0.5 text-xs font-medium text-em-text-primary"
-                                      >
-                                        {t("inbox.composer.insertShort")}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        data-testid={`send-variant-card-${variant.id}`}
-                                        onClick={() => void handleSendProductCard(product, variant)}
-                                        disabled={sendingProductId === sendKey}
-                                        className="min-h-8 rounded bg-em-violet-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-em-violet-700 disabled:opacity-50"
-                                      >
-                                        {sendingProductId === sendKey ? "..." : t("inbox.composer.productCardSend")}
-                                      </button>
                                     </div>
                                   </div>
-                                );
-                              })}
+                                </div>
+                                <div className="flex flex-none items-center gap-1">
+                                  {hasVariants && (
+                                    <button
+                                      type="button"
+                                      data-testid={`product-card-variants-${product.id}`}
+                                      onClick={() => void handleToggleProductVariants(product)}
+                                      className={cn("min-h-9 rounded-lg border border-em-border-strong bg-em-bg-surface px-2 py-1 text-xs font-medium text-em-text-primary hover:bg-em-bg-muted", FOCUS_RING)}
+                                    >
+                                      {t("inbox.composer.selectVariant")}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleInsertProductText(product, null)}
+                                    title={t("inbox.composer.insertProductDetails")}
+                                    className={cn("min-h-9 rounded-lg border border-em-border-strong bg-em-bg-surface px-2 py-1 text-xs font-medium text-em-text-primary hover:bg-em-bg-muted", FOCUS_RING)}
+                                  >
+                                    {t("inbox.composer.insertShort")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSendProductCard(product)}
+                                    disabled={sendingProductId === product.id}
+                                    className={cn("min-h-9 rounded-lg bg-em-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-em-violet-700 disabled:opacity-50", FOCUS_RING)}
+                                  >
+                                    {sendingProductId === product.id ? "..." : t("inbox.composer.productCardSend")}
+                                  </button>
+                                </div>
+                              </div>
+                              {isExpanded && (
+                                <div className="space-y-1 border-t border-em-border pt-2" data-testid={`product-variants-list-${product.id}`}>
+                                  {loadingVariantsId === product.id ? (
+                                    <p className="text-xs text-em-text-secondary">{t("inbox.context.loading")}</p>
+                                  ) : variants.length === 0 ? (
+                                    <p className="text-xs text-em-text-secondary">{t("inbox.composer.noActiveVariants")}</p>
+                                  ) : variants.map((variant) => {
+                                    const vPrice = variant.price != null ? Number(variant.price) : Number(product.price);
+                                    const vLabel = [variant.option_name, variant.option_value].filter(Boolean).join(": ");
+                                    const sendKey = `${product.id}:${variant.id}`;
+                                    const vOut = product.track_quantity !== false && Number(variant.quantity ?? 0) <= 0;
+                                    return (
+                                      <div key={variant.id} className="flex items-center justify-between gap-2 rounded-md bg-em-bg-muted px-2 py-1.5 text-xs">
+                                        <span className="min-w-0 truncate text-em-text-primary">
+                                          {vLabel} · <span className="em-tabular">৳{vPrice}</span>
+                                          {vOut && (
+                                            <span className="ml-1.5 font-medium text-em-danger-700">
+                                              {t("inbox.composer.productCardOutOfStock")}
+                                            </span>
+                                          )}
+                                        </span>
+                                        <div className="flex flex-none items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleInsertProductText(product, variant)}
+                                            className="min-h-8 rounded border border-em-border-strong bg-em-bg-surface px-2 py-0.5 text-xs font-medium text-em-text-primary"
+                                          >
+                                            {t("inbox.composer.insertShort")}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            data-testid={`send-variant-card-${variant.id}`}
+                                            onClick={() => void handleSendProductCard(product, variant)}
+                                            disabled={sendingProductId === sendKey}
+                                            className="min-h-8 rounded bg-em-violet-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-em-violet-700 disabled:opacity-50"
+                                          >
+                                            {sendingProductId === sendKey ? "..." : t("inbox.composer.productCardSend")}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+
+            <button
+              type="button"
+              data-testid="inbox-composer-file"
+              onClick={() => fileInputRef.current?.click()}
+              title={t("inbox.composer.attachFile")}
+              aria-label={t("inbox.composer.attachFile")}
+              className={cn(toolButtonClass, "inbox-tool-optional")}
+            >
+              <Paperclip className="h-4 w-4 flex-none" aria-hidden="true" />
+              <span className="inbox-tool-label">{t("inbox.composer.file")}</span>
+            </button>
+
+            {remainingLabel && (
+              <span
+                data-testid="inbox-hours-left"
+                className={cn(
+                  "em-tabular ml-auto flex-none whitespace-nowrap pl-1 text-xs",
+                  hoursSoon ? "font-semibold text-em-sunlight-700" : "text-em-text-secondary",
+                )}
+              >
+                {remainingLabel}
+              </span>
+            )}
           </div>
-        )}
-        <input
-          type="text"
-          data-testid="message-input"
-          value={editingMessage}
-          onChange={(e) => setEditingMessage(e.target.value)}
-          placeholder={
-            customerOptedOut
-              ? t("inbox.optedOutPlaceholder")
-              : is24hExpired
-                ? t("inbox.outsideWindowPlaceholder")
-                : t("inbox.messagePlaceholder")
-          }
-          disabled={outboundBlocked}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              handleSendMessage();
-            }
-          }}
-          className={`flex-1 min-w-0 min-h-11 px-3 sm:px-4 py-3 border border-em-border-input rounded-lg bg-em-bg-surface text-sm text-em-text-primary placeholder:text-em-text-secondary focus:outline-none ${FOCUS_RING} ${
-            outboundBlocked ? "bg-em-bg-muted cursor-not-allowed" : ""
-          }`}
-        />
-        <EmButton
-          variant="secondary"
-          onClick={handleSendMessage}
-          aria-label={isSending ? sendLabel : t("inbox.send")}
-          loading={isSending}
-          disabled={
-            isSending ||
-            (!editingMessage.trim() && !selectedAttachment) ||
-            outboundBlocked
-          }
-          data-testid="inbox-send"
-          className="flex-shrink-0 justify-center gap-2 px-4 md:px-6"
-        >
-          {!isSending && <Send className="w-4 h-4" aria-hidden="true" />}
-          <span className="hidden sm:inline">{sendLabel}</span>
-        </EmButton>
-      </div>
+
+          {showQuickReplies && (
+            <div
+              ref={quickReplyRef}
+              className="absolute bottom-full left-3 z-30 mb-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-em-border bg-em-bg-surface shadow-xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-em-border bg-em-bg-muted px-3 py-2">
+                <span className="text-xs font-semibold text-em-text-secondary">{t("inbox.composer.quickReplies")}</span>
+                <button
+                  type="button"
+                  onClick={() => setShowTemplateManager(true)}
+                  className={cn("min-h-11 text-xs font-medium text-em-violet-700 hover:text-em-violet-900", FOCUS_RING)}
+                >
+                  {t("inbox.composer.manageQuickReplies")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickReplies(false)}
+                  className={cn("inline-flex min-h-11 min-w-11 items-center justify-center text-em-text-secondary hover:text-em-text-primary", FOCUS_RING)}
+                  aria-label={t("inbox.composer.closeQuickReplies")}
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="border-b border-em-border p-2">
+                <div className="relative">
+                  <Search className="absolute left-2 top-3.5 h-4 w-4 text-em-text-secondary" aria-hidden="true" />
+                  <input
+                    value={quickSearch}
+                    onChange={(e) => setQuickSearch(e.target.value)}
+                    placeholder={t("inbox.composer.searchQuickReplies")}
+                    className={cn("min-h-11 w-full rounded-lg border border-em-border bg-em-bg-surface py-2 pl-8 pr-3 text-sm text-em-text-primary focus:outline-none", FOCUS_RING)}
+                  />
+                </div>
+              </div>
+              <div className="max-h-56 divide-y divide-em-border overflow-y-auto">
+                {loadingTemplates && (
+                  <div className="px-3 py-2 text-xs text-em-text-secondary">{t("inbox.composer.loadingQuickReplies")}</div>
+                )}
+                {filteredQuickTemplates.map((template) => (
+                  <button
+                    key={template.id}
+                    type="button"
+                    onClick={() => handleTemplateInsert(template)}
+                    className={cn("w-full px-3 py-2.5 text-left text-sm leading-snug text-em-text-primary transition-colors hover:bg-em-violet-50 hover:text-em-violet-700", FOCUS_RING)}
+                  >
+                    <div className="font-medium text-em-text-primary">{template.name}</div>
+                    <div className="mt-1 line-clamp-2 text-xs text-em-text-secondary">{template.content}</div>
+                  </button>
+                ))}
+                {!loadingTemplates && filteredQuickTemplates.length === 0 && (
+                  <div className="px-3 py-3 text-xs text-em-text-secondary">{t("inbox.composer.noQuickRepliesHint")}</div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-end gap-2">
+            <textarea
+              ref={textareaRef}
+              data-testid="message-input"
+              rows={1}
+              value={editingMessage}
+              onChange={(e) => setEditingMessage(e.target.value)}
+              placeholder={t("inbox.messagePlaceholder")}
+              aria-label={t("inbox.messagePlaceholder")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  // Never send while an IME (e.g. Bangla Avro) is still composing.
+                  if (e.nativeEvent?.isComposing || (e.nativeEvent as KeyboardEvent | undefined)?.keyCode === 229) return;
+                  e.preventDefault();
+                  void handleSendMessage();
+                }
+              }}
+              className={cn(
+                "max-h-[132px] min-h-[42px] min-w-0 flex-1 resize-none rounded-[11px] border border-em-border-input bg-em-bg-surface px-3 py-2 text-[14.5px] leading-[1.6] text-em-text-primary placeholder:text-em-text-secondary focus:border-em-violet-600 focus:outline-none",
+                FOCUS_RING,
+              )}
+            />
+            <button
+              type="button"
+              data-testid="inbox-send"
+              onClick={() => void handleSendMessage()}
+              disabled={sendDisabled}
+              aria-label={isSending ? sendLabel : t("inbox.send")}
+              className={cn(
+                "inline-flex h-[42px] flex-none items-center justify-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold transition-colors",
+                sendDisabled
+                  ? "cursor-not-allowed bg-em-bg-muted text-em-text-secondary"
+                  : "bg-em-violet-600 text-white hover:bg-em-violet-700",
+                FOCUS_RING,
+              )}
+            >
+              {isSending
+                ? <Loader2 className="h-4 w-4 flex-none animate-spin" aria-hidden="true" />
+                : <Send className="h-4 w-4 flex-none" aria-hidden="true" />}
+              <span>{sendLabel}</span>
+            </button>
+          </div>
+        </>
+      )}
 
       {showTemplateManager && (
         <div
-          className="fixed inset-0 bg-em-midnight-950/50 z-50 flex justify-end"
+          className="fixed inset-0 z-50 flex justify-end bg-em-midnight-950/50"
           onClick={(event) => {
             if (event.target === event.currentTarget) setShowTemplateManager(false);
           }}
         >
-          <div className="h-full w-full max-w-lg bg-em-bg-surface shadow-2xl flex flex-col">
-            <div className="px-5 py-4 border-b border-em-border flex items-center justify-between">
+          <div className="flex h-full w-full max-w-lg flex-col bg-em-bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-em-border px-5 py-4">
               <h2 className="text-base font-semibold text-em-text-primary">{t("inbox.composer.manageQuickReplies")}</h2>
               <button
+                type="button"
                 onClick={() => setShowTemplateManager(false)}
-                className={`min-h-11 min-w-11 inline-flex items-center justify-center text-em-text-secondary hover:text-em-text-primary ${FOCUS_RING}`}
+                className={cn("inline-flex min-h-11 min-w-11 items-center justify-center text-em-text-secondary hover:text-em-text-primary", FOCUS_RING)}
                 aria-label={t("inbox.composer.closeQuickReplyManager")}
               >
-                <X className="w-5 h-5" aria-hidden="true" />
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
-            <div className="p-5 border-b border-em-border space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-3 border-b border-em-border p-5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <input
                   value={templateForm.name}
                   onChange={(e) => setTemplateForm((prev) => ({ ...prev, name: e.target.value }))}
                   placeholder={t("inbox.composer.quickReplyName")}
-                  className={`min-h-11 px-3 py-2 border border-em-border-strong rounded-lg bg-em-bg-surface text-sm text-em-text-primary focus:outline-none ${FOCUS_RING}`}
+                  className={cn("min-h-11 rounded-lg border border-em-border-strong bg-em-bg-surface px-3 py-2 text-sm text-em-text-primary focus:outline-none", FOCUS_RING)}
                 />
                 <input
                   value={templateForm.category}
                   onChange={(e) => setTemplateForm((prev) => ({ ...prev, category: e.target.value }))}
                   placeholder={t("inbox.composer.categoryPlaceholder")}
-                  className={`min-h-11 px-3 py-2 border border-em-border-strong rounded-lg bg-em-bg-surface text-sm text-em-text-primary focus:outline-none ${FOCUS_RING}`}
+                  className={cn("min-h-11 rounded-lg border border-em-border-strong bg-em-bg-surface px-3 py-2 text-sm text-em-text-primary focus:outline-none", FOCUS_RING)}
                 />
               </div>
               <textarea
@@ -853,7 +1004,7 @@ export function InboxComposer({
                 onChange={(e) => setTemplateForm((prev) => ({ ...prev, content: e.target.value }))}
                 placeholder={t("inbox.composer.quickReplyMessage")}
                 rows={4}
-                className={`w-full px-3 py-2 border border-em-border-strong rounded-lg bg-em-bg-surface text-sm text-em-text-primary focus:outline-none ${FOCUS_RING}`}
+                className={cn("w-full rounded-lg border border-em-border-strong bg-em-bg-surface px-3 py-2 text-sm text-em-text-primary focus:outline-none", FOCUS_RING)}
               />
               <div className="flex flex-wrap items-center gap-2">
                 <EmButton
@@ -863,7 +1014,7 @@ export function InboxComposer({
                   loading={templateSaving}
                   className="gap-2"
                 >
-                  {!templateSaving && (editingTemplateId ? <Save className="w-4 h-4" aria-hidden="true" /> : <Plus className="w-4 h-4" aria-hidden="true" />)}
+                  {!templateSaving && (editingTemplateId ? <Save className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />)}
                   {editingTemplateId ? t("common.save") : t("inbox.composer.createTemplate")}
                 </EmButton>
                 {editingTemplateId && (
@@ -873,43 +1024,48 @@ export function InboxComposer({
                 )}
               </div>
             </div>
-            <div className="p-5 border-b border-em-border">
+            <div className="border-b border-em-border p-5">
               <div className="relative">
-                <Search className="w-4 h-4 absolute left-3 top-3.5 text-em-text-disabled" aria-hidden="true" />
+                <Search className="absolute left-3 top-3.5 h-4 w-4 text-em-text-secondary" aria-hidden="true" />
                 <input
                   value={templateSearch}
                   onChange={(e) => setTemplateSearch(e.target.value)}
                   placeholder={t("inbox.composer.searchQuickReplies")}
-                  className={`w-full min-h-11 pl-9 pr-3 py-2 border border-em-border-strong rounded-lg bg-em-bg-surface text-sm text-em-text-primary focus:outline-none ${FOCUS_RING}`}
+                  className={cn("min-h-11 w-full rounded-lg border border-em-border-strong bg-em-bg-surface py-2 pl-9 pr-3 text-sm text-em-text-primary focus:outline-none", FOCUS_RING)}
                 />
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-em-border">
+            <div className="flex-1 divide-y divide-em-border overflow-y-auto">
               {filteredManagedTemplates.map((template) => (
-                <div key={template.id} className="p-4 flex items-start gap-3">
+                <div key={template.id} className="flex items-start gap-3 p-4">
                   <button
+                    type="button"
                     onClick={() => handleTemplateInsert(template)}
-                    className={`flex-1 text-left min-w-0 ${FOCUS_RING}`}
+                    className={cn("min-w-0 flex-1 text-left", FOCUS_RING)}
                   >
-                    <div className="text-sm font-semibold text-em-text-primary truncate">{template.name}</div>
-                    <div className="text-xs text-em-text-secondary mt-0.5">{template.category || t("inbox.composer.defaultCategory")}</div>
-                    <div className="text-sm text-em-text-primary mt-2 line-clamp-3">{template.content}</div>
+                    <div className="truncate text-sm font-semibold text-em-text-primary">{template.name}</div>
+                    <div className="mt-0.5 text-xs text-em-text-secondary">{template.category || t("inbox.composer.defaultCategory")}</div>
+                    <div className="mt-2 line-clamp-3 text-sm text-em-text-primary">{template.content}</div>
                   </button>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-none items-center gap-1">
                     <button
+                      type="button"
                       onClick={() => handleEditTemplate(template)}
-                      className={`h-11 w-11 inline-flex items-center justify-center text-em-text-secondary hover:text-em-violet-700 hover:bg-em-violet-50 rounded-lg ${FOCUS_RING}`}
+                      className={cn("inline-flex h-11 w-11 items-center justify-center rounded-lg text-em-text-secondary hover:bg-em-violet-50 hover:text-em-violet-700", FOCUS_RING)}
                       aria-label={t("inbox.composer.editTemplateAria", { name: template.name })}
                     >
-                      <Pencil className="w-4 h-4" aria-hidden="true" />
+                      <Pencil className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleDeleteTemplate(template.id)}
                       disabled={deletingTemplateId === template.id}
-                      className={`h-11 w-11 inline-flex items-center justify-center text-em-text-secondary hover:text-em-danger-700 hover:bg-em-danger-100 rounded-lg disabled:opacity-50 ${FOCUS_RING}`}
+                      className={cn("inline-flex h-11 w-11 items-center justify-center rounded-lg text-em-text-secondary hover:bg-em-danger-100 hover:text-em-danger-700 disabled:opacity-50", FOCUS_RING)}
                       aria-label={t("inbox.composer.deleteTemplateAria", { name: template.name })}
                     >
-                      {deletingTemplateId === template.id ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Trash2 className="w-4 h-4" aria-hidden="true" />}
+                      {deletingTemplateId === template.id
+                        ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        : <Trash2 className="h-4 w-4" aria-hidden="true" />}
                     </button>
                   </div>
                 </div>
@@ -924,3 +1080,5 @@ export function InboxComposer({
     </div>
   );
 }
+
+export default InboxComposer;

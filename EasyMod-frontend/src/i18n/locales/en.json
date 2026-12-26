@@ -1980,7 +1980,7 @@
       "unavailable": "Could not check past-chat import status.",
       "viewOnlyNote": "Imported past chats are view-only context: AI and orders ignore them, and their attachments are shown as placeholders."
     },
-    "agentBanner": "You're replying yourself — AI is paused for this conversation.",
+    "agentBanner": "You're replying yourself — AI is off for this conversation.",
     "agentHandling": "You're replying",
     "aiActive": "AI is replying",
     "aiPaused": "AI paused — you are now handling this conversation",
@@ -2039,7 +2039,16 @@
       "templateDeleted": "Quick reply deleted.",
       "templateDeleteFailed": "Quick reply could not be deleted.",
       "editTemplateAria": "Edit {{name}}",
-      "deleteTemplateAria": "Delete {{name}}"
+      "deleteTemplateAria": "Delete {{name}}",
+      "aiDraft": "AI draft",
+      "buyLink": "Buy link",
+      "file": "File",
+      "productCard": "Product card",
+      "windowClosed": "24-hour window closed",
+      "windowClosedBody": "You can reply when the customer messages again.",
+      "hoursLeft": "{{n}}h left",
+      "minutesLeft": "{{n}}m left",
+      "lessThanMinute": "Less than a minute left"
     },
     "confidence": "Confidence: {{percent}}%",
     "confidenceSignal": {
@@ -2088,7 +2097,7 @@
       "phoneUnavailable": "Phone not available",
       "relatedRecords": "Related records",
       "relatedRecordsUnavailable": "This conversation does not include a linked order or product.",
-      "relationship": "Relationship",
+      "relationship": "Relationship and history",
       "replyState": "Reply task",
       "rto": {
         "block": "Delivery-risk: on a risk list",
@@ -2112,7 +2121,20 @@
       "phoneMatchBadge": "Phone match",
       "phoneMatchUnverified": "Some orders matched by phone number only — confirm identity before relying on them.",
       "phoneMatchAmbiguous": "Shared phone number detected across multiple customers — phone-matched orders are unverified.",
-      "opportunityHistory": "Sales opportunity history"
+      "opportunityHistory": "Sales opportunity history",
+      "currentOrder": "Current order",
+      "quickActions": "Quick actions",
+      "assignment": "Assignment",
+      "lastActive": "Last active",
+      "page": "Page",
+      "items": "Items",
+      "total": "Total",
+      "courier": "Courier",
+      "phone": "Phone",
+      "addNote": "Note",
+      "addTag": "Tag",
+      "opportunities": "Sales opportunities",
+      "relationshipEmpty": "No customer history yet."
     },
     "conversationKeptOpen": "A newer customer message kept this conversation open",
     "conversationResolved": "Conversation marked as resolved",
@@ -2207,7 +2229,8 @@
     "outsideWindowPlaceholder": "Wait for the customer to message again...",
     "owner": {
       "assigned": "Assigned to {{name}}",
-      "teammate": "A teammate"
+      "teammate": "A teammate",
+      "you": "You"
     },
     "pagination": {
       "label": "Inbox conversation pages",
@@ -2257,7 +2280,7 @@
     "resumeAiTooltip": "Hand this conversation back to AI without sending a message",
     "retry": "Retry",
     "retryLoadConversations": "Try again",
-    "searchPlaceholder": "Search customers...",
+    "searchPlaceholder": "Search name, phone or message…",
     "selectConversation": "Select a conversation to view messages",
     "send": "Send",
     "sendEdited": "Send edited reply",
@@ -2272,11 +2295,13 @@
       "policyBlocked": "Blocked by messaging rules — this reply was not sent. Check the conversation facts, then reply manually if it is still appropriate.",
       "processing": "AI is preparing a reply",
       "providerBlocked": "Automatic reply blocked. Send a fresh merchant reply after checking the channel.",
-      "sent": "AI reply sent"
+      "sent": "AI reply sent",
+      "waiting": "Waiting",
+      "blocked": "Blocked"
     },
     "tabAll": "All",
-    "tabClosed": "Done",
-    "tabNeedsReview": "Needs your reply",
+    "tabClosed": "Resolved",
+    "tabNeedsReview": "Needs reply",
     "takeOver": "Take over",
     "takeOverTooltip": "Pause automatic replies and take over this conversation",
     "takeoverDialog": {
@@ -2409,7 +2434,45 @@
       "missingFields": "Add at least one item plus customer name, phone, and delivery address.",
       "created": "Order {{orderNumber}} created.",
       "failed": "Could not create order. Check stock and customer details."
-    }
+    },
+    "date": {
+      "today": "Today",
+      "yesterday": "Yesterday"
+    },
+    "preview": {
+      "attachment": "Attachment",
+      "image": "Photo",
+      "video": "Video",
+      "voice": "Voice message",
+      "file": "File",
+      "sticker": "Sticker"
+    },
+    "unnamedCustomer": "Facebook",
+    "call": "Call",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Could not copy",
+    "newMessages": "New messages",
+    "bulk": {
+      "selected": "{{count}} selected",
+      "resolve": "Resolve",
+      "archive": "Archive",
+      "clear": "Clear",
+      "resolved": "{{count}} conversations resolved",
+      "archived": "{{count}} conversations archived",
+      "failed": "Could not update the selected conversations",
+      "partial": "{{updated}} of {{requested}} updated · {{skipped}} skipped",
+      "undo": "Undo",
+      "undoFailed": "Could not undo the bulk change",
+      "restored": "Bulk change undone — {{count}} restored"
+    },
+    "row": {
+      "select": "Select {{name}}"
+    },
+    "moreActions": "More",
+    "clearFilter": "Clear",
+    "agentBannerOther": "{{name}} is replying — AI is off for this conversation.",
+    "agentBannerUnassigned": "AI is off — no one is assigned."
   },
   "landing": {
     "cta": {

@@ -262,6 +262,19 @@ export interface Conversation {
   status: 'active' | 'closed' | 'archived';
   hitl?: boolean;
   lastMessage?: string;
+  /**
+   * Timestamp of the latest actual message in the thread. The list endpoint
+   * does not expose it yet; the client fills it from live messages / sends so
+   * the row time follows the latest message instead of updated_at.
+   */
+  last_message_at?: string | null;
+  /**
+   * Sender of the latest actual message ("customer" | "agent" | "ai" |
+   * "business"). Not exposed by the list endpoint yet; set from live events /
+   * sends. A "Waiting on customer" badge is only shown when this proves the
+   * last message was ours.
+   */
+  last_message_sender?: string | null;
   unreadCount?: number;
   lastReadMessageId?: string | null;
   lastReadMessageAt?: string | null;
