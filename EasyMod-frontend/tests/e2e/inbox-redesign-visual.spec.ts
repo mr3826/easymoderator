@@ -981,6 +981,10 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await expect(page.getByTestId('inbox-messages')).toBeVisible();
         await page.getByTestId('request-ai-draft-button').click();
         await expect(page.getByTestId('message-input')).toHaveValue('ঢাকায় ডেলিভারি ৳৬০, ১–২ দিনের মধ্যে পৌঁছে যাবে।');
+        // Draft in the textarea → Send is enabled (violet) but nothing was sent.
+        await expect(page.getByTestId('inbox-send')).toBeEnabled();
+        expect(await page.getByTestId('inbox-send').evaluate((el) => getComputedStyle(el).backgroundColor))
+            .not.toBe('rgb(237, 241, 248)');
         await shot(page, 'bn-390-03-composer-tools-draft');
         await assertNoHorizontalOverflow(page);
     });
