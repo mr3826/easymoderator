@@ -2390,4 +2390,93 @@ describe('UnifiedInbox cross-chat send isolation and AI draft duplicate safety (
     expect(apiClient.createMessage).not.toHaveBeenCalled()
     expect(input).toHaveValue('AI draft reply')
   })
+
+  it('reuses the same Idempotency-Key when the kept text is sent again after a lost response, a chat switch and return', async () => {
+    ;(apiClient.createMessage as any)
+      .mockRejectedValueOnce(new Error('Network response was lost'))
+      .mockResolvedValueOnce(sentAgent('conv-1', 'msg-a-retry', 'Same kept text'))
+    const messages: Record<string, any[]> = {
+      'conv-1': [inbound('conv-1', 'msg-a-in', 'Alice question')],
+      'conv-2': [inbound('conv-2', 'msg-b-in', 'Bob question')],
+    }
+    renderTwoChats(messages)
+
+    expect(await screen.findByText('Alice question')).toBeInTheDocument()
+    const inputA = screen.getByTestId('message-input')
+    fireEvent.change(inputA, { target: { value: 'Same kept text' } })
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(1))
+    const firstKey = (apiClient.createMessage as any).mock.calls[0][2].idempotencyKey
+    expect(firstKey).toBeTruthy()
+    await waitFor(() => expect(screen.getByTestId('inbox-send')).toBeEnabled())
+    expect(inputA).toHaveValue('Same kept text')
+
+    // Leave chat A and come back: the kept draft text is still there.
+    fireEvent.click(screen.getAllByText('Bob')[0])
+    expect(await screen.findByText('Bob question')).toBeInTheDocument()
+    expect(screen.getByTestId('message-input')).toHaveValue('')
+    fireEvent.click(screen.getAllByText('Alice')[0])
+    expect(await screen.findByText('Alice question')).toBeInTheDocument()
+    const returnedA = screen.getByTestId('message-input')
+    expect(returnedA).toHaveValue('Same kept text')
+
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(2))
+    const secondKey = (apiClient.createMessage as any).mock.calls[1][2].idempotencyKey
+    expect(secondKey).toBe(firstKey)
+  })
+
+  it('uses a new Idempotency-Key when the kept text changed after a lost response', async () => {
+    ;(apiClient.createMessage as any)
+      .mockRejectedValueOnce(new Error('Network response was lost'))
+      .mockResolvedValueOnce(sentAgent('conv-1', 'msg-a-changed', 'Changed text'))
+    const messages: Record<string, any[]> = {
+      'conv-1': [inbound('conv-1', 'msg-a-in', 'Alice question')],
+      'conv-2': [inbound('conv-2', 'msg-b-in', 'Bob question')],
+    }
+    renderTwoChats(messages)
+
+    const inputA = await screen.findByTestId('message-input')
+    fireEvent.change(inputA, { target: { value: 'Original text' } })
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(1))
+    const firstKey = (apiClient.createMessage as any).mock.calls[0][2].idempotencyKey
+    await waitFor(() => expect(screen.getByTestId('inbox-send')).toBeEnabled())
+
+    fireEvent.change(inputA, { target: { value: 'Changed text' } })
+    fireEvent.click(screen.getAllByText('Bob')[0])
+    expect(await screen.findByText('Bob question')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByText('Alice')[0])
+    expect(await screen.findByText('Alice question')).toBeInTheDocument()
+    const returnedA = screen.getByTestId('message-input')
+    expect(returnedA).toHaveValue('Changed text')
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(2))
+    const secondKey = (apiClient.createMessage as any).mock.calls[1][2].idempotencyKey
+    expect(secondKey).not.toBe(firstKey)
+  })
+
+  it('removes the Idempotency-Key after a confirmed result so the same text later gets a new key', async () => {
+    ;(apiClient.createMessage as any)
+      .mockResolvedValueOnce(sentAgent('conv-1', 'msg-a-first', 'Repeat me'))
+      .mockResolvedValueOnce(sentAgent('conv-1', 'msg-a-second', 'Repeat me'))
+    const messages: Record<string, any[]> = {
+      'conv-1': [inbound('conv-1', 'msg-a-in', 'Alice question')],
+      'conv-2': [inbound('conv-2', 'msg-b-in', 'Bob question')],
+    }
+    renderTwoChats(messages)
+
+    const inputA = await screen.findByTestId('message-input')
+    fireEvent.change(inputA, { target: { value: 'Repeat me' } })
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(1))
+    const firstKey = (apiClient.createMessage as any).mock.calls[0][2].idempotencyKey
+    await waitFor(() => expect(inputA).toHaveValue(''))
+
+    fireEvent.change(inputA, { target: { value: 'Repeat me' } })
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(2))
+    const secondKey = (apiClient.createMessage as any).mock.calls[1][2].idempotencyKey
+    expect(secondKey).not.toBe(firstKey)
+  })
 })

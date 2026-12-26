@@ -60,6 +60,10 @@ interface InboxComposerProps {
   /** Unsent text kept per conversation (controlled when provided). */
   draft?: string;
   onDraftChange?: (text: string, conversationId?: string) => void;
+  /** Pending send Idempotency-Key store kept above this per-chat composer. */
+  getPendingDraftKey?: (conversationId: string, fingerprint: string) => string | undefined;
+  setPendingDraftKey?: (conversationId: string, fingerprint: string, key: string) => void;
+  clearPendingDraftKey?: (conversationId: string, fingerprint?: string) => void;
   /** Composer "AI draft" tool: request a draft (inserted into the textarea, never sent). */
   onRequestAiDraft?: () => void | Promise<void>;
   regeneratingDraft?: boolean;
@@ -122,6 +126,9 @@ export function InboxComposer({
   planFeaturesAdvancedAI = false,
   draft,
   onDraftChange,
+  getPendingDraftKey,
+  setPendingDraftKey,
+  clearPendingDraftKey,
   onRequestAiDraft,
   regeneratingDraft = false,
   aiDraftReview = null,
@@ -350,6 +357,32 @@ export function InboxComposer({
   const isSendingRef = useRef(false);
   const attachmentIdentityRef = useRef(new WeakMap<File, string>());
   const retryIdempotencyKeysRef = useRef(new Map<string, string>());
+  // Prefer the parent-owned per-conversation pending key store (survives this
+  // composer remounting on chat switches); fall back to the local map when the
+  // composer is rendered standalone.
+  const getPendingKey = (conversationId: string, fingerprint: string) => (
+    getPendingDraftKey
+      ? getPendingDraftKey(conversationId, fingerprint)
+      : retryIdempotencyKeysRef.current.get(fingerprint)
+  );
+  const rememberPendingKey = (conversationId: string, fingerprint: string, key: string) => {
+    if (setPendingDraftKey) {
+      setPendingDraftKey(conversationId, fingerprint, key);
+      return;
+    }
+    retryIdempotencyKeysRef.current.set(fingerprint, key);
+    if (retryIdempotencyKeysRef.current.size > 10) {
+      const oldest = retryIdempotencyKeysRef.current.keys().next().value;
+      if (oldest) retryIdempotencyKeysRef.current.delete(oldest);
+    }
+  };
+  const forgetPendingKey = (conversationId: string, fingerprint: string) => {
+    if (clearPendingDraftKey) {
+      clearPendingDraftKey(conversationId, fingerprint);
+      return;
+    }
+    retryIdempotencyKeysRef.current.delete(fingerprint);
+  };
 
   const identityForAttachment = (file: File) => {
     let identity = attachmentIdentityRef.current.get(file);
@@ -466,6 +499,7 @@ export function InboxComposer({
     }
     const sentTextSnapshot = editingMessageRef.current;
     const attachmentSnapshot = selectedAttachment;
+    let draftFingerprint: string | null = null;
     try {
       setIsSending(true);
       setSendError(null);
@@ -490,22 +524,18 @@ export function InboxComposer({
       }
 
       setSendPhase("sending");
-      const draftFingerprint = JSON.stringify([
+      draftFingerprint = JSON.stringify([
         sendConversationId,
         content,
         messageType,
         selectedAttachment ? identityForAttachment(selectedAttachment) : null,
       ]);
-      let idempotencyKey = retryIdempotencyKeysRef.current.get(draftFingerprint);
+      let idempotencyKey = getPendingKey(sendConversationId, draftFingerprint);
       if (!idempotencyKey) {
         idempotencyKey = typeof globalThis.crypto?.randomUUID === "function"
         ? globalThis.crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        retryIdempotencyKeysRef.current.set(draftFingerprint, idempotencyKey);
-        if (retryIdempotencyKeysRef.current.size > 10) {
-          const oldest = retryIdempotencyKeysRef.current.keys().next().value;
-          if (oldest) retryIdempotencyKeysRef.current.delete(oldest);
-        }
+        rememberPendingKey(sendConversationId, draftFingerprint, idempotencyKey);
       }
       const message = await apiClient.createMessage(sendConversationId, {
         content,
@@ -513,7 +543,8 @@ export function InboxComposer({
         message_type: messageType,
         ...(metadata ? { metadata } : {}),
       }, { idempotencyKey });
-      retryIdempotencyKeysRef.current.delete(draftFingerprint);
+      // Confirmed server result: the pending key for this text is no longer needed.
+      forgetPendingKey(sendConversationId, draftFingerprint);
       onMessageSent(message.conversation_id ? message : { ...message, conversation_id: sendConversationId });
       const returnedState = message.delivery_state || message.metadata?.delivery_state;
       if (returnedState === "FAILED" || message.metadata?.delivery_status === "failed") {
@@ -534,6 +565,12 @@ export function InboxComposer({
         fileInputRef.current.value = "";
       }
     } catch (err: unknown) {
+      // A lost response (network/timeout, no HTTP response) keeps the pending
+      // key above the composer so the same kept text reuses it after a switch.
+      // A confirmed HTTP error response means no send is in doubt.
+      if (draftFingerprint && (err as { response?: unknown })?.response) {
+        forgetPendingKey(sendConversationId, draftFingerprint);
+      }
       onSendFailed?.(err, sendConversationId);
       const rawMsg = getErrorMessage(err, "");
       const friendly = getDenyMessage(rawMsg || "error", lang as "bn" | "en");

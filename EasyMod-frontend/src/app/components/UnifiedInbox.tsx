@@ -350,6 +350,29 @@ export default function UnifiedInbox() {
   }, [contextPref, persistContextPref]);
   // Unsent reply text kept per conversation.
   const [draftsByConversation, setDraftsByConversation] = useState<Record<string, string>>({});
+  // Pending send Idempotency-Key per conversation, kept above the composer so
+  // a lost-response retry after a chat switch reuses the same key while the
+  // same unsent text is kept. Cleared on a confirmed result or when the draft
+  // text is emptied.
+  const pendingDraftKeysRef = useRef<Record<string, { fingerprint: string; key: string }>>({});
+  const getPendingDraftKey = (conversationId: string, fingerprint: string): string | undefined => {
+    const entry = pendingDraftKeysRef.current[conversationId];
+    return entry && entry.fingerprint === fingerprint ? entry.key : undefined;
+  };
+  const setPendingDraftKey = (conversationId: string, fingerprint: string, key: string) => {
+    pendingDraftKeysRef.current = {
+      ...pendingDraftKeysRef.current,
+      [conversationId]: { fingerprint, key },
+    };
+  };
+  const clearPendingDraftKey = (conversationId: string, fingerprint?: string) => {
+    const entry = pendingDraftKeysRef.current[conversationId];
+    if (!entry) return;
+    if (fingerprint && entry.fingerprint !== fingerprint) return;
+    const next = { ...pendingDraftKeysRef.current };
+    delete next[conversationId];
+    pendingDraftKeysRef.current = next;
+  };
   // Row preview direction for replies sent in this session ("↩" prefix).
   const [outboundPreviewIds, setOutboundPreviewIds] = useState<Record<string, boolean>>({});
   // Bulk selection (checked rows) — resolve / archive via the existing
@@ -2264,7 +2287,11 @@ export default function UnifiedInbox() {
                 // Explicit id from a stale composer must clear only its own chat.
                 const targetConversationId = conversationId ?? selectedConversation.id;
                 setDraftsByConversation((prev) => ({ ...prev, [targetConversationId]: text }));
+                if (text === "") clearPendingDraftKey(targetConversationId);
               }}
+              getPendingDraftKey={getPendingDraftKey}
+              setPendingDraftKey={setPendingDraftKey}
+              clearPendingDraftKey={clearPendingDraftKey}
               onMessageSent={handleMessageSent}
               onSendFailed={handleMessageSendFailed}
               onTemplatesChanged={loadTemplates}

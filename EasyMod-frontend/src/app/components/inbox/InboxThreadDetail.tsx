@@ -563,6 +563,10 @@ interface InboxThreadDetailProps {
   /** Unsent reply text kept per conversation. */
   draftText?: string;
   onDraftChange?: (text: string, conversationId?: string) => void;
+  /** Pending send Idempotency-Key store kept above the per-chat composer. */
+  getPendingDraftKey?: (conversationId: string, fingerprint: string) => string | undefined;
+  setPendingDraftKey?: (conversationId: string, fingerprint: string, key: string) => void;
+  clearPendingDraftKey?: (conversationId: string, fingerprint?: string) => void;
   onMessageSent: (message: Message) => void;
   // M06 R7 review #9: the originating conversation id travels with the failure so
   // a send that fails after an A→B thread switch clears A's indicator and never
@@ -636,6 +640,9 @@ export function InboxThreadDetail({
   contextOpen,
   draftText,
   onDraftChange,
+  getPendingDraftKey,
+  setPendingDraftKey,
+  clearPendingDraftKey,
   onMessageSent,
   onSendFailed,
   onTemplatesChanged,
@@ -1786,6 +1793,9 @@ export function InboxThreadDetail({
         planFeaturesAdvancedAI={planFeaturesAdvancedAI}
         draft={effectiveDraftText}
         onDraftChange={handleComposerDraftChange}
+        getPendingDraftKey={getPendingDraftKey}
+        setPendingDraftKey={setPendingDraftKey}
+        clearPendingDraftKey={clearPendingDraftKey}
         onRequestAiDraft={aiDraftRequest}
         regeneratingDraft={regeneratingDraft}
         aiDraftReview={draftLoadedInBox && heldAiMsg ? {
