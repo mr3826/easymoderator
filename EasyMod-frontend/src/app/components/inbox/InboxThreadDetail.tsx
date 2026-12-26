@@ -571,6 +571,30 @@ interface InboxThreadDetailProps {
   onTemplatesChanged: () => Promise<void>;
 }
 
+/**
+ * Per-conversation draft safety state. The reply-box text itself lives in the
+ * parent draft map; this only records how that text relates to a held AI draft:
+ *  - loadedDraftId: the box holds this draft (unedited or edited) → Send approves.
+ *  - pendingOfferDraftId: a draft is ready but the box has the merchant's text.
+ *  - undo: snapshot of the text replaced when the merchant confirmed loading.
+ *  - newMessageNotice: an edited draft was kept after a newer customer message.
+ */
+interface ConvDraftSafetyState {
+  loadedDraftId: string | null;
+  loadedOriginalText: string | null;
+  pendingOfferDraftId: string | null;
+  undo: { text: string; restoreDraftId: string | null; restoreOriginalText: string | null } | null;
+  newMessageNotice: boolean;
+}
+
+const EMPTY_DRAFT_SAFETY: ConvDraftSafetyState = {
+  loadedDraftId: null,
+  loadedOriginalText: null,
+  pendingOfferDraftId: null,
+  undo: null,
+  newMessageNotice: false,
+};
+
 export function InboxThreadDetail({
   selectedConversation,
   aiReplyMode,
@@ -623,6 +647,48 @@ export function InboxThreadDetail({
   selectedConversationIdRef.current = selectedConversation.id;
   const resolveDialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(resolveDialogRef, showResolveDialog);
+
+  // Draft safety state is keyed per conversation so switching chats (or a slow
+  // draft load finishing for another chat) can never leak text or overwrite it.
+  const draftSafetyRef = useRef<Record<string, ConvDraftSafetyState>>({});
+  const [, setDraftSafetyTick] = useState(0);
+  const [internalDraftByConv, setInternalDraftByConv] = useState<Record<string, string>>({});
+  const externalDraftControlled = draftText !== undefined;
+  const effectiveDraftText = externalDraftControlled
+    ? draftText
+    : (internalDraftByConv[selectedConversation.id] ?? "");
+  const draftTextRef = useRef(effectiveDraftText);
+  draftTextRef.current = effectiveDraftText;
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  const updateDraftSafety = (
+    convId: string,
+    updater: Partial<ConvDraftSafetyState> | ((current: ConvDraftSafetyState) => ConvDraftSafetyState),
+  ) => {
+    const current = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+    const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
+    draftSafetyRef.current = { ...draftSafetyRef.current, [convId]: next };
+    setDraftSafetyTick((tick) => tick + 1);
+  };
+  const clearDraftSafety = (convId: string) => updateDraftSafety(convId, EMPTY_DRAFT_SAFETY);
+  const applyDraftTextForConversation = (convId: string, text: string) => {
+    if (selectedConversationIdRef.current !== convId) return;
+    draftTextRef.current = text;
+    if (externalDraftControlled) {
+      onDraftChangeRef.current?.(text);
+    } else {
+      setInternalDraftByConv((prev) => ({ ...prev, [convId]: text }));
+      onDraftChangeRef.current?.(text);
+    }
+  };
+  const handleComposerDraftChange = (text: string) => {
+    const convId = selectedConversationIdRef.current;
+    draftTextRef.current = text;
+    if (!externalDraftControlled) {
+      setInternalDraftByConv((prev) => ({ ...prev, [convId]: text }));
+    }
+    onDraftChangeRef.current?.(text);
+  };
 
   // Container measurement: the header collapses extra actions into "⋯" when
   // the thread column itself is narrow (< 460px), independent of the viewport.
@@ -687,13 +753,16 @@ export function InboxThreadDetail({
     };
   }, [threadWidth, pageLabel, headerBadge?.label, lang, selectedConversation.id]);
 
+  const threadMessages = messages.filter(
+    (m) => !m.conversation_id || m.conversation_id === selectedConversation.id,
+  );
   const heldAiMsg =
-    [...messages].reverse().find((m) => isReviewableSuggestion(m)) ?? null;
+    [...threadMessages].reverse().find((m) => isReviewableSuggestion(m)) ?? null;
   const heldMeta = heldAiMsg?.metadata as MessageMetadata | undefined;
   const aiSuggestion = heldAiMsg?.ai_suggestion || heldAiMsg?.content || "";
-  const lastCustomerMsg = [...messages].reverse().find((m) => m.sender === "customer") ?? null;
-  const lastAgentMsg = [...messages].reverse().find((m) => m.sender === "agent") ?? null;
-  const lastConfirmedAiMsg = [...messages].reverse().find(
+  const lastCustomerMsg = [...threadMessages].reverse().find((m) => m.sender === "customer") ?? null;
+  const lastAgentMsg = [...threadMessages].reverse().find((m) => m.sender === "agent") ?? null;
+  const lastConfirmedAiMsg = [...threadMessages].reverse().find(
     (m) => m.sender === "ai" && isProviderConfirmed(m),
   ) ?? null;
   const customerSentAfterAgent =
@@ -748,35 +817,134 @@ export function InboxThreadDetail({
     ? t(isPolicyBlocked && !providerSendFailed ? "inbox.status.policyBlocked" : "inbox.status.providerBlocked")
     : null;
 
-  // A held AI draft lives only in the reply box. Load it once per message id;
-  // edits survive thread switches until the draft is handled.
-  const onDraftChangeRef = useRef(onDraftChange);
-  onDraftChangeRef.current = onDraftChange;
-  const loadedAiDraftIdsRef = useRef(new Set<string>());
-  const activeAiDraftRef = useRef<{ convId: string; messageId: string } | null>(null);
-  useEffect(() => {
-    if (!planFeaturesAdvancedAI) {
-      activeAiDraftRef.current = null;
-      return;
-    }
+  const activeDraftId = planFeaturesAdvancedAI && hasAiSuggestion && heldAiMsg ? heldAiMsg.id : null;
+  const activeDraftText = activeDraftId ? aiSuggestion : "";
+  const currentDraftSafety = draftSafetyRef.current[selectedConversation.id] ?? EMPTY_DRAFT_SAFETY;
+
+  // Rule 1/2/3: a held AI draft is loaded automatically ONLY into an empty box.
+  // If the box has merchant text, keep it and offer the draft; if a loaded draft
+  // was edited and a newer customer message arrives, keep the text and mark it
+  // as a normal reply. Never clear text here except an unedited stale draft.
+  useLayoutEffect(() => {
+    if (!planFeaturesAdvancedAI) return;
     const convId = selectedConversation.id;
-    const activeId = hasAiSuggestion && heldAiMsg ? heldAiMsg.id : null;
-    const prev = activeAiDraftRef.current;
+    if (heldAiMsg?.conversation_id && heldAiMsg.conversation_id !== convId) return;
+    const activeId = activeDraftId;
+    // While a thread is loading/switching (messages temporarily empty), keep
+    // the saved draft mode and text; only an actual message update may clear it.
+    if (loadingMessages && !activeId) return;
+    const state = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+    const boxText = draftTextRef.current;
     if (activeId) {
-      activeAiDraftRef.current = { convId, messageId: activeId };
-      if (!loadedAiDraftIdsRef.current.has(activeId)) {
-        loadedAiDraftIdsRef.current.add(activeId);
-        onDraftChangeRef.current?.(aiSuggestion);
+      if (state.loadedDraftId === activeId || state.pendingOfferDraftId === activeId) return;
+      const hadLoadedDraft = state.loadedDraftId !== null;
+      const loadedDraftEdited = hadLoadedDraft
+        && (state.loadedOriginalText === null || boxText.trim() !== state.loadedOriginalText.trim());
+      const boxEmpty = boxText.trim() === "";
+      // An unedited old AI draft may be replaced by a fresh draft; merchant
+      // text (including an edited draft) is never replaced automatically.
+      if (boxEmpty || (hadLoadedDraft && !loadedDraftEdited)) {
+        updateDraftSafety(convId, {
+          loadedDraftId: activeId,
+          loadedOriginalText: activeDraftText,
+          pendingOfferDraftId: null,
+          undo: null,
+          newMessageNotice: false,
+        });
+        applyDraftTextForConversation(convId, activeDraftText);
+      } else {
+        updateDraftSafety(convId, {
+          loadedDraftId: null,
+          loadedOriginalText: null,
+          pendingOfferDraftId: activeId,
+          undo: null,
+          newMessageNotice: false,
+        });
       }
       return;
     }
-    if (prev && prev.convId === convId) {
-      activeAiDraftRef.current = null;
-      onDraftChangeRef.current?.("");
-    } else if (prev && prev.convId !== convId) {
-      activeAiDraftRef.current = null;
+    if (state.loadedDraftId) {
+      if (isDraftSuperseded) {
+        const original = state.loadedOriginalText ?? "";
+        const edited = boxText.trim() !== original.trim();
+        if (edited) {
+          // Rule 2: edited draft → keep text, say a new message arrived, send as normal reply.
+          updateDraftSafety(convId, {
+            loadedDraftId: null,
+            loadedOriginalText: null,
+            pendingOfferDraftId: null,
+            undo: null,
+            newMessageNotice: true,
+          });
+        } else {
+          updateDraftSafety(convId, EMPTY_DRAFT_SAFETY);
+          applyDraftTextForConversation(convId, "");
+        }
+        return;
+      }
+      // Draft was sent, dismissed or became unavailable: reset mode only.
+      // Send owns snapshot-based clearing; anything typed meanwhile stays.
+      updateDraftSafety(convId, {
+        loadedDraftId: null,
+        loadedOriginalText: null,
+        pendingOfferDraftId: null,
+        undo: null,
+      });
+      return;
     }
-  }, [planFeaturesAdvancedAI, hasAiSuggestion, heldAiMsg, aiSuggestion, selectedConversation.id]);
+    if (state.pendingOfferDraftId) {
+      updateDraftSafety(convId, {
+        pendingOfferDraftId: null,
+        undo: null,
+        newMessageNotice: false,
+      });
+    }
+  }, [
+    planFeaturesAdvancedAI,
+    loadingMessages,
+    selectedConversation.id,
+    activeDraftId,
+    activeDraftText,
+    isDraftSuperseded,
+    heldAiMsg?.conversation_id,
+  ]);
+
+  // An offered draft becomes loadable automatically once the box is empty
+  // (e.g. the merchant cleared their own text) — still never replaces text.
+  useEffect(() => {
+    if (!planFeaturesAdvancedAI) return;
+    const convId = selectedConversation.id;
+    if (heldAiMsg?.conversation_id && heldAiMsg.conversation_id !== convId) return;
+    if (!activeDraftId) return;
+    const state = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+    if (state.pendingOfferDraftId === activeDraftId && effectiveDraftText.trim() === "") {
+      updateDraftSafety(convId, {
+        loadedDraftId: activeDraftId,
+        loadedOriginalText: activeDraftText,
+        pendingOfferDraftId: null,
+        undo: null,
+        newMessageNotice: false,
+      });
+      applyDraftTextForConversation(convId, activeDraftText);
+    }
+  }, [
+    effectiveDraftText,
+    activeDraftId,
+    activeDraftText,
+    planFeaturesAdvancedAI,
+    selectedConversation.id,
+    heldAiMsg?.conversation_id,
+  ]);
+
+  // Clear the "new message arrived" notice once the reply box is emptied
+  // (after sending the kept text or deleting it manually).
+  useEffect(() => {
+    if (effectiveDraftText !== "") return;
+    const convId = selectedConversation.id;
+    if (draftSafetyRef.current[convId]?.newMessageNotice) {
+      updateDraftSafety(convId, { newMessageNotice: false });
+    }
+  }, [effectiveDraftText, selectedConversation.id]);
 
   // ── Scroll handling: open at latest; keep position on new inbound while scrolled up
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -1027,18 +1195,114 @@ export function InboxThreadDetail({
     );
   };
 
-  // Composer "AI draft" tool: a draft always goes into the textarea for review
-  // and is never sent automatically.
+  const handleLoadOfferedDraft = () => {
+    if (!activeDraftId) return;
+    const convId = selectedConversation.id;
+    const previousText = draftTextRef.current;
+    const state = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+    const restoreAsLoaded = state.loadedDraftId === activeDraftId;
+    updateDraftSafety(convId, {
+      loadedDraftId: activeDraftId,
+      loadedOriginalText: activeDraftText,
+      pendingOfferDraftId: null,
+      newMessageNotice: false,
+      undo: {
+        text: previousText,
+        restoreDraftId: restoreAsLoaded ? activeDraftId : null,
+        restoreOriginalText: restoreAsLoaded ? activeDraftText : null,
+      },
+    });
+    applyDraftTextForConversation(convId, activeDraftText);
+  };
+
+  const handleUndoAiDraft = () => {
+    const convId = selectedConversation.id;
+    const state = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+    const undo = state.undo;
+    if (!undo) return;
+    const restoreAsLoaded = Boolean(undo.restoreDraftId && undo.restoreDraftId === activeDraftId);
+    updateDraftSafety(convId, {
+      loadedDraftId: restoreAsLoaded ? undo.restoreDraftId : null,
+      loadedOriginalText: restoreAsLoaded ? undo.restoreOriginalText : null,
+      pendingOfferDraftId: activeDraftId && !restoreAsLoaded ? activeDraftId : null,
+      undo: null,
+      newMessageNotice: false,
+    });
+    applyDraftTextForConversation(convId, undo.text);
+  };
+
+  const handleDismissAiDraft = () => {
+    const convId = selectedConversation.id;
+    const draftId = heldAiMsg?.id;
+    if (!draftId) return;
+    const state = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+    const loadedEdited = state.loadedDraftId === draftId
+      && (state.loadedOriginalText === null || draftTextRef.current.trim() !== state.loadedOriginalText.trim());
+    void Promise.resolve(onDismissSuggestion(draftId)).then(() => {
+      const latest = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+      if (latest.loadedDraftId === draftId) {
+        if (loadedEdited) {
+          // Rule 1/2: edited text is the merchant's text; keep it as a normal reply.
+          updateDraftSafety(convId, {
+            loadedDraftId: null,
+            loadedOriginalText: null,
+            pendingOfferDraftId: null,
+            undo: null,
+            newMessageNotice: false,
+          });
+        } else {
+          clearDraftSafety(convId);
+          applyDraftTextForConversation(convId, "");
+        }
+      } else if (latest.pendingOfferDraftId === draftId) {
+        updateDraftSafety(convId, { pendingOfferDraftId: null, undo: null });
+      }
+    });
+  };
+
+  const handleNewAiDraft = () => {
+    if (onRegenerateDraft && heldAiMsg) void onRegenerateDraft(heldAiMsg.id);
+  };
+
+  // Composer "AI draft" tool: follows the same rules as automatic loading.
+  // It never overwrites text; text typed while generating is respected when
+  // the fresh draft arrives through the messages effect.
   const aiDraftRequest = planFeaturesAdvancedAI && onRegenerateDraft
     ? async () => {
-        if (hasAiSuggestion && aiSuggestion) {
-          onDraftChange?.(aiSuggestion);
+        if (activeDraftId) {
+          const convId = selectedConversation.id;
+          const state = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+          if (state.loadedDraftId === activeDraftId) return;
+          if (draftTextRef.current.trim() === "") {
+            updateDraftSafety(convId, {
+              loadedDraftId: activeDraftId,
+              loadedOriginalText: activeDraftText,
+              pendingOfferDraftId: null,
+              undo: null,
+              newMessageNotice: false,
+            });
+            applyDraftTextForConversation(convId, activeDraftText);
+          } else if (state.pendingOfferDraftId !== activeDraftId) {
+            updateDraftSafety(convId, {
+              loadedDraftId: null,
+              loadedOriginalText: null,
+              pendingOfferDraftId: activeDraftId,
+              undo: null,
+              newMessageNotice: false,
+            });
+          }
           return;
         }
-        const fresh = await onRegenerateDraft(null);
-        if (typeof fresh === "string" && fresh) onDraftChange?.(fresh);
+        await onRegenerateDraft(null);
       }
     : undefined;
+
+  const draftLoadedInBox = Boolean(
+    activeDraftId && heldAiMsg && currentDraftSafety.loadedDraftId === activeDraftId,
+  );
+  const draftOffered = Boolean(
+    activeDraftId && heldAiMsg && !draftLoadedInBox && currentDraftSafety.pendingOfferDraftId === activeDraftId,
+  );
 
   return (
     <div
@@ -1400,8 +1664,10 @@ export function InboxThreadDetail({
         </div>
       )}
 
-      {/* Superseded AI draft warning (INB-04): blocks accidental stale approval */}
-      {planFeaturesAdvancedAI && isDraftSuperseded && (
+      {/* Superseded AI draft warning (INB-04): blocks accidental stale approval.
+          When an edited draft was kept after the new customer message, the
+          draft-new-message notice below is the single, specific status. */}
+      {planFeaturesAdvancedAI && isDraftSuperseded && !currentDraftSafety.newMessageNotice && (
         <div
           role="status"
           data-testid="superseded-draft-banner"
@@ -1427,6 +1693,17 @@ export function InboxThreadDetail({
         </div>
       )}
 
+      {currentDraftSafety.newMessageNotice && (
+        <div
+          role="status"
+          data-testid="draft-new-message-notice"
+          className="mx-3 mt-2 flex flex-none items-start gap-1.5 rounded-xl border border-em-sunlight-600/30 bg-em-sunlight-100 px-3 py-2 text-xs text-em-sunlight-700"
+        >
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-none" aria-hidden="true" />
+          <span>{t("inbox.composer.aiDraftOffer.newMessage")}</span>
+        </div>
+      )}
+
       {/* Composer — keyed per conversation so attachments and pickers never leak. */}
       <InboxComposer
         key={selectedConversation.id}
@@ -1439,21 +1716,26 @@ export function InboxThreadDetail({
         quickReplyTemplates={quickReplyTemplates}
         loadingTemplates={loadingTemplates}
         planFeaturesAdvancedAI={planFeaturesAdvancedAI}
-        draft={draftText}
-        onDraftChange={onDraftChange}
+        draft={effectiveDraftText}
+        onDraftChange={handleComposerDraftChange}
         onRequestAiDraft={aiDraftRequest}
         regeneratingDraft={regeneratingDraft}
-        aiDraftReview={planFeaturesAdvancedAI && hasAiSuggestion && heldAiMsg ? {
+        aiDraftReview={draftLoadedInBox && heldAiMsg ? {
           messageId: heldAiMsg.id,
           originalText: aiSuggestion,
           lowConfidence: isLowConfidence,
           blockedMessage: aiDraftBlockedMessage,
+          undoAvailable: Boolean(currentDraftSafety.undo),
+          onUndo: handleUndoAiDraft,
+        } : null}
+        aiDraftOffer={draftOffered && heldAiMsg ? {
+          lowConfidence: isLowConfidence,
+          blockedMessage: aiDraftBlockedMessage,
+          onLoad: handleLoadOfferedDraft,
         } : null}
         onApproveAiDraft={handleApproveAiDraft}
-        onDismissAiDraft={() => {
-          if (heldAiMsg) void onDismissSuggestion(heldAiMsg.id);
-        }}
-        onNewAiDraft={onRegenerateDraft ? () => void onRegenerateDraft(heldAiMsg?.id ?? null) : undefined}
+        onDismissAiDraft={handleDismissAiDraft}
+        onNewAiDraft={onRegenerateDraft ? handleNewAiDraft : undefined}
         onMessageSent={onMessageSent}
         onSendFailed={(err) => onSendFailed(err, selectedConversation.id)}
         onTemplatesChanged={onTemplatesChanged}

@@ -35,6 +35,14 @@ export interface AiDraftReview {
   lowConfidence?: boolean;
   /** Server copy explaining why this draft cannot be sent (policy/provider block). */
   blockedMessage?: string | null;
+  undoAvailable?: boolean;
+  onUndo?: () => void;
+}
+
+export interface AiDraftOffer {
+  lowConfidence?: boolean;
+  blockedMessage?: string | null;
+  onLoad: () => void;
 }
 
 interface InboxComposerProps {
@@ -57,6 +65,8 @@ interface InboxComposerProps {
   regeneratingDraft?: boolean;
   /** Held AI draft loaded into the reply box (edited via the textarea, sent via approve API). */
   aiDraftReview?: AiDraftReview | null;
+  /** A draft is ready but the box holds merchant text: offer to load it. */
+  aiDraftOffer?: AiDraftOffer | null;
   onApproveAiDraft?: (editedText?: string) => Promise<void>;
   onDismissAiDraft?: () => void;
   onNewAiDraft?: () => void;
@@ -115,6 +125,7 @@ export function InboxComposer({
   onRequestAiDraft,
   regeneratingDraft = false,
   aiDraftReview = null,
+  aiDraftOffer = null,
   onApproveAiDraft,
   onDismissAiDraft,
   onNewAiDraft,
@@ -131,15 +142,22 @@ export function InboxComposer({
 
   const [localDraft, setLocalDraft] = useState("");
   const editingMessage = draft !== undefined ? draft : localDraft;
-  const setEditingMessage = (value: string) => {
-    if (draft !== undefined) onDraftChange?.(value);
-    else setLocalDraft(value);
+  const editingMessageRef = useRef(editingMessage);
+  editingMessageRef.current = editingMessage;
+  const setEditingMessage = (value: string | ((current: string) => string)) => {
+    const current = editingMessageRef.current;
+    const next = typeof value === "function" ? value(current) : value;
+    editingMessageRef.current = next;
+    if (draft !== undefined) onDraftChange?.(next);
+    else setLocalDraft(next);
   };
 
   const [isSending, setIsSending] = useState(false);
   const [sendPhase, setSendPhase] = useState<"idle" | "uploading" | "sending">("idle");
   const [sendError, setSendError] = useState<string | null>(null);
   const [selectedAttachment, setSelectedAttachment] = useState<File | null>(null);
+  const selectedAttachmentRef = useRef(selectedAttachment);
+  selectedAttachmentRef.current = selectedAttachment;
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [quickSearch, setQuickSearch] = useState("");
   const [showTemplateManager, setShowTemplateManager] = useState(false);
@@ -375,8 +393,23 @@ export function InboxComposer({
     // Enter+click before React re-renders the disabled button.
     if (isSendingRef.current) return;
     const trimmed = editingMessage.trim();
-    if (aiDraftReview) {
-      if (!trimmed || aiDraftReview.blockedMessage) return;
+    const blockedUnchanged = Boolean(aiDraftReview?.blockedMessage)
+      && trimmed === (aiDraftReview?.originalText ?? "").trim();
+    if (blockedUnchanged) {
+      setSendError(aiDraftReview?.blockedMessage || t("inbox.errors.sendSuggestionFailed"));
+      return;
+    }
+    // A loaded, non-blocked AI draft is approved/edited-and-sent through the
+    // approve endpoint. Merchant-authored text (or a blocked draft the merchant
+    // rewrote) goes through the normal reply path.
+    if (aiDraftReview && !aiDraftReview.blockedMessage) {
+      if (!trimmed) return;
+      if (selectedAttachment) {
+        const reason = t("inbox.errors.attachmentWithAiDraft");
+        setSendError(reason);
+        toast.error(reason);
+        return;
+      }
       if (customerOptedOut) {
         toast.error(t("inbox.errors.optedOutDisabled"));
         return;
@@ -386,6 +419,7 @@ export function InboxComposer({
         return;
       }
       isSendingRef.current = true;
+      const sentTextSnapshot = editingMessageRef.current;
       try {
         setIsSending(true);
         setSendError(null);
@@ -394,7 +428,8 @@ export function InboxComposer({
         // approve endpoint. Either way the approval record is kept.
         const editedText = trimmed !== aiDraftReview.originalText.trim() ? trimmed : undefined;
         await onApproveAiDraft?.(editedText);
-        setEditingMessage("");
+        // Rule 6: text typed while the approval was sending must survive.
+        setEditingMessage((current) => (current === sentTextSnapshot ? "" : current));
       } catch (err: unknown) {
         const fallback = t("inbox.errors.sendSuggestionFailed");
         setSendError(getErrorMessage(err, fallback) || fallback);
@@ -418,6 +453,8 @@ export function InboxComposer({
       isSendingRef.current = false;
       return;
     }
+    const sentTextSnapshot = editingMessageRef.current;
+    const attachmentSnapshot = selectedAttachment;
     try {
       setIsSending(true);
       setSendError(null);
@@ -477,8 +514,14 @@ export function InboxComposer({
           : t(providerAttempted ? "inbox.deliveryStatus.unknown" : "inbox.taskOutcome.replyFailed");
         setSendError(deliveryErr);
       }
-      setEditingMessage("");
-      handleAttachmentClear();
+      // Rule 6: never clear text typed while this send was in flight; use the
+      // snapshot so an untouched box clears while newer input stays. A new file
+      // attached during the send is likewise kept; the sent one is cleared.
+      setEditingMessage((current) => (current === sentTextSnapshot ? "" : current));
+      setSelectedAttachment((current) => (current === attachmentSnapshot ? null : current));
+      if (selectedAttachmentRef.current === attachmentSnapshot && fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
     } catch (err: unknown) {
       onSendFailed?.(err);
       const rawMsg = getErrorMessage(err, "");
@@ -574,10 +617,12 @@ export function InboxComposer({
     : sendPhase === "sending"
       ? t("inbox.sending")
       : t("inbox.send");
+  const blockedDraftUnchanged = Boolean(aiDraftReview?.blockedMessage)
+    && editingMessage.trim() === (aiDraftReview?.originalText ?? "").trim();
   const sendDisabled = isSending
     || outboundBlocked
     || (aiDraftReview
-      ? !editingMessage.trim() || Boolean(aiDraftReview.blockedMessage)
+      ? !editingMessage.trim() || blockedDraftUnchanged
       : !editingMessage.trim() && !selectedAttachment);
   const phone = selectedConversation.customer?.phone?.trim();
   const callHref = phone ? `tel:${phone.replace(/[^\d+]/g, "")}` : null;
@@ -974,6 +1019,48 @@ export function InboxComposer({
             </div>
           )}
 
+          {aiDraftOffer && !aiDraftReview && (
+            <>
+              <div
+                data-testid="ai-draft-offer"
+                className="mb-1.5 flex min-w-0 flex-nowrap items-center gap-x-1.5"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-1 text-[11px] font-semibold leading-4 text-em-violet-700 sm:text-xs">
+                  <Bot className="hidden h-3.5 w-3.5 flex-none sm:block" aria-hidden="true" />
+                  <span data-testid="ai-draft-offer-label" className="min-w-0 truncate">
+                    {t("inbox.composer.aiDraftOffer.ready")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="ai-draft-load"
+                  onClick={() => aiDraftOffer.onLoad()}
+                  disabled={isSending}
+                  className={cn(
+                    "inline-flex min-h-8 flex-none items-center whitespace-nowrap rounded-md px-1.5 text-[11px] font-semibold leading-4 text-em-violet-700 hover:bg-em-violet-50 disabled:opacity-50 sm:text-xs",
+                    FOCUS_RING,
+                  )}
+                >
+                  {t("inbox.composer.aiDraftOffer.showDraft")}
+                </button>
+              </div>
+              {aiDraftOffer.lowConfidence && !aiDraftOffer.blockedMessage && (
+                <p className="mb-1.5 flex items-center gap-1 text-xs text-em-sunlight-700">
+                  <AlertTriangle className="h-3 w-3 flex-none" aria-hidden="true" />
+                  {t("inbox.lowConfidence")}
+                </p>
+              )}
+              {aiDraftOffer.blockedMessage && (
+                <p
+                  data-testid="ai-draft-offer-blocked"
+                  className="mb-1.5 rounded-lg border border-em-danger-700/20 bg-em-danger-100 px-3 py-1.5 text-xs text-em-danger-700"
+                >
+                  {aiDraftOffer.blockedMessage}
+                </p>
+              )}
+            </>
+          )}
+
           {aiDraftReview && (
             <>
               <div
@@ -987,6 +1074,20 @@ export function InboxComposer({
                   </span>
                 </div>
                 <div className="flex flex-none items-center gap-0.5 sm:gap-1">
+                  {aiDraftReview.undoAvailable && aiDraftReview.onUndo && (
+                    <button
+                      type="button"
+                      data-testid="ai-draft-undo"
+                      onClick={() => aiDraftReview.onUndo?.()}
+                      disabled={isSending}
+                      className={cn(
+                        "inline-flex min-h-8 items-center whitespace-nowrap rounded-md px-1 text-[11px] font-semibold leading-4 text-em-violet-700 hover:bg-em-violet-50 disabled:opacity-50 sm:px-1.5 sm:text-xs",
+                        FOCUS_RING,
+                      )}
+                    >
+                      {t("inbox.composer.aiDraftBar.undo")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-testid="ai-draft-dismiss"
@@ -1028,6 +1129,14 @@ export function InboxComposer({
                   className="mb-1.5 rounded-lg border border-em-danger-700/20 bg-em-danger-100 px-3 py-1.5 text-xs text-em-danger-700"
                 >
                   {aiDraftReview.blockedMessage}
+                </p>
+              )}
+              {!aiDraftReview.blockedMessage && selectedAttachment && (
+                <p
+                  data-testid="ai-draft-attachment-blocked"
+                  className="mb-1.5 rounded-lg border border-em-danger-700/20 bg-em-danger-100 px-3 py-1.5 text-xs text-em-danger-700"
+                >
+                  {t("inbox.errors.attachmentWithAiDraft")}
                 </p>
               )}
             </>

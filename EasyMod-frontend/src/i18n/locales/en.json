@@ -2044,7 +2044,13 @@
       "aiDraft": "AI draft",
       "aiDraftBar": {
         "label": "AI draft — review before sending",
-        "newDraft": "New draft"
+        "newDraft": "New draft",
+        "undo": "Undo"
+      },
+      "aiDraftOffer": {
+        "ready": "AI draft ready",
+        "showDraft": "View draft",
+        "newMessage": "A new message arrived — your text was kept and will send as your own reply."
       },
       "buyLink": "Buy link",
       "file": "File",
@@ -2180,7 +2186,8 @@
       "sendMessage": "Failed to send message. Please try again.",
       "updateMode": "Failed to update conversation mode",
       "optedOutDisabled": "This customer has opted out of Messenger messages.",
-      "sendSuggestionFailed": "Failed to send AI suggestion.",
+        "attachmentWithAiDraft": "A file can't be sent with an AI draft. Remove the file or write your own reply.",
+        "sendSuggestionFailed": "Failed to send AI suggestion.",
       "retryFailed": "Retry failed.",
       "regenerateDraft": "Could not regenerate AI draft."
     },

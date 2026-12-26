@@ -1542,6 +1542,11 @@ export default function UnifiedInbox() {
       if (message.sender === "agent") {
         setDraftsByConversation((prev) => {
           if (!(conversationId in prev)) return prev;
+          // Rule 6: keep text typed while the send was in flight; only clear
+          // the draft entry when it still matches what was actually sent.
+          if (typeof message.content === "string" && prev[conversationId] !== message.content) {
+            return prev;
+          }
           const next = { ...prev };
           delete next[conversationId];
           return next;

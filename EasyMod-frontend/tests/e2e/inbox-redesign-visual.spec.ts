@@ -422,27 +422,43 @@ function claimEnvelope(surface: string, locale: string, decisions: unknown[]) {
 
 async function stubHealthyEventSource(page: Page) {
     await page.addInitScript(() => {
+        const sources: Array<{ listeners: Map<string, Array<(event: MessageEvent) => void>> }> = [];
         class FakeEventSource {
             url: string;
             readyState = 1;
             onopen: ((event: Event) => void) | null = null;
             onerror: ((event: Event) => void) | null = null;
             onmessage: ((event: MessageEvent) => void) | null = null;
+            listeners = new Map<string, Array<(event: MessageEvent) => void>>();
             constructor(url: string) {
                 this.url = url;
+                sources.push(this);
                 setTimeout(() => { if (typeof this.onopen === 'function') this.onopen(new Event('open')); }, 0);
             }
             addEventListener(type: string, cb: EventListenerOrEventListenerObject) {
-                if (type === 'open') setTimeout(() => {
-                    const fn = typeof cb === 'function' ? cb : () => cb.handleEvent(new Event('open'));
-                    fn(new Event('open'));
-                }, 0);
+                const fn = typeof cb === 'function' ? cb : (event: Event) => cb.handleEvent(event);
+                const list = this.listeners.get(type) ?? [];
+                list.push(fn as (event: MessageEvent) => void);
+                this.listeners.set(type, list);
+                if (type === 'open') setTimeout(() => fn(new Event('open')), 0);
             }
             removeEventListener() { /* no-op */ }
             close() { /* no-op */ }
         }
         (window as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
+        (window as unknown as { __emitInboxSse?: (type: string, payload: unknown) => void }).__emitInboxSse = (type, payload) => {
+            const event = new MessageEvent(type, { data: JSON.stringify(payload) });
+            for (const source of sources) {
+                for (const cb of source.listeners.get(type) ?? []) cb(event);
+            }
+        };
     });
+}
+
+async function emitInboxSse(page: Page, type: string, payload: unknown) {
+    await page.evaluate(({ eventType, data }) => {
+        (window as unknown as { __emitInboxSse?: (type: string, payload: unknown) => void }).__emitInboxSse?.(eventType, data);
+    }, { eventType: type, data: payload });
 }
 
 async function setupRoutes(page: Page, options: FixtureOptions = {}) {
@@ -589,6 +605,24 @@ async function setupRoutes(page: Page, options: FixtureOptions = {}) {
             const id = p.split('/')[3];
             const target = conversations.find((c) => c.id === id);
             return route.fulfill({ json: json({ ...target, unreadCount: 0 }) });
+        }
+        if (/^\/api\/conversation\/[\w-]+\/drafts\/regenerate$/.test(p) && method === 'POST') {
+            const id = p.split('/')[3];
+            const fresh = {
+                id: `draft-fresh-${id}`,
+                conversation_id: id,
+                sender: 'ai',
+                content: 'নমস্কার! সাইজ ৩২ স্টকে আছে।',
+                ai_suggestion: 'নমস্কার! সাইজ ৩২ স্টকে আছে।',
+                ai_confidence: 0.9,
+                message_type: 'text',
+                delivery_state: 'DRAFT_READY',
+                metadata: { delivered: false, held_reason: 'draft_mode', suggestion_visibility: 'VISIBLE_DRAFT_REVIEW' },
+                created_at: iso(0),
+                updated_at: iso(0),
+                is_transcript_message: false,
+            };
+            return route.fulfill({ json: json({ message: fresh }) });
         }
         if (p === '/api/order' && method === 'GET') {
             const customerId = url.searchParams.get('customer_id') ?? '';
@@ -1345,5 +1379,119 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await expect(page.getByTestId('inbox-messages')).toBeVisible();
         expect((await box(page, 'inbox-messages')).height).toBeGreaterThanOrEqual(430);
         await assertNoHorizontalOverflow(page);
+    });
+
+    test('12. Draft safety 1: merchant text kept, offer and confirmed load with undo (1440 + 390)', async ({ page }) => {
+        const merchantText = 'আমার নিজের লেখা — দাম ৳১,২৯০।';
+        const freshDraft = 'নমস্কার! সাইজ ৩২ স্টকে আছে।';
+        const run = async (width: number, height: number, prefix: string) => {
+            await page.setViewportSize({ width, height });
+            await page.goto('/inbox');
+            await selectRow(page, /Nusrat Jahan/);
+            await expect(page.getByTestId('inbox-messages')).toBeVisible();
+            const input = page.getByTestId('message-input');
+            await input.fill(merchantText);
+
+            // AI draft button: generating never replaces the merchant's text.
+            await page.getByTestId('request-ai-draft-button').click();
+            const offer = page.getByTestId('ai-draft-offer');
+            await expect(offer).toBeVisible();
+            await expect(page.getByTestId('ai-draft-offer-label')).toHaveText('এআই খসড়া তৈরি');
+            await expect(page.getByTestId('ai-draft-load')).toHaveText('খসড়া দেখুন');
+            await expect(input).toHaveValue(merchantText);
+            await expect(page.getByTestId('ai-draft-bar')).toHaveCount(0);
+            // Let the draft-generated toast clear before the acceptance screenshot.
+            await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10000 });
+            await shot(page, `${prefix}-01-ai-draft-offer`);
+
+            // Confirm → text replaced by the draft; undo is offered.
+            await page.getByTestId('ai-draft-load').click();
+            await expect(input).toHaveValue(freshDraft);
+            const bar = page.getByTestId('ai-draft-bar');
+            await expect(bar).toBeVisible();
+            await expect(page.getByTestId('ai-draft-undo')).toHaveText('আনডু');
+            await expect(bar.getByRole('button', { name: 'বাদ দিন', exact: true })).toBeVisible();
+            await expect(bar.getByRole('button', { name: 'নতুন খসড়া', exact: true })).toBeVisible();
+            expect(await page.getByTestId('ai-draft-bar-label').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+            await shot(page, `${prefix}-01-ai-draft-loaded-undo`);
+
+            // Undo restores the merchant's text and offers the draft again.
+            await page.getByTestId('ai-draft-undo').click();
+            await expect(input).toHaveValue(merchantText);
+            await expect(page.getByTestId('ai-draft-offer')).toBeVisible();
+            await expect(page.getByTestId('ai-draft-bar')).toHaveCount(0);
+        };
+        await goBangla(page);
+        await run(1440, 900, 'bn-1440');
+        await assertNoHorizontalOverflow(page);
+        await run(390, 844, 'bn-390');
+        await assertNoHorizontalOverflow(page);
+    });
+
+    test('13. Draft safety 2: new customer message keeps an edited draft and clears an unedited one (1440 + 390)', async ({ page }) => {
+        const draftText = 'ঢাকায় ডেলিভারি ৳৬০, ১–২ দিনের মধ্যে পৌঁছে যাবে।';
+        const editedText = `${draftText} (আমার এডিট)`;
+        const run = async (width: number, height: number, prefix: string) => {
+            await page.setViewportSize({ width, height });
+            await page.goto('/inbox');
+            await selectRow(page, /Farhana Yasmin/);
+            await expect(page.getByTestId('inbox-messages')).toBeVisible();
+            const input = page.getByTestId('message-input');
+            await expect(input).toHaveValue(draftText);
+            await expect(page.getByTestId('ai-draft-bar')).toBeVisible();
+
+            // Merchant edits the draft.
+            await input.fill(editedText);
+            // A newer customer message arrives over SSE.
+            await emitInboxSse(page, 'new_message', {
+                conversation_id: 'conv-draft',
+                message: {
+                    id: 'cust-new-after-draft',
+                    conversation_id: 'conv-draft',
+                    content: 'বিকাশে পেমেন্ট করা যাবে?',
+                    sender: 'customer',
+                    message_type: 'text',
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                },
+                unread_count: 1,
+            });
+            const notice = page.getByTestId('draft-new-message-notice');
+            await expect(notice).toBeVisible();
+            await expect(notice).toContainText('নতুন মেসেজ এসেছে');
+            await expect(input).toHaveValue(editedText);
+            await expect(page.getByTestId('ai-draft-bar')).toHaveCount(0);
+            await shot(page, `${prefix}-02-draft-new-message-kept`);
+        };
+        await goBangla(page);
+        await run(1440, 900, 'bn-1440');
+        await assertNoHorizontalOverflow(page);
+        await run(390, 844, 'bn-390');
+        await assertNoHorizontalOverflow(page);
+    });
+
+    test('14. Draft safety 2: an unedited draft is cleared when a newer customer message arrives', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await goBangla(page);
+        await selectRow(page, /Farhana Yasmin/);
+        await expect(page.getByTestId('inbox-messages')).toBeVisible();
+        const input = page.getByTestId('message-input');
+        await expect(input).toHaveValue('ঢাকায় ডেলিভারি ৳৬০, ১–২ দিনের মধ্যে পৌঁছে যাবে।');
+        await emitInboxSse(page, 'new_message', {
+            conversation_id: 'conv-draft',
+            message: {
+                id: 'cust-new-after-draft-2',
+                conversation_id: 'conv-draft',
+                content: 'আরেকটা প্রশ্ন',
+                sender: 'customer',
+                message_type: 'text',
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+            },
+            unread_count: 1,
+        });
+        await expect(input).toHaveValue('');
+        await expect(page.getByTestId('ai-draft-bar')).toHaveCount(0);
+        await expect(page.getByTestId('draft-new-message-notice')).toHaveCount(0);
     });
 });
