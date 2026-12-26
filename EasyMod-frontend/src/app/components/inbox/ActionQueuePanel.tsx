@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, RefreshCw, TriangleAlert } from "lucide-react";
+import { ArrowRight, ChevronDown, RefreshCw, TriangleAlert } from "lucide-react";
 import { motion } from "motion/react";
 import { convertCheckoutSession, getInboxActions, type InboxActionsResult } from "@/api/domains/inbox";
 import {
@@ -100,9 +100,12 @@ interface ActionQueuePanelProps {
    * conversation_updated). Optional — the panel works unparented.
    */
   onSseRefresh?: (refresh: () => void) => void;
+  /** Queue-column presentation: tighter horizontal padding and list height. */
+  compact?: boolean;
 }
 
-export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
+export function ActionQueuePanel({ onSseRefresh, compact = false }: ActionQueuePanelProps) {
+  const px = compact ? "px-3" : "px-4 md:px-8";
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [result, setResult] = useState<InboxActionsResult | null>(null);
@@ -175,11 +178,11 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
     .map((bucket) => ({ bucket, bucketItems: items.filter((item) => item.bucket === bucket) }))
     .filter((group) => group.bucketItems.length > 0);
 
-  return (
+  const content = (
     <section
-      data-testid="action-queue"
+      data-testid={compact ? undefined : "action-queue"}
       aria-live="polite"
-      className="shrink-0 bg-em-bg-surface border-b border-em-border"
+      className={compact ? "shrink-0 bg-em-bg-surface" : "shrink-0 bg-em-bg-surface border-b border-em-border"}
     >
       {/* Degraded-data honesty: a fail-closed source bucket contributed nothing.
           Only rendered once the queue itself is renderable (fail-closed first). */}
@@ -187,13 +190,13 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
         <div
           role="status"
           data-testid="action-queue-partial"
-          className="flex items-center gap-2 border-b border-em-sunlight-600/30 bg-em-sunlight-100 px-4 md:px-8 py-2 text-xs font-medium text-em-sunlight-700"
+          className={`flex items-center gap-2 border-b border-em-sunlight-600/30 bg-em-sunlight-100 ${px} py-2 text-xs font-medium text-em-sunlight-700`}
         >
           <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{t("inbox.actions.partial")}</span>
         </div>
       )}
-      <div className="flex items-center justify-between gap-2 px-4 md:px-8 pt-2.5 pb-1">
+      <div className={`flex items-center justify-between gap-2 ${px} pt-2.5 pb-1`}>
         <h2 className="text-sm font-semibold text-em-text-primary">
           {t("inbox.actions.title", { total: counts?.total ?? items.length })}
         </h2>
@@ -214,7 +217,7 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
         <div
           role="tablist"
           aria-label={t("inbox.actions.views.label")}
-          className="flex gap-1.5 overflow-x-auto px-4 md:px-8 pb-1.5"
+          className={`flex gap-1.5 overflow-x-auto ${px} pb-1.5`}
         >
           {counts && QUEUE_VIEWS.filter((v) => (counts.views?.[v] ?? 0) > 0 || v === "attention" || v === view).map((v) => {
             const n = counts.views?.[v] ?? 0;
@@ -241,7 +244,7 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
       )}
 
       <div
-        className="max-h-56 overflow-y-auto px-4 md:px-8 pb-3"
+        className={`${compact ? "max-h-44" : "max-h-56"} overflow-y-auto ${px} pb-3`}
         tabIndex={0}
         aria-label={t("inbox.actions.title", { total: counts?.total ?? items.length })}
       >
@@ -333,5 +336,41 @@ export function ActionQueuePanel({ onSseRefresh }: ActionQueuePanelProps) {
         ))}
       </div>
     </section>
+  );
+
+  if (!compact) return content;
+
+  // Docked under the queue rows: collapsed to ONE line by default so the row
+  // targets (8 at 1440×900, 6 at 1366×768) are kept; expanding is opt-in.
+  const total = counts?.total ?? items.length;
+  return (
+    <details
+      data-testid="action-queue"
+      className="group shrink-0 border-b border-em-border/70 bg-em-bg-surface last:border-b-0"
+    >
+      <summary
+        data-testid="action-queue-toggle"
+        className="flex h-9 cursor-pointer list-none items-center gap-2 px-3 text-xs font-semibold text-em-text-primary [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-em-focus-light"
+      >
+        {payload.partial === true && (
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-em-sunlight-700" aria-hidden="true" />
+        )}
+        <span className="min-w-0 flex-1 truncate">
+          {t("inbox.actions.title", { total })}
+        </span>
+        {payload.partial === true && (
+          <span className="shrink-0 text-xs font-medium text-em-sunlight-700">
+            {t("inbox.actions.partialShort")}
+          </span>
+        )}
+        <ChevronDown
+          className="h-3.5 w-3.5 shrink-0 text-em-text-secondary transition-transform group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="max-h-56 overflow-y-auto border-t border-em-border/60">
+        {content}
+      </div>
+    </details>
   );
 }

@@ -25,11 +25,18 @@ const FOCUS_RING =
 export function StorefrontHandoffButton({
   conversationId,
   onInsertLink,
+  variant = "default",
+  label,
 }: {
   conversationId: string;
   onInsertLink?: (url: string) => void;
+  /** "tool": composer tool-row presentation matching the other composer tools. */
+  variant?: "default" | "tool";
+  /** Label override for the tool presentation ("Buy link"). */
+  label?: string;
 }) {
   const { t } = useTranslation();
+  const toolLabel = label ?? t("storefrontPage.handoff.issue", { defaultValue: "Shopping link" });
   const enabled = useStorefrontEntitlement();
   const [issuing, setIssuing] = useState(false);
   const [link, setLink] = useState<string | null>(null);
@@ -89,18 +96,23 @@ export function StorefrontHandoffButton({
     }
   };
 
+  const isTool = variant === "tool";
+
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className={isTool ? "flex flex-none flex-col items-start gap-1" : "flex flex-col items-end gap-1"}>
       <button
         type="button"
         onClick={() => void issue()}
         disabled={issuing}
-        className={`flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-em-bg-muted text-em-text-primary hover:bg-em-border/60 transition-colors disabled:opacity-60 ${FOCUS_RING}`}
-        title={t("storefrontPage.handoff.issue", { defaultValue: "Create shopping link for this chat" })}
+        className={isTool
+          ? `inbox-tool-btn inbox-tool-optional inline-flex h-11 min-[900px]:h-8 flex-none items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold text-em-text-secondary transition-colors hover:bg-em-violet-50 hover:text-em-violet-700 disabled:opacity-60 ${FOCUS_RING}`
+          : `flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-em-bg-muted text-em-text-primary hover:bg-em-border/60 transition-colors disabled:opacity-60 ${FOCUS_RING}`}
+        title={isTool ? toolLabel : t("storefrontPage.handoff.issue", { defaultValue: "Create shopping link for this chat" })}
+        aria-label={isTool ? toolLabel : undefined}
         data-testid="storefront-handoff-issue"
       >
-        {issuing ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Link2 className="w-4 h-4" aria-hidden="true" />}
-        <span className="hidden md:inline">{t("storefrontPage.handoff.issue", { defaultValue: "Shopping link" })}</span>
+        {issuing ? <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" /> : <Link2 className="w-4 h-4 shrink-0" aria-hidden="true" />}
+        <span className={isTool ? "inbox-tool-label" : "hidden md:inline"}>{toolLabel}</span>
       </button>
       {error && <p role="alert" className="max-w-56 text-right text-xs text-em-danger-700">{error}</p>}
       {link && (

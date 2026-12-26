@@ -43,6 +43,10 @@ export default defineConfig({
       VITE_BKASH_ENABLED: 'false',
       VITE_BKASH_SANDBOX: 'false',
       VITE_ENV: 'development',
+      // Release flags: default OFF for CI/e2e; set to 'true' in the shell only
+      // to capture the flag-on screenshots (bulk selection, action queue).
+      VITE_INBOX_BULK_ACTIONS: process.env.VITE_INBOX_BULK_ACTIONS || 'false',
+      VITE_INBOX_ACTIONS_ENABLED: process.env.VITE_INBOX_ACTIONS_ENABLED || 'false',
       // Dummy key mirrors vitest.config.js: the push helper bails without it,
       // which silently skipped subscription POST assertions in e2e.
       VITE_VAPID_PUBLIC_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',

@@ -719,8 +719,10 @@ test('Scenario C: Manual mode suppresses the automatic-reply claim while keeping
   const fixture = await setupRoutes(page, { mode: 'MANUAL' });
   await loginAndGo(page, '/inbox');
 
-  await expect(page.getByRole('heading', { name: 'Shared Inbox' })).toBeVisible();
-  await expect(page.getByTestId('inbox-ai-reply-mode')).toContainText('Manual replies only');
+  await expect(page.getByRole('button', { name: /Ahmed Hassan/ }).first()).toBeVisible();
+  // The header AI-mode chip was removed in the inbox redesign; the claim and
+  // controls below are the observable contract.
+  await expect(page.getByTestId('inbox-ai-reply-mode')).toHaveCount(0);
   await expectAiActiveCleared(page);
 
   const composer = page.getByPlaceholder('Type your reply here...', { exact: true });
@@ -749,15 +751,18 @@ test('Scenario D: Draft mode shows draft-ready only when an undelivered held mes
   const fixture = await setupRoutes(page, { mode: 'DRAFT' });
   await loginAndGo(page, '/inbox');
 
-  await expect(page.getByTestId('inbox-ai-reply-mode')).toContainText('Drafts for review');
-  await expect(page.getByText('Draft ready for review', { exact: true })).toHaveCount(0);
+  await expect(page.getByPlaceholder('Type your reply here...', { exact: true })).toBeVisible();
+  await expectAiActiveCleared(page);
+  await expect(page.getByTestId('ai-draft-bar')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send this', exact: true })).toHaveCount(0);
 
   fixture.state.messages['conv-1'] = [customerMessage(), heldDraftMessage()];
   await page.reload();
-  await expect(page.getByText('Draft ready for review', { exact: true })).toBeVisible();
-  await expect(page.getByText('"The draft reply is ready for your review."', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send this', exact: true })).toBeVisible();
+  await expect(page.getByTestId('ai-draft-bar')).toBeVisible();
+  await expect(page.getByTestId('ai-draft-bar')).toContainText('AI draft — review before sending');
+  await expect(page.getByTestId('message-input')).toHaveValue('The draft reply is ready for your review.');
+  await expect(page.getByRole('button', { name: 'Send this', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit & send', exact: true })).toHaveCount(0);
   fixture.assertNoUnexpectedApiRequests();
 });
 
@@ -779,7 +784,6 @@ test('Scenario E: an SSE mode change updates Inbox without polling or reload', a
   await fixture.sseRequested;
   await fixture.releaseSse();
   const conversationFetchesBeforeSse = fixture.state.conversationFetches;
-  await expect(page.getByTestId('inbox-ai-reply-mode')).toContainText('Manual replies only');
   await expectAiActiveCleared(page);
   expect(fixture.state.conversationFetches).toBe(conversationFetchesBeforeSse);
   fixture.assertNoUnexpectedApiRequests();
@@ -878,10 +882,11 @@ test('Scenario G: a merchant-requested AI suggestion is visible and explicitly u
   });
   await loginAndGo(page, '/inbox');
 
-  await expect(page.getByText('Human review required', { exact: true })).toBeVisible();
-  await expect(page.getByText('AI suggestion — NOT SENT', { exact: true })).toBeVisible();
-  await expect(page.getByText('"Here is the requested answer."', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send this', exact: true })).toBeVisible();
+  await expect(page.getByTestId('ai-draft-bar')).toBeVisible();
+  await expect(page.getByTestId('ai-draft-bar')).toContainText('AI draft — review before sending');
+  await expect(page.getByTestId('message-input')).toHaveValue('Here is the requested answer.');
+  await expect(page.getByRole('button', { name: 'Send this', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit & send', exact: true })).toHaveCount(0);
   await expect(page.getByText('AI Assistant', { exact: true })).toHaveCount(0);
   fixture.assertNoUnexpectedApiRequests();
 });

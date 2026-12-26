@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   EyeOff,
   History,
   Loader2,
@@ -41,7 +42,10 @@ function reconnectErrorCode(code: string | undefined, kind: string | null | unde
  * other connected Pages get reconnect guidance because the ordinary consent
  * does not grant pages_read_engagement.
  */
-export function HistoryImportPanel() {
+export function HistoryImportPanel({ compact = false }: { compact?: boolean } = {}) {
+  const panelClass = compact
+    ? "shrink-0 border-b border-em-border bg-em-bg-surface p-3"
+    : "mx-4 mb-3 shrink-0 rounded-xl border border-em-border bg-em-bg-surface p-4 md:mx-6";
   const { t } = useTranslation();
   const [shopScope, setShopScope] = useState(() => authService.getCurrentShopId() ?? "");
   const [capabilities, setCapabilities] = useState<MetaCapabilities | null>(null);
@@ -189,28 +193,52 @@ export function HistoryImportPanel() {
   }, [refreshChannel, t]);
 
   if (!enabled) return null;
+
+  // Docked under the queue rows: collapsed to ONE line by default so the row
+  // targets (8 at 1440×900, 6 at 1366×768) are kept; expanding is opt-in.
+  const compactShell = (body: ReactNode, summaryExtra?: ReactNode) => (
+    <details
+      data-testid="history-import-panel"
+      className="group shrink-0 border-b border-em-border/70 bg-em-bg-surface last:border-b-0"
+    >
+      <summary
+        data-testid="history-import-toggle"
+        className="flex h-9 cursor-pointer list-none items-center gap-2 px-3 text-xs font-semibold text-em-text-primary [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-em-focus-light"
+      >
+        <History className="h-3.5 w-3.5 shrink-0 text-em-text-secondary" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">{t("inbox.historyImport.title")}</span>
+        {summaryExtra}
+        <ChevronDown
+          className="h-3.5 w-3.5 shrink-0 text-em-text-secondary transition-transform group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="border-t border-em-border/60 p-3">{body}</div>
+    </details>
+  );
+
   if (loading) {
+    const statusNode = (
+      <div className="flex items-center gap-2 text-sm text-em-text-secondary" role="status">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        {t("inbox.historyImport.loading")}
+      </div>
+    );
+    if (compact) return compactShell(statusNode);
     return (
       <section
         data-testid="history-import-panel"
         aria-labelledby="history-import-title"
-        className="mx-4 mb-3 shrink-0 rounded-xl border border-em-border bg-em-bg-surface p-4 md:mx-6"
+        className={panelClass}
       >
-        <div className="flex items-center gap-2 text-sm text-em-text-secondary" role="status">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          {t("inbox.historyImport.loading")}
-        </div>
+        {statusNode}
       </section>
     );
   }
   if (channels.length === 0) return null;
 
-  return (
-    <section
-      data-testid="history-import-panel"
-      aria-labelledby="history-import-title"
-      className="mx-4 mb-3 shrink-0 rounded-xl border border-em-border bg-em-bg-surface p-4 md:mx-6"
-    >
+  const body = (
+    <>
       <div className="flex items-start gap-3">
         <div className="mt-0.5 rounded-lg bg-em-bg-muted p-2 text-em-text-secondary" aria-hidden="true">
           <History className="h-4 w-4" />
@@ -246,7 +274,7 @@ export function HistoryImportPanel() {
               data-testid={`history-import-channel-${channel.id}`}
               className="rounded-lg border border-em-border bg-em-bg-muted p-3"
             >
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className={compact ? "flex flex-col gap-2" : "flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"}>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-em-text-primary">{channel.displayName}</p>
                   <p className="text-[11px] text-em-text-secondary">{t("inbox.historyImport.partialNote")}</p>
@@ -328,6 +356,27 @@ export function HistoryImportPanel() {
           );
         })}
       </div>
+    </>
+  );
+
+  if (compact) {
+    return compactShell(
+      body,
+      statusUnavailable ? (
+        <span className="shrink-0 text-xs font-medium text-em-danger-700">
+          {t("inbox.historyImport.unavailable")}
+        </span>
+      ) : undefined,
+    );
+  }
+
+  return (
+    <section
+      data-testid="history-import-panel"
+      aria-labelledby="history-import-title"
+      className={panelClass}
+    >
+      {body}
     </section>
   );
 }

@@ -124,21 +124,26 @@ beforeEach(() => {
 })
 
 describe('inbox execution-page header (header-removal C1/C6)', () => {
-  it('keeps only the compact title + contextual pills: no signal band, subtitle or header CTA', async () => {
+  it('keeps a visually hidden title with no signal band, chips or header CTA', async () => {
     vi.mocked(apiClient.getConversations).mockResolvedValue(
       list([conv('conv-1', 'Alice'), conv('conv-2', 'Bob', { needs_merchant_reply: true, needs_merchant_reply_reason: 'CUSTOMER_UNANSWERED' })]) as never,
     )
     renderInbox()
     // C1 amendment: "Shared Inbox" ≠ AppBar "Inbox" → compact visible h1; the
     // signal band is still gone (absence pins below).
-    await screen.findByRole('heading', { name: 'Shared Inbox', level: 1 })
-    await waitFor(() => expect(screen.getByTestId('inbox-ai-reply-mode')).toBeInTheDocument())
-    // C6: the page-level signal testid must NOT exist any more.
+    const heading = await screen.findByRole('heading', { name: 'Shared Inbox', level: 1 })
+    expect(heading).toHaveClass('sr-only')
+    await waitFor(() => expect(screen.getAllByTestId('inbox-row').length).toBe(2))
+    // C6: the page-level signal testid and the retired header chips must NOT exist any more.
     expect(screen.queryByTestId('inbox-signal')).toBeNull()
     expect(screen.queryByTestId('inbox-primary-action')).toBeNull()
     expect(screen.queryByText('Customers are waiting for a reply on this page.')).toBeNull()
-    expect(screen.getByTestId('inbox-ai-reply-mode').textContent).toBe('AI reply mode: Manual replies only')
+    expect(screen.queryByTestId('inbox-ai-reply-mode')).toBeNull()
     expect(screen.queryByTestId('inbox-unread-total')).toBeNull()
+    // The queue starts directly with the search box.
+    const queue = document.querySelector('.mw-inbox-workbench')?.children[0]
+    expect(queue?.querySelector('input[type="search"]')).toBeTruthy()
+    expect(queue?.firstElementChild?.querySelector('input[type="search"]')).toBeTruthy()
     // The work surface, not a header persuasion block, owns the viewport.
     expect(document.querySelector('.mw-inbox-workbench')).toBeTruthy()
   })
@@ -159,7 +164,7 @@ describe('inbox execution-page header (header-removal C1/C6)', () => {
   it('caught-up state adds no CTA and never polls', async () => {
     vi.mocked(apiClient.getConversations).mockResolvedValue(list([conv('conv-1', 'Alice')]) as never)
     renderInbox()
-    await waitFor(() => expect(screen.getByTestId('inbox-ai-reply-mode')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getAllByTestId('inbox-row').length).toBe(1))
     // The retired dominant badge must not come back as page chrome.
     expect(screen.queryByTestId('inbox-signal')).toBeNull()
     expect(screen.queryByTestId('inbox-primary-action')).toBeNull()
@@ -187,6 +192,7 @@ describe('inbox execution-page header (header-removal C1/C6)', () => {
       { id: 'msg-a1', conversation_id: 'conv-1', sender: 'agent', content: 'Hi', message_type: 'text', created_at: now, updated_at: now, delivery_state: 'SEND_PENDING', is_transcript_message: true },
     ]) as never)
     renderInbox()
+    fireEvent.click(await screen.findByTestId('context-toggle'))
     const rail = await screen.findByTestId('inbox-evidence-rail')
     await waitFor(() => expect(rail.textContent).toContain('Provider confirmation pending'))
     expect(rail.textContent).not.toMatch(/seen by|delivered to customer/i)
@@ -227,8 +233,14 @@ describe('inbox execution-page header (header-removal C1/C6)', () => {
     expect(labels).toEqual([
       'Evidence found — not a fact check',
       'Knowledge base unavailable — check this reply',
-      'Evidence not recorded',
     ])
+    // "Evidence not recorded" moved out of the bubble into the delivery tick details.
+    expect(screen.queryByText('Evidence not recorded')).not.toBeInTheDocument()
+    const ticks = screen.getAllByTestId('inbox-delivery-tick')
+    const tickWithEvidence = ticks.find((tick) => tick.getAttribute('aria-label')?.includes('Evidence not recorded'))
+    expect(tickWithEvidence).toBeTruthy()
+    expect(tickWithEvidence!.getAttribute('aria-label')).toBe('Provider confirmed · Evidence not recorded')
+    expect(tickWithEvidence!.getAttribute('title')).toBe('Provider confirmed · Evidence not recorded')
   })
 
   it('resolve dialog is a labelled modal and keeps the note as the last textarea', async () => {

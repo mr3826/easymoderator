@@ -4,7 +4,7 @@
  */
 import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18n from '@/i18n';
 import CustomerContextPanel from '@/app/components/inbox/CustomerContextPanel';
 import type { Conversation } from '@/api/types/conversation';
@@ -111,10 +111,46 @@ describe('CustomerContextPanel', () => {
 
   it('order rows use authoritative status strings and canonical deep link', async () => {
     render(<CustomerContextPanel conversation={conversation()} />);
-    const row = await screen.findByText('ORD-1001');
-    expect(row.parentElement?.textContent).toContain('processing');
+    const row = await screen.findByTestId('context-order-row');
+    expect(row).toHaveTextContent('ORD-1001');
+    expect(row).toHaveTextContent('Processing'); // Orders status mapping
     fireEvent.click(screen.getByRole('button', { name: /open order/i }));
     expect(navigate).toHaveBeenCalledWith('/orders?orderId=o9');
+  });
+
+  it('titles an active order card as Current order', async () => {
+    render(<CustomerContextPanel conversation={conversation()} />);
+    const card = await screen.findByTestId('context-order-card');
+    await waitFor(() => expect(card).toHaveTextContent('ORD-1001'));
+    expect(card).toHaveAttribute('aria-label', 'Current order');
+    expect(card).toHaveTextContent('Current order');
+  });
+
+  it.each(['cancelled', 'delivered', 'returned'])(
+    'titles the latest order as Latest order when its status is %s',
+    async (status) => {
+      orderApi.getOrders.mockResolvedValue([
+        { id: 'o-last', orderNumber: 'ORD-2002', status, total: 1510, customerName: 'Rina Akter', customerId: 'cust-1' },
+      ]);
+      render(<CustomerContextPanel conversation={conversation()} />);
+      const card = await screen.findByTestId('context-order-card');
+      await waitFor(() => expect(card).toHaveTextContent('ORD-2002'));
+      expect(card).toHaveAttribute('aria-label', 'Latest order');
+      expect(card).toHaveTextContent('Latest order');
+      expect(card).not.toHaveTextContent('Current order');
+    },
+  );
+
+  it('still prefers an active order over a newer cancelled one', async () => {
+    orderApi.getOrders.mockResolvedValue([
+      { id: 'o-new', orderNumber: 'ORD-3003', status: 'cancelled', total: 500, customerName: 'Rina Akter', customerId: 'cust-1' },
+      { id: 'o-pending', orderNumber: 'ORD-3001', status: 'pending', total: 1490, customerName: 'Rina Akter', customerId: 'cust-1' },
+    ]);
+    render(<CustomerContextPanel conversation={conversation()} />);
+    const card = await screen.findByTestId('context-order-card');
+    await waitFor(() => expect(card).toHaveTextContent('ORD-3001'));
+    expect(card).toHaveAttribute('aria-label', 'Current order');
+    expect(card).not.toHaveTextContent('ORD-3003');
   });
 
   it('360 failure degrades the relationship section only — operations stay usable', async () => {
@@ -123,7 +159,7 @@ describe('CustomerContextPanel', () => {
     render(<CustomerContextPanel conversation={conversation()} />);
 
     expect(await screen.findByText(/couldn't load/i)).toBeInTheDocument();
-    expect(screen.getByText('ORD-1001')).toBeInTheDocument();
+    expect((await screen.findAllByText('ORD-1001')).length).toBeGreaterThan(0);
   });
 
   it('conversation with no customer id: honest state, ZERO data calls beyond pilot status', async () => {
@@ -143,7 +179,7 @@ describe('CustomerContextPanel', () => {
       return Promise.resolve({ ...detail360, summary: { ...detail360.summary, delivered_value: 999 } });
     });
     const { rerender } = render(<CustomerContextPanel conversation={conversation()} />);
-    await screen.findByText('ORD-1001');
+    await screen.findByTestId('context-order-row');
     rerender(<CustomerContextPanel conversation={conversation({ id: 'conv-2', customer_id: 'cust-2', customer: { name: 'Karim' } as never })} />);
 
     expect(await screen.findByText(/৳?999/)).toBeInTheDocument();
@@ -321,5 +357,44 @@ describe('CustomerContextPanel', () => {
     const params = new URLSearchParams(dest.split('?')[1]);
     expect(params.get('channel')).toBe('telegram');
     expect(params.get('conversationId')).toBe('conv-1');
+  });
+
+  it('Relationship card: flag off shows a short empty message, never a bare dash', async () => {
+    orderApi.getOrders.mockResolvedValue([]);
+    render(<CustomerContextPanel conversation={conversation()} />);
+    const empty = await screen.findByTestId('context-section-empty');
+    expect(empty).toHaveTextContent('No customer history yet.');
+    expect(empty.textContent?.trim()).not.toBe('—');
+    expect(screen.queryByTestId('context-section-loading')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('context-section-error')).not.toBeInTheDocument();
+  });
+
+  it('Relationship card: loading is a distinct state from empty and error', async () => {
+    orderApi.getOrders.mockResolvedValue([]);
+    let resolvePilot!: (value: unknown) => void;
+    ciApi.getPilotStatus.mockReturnValueOnce(new Promise((resolve) => { resolvePilot = resolve; }));
+    render(<CustomerContextPanel conversation={conversation()} />);
+
+    const loading = await screen.findByTestId('context-section-loading');
+    expect(loading).toHaveTextContent('Loading…');
+    expect(screen.queryByTestId('context-section-empty')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('context-section-error')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolvePilot({ customer_intelligence: false, order_confidence_mode: 'off' });
+    });
+    expect(await screen.findByTestId('context-section-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('context-section-loading')).not.toBeInTheDocument();
+  });
+
+  it('Relationship card: error is a distinct state from empty', async () => {
+    ciApi.getPilotStatus.mockResolvedValue({ customer_intelligence: true, order_confidence_mode: 'enabled' });
+    ciApi.getCustomer360.mockRejectedValue(new Error('boom'));
+    render(<CustomerContextPanel conversation={conversation()} />);
+
+    const error = await screen.findByTestId('context-section-error');
+    expect(error).toHaveTextContent("Some details couldn't load just now.");
+    expect(screen.queryByTestId('context-section-empty')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('context-section-loading')).not.toBeInTheDocument();
   });
 });

@@ -80,11 +80,21 @@ async function loginAndGo(page: any, path = '/inbox') {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
-test('inbox page title shows "Shared Inbox" not "Unified Inbox"', async ({ page }) => {
+test('inbox page keeps a visually hidden "Shared Inbox" h1 and never says "Unified Inbox"', async ({ page }) => {
     await setupRoutes(page);
     await loginAndGo(page);
-    await expect(page.getByText('Shared Inbox')).toBeVisible();
-    await expect(page.getByText('Unified Inbox')).not.toBeVisible();
+    const heading = page.getByRole('heading', { name: 'Shared Inbox', level: 1 });
+    await expect(heading).toHaveCount(1);
+    await expect(heading).toHaveClass(/sr-only/);
+    const hiddenByClip = await heading.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return style.position === 'absolute'
+            && style.overflow === 'hidden'
+            && style.width === '1px'
+            && style.height === '1px';
+    });
+    expect(hiddenByClip).toBe(true);
+    await expect(page.getByText('Unified Inbox')).toHaveCount(0);
 });
 
 test('conversation list appears in left panel', async ({ page }) => {
@@ -163,7 +173,7 @@ test('last message preview shown in conversation item', async ({ page }) => {
 test('resolved conversations visible in list', async ({ page }) => {
     await setupRoutes(page);
     await loginAndGo(page);
-    await page.getByRole('button', { name: /Done/ }).click();
+    await page.getByTestId('inbox-tab-closed').click();
     await expect(page.getByText('Karim Uddin', { exact: true }).first()).toBeVisible();
 });
 

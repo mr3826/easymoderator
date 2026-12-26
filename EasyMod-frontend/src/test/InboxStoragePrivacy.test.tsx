@@ -251,9 +251,8 @@ function findPiiViolations(entries: Capture[]): string[] {
 async function driveInboxFlows() {
   render(<MemoryRouter><UnifiedInbox /></MemoryRouter>);
   await screen.findByRole("heading", { name: "Shared Inbox", level: 1 });
-  // Header-removal C6: the signal band is gone; the contextual mode pill is
-  // the mount/readiness anchor now.
-  await waitFor(() => expect(screen.getByTestId("inbox-ai-reply-mode")).toBeInTheDocument());
+  // Mount/readiness anchor: the queue rows render once the list has loaded.
+  await waitFor(() => expect(screen.getAllByTestId("inbox-row").length).toBeGreaterThan(0));
   expect(screen.queryByTestId("inbox-signal")).toBeNull();
 
   // Select the thread carrying PII-shaped fixtures; messages render through
@@ -271,14 +270,16 @@ async function driveInboxFlows() {
   const input = screen.getByTestId("message-input");
   fireEvent.change(input, { target: { value: `Thanks ${PII.customerName}, checking order 5544.` } });
 
-  const sendThis = screen.queryByRole("button", { name: "Send this" });
-  if (sendThis) {
-    // DRAFT_READY approval goes through the canonical approve endpoint
-    // (InboxThreadDetail.handleUseAiSuggestion → apiClient.approveAiDraft).
+  const draftBar = screen.queryByTestId("ai-draft-bar");
+  if (draftBar) {
+    // DRAFT_READY approval goes through the reply-box Send → canonical approve
+    // endpoint (InboxThreadDetail.handleApproveAiDraft → apiClient.approveAiDraft).
     vi.mocked(apiClient.approveAiDraft).mockResolvedValue({
       id: "msg-sent", delivery_state: "SENT", conversation_id: "conv-1",
     } as never);
-    fireEvent.click(sendThis);
+    const send = screen.getByTestId("inbox-send");
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
     await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalled());
   }
 

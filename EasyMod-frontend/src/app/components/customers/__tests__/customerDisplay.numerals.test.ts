@@ -15,7 +15,7 @@
  * formatters agree on WHICH locales produce Bengali digits.
  */
 import { describe, it, expect } from "vitest";
-import { formatCount, formatMoney, localeFor } from "../customerDisplay";
+import { formatCount, formatMoney, formatRelative, localeFor } from "../customerDisplay";
 import { normalizeBengaliDigits } from "@/shared/lib/normalizeBengaliDigits";
 
 const BN_DIGIT = /[০-৯]/;
@@ -63,6 +63,22 @@ describe("Bangla-numeral preservation in shared display formatters (G-UX09)", ()
 
   it("normalizes Bengali phone digits before validation and search", () => {
     expect(normalizeBengaliDigits("০১৭১২৩৪৫৬৭৮")).toBe("01712345678");
+  });
+
+  it("uses the canonical ঘণ্টা spelling in Bangla relative times (never ঘন্টা)", () => {
+    const now = Date.UTC(2026, 11, 26, 12, 0, 0);
+    const fiveHoursAgo = new Date(now - 5 * 3_600_000).toISOString();
+    const twoDaysAgo = new Date(now - 50 * 3_600_000).toISOString();
+    const fiveMinutesAgo = new Date(now - 5 * 60_000).toISOString();
+
+    const hours = formatRelative(fiveHoursAgo, "bn", now);
+    expect(hours).toBe("৫ ঘণ্টা আগে");
+    expect(hours).not.toContain("ঘন্টা");
+    expect(formatRelative(twoDaysAgo, "bn", now)).toBe("২ দিন আগে");
+    expect(formatRelative(fiveMinutesAgo, "bn", now)).toBe("৫ মিনিট আগে");
+    expect(formatRelative(new Date(now).toISOString(), "bn", now)).toBe("এখন");
+    // English path stays on Intl.RelativeTimeFormat.
+    expect(formatRelative(fiveHoursAgo, "en", now)).toBe("5 hours ago");
   });
 
   it("Orders-detail currency formatter agrees on which locales get Bengali digits", () => {

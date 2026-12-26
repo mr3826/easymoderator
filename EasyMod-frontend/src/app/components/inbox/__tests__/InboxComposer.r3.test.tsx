@@ -102,9 +102,9 @@ describe("InboxComposer R3 product card picker", () => {
     });
   });
 
-  it("disables product card button when 24h window is expired", () => {
+  it("replaces the whole composer with the closed-window panel when 24h window is expired", () => {
     render(<InboxComposer {...baseProps} interactionChoicesEnabled={true} is24hExpired={true} />);
-    const btn = screen.getByTestId("inbox-product-card-button");
-    expect(btn).toBeDisabled();
+    expect(screen.getByTestId("inbox-composer-closed")).toBeInTheDocument();
+    expect(screen.queryByTestId("inbox-product-card-button")).not.toBeInTheDocument();
   });
 });
