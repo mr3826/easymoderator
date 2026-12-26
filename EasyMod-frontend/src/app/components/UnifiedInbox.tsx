@@ -1521,22 +1521,29 @@ export default function UnifiedInbox() {
   };
 
   const handleMessageSent = (message: Message) => {
+    // Every update below is keyed by the message's own conversation_id. A send
+    // that resolves after the merchant switched threads must never touch the
+    // currently open chat's messages/selection or reselect the old chat.
     seenMessageIdsRef.current.add(message.id);
-    setMessages((prev) => {
-      const exists = prev.some((item) => item.id === message.id);
-      const next = exists
-        ? prev.map((item) => item.id === message.id ? { ...item, ...message, metadata: { ...(item.metadata || {}), ...(message.metadata || {}) } } : item)
-        : [...prev, message];
-      return next.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-    });
-    setAiReplyStatuses((prev) => {
-      const next = { ...prev };
-      const conversationId = message.conversation_id || selectedConversation?.id;
-      if (conversationId) delete next[conversationId];
-      return next;
-    });
+    const conversationId = message.conversation_id || selectedConversationRef.current?.id || null;
+    const isOpenConversation = Boolean(conversationId && selectedConversationRef.current?.id === conversationId);
+    if (isOpenConversation) {
+      setMessages((prev) => {
+        const exists = prev.some((item) => item.id === message.id);
+        const next = exists
+          ? prev.map((item) => item.id === message.id ? { ...item, ...message, metadata: { ...(item.metadata || {}), ...(message.metadata || {}) } } : item)
+          : [...prev, message];
+        return next.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+      });
+    }
+    if (conversationId) {
+      setAiReplyStatuses((prev) => {
+        const next = { ...prev };
+        delete next[conversationId];
+        return next;
+      });
+    }
     const messageState = getDeliveryState(message);
-    const conversationId = message.conversation_id || selectedConversation?.id;
     if (conversationId) {
       setOutboundPreviewIds((prev) => ({ ...prev, [conversationId]: message.sender !== "customer" }));
       if (message.sender === "agent") {
@@ -1559,7 +1566,7 @@ export default function UnifiedInbox() {
     const confirmed = message.sender === "customer" || providerConfirmed;
     const clearsSuggestionProjection = confirmedAgentReply
       || (message.sender === "ai" && isProviderConfirmed(message));
-      if (message.sender === "agent" && conversationId) {
+    if (message.sender === "agent" && conversationId) {
       if (providerConfirmed) {
         pendingManualMessageIdsRef.current.delete(message.id);
         providerConfirmedMessageIdsRef.current.add(message.id);
@@ -1573,7 +1580,9 @@ export default function UnifiedInbox() {
         const providerAttempted = message.metadata?.provider_send_attempted === true
           && !message.provider_message_id
           && !message.metadata?.provider_message_id;
-        toast.error(t(providerAttempted ? "inbox.deliveryStatus.unknown" : "inbox.taskOutcome.replyFailed"));
+        if (selectedConversationRef.current?.id === conversationId) {
+          toast.error(t(providerAttempted ? "inbox.deliveryStatus.unknown" : "inbox.taskOutcome.replyFailed"));
+        }
       } else {
         pendingManualMessageIdsRef.current.set(message.id, conversationId);
         if (pendingManualMessageIdsRef.current.size > 100) {
@@ -1582,46 +1591,46 @@ export default function UnifiedInbox() {
         }
       }
     }
-    if (confirmed) {
+    if (conversationId && (confirmed || clearsSuggestionProjection)) {
       setConversations((prev) =>
-        prev.map((conv) =>
-          conv.id === selectedConversation?.id
+        prev.map((conv) => {
+          if (conv.id !== conversationId) return conv;
+          return {
+            ...conv,
+            ...(confirmed
+              ? {
+                  updated_at: message.created_at || conv.updated_at,
+                  last_message_at: message.created_at || conv.updated_at,
+                  last_message_sender: message.sender,
+                  lastMessage: message.content,
+                }
+              : {}),
+            ...(confirmed && (confirmedAgentReply || (message.sender === "ai" && isProviderConfirmed(message)))
+              ? { needs_merchant_reply: false, needs_merchant_reply_reason: null, ai_is_replying: false }
+              : {}),
+            ...(clearsSuggestionProjection ? { hasAiSuggestion: false, suggestionCount: 0 } : {}),
+          };
+        })
+      );
+    }
+    if (clearsSuggestionProjection && conversationId) {
+      setSelectedConversation((prev) => {
+        if (!prev || prev.id !== conversationId) return prev;
+        return {
+          ...prev,
+          ...(confirmedAgentReply || (message.sender === "ai" && isProviderConfirmed(message))
+            ? { needs_merchant_reply: false, needs_merchant_reply_reason: null, ai_is_replying: false }
+            : {}),
+          ...(confirmed
             ? {
-                ...conv,
-                updated_at: message.created_at || conv.updated_at,
-                last_message_at: message.created_at || conv.updated_at,
+                last_message_at: message.created_at || prev.updated_at,
                 last_message_sender: message.sender,
                 lastMessage: message.content,
-                ...(confirmedAgentReply || (message.sender === "ai" && isProviderConfirmed(message))
-                  ? { needs_merchant_reply: false, needs_merchant_reply_reason: null, ai_is_replying: false }
-                  : {}),
-                ...(clearsSuggestionProjection ? { hasAiSuggestion: false, suggestionCount: 0 } : {}),
               }
-            : conv
-        )
-      );
-    } else if (clearsSuggestionProjection) {
-      setConversations((prev) => prev.map((conv) => (
-        conv.id === selectedConversation?.id
-          ? { ...conv, hasAiSuggestion: false, suggestionCount: 0 }
-          : conv
-      )));
-    }
-    if (clearsSuggestionProjection && selectedConversation) {
-      setSelectedConversation({
-        ...selectedConversation,
-        ...(confirmedAgentReply || (message.sender === "ai" && isProviderConfirmed(message))
-          ? { needs_merchant_reply: false, needs_merchant_reply_reason: null, ai_is_replying: false }
-          : {}),
-        ...(confirmed
-          ? {
-              last_message_at: message.created_at || selectedConversation.updated_at,
-              last_message_sender: message.sender,
-              lastMessage: message.content,
-            }
-          : {}),
-        hasAiSuggestion: false,
-        suggestionCount: 0,
+            : {}),
+          hasAiSuggestion: false,
+          suggestionCount: 0,
+        };
       });
     }
   };
@@ -1680,13 +1689,19 @@ export default function UnifiedInbox() {
 
   const handleDismissSuggestion = async (messageId: string) => {
     if (!selectedConversation) return;
+    // Capture the originating conversation at click time; a switch before the
+    // response resolves must not mutate or reload the newly opened chat.
+    const targetConversationId = selectedConversation.id;
     try {
       messageRequestRef.current += 1;
       loadMessagesAbortRef.current?.abort();
-      const dismissed = await apiClient.dismissAiDraft(selectedConversation.id, messageId);
-      setMessages((prev) => prev.map((message) => message.id === messageId ? dismissed : message));
+      const dismissed = await apiClient.dismissAiDraft(targetConversationId, messageId);
+      const stillSelected = selectedConversationRef.current?.id === targetConversationId;
+      if (stillSelected) {
+        setMessages((prev) => prev.map((message) => message.id === messageId ? dismissed : message));
+      }
       setConversations((prev) => prev.map((conversation) => {
-        if (conversation.id !== selectedConversation.id) return conversation;
+        if (conversation.id !== targetConversationId) return conversation;
         const remaining = Math.max(0, (conversation.suggestionCount || 1) - 1);
         return {
           ...conversation,
@@ -1697,7 +1712,7 @@ export default function UnifiedInbox() {
           ai_is_replying: false,
         };
       }));
-      setSelectedConversation((conversation) => conversation?.id === selectedConversation.id
+      setSelectedConversation((conversation) => conversation?.id === targetConversationId
         ? {
             ...conversation,
             needs_merchant_reply: true,
@@ -1705,18 +1720,22 @@ export default function UnifiedInbox() {
             ai_is_replying: false,
           }
         : conversation);
-      setDismissedSuggestionId(messageId);
+      if (stillSelected) {
+        setDismissedSuggestionId(messageId);
+      }
       setAiReplyStatuses((prev) => {
         const next = { ...prev };
-        delete next[selectedConversation.id];
+        delete next[targetConversationId];
         return next;
       });
       await Promise.allSettled([
-        loadMessagesRef.current(selectedConversation.id, 1),
+        stillSelected ? loadMessagesRef.current(targetConversationId, 1) : Promise.resolve(),
         loadConversationsRef.current(),
       ]);
     } catch (err: unknown) {
-      toast.error((err as { message?: string })?.message || t("inbox.errors.dismissSuggestion"));
+      if (selectedConversationRef.current?.id === targetConversationId) {
+        toast.error((err as { message?: string })?.message || t("inbox.errors.dismissSuggestion"));
+      }
     }
   };
 
@@ -2241,8 +2260,10 @@ export default function UnifiedInbox() {
               onToggleContext={toggleContextPanel}
               contextOpen={contextOpen}
               draftText={draftsByConversation[selectedConversation.id] ?? ""}
-              onDraftChange={(text) => {
-                setDraftsByConversation((prev) => ({ ...prev, [selectedConversation.id]: text }));
+              onDraftChange={(text, conversationId) => {
+                // Explicit id from a stale composer must clear only its own chat.
+                const targetConversationId = conversationId ?? selectedConversation.id;
+                setDraftsByConversation((prev) => ({ ...prev, [targetConversationId]: text }));
               }}
               onMessageSent={handleMessageSent}
               onSendFailed={handleMessageSendFailed}

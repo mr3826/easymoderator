@@ -90,7 +90,7 @@ describe("InboxComposer — window open vs window closed", () => {
     expect(onRequestAiDraft).toHaveBeenCalledTimes(1);
 
     fireEvent.change(input, { target: { value: "Hello there" } });
-    expect(onDraftChange).toHaveBeenCalledWith("Hello there");
+    expect(onDraftChange).toHaveBeenCalledWith("Hello there", "conv-1");
   });
 
   it("window open: Enter sends, Shift+Enter does not, and an IME composing Enter never sends", async () => {

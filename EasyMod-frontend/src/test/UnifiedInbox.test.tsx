@@ -2082,3 +2082,312 @@ describe('ADR-0013 inbox contract (reasons, owner, effective mode, stop, takeove
     )
   })
 })
+
+describe('UnifiedInbox cross-chat send isolation and AI draft duplicate safety (full page)', () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+
+  const convA = () => ({
+    ...baseConversation,
+    id: 'conv-1',
+    customer_id: 'cust-1',
+    customer: { id: 'cust-1', name: 'Alice' },
+    ai_reply_mode: 'DRAFT' as const,
+    last_inbound_at: new Date().toISOString(),
+  })
+  const convB = () => ({
+    ...baseConversation,
+    id: 'conv-2',
+    customer_id: 'cust-2',
+    customer: { id: 'cust-2', name: 'Bob' },
+    ai_reply_mode: 'DRAFT' as const,
+    last_inbound_at: new Date().toISOString(),
+  })
+
+  const inbound = (conversationId: string, id: string, content: string) => ({
+    id,
+    conversation_id: conversationId,
+    content,
+    sender: 'customer' as const,
+    message_type: 'text' as const,
+    created_at: new Date(Date.now() - 60_000).toISOString(),
+    updated_at: new Date(Date.now() - 60_000).toISOString(),
+  })
+
+  const heldDraft = (conversationId: string, id: string, content: string) => ({
+    id,
+    conversation_id: conversationId,
+    content,
+    ai_suggestion: content,
+    ai_confidence: 0.9,
+    sender: 'ai' as const,
+    message_type: 'text' as const,
+    delivery_state: 'DRAFT_READY',
+    metadata: {
+      delivery_state: 'DRAFT_READY',
+      delivered: false,
+      held_reason: 'draft_mode',
+      suggestion_visibility: 'VISIBLE_DRAFT_REVIEW',
+    },
+    created_at: new Date(Date.now() - 30_000).toISOString(),
+    updated_at: new Date(Date.now() - 30_000).toISOString(),
+  })
+
+  const sentAgent = (conversationId: string, id: string, content: string) => ({
+    id,
+    conversation_id: conversationId,
+    content,
+    sender: 'agent' as const,
+    message_type: 'text' as const,
+    delivery_state: 'SENT',
+    provider_message_id: `mid-${id}`,
+    metadata: {
+      delivery_state: 'SENT',
+      delivered: true,
+      provider_message_id: `mid-${id}`,
+      provider_send_confirmed: true,
+    },
+    is_transcript_message: true,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })
+
+  const sentAiDraft = (conversationId: string, id: string, content: string) => ({
+    ...sentAgent(conversationId, id, content),
+    sender: 'ai' as const,
+    metadata: {
+      ...sentAgent(conversationId, id, content).metadata,
+      delivery_source: 'DRAFT_APPROVAL',
+      suggestion_visibility: 'HIDDEN_SENT',
+    },
+  })
+
+  const renderTwoChats = (messagesByConversation: Record<string, any[]>) => {
+    const conversations = [convA(), convB()]
+    ;(apiClient.getConversations as any).mockResolvedValue({
+      data: conversations,
+      ai_reply_mode: 'DRAFT',
+      pagination: { page: 1, totalPages: 1 },
+    })
+    ;(apiClient.getMessages as any).mockImplementation(async (conversationId: string) => ({
+      messages: messagesByConversation[conversationId] ?? [],
+      pagination: { page: 1, totalPages: 1 },
+    }))
+    ;(apiClient.markConversationRead as any).mockImplementation(async (conversationId: string) => ({
+      ...(conversationId === 'conv-2' ? convB() : convA()),
+      unreadCount: 0,
+      lastReadMessageId: 'msg-read',
+    }))
+    render(<UnifiedInbox />)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(apiClient.getResponseTemplates as any).mockResolvedValue([])
+    ;(apiClient.getShopAgents as any).mockResolvedValue([])
+    ;(apiClient.updateConversation as any).mockResolvedValue({ id: 'conv-1', status: 'active' })
+    ;(apiClient.getSubscription as any).mockResolvedValue({
+      plan: 'PRO',
+      status: 'active',
+      features: { image_understanding: true, advanced_ai: true, priority_support: true, custom_branding: false },
+    })
+  })
+
+  it('keeps chat B open with its text intact when chat A normal reply resolves late; reopening A shows an empty box', async () => {
+    const slowSend = deferred<any>()
+    ;(apiClient.createMessage as any).mockImplementation(() => slowSend.promise)
+    const messages: Record<string, any[]> = {
+      'conv-1': [inbound('conv-1', 'msg-a-in', 'Alice question')],
+      'conv-2': [inbound('conv-2', 'msg-b-in', 'Bob question')],
+    }
+    renderTwoChats(messages)
+
+    expect(await screen.findByText('Alice question')).toBeInTheDocument()
+    const inputA = screen.getByTestId('message-input')
+    fireEvent.change(inputA, { target: { value: 'Message for A' } })
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(1))
+
+    // Switch to chat B while A's send is still in flight, and type there.
+    fireEvent.click(screen.getAllByText('Bob')[0])
+    expect(await screen.findByText('Bob question')).toBeInTheDocument()
+    const inputB = screen.getByTestId('message-input')
+    expect(inputB).toHaveValue('')
+    fireEvent.change(inputB, { target: { value: 'Text for B' } })
+    expect(inputB).toHaveValue('Text for B')
+
+    const sent = sentAgent('conv-1', 'msg-a-out', 'Message for A')
+    messages['conv-1'] = [...messages['conv-1'], sent]
+    await act(async () => {
+      slowSend.resolve(sent)
+      await slowSend.promise
+    })
+
+    // B stays open with its text; A's late response does not reselect A.
+    await waitFor(() => expect(screen.getByTestId('inbox-thread-name')).toHaveTextContent('Bob'))
+    expect(screen.getByText('Bob question')).toBeInTheDocument()
+    expect(screen.queryByText('Alice question')).not.toBeInTheDocument()
+    expect(screen.getByTestId('message-input')).toHaveValue('Text for B')
+
+    // Reopening A shows an empty box (A's draft text was cleared for A only).
+    fireEvent.click(screen.getAllByText('Alice')[0])
+    expect(await screen.findByText('Alice question')).toBeInTheDocument()
+    expect(screen.getByTestId('message-input')).toHaveValue('')
+  })
+
+  it('keeps chat B open with its text intact when chat A AI draft approval resolves late; reopening A shows an empty box', async () => {
+    const slowApprove = deferred<any>()
+    ;(apiClient.approveAiDraft as any).mockImplementation(() => slowApprove.promise)
+    const draftA = heldDraft('conv-1', 'draft-a', 'Alice draft')
+    const messages: Record<string, any[]> = {
+      'conv-1': [inbound('conv-1', 'msg-a-in', 'Alice question'), draftA],
+      'conv-2': [inbound('conv-2', 'msg-b-in', 'Bob question')],
+    }
+    renderTwoChats(messages)
+
+    expect(await screen.findByText('Alice question')).toBeInTheDocument()
+    const inputA = screen.getByTestId('message-input')
+    await waitFor(() => expect(inputA).toHaveValue('Alice draft'))
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalledWith('conv-1', 'draft-a', undefined))
+
+    fireEvent.click(screen.getAllByText('Bob')[0])
+    expect(await screen.findByText('Bob question')).toBeInTheDocument()
+    const inputB = screen.getByTestId('message-input')
+    fireEvent.change(inputB, { target: { value: 'Text for B' } })
+    expect(inputB).toHaveValue('Text for B')
+
+    const approved = sentAiDraft('conv-1', 'draft-a', 'Alice draft')
+    messages['conv-1'] = [inbound('conv-1', 'msg-a-in', 'Alice question'), approved]
+    await act(async () => {
+      slowApprove.resolve(approved)
+      await slowApprove.promise
+    })
+
+    await waitFor(() => expect(screen.getByTestId('inbox-thread-name')).toHaveTextContent('Bob'))
+    expect(screen.getByText('Bob question')).toBeInTheDocument()
+    expect(screen.queryByText('Alice question')).not.toBeInTheDocument()
+    expect(screen.getByTestId('message-input')).toHaveValue('Text for B')
+    expect(apiClient.createMessage).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getAllByText('Alice')[0])
+    expect(await screen.findByText('Alice question')).toBeInTheDocument()
+    expect(screen.getByTestId('message-input')).toHaveValue('')
+    expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument()
+  })
+
+  it('clears the exact submitted draft text after approve network error + live SENT update and never calls createMessage', async () => {
+    ;(apiClient.approveAiDraft as any).mockRejectedValue(new Error('Network Error'))
+    ;(apiClient.createMessage as any).mockResolvedValue(sentAgent('conv-1', 'msg-new', 'Edited AI draft reply'))
+    const draft = heldDraft('conv-1', 'draft-1', 'AI draft reply')
+    renderTwoChats({ 'conv-1': [inbound('conv-1', 'msg-in-1', 'Can you help?'), draft] })
+
+    const input = await screen.findByTestId('message-input')
+    await waitFor(() => expect(input).toHaveValue('AI draft reply'))
+    fireEvent.change(input, { target: { value: 'Edited AI draft reply' } })
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalledTimes(1))
+
+    // A live update arrives showing the same draft was actually sent.
+    act(() => {
+      latestSSECallbacks().onMessageDeliveryUpdated?.({
+        conversation_id: 'conv-1',
+        message_id: 'draft-1',
+        delivery_state: 'SENT',
+        provider_message_id: 'mid-draft-1',
+        metadata: {
+          delivery_state: 'SENT',
+          delivered: true,
+          provider_message_id: 'mid-draft-1',
+          provider_send_confirmed: true,
+          delivery_source: 'DRAFT_APPROVAL',
+          suggestion_visibility: 'HIDDEN_SENT',
+        },
+      })
+    })
+
+    await waitFor(() => expect(input).toHaveValue(''))
+    const send = screen.queryByTestId('inbox-send')
+    if (send && !(send as HTMLButtonElement).disabled) fireEvent.click(send)
+    expect(apiClient.createMessage).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument()
+  })
+
+  it('clears an unedited draft when a teammate sends it first, but keeps unrelated typed text', async () => {
+    ;(apiClient.createMessage as any).mockResolvedValue(sentAgent('conv-1', 'msg-new', 'something else'))
+    const draft = heldDraft('conv-1', 'draft-1', 'AI draft reply')
+    renderTwoChats({ 'conv-1': [inbound('conv-1', 'msg-in-1', 'Can you help?'), draft] })
+    const input = await screen.findByTestId('message-input')
+    await waitFor(() => expect(input).toHaveValue('AI draft reply'))
+
+    // A teammate sends that same draft first → live DELIVERED update.
+    act(() => {
+      latestSSECallbacks().onMessageDeliveryUpdated?.({
+        conversation_id: 'conv-1',
+        message_id: 'draft-1',
+        delivery_state: 'DELIVERED',
+        provider_message_id: 'mid-draft-1',
+        metadata: {
+          delivery_state: 'DELIVERED',
+          delivered: true,
+          provider_message_id: 'mid-draft-1',
+          provider_send_confirmed: true,
+          delivery_source: 'DRAFT_APPROVAL',
+          suggestion_visibility: 'HIDDEN_SENT',
+        },
+      })
+    })
+
+    await waitFor(() => expect(input).toHaveValue(''))
+    expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument()
+    expect(apiClient.createMessage).not.toHaveBeenCalled()
+  })
+
+  it('keeps different text typed by the merchant when a teammate sends the loaded draft', async () => {
+    const draft = heldDraft('conv-1', 'draft-1', 'AI draft reply')
+    renderTwoChats({ 'conv-1': [inbound('conv-1', 'msg-in-1', 'Can you help?'), draft] })
+    const input = await screen.findByTestId('message-input')
+    await waitFor(() => expect(input).toHaveValue('AI draft reply'))
+    fireEvent.change(input, { target: { value: 'My own follow-up' } })
+
+    act(() => {
+      latestSSECallbacks().onMessageDeliveryUpdated?.({
+        conversation_id: 'conv-1',
+        message_id: 'draft-1',
+        delivery_state: 'SENT',
+        provider_message_id: 'mid-draft-1',
+        metadata: {
+          delivery_state: 'SENT',
+          delivered: true,
+          provider_message_id: 'mid-draft-1',
+          provider_send_confirmed: true,
+          delivery_source: 'DRAFT_APPROVAL',
+          suggestion_visibility: 'HIDDEN_SENT',
+        },
+      })
+    })
+
+    await waitFor(() => expect(screen.queryByTestId('ai-draft-bar')).not.toBeInTheDocument())
+    expect(input).toHaveValue('My own follow-up')
+    expect(apiClient.createMessage).not.toHaveBeenCalled()
+  })
+
+  it('does not fall back to createMessage for the same text while the approval result is unknown', async () => {
+    ;(apiClient.approveAiDraft as any).mockRejectedValue(new Error('Network Error'))
+    const draft = heldDraft('conv-1', 'draft-1', 'AI draft reply')
+    renderTwoChats({ 'conv-1': [inbound('conv-1', 'msg-in-1', 'Can you help?'), draft] })
+    const input = await screen.findByTestId('message-input')
+    await waitFor(() => expect(input).toHaveValue('AI draft reply'))
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByTestId('inbox-send')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('inbox-send'))
+    await waitFor(() => expect(apiClient.approveAiDraft).toHaveBeenCalledTimes(2))
+    expect(apiClient.createMessage).not.toHaveBeenCalled()
+    expect(input).toHaveValue('AI draft reply')
+  })
+})

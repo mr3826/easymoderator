@@ -562,7 +562,7 @@ interface InboxThreadDetailProps {
   sseConnected?: boolean;
   /** Unsent reply text kept per conversation. */
   draftText?: string;
-  onDraftChange?: (text: string) => void;
+  onDraftChange?: (text: string, conversationId?: string) => void;
   onMessageSent: (message: Message) => void;
   // M06 R7 review #9: the originating conversation id travels with the failure so
   // a send that fails after an A→B thread switch clears A's indicator and never
@@ -585,6 +585,8 @@ interface ConvDraftSafetyState {
   pendingOfferDraftId: string | null;
   undo: { text: string; restoreDraftId: string | null; restoreOriginalText: string | null } | null;
   newMessageNotice: boolean;
+  /** Exact text sent to approveAiDraft for the loaded draft (kept across a network failure). */
+  submittedText: string | null;
 }
 
 const EMPTY_DRAFT_SAFETY: ConvDraftSafetyState = {
@@ -593,6 +595,7 @@ const EMPTY_DRAFT_SAFETY: ConvDraftSafetyState = {
   pendingOfferDraftId: null,
   undo: null,
   newMessageNotice: false,
+  submittedText: null,
 };
 
 export function InboxThreadDetail({
@@ -659,6 +662,8 @@ export function InboxThreadDetail({
     : (internalDraftByConv[selectedConversation.id] ?? "");
   const draftTextRef = useRef(effectiveDraftText);
   draftTextRef.current = effectiveDraftText;
+  const draftTextByConvRef = useRef<Record<string, string>>({});
+  draftTextByConvRef.current[selectedConversation.id] = effectiveDraftText;
   const onDraftChangeRef = useRef(onDraftChange);
   onDraftChangeRef.current = onDraftChange;
   const updateDraftSafety = (
@@ -671,23 +676,30 @@ export function InboxThreadDetail({
     setDraftSafetyTick((tick) => tick + 1);
   };
   const clearDraftSafety = (convId: string) => updateDraftSafety(convId, EMPTY_DRAFT_SAFETY);
+  // Text updates are always addressed to an explicit conversation id so a
+  // stale composer from a previous chat can clear only its own chat's box.
   const applyDraftTextForConversation = (convId: string, text: string) => {
-    if (selectedConversationIdRef.current !== convId) return;
-    draftTextRef.current = text;
+    draftTextByConvRef.current = { ...draftTextByConvRef.current, [convId]: text };
+    if (selectedConversationIdRef.current === convId) {
+      draftTextRef.current = text;
+    }
     if (externalDraftControlled) {
-      onDraftChangeRef.current?.(text);
+      onDraftChangeRef.current?.(text, convId);
     } else {
       setInternalDraftByConv((prev) => ({ ...prev, [convId]: text }));
-      onDraftChangeRef.current?.(text);
+      onDraftChangeRef.current?.(text, convId);
     }
   };
-  const handleComposerDraftChange = (text: string) => {
-    const convId = selectedConversationIdRef.current;
-    draftTextRef.current = text;
+  const handleComposerDraftChange = (text: string, conversationId?: string) => {
+    const convId = conversationId ?? selectedConversationIdRef.current;
+    draftTextByConvRef.current = { ...draftTextByConvRef.current, [convId]: text };
+    if (selectedConversationIdRef.current === convId) {
+      draftTextRef.current = text;
+    }
     if (!externalDraftControlled) {
       setInternalDraftByConv((prev) => ({ ...prev, [convId]: text }));
     }
-    onDraftChangeRef.current?.(text);
+    onDraftChangeRef.current?.(text, convId);
   };
 
   // Container measurement: the header collapses extra actions into "⋯" when
@@ -834,7 +846,7 @@ export function InboxThreadDetail({
     // the saved draft mode and text; only an actual message update may clear it.
     if (loadingMessages && !activeId) return;
     const state = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
-    const boxText = draftTextRef.current;
+    const boxText = draftTextByConvRef.current[convId] ?? draftTextRef.current;
     if (activeId) {
       if (state.loadedDraftId === activeId || state.pendingOfferDraftId === activeId) return;
       const hadLoadedDraft = state.loadedDraftId !== null;
@@ -850,6 +862,7 @@ export function InboxThreadDetail({
           pendingOfferDraftId: null,
           undo: null,
           newMessageNotice: false,
+          submittedText: null,
         });
         applyDraftTextForConversation(convId, activeDraftText);
       } else {
@@ -859,11 +872,38 @@ export function InboxThreadDetail({
           pendingOfferDraftId: activeId,
           undo: null,
           newMessageNotice: false,
+          submittedText: null,
         });
       }
       return;
     }
     if (state.loadedDraftId) {
+      const loadedMessage = threadMessages.find((m) => m.id === state.loadedDraftId);
+      const loadedDeliveryState = loadedMessage ? getDeliveryState(loadedMessage) : null;
+      const loadedDraftAccepted = loadedDeliveryState === "SENT"
+        || loadedDeliveryState === "DELIVERED"
+        || loadedDeliveryState === "SEND_PENDING";
+      if (loadedDraftAccepted) {
+        // Duplicate-safety: the loaded draft (or the exact text submitted for
+        // approval) was actually sent — by this send, by a retry, or by a
+        // teammate. Clear that text; keep any different text the merchant typed.
+        const original = state.loadedOriginalText ?? "";
+        const submitted = state.submittedText;
+        const matchesDraft = boxText.trim() === original.trim();
+        const matchesSubmitted = submitted !== null && boxText.trim() === submitted.trim();
+        if (matchesDraft || matchesSubmitted) {
+          applyDraftTextForConversation(convId, "");
+        }
+        updateDraftSafety(convId, {
+          loadedDraftId: null,
+          loadedOriginalText: null,
+          pendingOfferDraftId: null,
+          undo: null,
+          newMessageNotice: false,
+          submittedText: null,
+        });
+        return;
+      }
       if (isDraftSuperseded) {
         const original = state.loadedOriginalText ?? "";
         const edited = boxText.trim() !== original.trim();
@@ -875,6 +915,7 @@ export function InboxThreadDetail({
             pendingOfferDraftId: null,
             undo: null,
             newMessageNotice: true,
+            submittedText: null,
           });
         } else {
           updateDraftSafety(convId, EMPTY_DRAFT_SAFETY);
@@ -889,6 +930,7 @@ export function InboxThreadDetail({
         loadedOriginalText: null,
         pendingOfferDraftId: null,
         undo: null,
+        submittedText: null,
       });
       return;
     }
@@ -897,6 +939,7 @@ export function InboxThreadDetail({
         pendingOfferDraftId: null,
         undo: null,
         newMessageNotice: false,
+        submittedText: null,
       });
     }
   }, [
@@ -924,6 +967,7 @@ export function InboxThreadDetail({
         pendingOfferDraftId: null,
         undo: null,
         newMessageNotice: false,
+        submittedText: null,
       });
       applyDraftTextForConversation(convId, activeDraftText);
     }
@@ -1004,9 +1048,22 @@ export function InboxThreadDetail({
   const handleApproveAiDraft = async (editedText?: string): Promise<void> => {
     if (!heldAiMsg) return;
     const conversationId = selectedConversation.id;
+    const draftId = heldAiMsg.id;
+    const safety = draftSafetyRef.current[conversationId];
+    const submittedText = editedText
+      ?? safety?.loadedOriginalText
+      ?? heldAiMsg.ai_suggestion
+      ?? heldAiMsg.content
+      ?? "";
+    if (safety?.loadedDraftId === draftId) {
+      // Remember the exact submitted text even if the request fails with an
+      // unknown outcome; a later SENT/DELIVERED/SEND_PENDING update uses it
+      // to clear the box and prevent a duplicate createMessage.
+      updateDraftSafety(conversationId, { submittedText });
+    }
     try {
-      const message = await apiClient.approveAiDraft(conversationId, heldAiMsg.id, editedText);
-      onMessageSent(message);
+      const message = await apiClient.approveAiDraft(conversationId, draftId, editedText);
+      onMessageSent(message.conversation_id ? message : { ...message, conversation_id: conversationId });
       if (getDeliveryState(message) === "FAILED" || message.metadata?.delivery_status === "failed") {
         toast.error(t("inbox.taskOutcome.replyFailed"));
       } else if (!isProviderConfirmed(message)) {
@@ -1045,6 +1102,9 @@ export function InboxThreadDetail({
     const messageId = failedMessage.id;
     // Defense in depth: never retry unless the server confirmed nothing was sent.
     if (!messageId || !isRetrySafeDelivery(failedMessage) || retryInFlightRef.current.has(messageId)) return;
+    // Capture the originating chat: a retry response must update only that
+    // chat's list preview/messages even after a switch.
+    const targetConversationId = selectedConversation.id;
     retryInFlightRef.current.add(messageId);
     setRetryingMessageId(messageId);
     try {
@@ -1063,7 +1123,7 @@ export function InboxThreadDetail({
       delete metadata.delivery_error;
       delete metadata.provider_message_id;
       delete metadata.provider_message_ids;
-      const message = await apiClient.createMessage(selectedConversation.id, {
+      const message = await apiClient.createMessage(targetConversationId, {
         content: failedMessage.content,
         sender: "agent",
         message_type: failedMessage.message_type,
@@ -1074,11 +1134,13 @@ export function InboxThreadDetail({
       if (completedFailed && message.metadata?.provider_send_attempted === false) {
         retryIdempotencyKeysRef.current.delete(messageId);
       }
-      onMessageSent(message);
-      if (!isProviderConfirmed(message)) toast.warning(t("inbox.taskOutcome.replyPending"));
+      onMessageSent(message.conversation_id ? message : { ...message, conversation_id: targetConversationId });
+      if (!isProviderConfirmed(message) && selectedConversationIdRef.current === targetConversationId) {
+        toast.warning(t("inbox.taskOutcome.replyPending"));
+      }
     } catch (err: unknown) {
-      onSendFailed(undefined, selectedConversation.id);
-      if (selectedConversationIdRef.current === selectedConversation.id) {
+      onSendFailed(undefined, targetConversationId);
+      if (selectedConversationIdRef.current === targetConversationId) {
         toast.error((err as { message?: string })?.message || t("inbox.errors.retryFailed"));
       }
     } finally {
@@ -1206,6 +1268,7 @@ export function InboxThreadDetail({
       loadedOriginalText: activeDraftText,
       pendingOfferDraftId: null,
       newMessageNotice: false,
+      submittedText: null,
       undo: {
         text: previousText,
         restoreDraftId: restoreAsLoaded ? activeDraftId : null,
@@ -1227,6 +1290,7 @@ export function InboxThreadDetail({
       pendingOfferDraftId: activeDraftId && !restoreAsLoaded ? activeDraftId : null,
       undo: null,
       newMessageNotice: false,
+      submittedText: null,
     });
     applyDraftTextForConversation(convId, undo.text);
   };
@@ -1236,8 +1300,9 @@ export function InboxThreadDetail({
     const draftId = heldAiMsg?.id;
     if (!draftId) return;
     const state = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
+    const currentText = draftTextByConvRef.current[convId] ?? draftTextRef.current;
     const loadedEdited = state.loadedDraftId === draftId
-      && (state.loadedOriginalText === null || draftTextRef.current.trim() !== state.loadedOriginalText.trim());
+      && (state.loadedOriginalText === null || currentText.trim() !== state.loadedOriginalText.trim());
     void Promise.resolve(onDismissSuggestion(draftId)).then(() => {
       const latest = draftSafetyRef.current[convId] ?? EMPTY_DRAFT_SAFETY;
       if (latest.loadedDraftId === draftId) {
@@ -1249,13 +1314,14 @@ export function InboxThreadDetail({
             pendingOfferDraftId: null,
             undo: null,
             newMessageNotice: false,
+            submittedText: null,
           });
         } else {
           clearDraftSafety(convId);
           applyDraftTextForConversation(convId, "");
         }
       } else if (latest.pendingOfferDraftId === draftId) {
-        updateDraftSafety(convId, { pendingOfferDraftId: null, undo: null });
+        updateDraftSafety(convId, { pendingOfferDraftId: null, undo: null, submittedText: null });
       }
     });
   };
@@ -1280,6 +1346,7 @@ export function InboxThreadDetail({
               pendingOfferDraftId: null,
               undo: null,
               newMessageNotice: false,
+              submittedText: null,
             });
             applyDraftTextForConversation(convId, activeDraftText);
           } else if (state.pendingOfferDraftId !== activeDraftId) {
@@ -1289,6 +1356,7 @@ export function InboxThreadDetail({
               pendingOfferDraftId: activeDraftId,
               undo: null,
               newMessageNotice: false,
+              submittedText: null,
             });
           }
           return;
@@ -1737,7 +1805,7 @@ export function InboxThreadDetail({
         onDismissAiDraft={handleDismissAiDraft}
         onNewAiDraft={onRegenerateDraft ? handleNewAiDraft : undefined}
         onMessageSent={onMessageSent}
-        onSendFailed={(err) => onSendFailed(err, selectedConversation.id)}
+        onSendFailed={(err, conversationId) => onSendFailed(err, conversationId ?? selectedConversation.id)}
         onTemplatesChanged={onTemplatesChanged}
       />
 

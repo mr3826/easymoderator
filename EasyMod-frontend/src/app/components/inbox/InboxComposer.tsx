@@ -59,7 +59,7 @@ interface InboxComposerProps {
   planFeaturesAdvancedAI?: boolean;
   /** Unsent text kept per conversation (controlled when provided). */
   draft?: string;
-  onDraftChange?: (text: string) => void;
+  onDraftChange?: (text: string, conversationId?: string) => void;
   /** Composer "AI draft" tool: request a draft (inserted into the textarea, never sent). */
   onRequestAiDraft?: () => void | Promise<void>;
   regeneratingDraft?: boolean;
@@ -75,7 +75,7 @@ interface InboxComposerProps {
   /** Single-source live 24h window from the customer's latest inbound message. */
   replyWindow?: ReplyWindowState;
   onMessageSent: (message: Message) => void;
-  onSendFailed?: (error?: unknown) => void;
+  onSendFailed?: (error?: unknown, conversationId?: string) => void;
   onTemplatesChanged: () => Promise<void>;
 }
 
@@ -144,11 +144,15 @@ export function InboxComposer({
   const editingMessage = draft !== undefined ? draft : localDraft;
   const editingMessageRef = useRef(editingMessage);
   editingMessageRef.current = editingMessage;
-  const setEditingMessage = (value: string | ((current: string) => string)) => {
+  const setEditingMessage = (
+    value: string | ((current: string) => string),
+    conversationIdOverride?: string,
+  ) => {
     const current = editingMessageRef.current;
     const next = typeof value === "function" ? value(current) : value;
     editingMessageRef.current = next;
-    if (draft !== undefined) onDraftChange?.(next);
+    const targetConversationId = conversationIdOverride ?? selectedConversation.id;
+    if (draft !== undefined) onDraftChange?.(next, targetConversationId);
     else setLocalDraft(next);
   };
 
@@ -310,6 +314,9 @@ export function InboxComposer({
 
   const handleSendProductCard = async (product: Product, variant?: ProductVariant | null) => {
     if (outboundBlocked || sendingProductId) return;
+    // Capture the originating chat: a late response must not touch whichever
+    // chat is open when it resolves (handleMessageSent is keyed by it too).
+    const sendConversationId = selectedConversation.id;
     const sendKey = variant ? `${product.id}:${variant.id}` : product.id;
     setSendingProductId(sendKey);
     try {
@@ -321,18 +328,18 @@ export function InboxComposer({
         ? { product_id: product.id, variant_id: variant.id }
         : { product_id: product.id };
       const sent = await apiClient.sendProductCard(
-        selectedConversation.id,
+        sendConversationId,
         payload,
         { idempotencyKey },
       );
       setShowProductPicker(false);
       setProductSearch("");
       setExpandedProductId(null);
-      onMessageSent(sent);
+      onMessageSent(sent.conversation_id ? sent : { ...sent, conversation_id: sendConversationId });
       toast.success(t("inbox.composer.productCardSent"));
     } catch (error) {
       toast.error(getErrorMessage(error, t("inbox.composer.productCardFailed")));
-      onSendFailed?.(error);
+      onSendFailed?.(error, sendConversationId);
     } finally {
       setSendingProductId(null);
     }
@@ -392,6 +399,9 @@ export function InboxComposer({
     // Single-place send: the synchronous ref blocks a double click and
     // Enter+click before React re-renders the disabled button.
     if (isSendingRef.current) return;
+    // Capture the originating chat at send start: async completion must clear
+    // only this chat's reply box even if the merchant switched chats meanwhile.
+    const sendConversationId = selectedConversation.id;
     const trimmed = editingMessage.trim();
     const blockedUnchanged = Boolean(aiDraftReview?.blockedMessage)
       && trimmed === (aiDraftReview?.originalText ?? "").trim();
@@ -429,7 +439,8 @@ export function InboxComposer({
         const editedText = trimmed !== aiDraftReview.originalText.trim() ? trimmed : undefined;
         await onApproveAiDraft?.(editedText);
         // Rule 6: text typed while the approval was sending must survive.
-        setEditingMessage((current) => (current === sentTextSnapshot ? "" : current));
+        // Problem 2: clear only the chat that started this send.
+        setEditingMessage((current) => (current === sentTextSnapshot ? "" : current), sendConversationId);
       } catch (err: unknown) {
         const fallback = t("inbox.errors.sendSuggestionFailed");
         setSendError(getErrorMessage(err, fallback) || fallback);
@@ -480,7 +491,7 @@ export function InboxComposer({
 
       setSendPhase("sending");
       const draftFingerprint = JSON.stringify([
-        selectedConversation.id,
+        sendConversationId,
         content,
         messageType,
         selectedAttachment ? identityForAttachment(selectedAttachment) : null,
@@ -496,14 +507,14 @@ export function InboxComposer({
           if (oldest) retryIdempotencyKeysRef.current.delete(oldest);
         }
       }
-      const message = await apiClient.createMessage(selectedConversation.id, {
+      const message = await apiClient.createMessage(sendConversationId, {
         content,
         sender: "agent",
         message_type: messageType,
         ...(metadata ? { metadata } : {}),
       }, { idempotencyKey });
       retryIdempotencyKeysRef.current.delete(draftFingerprint);
-      onMessageSent(message);
+      onMessageSent(message.conversation_id ? message : { ...message, conversation_id: sendConversationId });
       const returnedState = message.delivery_state || message.metadata?.delivery_state;
       if (returnedState === "FAILED" || message.metadata?.delivery_status === "failed") {
         const providerAttempted = message.metadata?.provider_send_attempted === true
@@ -517,13 +528,13 @@ export function InboxComposer({
       // Rule 6: never clear text typed while this send was in flight; use the
       // snapshot so an untouched box clears while newer input stays. A new file
       // attached during the send is likewise kept; the sent one is cleared.
-      setEditingMessage((current) => (current === sentTextSnapshot ? "" : current));
+      setEditingMessage((current) => (current === sentTextSnapshot ? "" : current), sendConversationId);
       setSelectedAttachment((current) => (current === attachmentSnapshot ? null : current));
       if (selectedAttachmentRef.current === attachmentSnapshot && fileInputRef.current) {
         fileInputRef.current.value = "";
       }
     } catch (err: unknown) {
-      onSendFailed?.(err);
+      onSendFailed?.(err, sendConversationId);
       const rawMsg = getErrorMessage(err, "");
       const friendly = getDenyMessage(rawMsg || "error", lang as "bn" | "en");
       setSendError(friendly);
