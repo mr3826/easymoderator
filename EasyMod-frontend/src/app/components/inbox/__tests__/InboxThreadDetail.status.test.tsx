@@ -40,12 +40,15 @@ const conversation = (over: Partial<Conversation> = {}): Conversation => ({
   ...over,
 } as Conversation);
 
-const renderDetail = (conv: Conversation) => render(
+const renderDetail = (
+  conv: Conversation,
+  extra: { messages?: unknown[] } = {},
+) => render(
   <InboxThreadDetail
     selectedConversation={conv}
     aiReplyMode="MANUAL"
     aiReplyStatus={null}
-    messages={[]}
+    messages={(extra.messages ?? []) as never[]}
     loadingMessages={false}
     hasMoreMessages={false}
     loadingMoreMessages={false}
@@ -134,5 +137,58 @@ describe("InboxThreadDetail — takeover status line names who is replying", () 
     renderDetail(conversation({ assignee_id: null, assignee: null }));
     expect(screen.getByTestId("inbox-takeover-status"))
       .toHaveTextContent("AI বন্ধ আছে — কেউ দায়িত্বে নেই।");
+  });
+});
+
+describe("InboxThreadDetail — uncertain send outcome (Bangla)", () => {
+  const failedOutbound = (metadata: Record<string, unknown>) => ({
+    id: "msg-failed",
+    conversation_id: "conv-1",
+    content: "অর্ডার নিশ্চিত হয়েছে",
+    sender: "agent",
+    message_type: "text",
+    delivery_state: "FAILED",
+    metadata: { delivery_status: "failed", ...metadata },
+    created_at: "2026-12-26T06:00:00Z",
+    updated_at: "2026-12-26T06:00:00Z",
+    is_transcript_message: true,
+  });
+
+  beforeEach(async () => {
+    await i18n.changeLanguage("bn");
+  });
+
+  afterAll(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it("provider_send_attempted missing: shows 'পাঠানো হয়েছে কি না নিশ্চিত নয়' and no Retry", () => {
+    renderDetail(
+      conversation({ hitl: false, needs_merchant_reply: true }),
+      { messages: [failedOutbound({})] },
+    );
+    expect(screen.getByTestId("inbox-delivery-outcome-unknown"))
+      .toHaveTextContent("পাঠানো হয়েছে কি না নিশ্চিত নয়");
+    expect(screen.queryByRole("button", { name: "পুনরায় চেষ্টা করুন" })).not.toBeInTheDocument();
+  });
+
+  it("provider_send_attempted true (timeout after accept): same uncertain notice, no Retry", () => {
+    renderDetail(
+      conversation({ hitl: false, needs_merchant_reply: true }),
+      { messages: [failedOutbound({ provider_send_attempted: true })] },
+    );
+    expect(screen.getByTestId("inbox-delivery-outcome-unknown"))
+      .toHaveTextContent("পাঠানো হয়েছে কি না নিশ্চিত নয়");
+    expect(screen.queryByRole("button", { name: "পুনরায় চেষ্টা করুন" })).not.toBeInTheDocument();
+  });
+
+  it("provider_send_attempted false: shows failed copy and the Retry button", () => {
+    renderDetail(
+      conversation({ hitl: false, needs_merchant_reply: true }),
+      { messages: [failedOutbound({ provider_send_attempted: false })] },
+    );
+    expect(screen.queryByTestId("inbox-delivery-outcome-unknown")).not.toBeInTheDocument();
+    expect(screen.getByText("বার্তা পাঠানো যায়নি")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "পুনরায় চেষ্টা করুন" })).toBeInTheDocument();
   });
 });

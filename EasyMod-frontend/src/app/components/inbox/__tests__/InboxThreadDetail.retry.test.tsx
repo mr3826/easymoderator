@@ -23,6 +23,13 @@
  *  4. When the retry completed successfully (pending/confirmed), the key is
  *     kept, so a stray later click on the old failed bubble replays rather
  *     than double-sending.
+ *  5. The Retry button is rendered ONLY when metadata.provider_send_attempted
+ *     === false (known nothing was sent). When the flag is true or missing
+ *     (client timeout after the server may have sent), the bubble shows the
+ *     uncertain notice and NO Retry. Note: the retry key is minted by the
+ *     retry handler, NOT the original composer send's key (the API strips
+ *     send_idempotency_key); the composer re-send of the same draft is the
+ *     path that reuses the original key.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -72,7 +79,8 @@ const failedOutbound = {
   updated_at: now,
   delivery_state: "FAILED",
   is_transcript_message: true,
-  metadata: { delivery_status: "failed" },
+  // Retry is only offered when the server confirmed the provider was NOT called.
+  metadata: { delivery_status: "failed", provider_send_attempted: false },
 } as any;
 
 const customerMsg = {
@@ -294,6 +302,57 @@ describe("InboxThreadDetail failed-reply Retry (D-A3-5)", () => {
     await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(2));
 
     expect(keysUsed()[0]).toBe(keysUsed()[1]);
+  });
+
+  it("provider_send_attempted === false: shows Retry and sends with a fresh idempotency key", async () => {
+    vi.mocked(apiClient.createMessage).mockResolvedValue(completedRetry({}));
+    render(<InboxThreadDetail {...baseProps()} />);
+    const btn = retryButton();
+    expect(btn).toBeInTheDocument();
+    fireEvent.click(btn);
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(1));
+    expect(keysUsed()[0]).toBeTruthy();
+  });
+
+  it("provider_send_attempted === true: shows the uncertain notice and NO Retry", () => {
+    const attempted = {
+      ...failedOutbound,
+      metadata: { delivery_status: "failed", provider_send_attempted: true },
+    };
+    render(<InboxThreadDetail {...baseProps()} messages={[customerMsg, attempted]} />);
+    expect(screen.queryByRole("button", { name: "inbox.retry" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("inbox-delivery-outcome-unknown")).toHaveTextContent("inbox.deliveryStatus.unknown");
+  });
+
+  it("provider_send_attempted missing: treated as unknown — uncertain notice and NO Retry", () => {
+    const missing = {
+      ...failedOutbound,
+      metadata: { delivery_status: "failed" },
+    };
+    render(<InboxThreadDetail {...baseProps()} messages={[customerMsg, missing]} />);
+    expect(screen.queryByRole("button", { name: "inbox.retry" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("inbox-delivery-outcome-unknown")).toHaveTextContent("inbox.deliveryStatus.unknown");
+    // Clicking nothing is possible; no POST was fired by rendering.
+    expect(apiClient.createMessage).not.toHaveBeenCalled();
+  });
+
+  it("client timeout after the server may have accepted: FAILED with attempted=true never offers Retry", () => {
+    // Scenario: the browser timed out waiting for the response after the
+    // provider call had already started; the stored row is FAILED with
+    // provider_send_attempted=true. Offering Retry here could deliver twice.
+    const timedOutAfterAccept = {
+      ...failedOutbound,
+      content: "Order confirmed, thank you!",
+      metadata: {
+        delivery_status: "failed",
+        provider_send_attempted: true,
+        delivery_error: "Client timeout while awaiting provider acknowledgement",
+      },
+    };
+    render(<InboxThreadDetail {...baseProps()} messages={[customerMsg, timedOutAfterAccept]} />);
+    expect(screen.queryByRole("button", { name: "inbox.retry" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("inbox-delivery-outcome-unknown")).toBeInTheDocument();
+    expect(apiClient.createMessage).not.toHaveBeenCalled();
   });
 
   it("keeps the key after a successful retry so an extra click replays instead of double-sending", async () => {

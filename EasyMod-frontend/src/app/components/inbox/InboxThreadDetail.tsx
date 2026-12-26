@@ -212,10 +212,20 @@ function isFailedDelivery(message: Message): boolean {
   return show && (getDeliveryState(message) === "FAILED" || raw === "failed");
 }
 
-function providerOutcomeUnknown(message: Message): boolean {
-  return message.metadata?.provider_send_attempted === true
-    && !message.provider_message_id
-    && !message.metadata?.provider_message_id;
+/**
+ * Retry is offered ONLY when the server explicitly confirmed the provider send
+ * was NOT attempted (`metadata.provider_send_attempted === false`). When the
+ * flag is `true` or missing (for example a client timeout after the server may
+ * already have sent the message), the outcome is unknown: show the uncertain
+ * notice and NO Retry button.
+ *
+ * Note: the failed message projection does not expose the original send's
+ * Idempotency-Key (the backend strips `send_idempotency_key`), so a
+ * replay-reusing retry is not possible from the bubble today. The composer's
+ * own re-send of the same draft does reuse its original key.
+ */
+function isRetrySafeDelivery(message: Message): boolean {
+  return message.metadata?.provider_send_attempted === false;
 }
 
 // ─── MessageBubble ───────────────────────────────────────────────────────────
@@ -836,7 +846,8 @@ export function InboxThreadDetail({
    */
   const handleRetryMessage = async (failedMessage: Message) => {
     const messageId = failedMessage.id;
-    if (!messageId || retryInFlightRef.current.has(messageId)) return;
+    // Defense in depth: never retry unless the server confirmed nothing was sent.
+    if (!messageId || !isRetrySafeDelivery(failedMessage) || retryInFlightRef.current.has(messageId)) return;
     retryInFlightRef.current.add(messageId);
     setRetryingMessageId(messageId);
     try {
@@ -926,7 +937,7 @@ export function InboxThreadDetail({
     const state = last ? getDeliveryState(last) : null;
     const pending = showDelivery && (state === "SEND_PENDING" || rawStatus === "pending");
     const confirmed = showDelivery && last ? isProviderConfirmed(last) : false;
-    const unknown = failedMsg ? providerOutcomeUnknown(failedMsg) : false;
+    const retrySafe = failedMsg ? isRetrySafeDelivery(failedMsg) : false;
 
     return (
       <div className={cn(
@@ -951,11 +962,9 @@ export function InboxThreadDetail({
           </span>
         )}
         {failedMsg && (
-          <>
-            <span className={cn("font-semibold", unknown ? "text-em-sunlight-700" : "text-em-danger-700")}>
-              {unknown ? t("inbox.deliveryStatus.unknown") : t("inbox.deliveryStatus.failed")}
-            </span>
-            {!unknown && (
+          retrySafe ? (
+            <>
+              <span className="font-semibold text-em-danger-700">{t("inbox.deliveryStatus.failed")}</span>
               <button
                 type="button"
                 onClick={() => void handleRetryMessage(failedMsg)}
@@ -969,8 +978,12 @@ export function InboxThreadDetail({
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 {t("inbox.retry")}
               </button>
-            )}
-          </>
+            </>
+          ) : (
+            <span className="font-semibold text-em-sunlight-700" data-testid="inbox-delivery-outcome-unknown">
+              {t("inbox.deliveryStatus.unknown")}
+            </span>
+          )
         )}
       </div>
     );

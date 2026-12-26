@@ -1957,7 +1957,8 @@
         "recovery": "Send recovery",
         "review": "Awaiting review",
         "unassigned": "Unassigned"
-      }
+      },
+      "partialShort": "Partial"
     },
     "active": "{{count}} active",
     "historyImport": {
@@ -2147,7 +2148,7 @@
       "failed": "Delivery failed",
       "pending": "Delivery pending",
       "sent": "Provider confirmed",
-      "unknown": "Provider result pending reconciliation"
+      "unknown": "Not sure whether it was sent"
     },
     "draftNotSent": "DRAFT — NOT SENT",
     "editAndUse": "Edit & send",
@@ -2445,7 +2446,8 @@
       "video": "Video",
       "voice": "Voice message",
       "file": "File",
-      "sticker": "Sticker"
+      "sticker": "Sticker",
+      "openToView": "Open to see messages"
     },
     "unnamedCustomer": "Facebook",
     "call": "Call",

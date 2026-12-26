@@ -1957,7 +1957,8 @@
         "recovery": "সেন্ড রিকভারি",
         "review": "রিভিউ অপেক্ষমান",
         "unassigned": "অনির্ধারিত"
-      }
+      },
+      "partialShort": "আংশিক"
     },
     "active": "{{count}} টি চালু",
     "historyImport": {
@@ -2147,7 +2148,7 @@
       "failed": "বার্তা পাঠানো যায়নি",
       "pending": "বার্তা পাঠানোর অপেক্ষায়",
       "sent": "Provider পাঠানো নিশ্চিত করেছে",
-      "unknown": "Provider-এর ফল এখনো নিশ্চিত নয়"
+      "unknown": "পাঠানো হয়েছে কি না নিশ্চিত নয়"
     },
     "draftNotSent": "খসড়া — পাঠানো হয়নি",
     "editAndUse": "ঠিক করে পাঠান",
@@ -2445,7 +2446,8 @@
       "video": "ভিডিও",
       "voice": "ভয়েস মেসেজ",
       "file": "ফাইল",
-      "sticker": "স্টিকার"
+      "sticker": "স্টিকার",
+      "openToView": "মেসেজ দেখতে খুলুন"
     },
     "unnamedCustomer": "Facebook",
     "call": "কল করুন",

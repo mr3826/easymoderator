@@ -238,3 +238,39 @@ describe("InboxComposer — remaining-time label is the live window, never overs
     expect(screen.queryByTestId("inbox-hours-left")).not.toBeInTheDocument();
   });
 });
+
+describe("InboxComposer — client timeout after the server may have accepted", () => {
+  it("re-sending the same draft reuses the original Idempotency-Key (server replays, no double send)", async () => {
+    vi.mocked(apiClient.createMessage as any)
+      .mockRejectedValueOnce(new Error("timeout of 10000ms exceeded"))
+      .mockResolvedValueOnce({
+        id: "msg-replay",
+        conversation_id: "conv-1",
+        content: "Hello there",
+        sender: "agent",
+        message_type: "text",
+        delivery_state: "SENT",
+        provider_message_id: "mid-replay",
+        metadata: { provider_send_confirmed: true, provider_message_id: "mid-replay" },
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      });
+
+    render(<InboxComposer {...baseProps} />);
+    const input = screen.getByTestId("message-input");
+    fireEvent.change(input, { target: { value: "Hello there" } });
+    fireEvent.click(screen.getByTestId("inbox-send"));
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(1));
+
+    // The failed attempt keeps the draft in the textarea so the merchant can
+    // press Send again; that second request reuses the SAME key.
+    await waitFor(() => expect(screen.getByTestId("inbox-send")).toBeEnabled());
+    expect(input).toHaveValue("Hello there");
+    fireEvent.click(screen.getByTestId("inbox-send"));
+    await waitFor(() => expect(apiClient.createMessage).toHaveBeenCalledTimes(2));
+
+    const keys = vi.mocked(apiClient.createMessage).mock.calls.map((call: any[]) => call[2]?.idempotencyKey);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
+});

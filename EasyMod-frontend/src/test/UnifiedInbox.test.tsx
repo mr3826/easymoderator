@@ -1214,6 +1214,8 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
         attachment_storage_key: 'shop-1/catalog.pdf',
         attachment_available: true,
         delivery_status: 'failed',
+        // Retry is only offered when the server confirmed nothing was sent.
+        provider_send_attempted: false,
         delivery_error: 'Meta API rejected the attachment',
       },
       created_at: newerTs,
@@ -1352,7 +1354,7 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
 
     renderWith(baseConversation, [providerAttemptedFile])
 
-    expect(await screen.findByText('Provider result pending reconciliation')).toBeInTheDocument()
+    expect(await screen.findByText('Not sure whether it was sent')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Retry/i })).not.toBeInTheDocument()
   })
 })
