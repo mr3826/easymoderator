@@ -703,6 +703,8 @@ test.describe('Inbox redesign layout', () => {
         await selectRow(page, /Nusrat Jahan/);
         await ensureContext(page, false);
         await expect(page.getByTestId('inbox-messages')).toBeVisible();
+        await expect(page.getByTestId('inbox-header-page-label')).toBeVisible();
+        await expect(page.getByTestId('inbox-header-page-label')).toHaveText('Rahim Fashion BD');
         await shot(page, '1440-window-open');
         expect(await fullRowsVisible(page)).toBeGreaterThanOrEqual(8);
         expect((await box(page, 'inbox-messages')).height).toBeGreaterThanOrEqual(600);
@@ -791,6 +793,9 @@ test.describe('Inbox redesign layout', () => {
         await shot(page, '390-queue');
         await selectRow(page, /Nusrat Jahan/);
         await expect(page.getByTestId('inbox-messages')).toBeVisible();
+        // Phone header: the page name does not fit next to the badge, so it is hidden.
+        await expect(page.getByTestId('inbox-thread-status-badge')).toBeVisible();
+        await expect(page.getByTestId('inbox-header-page-label')).toHaveCount(0);
         await shot(page, '390-window-open');
         expect((await box(page, 'inbox-messages')).height).toBeGreaterThanOrEqual(430);
         expect((await box(page, 'inbox-thread-header')).height).toBeCloseTo(56, 0);
@@ -958,7 +963,7 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await shot(page, 'bn-1440-02b-other-assignee');
     });
 
-    test('3. All five composer tools with an AI draft placed in the textarea (not sent)', async ({ page }) => {
+    test('3. All five composer tools with an AI draft in the reply box (not sent)', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await goBangla(page);
         await selectRow(page, /Farhana Yasmin/);
@@ -972,9 +977,27 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await expect(page.getByTestId('inbox-composer-file')).toContainText('ফাইল');
 
         const input = page.getByTestId('message-input');
-        await expect(input).toHaveValue('');
+        const draftBar = page.getByTestId('ai-draft-bar');
+        // The held draft is already only in the reply box, with the slim line above it.
+        await expect(input).toHaveValue('ঢাকায় ডেলিভারি ৳৬০, ১–২ দিনের মধ্যে পৌঁছে যাবে।');
+        // The AI draft tool still leaves the same draft in the reply box (never sent).
         await page.getByTestId('request-ai-draft-button').click();
         await expect(input).toHaveValue('ঢাকায় ডেলিভারি ৳৬০, ১–২ দিনের মধ্যে পৌঁছে যাবে।');
+        // Slim line directly above the reply box; the draft is sent only from the reply box Send button.
+        await expect(draftBar).toBeVisible();
+        await expect(draftBar).toContainText('এআই খসড়া — পাঠানোর আগে দেখুন');
+        await expect(draftBar.getByRole('button', { name: 'বাদ দিন', exact: true })).toBeVisible();
+        await expect(draftBar.getByRole('button', { name: 'নতুন খসড়া', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'এটি পাঠান', exact: true })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'ঠিক করে পাঠান', exact: true })).toHaveCount(0);
+        await expect(page.getByTestId('draft-product-card')).toHaveCount(0);
+        expect(await page.getByTestId('ai-draft-bar-label').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        const barBox = await draftBar.boundingBox();
+        const inputBox = await input.boundingBox();
+        expect(barBox).not.toBeNull();
+        expect(inputBox).not.toBeNull();
+        expect(barBox!.y + barBox!.height).toBeLessThanOrEqual(inputBox!.y + 1);
+        expect(inputBox!.y - (barBox!.y + barBox!.height)).toBeLessThanOrEqual(16);
         await shot(page, 'bn-1440-03-composer-tools-draft');
 
         await page.setViewportSize({ width: 390, height: 844 });
@@ -983,6 +1006,15 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await expect(page.getByTestId('inbox-messages')).toBeVisible();
         await page.getByTestId('request-ai-draft-button').click();
         await expect(page.getByTestId('message-input')).toHaveValue('ঢাকায় ডেলিভারি ৳৬০, ১–২ দিনের মধ্যে পৌঁছে যাবে।');
+        const draftBar390 = page.getByTestId('ai-draft-bar');
+        await expect(draftBar390).toBeVisible();
+        await expect(draftBar390).toContainText('এআই খসড়া — পাঠানোর আগে দেখুন');
+        await expect(draftBar390.getByRole('button', { name: 'বাদ দিন', exact: true })).toBeVisible();
+        await expect(draftBar390.getByRole('button', { name: 'নতুন খসড়া', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'এটি পাঠান', exact: true })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'ঠিক করে পাঠান', exact: true })).toHaveCount(0);
+        // The whole slim-line label stays visible at 390px (no truncation).
+        expect(await page.getByTestId('ai-draft-bar-label').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
         // Draft in the textarea → Send is enabled (violet) but nothing was sent.
         await expect(page.getByTestId('inbox-send')).toBeEnabled();
         expect(await page.getByTestId('inbox-send').evaluate((el) => getComputedStyle(el).backgroundColor))
@@ -1002,6 +1034,9 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await expect(panel.getByTestId('context-order-row')).toHaveCount(3);
         await expect(panel.getByTestId('context-order-row').filter({ hasText: 'ORD-2990' })).toContainText('ডেলিভারি সম্পন্ন');
         await expect(panel.getByText('৳৩,৭৬০').first()).toBeVisible();
+        // An active order keeps the "চলমান অর্ডার" title.
+        await expect(panel.getByTestId('context-order-card')).toHaveAttribute('aria-label', 'চলমান অর্ডার');
+        await expect(panel.getByTestId('context-order-card')).toContainText('চলমান অর্ডার');
         await shot(page, 'bn-1440-04-orders');
         // Scroll the context column down so the order history + recent orders are in view too.
         await panel.getByTestId('context-order-row').last().scrollIntoViewIfNeeded();
@@ -1011,7 +1046,13 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
 
         await selectRow(page, /Jasim Uddin/);
         await expect(page.getByTestId('customer-context-panel').getByText('বাতিল').first()).toBeVisible();
-        await expect(page.getByTestId('customer-context-panel').getByText('বাতিল')).toHaveCount(2); // current order + history row
+        await expect(page.getByTestId('customer-context-panel').getByText('বাতিল')).toHaveCount(2); // order card + history row
+        // A cancelled latest order is titled "সর্বশেষ অর্ডার", never "চলমান অর্ডার".
+        const cancelledCard = page.getByTestId('context-order-card');
+        await expect(cancelledCard).toHaveAttribute('aria-label', 'সর্বশেষ অর্ডার');
+        await expect(cancelledCard).toContainText('সর্বশেষ অর্ডার');
+        await expect(cancelledCard).not.toContainText('চলমান অর্ডার');
+        await cancelledCard.scrollIntoViewIfNeeded();
         await shot(page, 'bn-1440-04-cancelled-order');
 
         await page.setViewportSize({ width: 390, height: 844 });
@@ -1027,6 +1068,8 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await selectRow(page, /Jasim Uddin/);
         await openContextFromHeader(page);
         await expect(page.getByTestId('customer-context-panel').getByText('বাতিল').first()).toBeVisible();
+        await expect(page.getByTestId('context-order-card')).toHaveAttribute('aria-label', 'সর্বশেষ অর্ডার');
+        await expect(page.getByTestId('context-order-card')).not.toContainText('চলমান অর্ডার');
         await shot(page, 'bn-390-04-cancelled-order');
         await assertNoHorizontalOverflow(page);
     });
@@ -1043,6 +1086,11 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         const text = await summary.innerText();
         expect(text.split('\n').length).toBe(7);
         expect(text).toContain('সর্বমোট: ৳১,৬২০');
+        // "প্রমাণ সংরক্ষিত নেই" lives in the delivery tick details, not in the bubble.
+        await expect(messages.getByText('প্রমাণ সংরক্ষিত নেই')).toHaveCount(0);
+        const tick = messages.getByTestId('inbox-delivery-tick').first();
+        await expect(tick).toHaveAttribute('aria-label', 'Provider পাঠানো নিশ্চিত করেছে · প্রমাণ সংরক্ষিত নেই');
+        await expect(tick).toHaveAttribute('title', 'Provider পাঠানো নিশ্চিত করেছে · প্রমাণ সংরক্ষিত নেই');
         await shot(page, 'bn-1440-05-ai-summary');
 
         await page.setViewportSize({ width: 390, height: 844 });
@@ -1073,26 +1121,53 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await assertNoHorizontalOverflow(page);
     });
 
-    test('7. Unnamed customer shows as "Facebook · …8455"', async ({ page }) => {
+    test('7. Unnamed customer shows as "Facebook · …8455" in the list and header', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await goBangla(page);
         const row = page.locator('[data-testid="inbox-row"]', { hasText: '…8455' }).first();
         await expect(row).toBeVisible();
         await expect(row.getByText('Facebook', { exact: true })).toBeVisible();
         await expect(row.getByText('· …8455')).toBeVisible();
+        // Same name in list and header; suffix sits directly after the name (no gap).
+        const rowNameBox = await row.locator('h3').boundingBox();
+        const rowSuffixBox = await row.getByText('· …8455').boundingBox();
+        expect(rowNameBox).not.toBeNull();
+        expect(rowSuffixBox).not.toBeNull();
+        expect(rowSuffixBox!.x - (rowNameBox!.x + rowNameBox!.width)).toBeLessThanOrEqual(8);
         await shot(page, 'bn-1440-07-unnamed-row');
         await row.click();
         await page.waitForTimeout(350);
-        await expect(page.getByTestId('inbox-thread-header')).toContainText('…8455');
+        const header = page.getByTestId('inbox-thread-header');
+        await expect(header).toContainText('Facebook');
+        await expect(header.locator('[data-testid="inbox-thread-name"] span').first()).toHaveText('Facebook');
+        const headerSuffix = header.locator('[data-testid="inbox-thread-name"] span').nth(1);
+        await expect(headerSuffix).toHaveText('· …8455');
+        await expect(headerSuffix).toBeVisible();
+        await expect(page.getByTestId('inbox-header-page-label')).toBeVisible();
         await shot(page, 'bn-1440-07-unnamed-thread');
 
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto('/inbox');
         const row390 = page.locator('[data-testid="inbox-row"]', { hasText: '…8455' }).first();
         await expect(row390).toBeVisible();
+        await expect(row390.getByText('Facebook', { exact: true })).toBeVisible();
         await shot(page, 'bn-390-07-unnamed-row');
         await row390.click();
         await page.waitForTimeout(350);
+        const header390 = page.getByTestId('inbox-thread-header');
+        // Same name plus last 4 digits stay fully visible in the header at 390px; the page name is hidden.
+        const headerName390 = header390.locator('[data-testid="inbox-thread-name"] span').first();
+        await expect(headerName390).toHaveText('Facebook');
+        expect(await headerName390.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        const headerSuffix390 = header390.locator('[data-testid="inbox-thread-name"] span').nth(1);
+        await expect(headerSuffix390).toHaveText('· …8455');
+        await expect(headerSuffix390).toBeVisible();
+        const header390Box = await header390.boundingBox();
+        const suffix390Box = await headerSuffix390.boundingBox();
+        expect(header390Box).not.toBeNull();
+        expect(suffix390Box).not.toBeNull();
+        expect(suffix390Box!.x + suffix390Box!.width).toBeLessThanOrEqual(header390Box!.x + header390Box!.width);
+        await expect(page.getByTestId('inbox-header-page-label')).toHaveCount(0);
         await shot(page, 'bn-390-07-unnamed-thread');
         await assertNoHorizontalOverflow(page);
     });
@@ -1190,6 +1265,13 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await expect(historyPanel).toBeVisible();
         await expect(page.getByTestId('history-import-toggle')).toBeVisible();
         await expect(page.getByTestId('history-import-start-mc-1')).not.toBeVisible();
+        const bulkFlagOn = process.env.VITE_INBOX_BULK_ACTIONS === 'true';
+        if (!bulkFlagOn) {
+            // Default build: bulk is off — no row checkboxes exist even on hover.
+            await page.locator('[data-testid="inbox-row"]').first().hover();
+            await expect(page.locator('[data-testid^="inbox-pick-"]')).toHaveCount(0);
+            await expect(page.getByTestId('inbox-bulk-bar')).toHaveCount(0);
+        }
         if (actionsFlagOn) {
             await expect(page.getByTestId('action-queue')).toBeVisible();
             await expect(page.getByTestId('action-queue-toggle')).toBeVisible();
@@ -1238,6 +1320,11 @@ test.describe('Inbox redesign — Bangla state proofs', () => {
         await page.setViewportSize({ width: 1366, height: 768 });
         await page.waitForTimeout(300);
         await expect(page.getByTestId('history-import-panel')).toBeVisible();
+        if (!bulkFlagOn) {
+            await page.locator('[data-testid="inbox-row"]').first().hover();
+            await expect(page.locator('[data-testid^="inbox-pick-"]')).toHaveCount(0);
+            await expect(page.getByTestId('inbox-bulk-bar')).toHaveCount(0);
+        }
         const rows1366 = await fullRowsVisible(page);
         console.log(`[inbox] full rows at 1366x768 with docked panels: ${rows1366}`);
         expect(rows1366).toBeGreaterThanOrEqual(6);

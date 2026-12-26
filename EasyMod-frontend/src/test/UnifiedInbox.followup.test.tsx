@@ -9,6 +9,7 @@ import UnifiedInbox from "@/app/components/UnifiedInbox";
 import { apiClient } from "@/api";
 import { getInboxActions } from "@/api/domains/inbox";
 import { useInboxSSE } from "@/app/lib/useInboxSSE";
+import { isInboxActionsEnabled, isInboxBulkActionsEnabled } from "@/app/lib/config";
 import { toast } from "sonner";
 
 vi.mock("react-router-dom", async (importOriginal) => {
@@ -174,6 +175,12 @@ describe("Inbox counts — Needs reply matches the nav badge source; All shows n
 });
 
 describe("Bulk actions flag — OFF by default for this release", () => {
+  it("default build flags are off when no VITE_INBOX_* variable is set", () => {
+    vi.unstubAllEnvs();
+    expect(isInboxBulkActionsEnabled()).toBe(false);
+    expect(isInboxActionsEnabled()).toBe(false);
+  });
+
   it("renders no row checkboxes and no bulk bar when the flag is unset", async () => {
     vi.stubEnv("VITE_INBOX_BULK_ACTIONS", "");
     vi.mocked(apiClient.getConversations).mockResolvedValue(
