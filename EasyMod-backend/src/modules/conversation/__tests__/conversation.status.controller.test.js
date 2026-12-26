@@ -7,9 +7,11 @@
  */
 
 const mockUpdateConversationStatus = jest.fn();
+const mockBulkUpdateStatus = jest.fn();
 
 jest.mock('../conversation.service', () => ({
     updateConversationStatus: (...args) => mockUpdateConversationStatus(...args),
+    bulkUpdateStatus: (...args) => mockBulkUpdateStatus(...args),
 }));
 jest.mock('../../../config/redis', () => ({ cacheRedis: { del: jest.fn(async () => 1) } }));
 jest.mock('../../../utils/sse-manager', () => ({ emit: jest.fn() }));
@@ -121,5 +123,51 @@ describe('conversation PUT status controller — actor and force forwarding', ()
             success: false,
             error: { code, message },
         });
+    });
+});
+
+describe('conversation PATCH bulk-status controller — actor and force forwarding', () => {
+    beforeEach(() => {
+        mockBulkUpdateStatus.mockReset();
+        mockBulkUpdateStatus.mockResolvedValue({
+            requested: 2,
+            updated: 1,
+            skipped: 1,
+            status: 'archived',
+            failed: [{ conversation_id: 'conv-other', code: 'CONVERSATION_OWNED_BY_ANOTHER_MEMBER', message: 'no' }],
+        });
+    });
+
+    test.each([
+        ['owner', 'owner-1'],
+        ['admin', 'admin-1'],
+        ['staff', 'staff-1'],
+    ])('forwards actor role %s and force to bulkUpdateStatus', async (role, userId) => {
+        const res = mkRes();
+        await controller.bulkUpdateStatus({
+            user: { shopId: 'shop-1', userId, role },
+            body: { conversationIds: ['conv-1', 'conv-other'], status: 'archived', force: true },
+        }, res);
+
+        expect(mockBulkUpdateStatus).toHaveBeenCalledWith(
+            'shop-1',
+            ['conv-1', 'conv-other'],
+            'archived',
+            { actor: { userId, role }, force: true },
+        );
+        expect(res.body.success).toBe(true);
+        expect(res.body.data.failed).toHaveLength(1);
+    });
+
+    test('missing shop id returns 400 before calling the service', async () => {
+        const res = mkRes();
+        await controller.bulkUpdateStatus({
+            user: { userId: 'staff-1', role: 'staff' },
+            body: { conversationIds: ['conv-1'], status: 'archived' },
+        }, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+        expect(mockBulkUpdateStatus).not.toHaveBeenCalled();
     });
 });

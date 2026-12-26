@@ -2747,7 +2747,7 @@ class ConversationService {
         return this.updateConversation(conversationId, shopId, { status: status || 'active' }, opts);
     }
 
-    async bulkUpdateStatus(shopId, conversationIds = [], status) {
+    async bulkUpdateStatus(shopId, conversationIds = [], status, opts = {}) {
         try {
             if (!shopId) {
                 const error = new Error('Shop ID is required');
@@ -2777,16 +2777,74 @@ class ConversationService {
                 throw error;
             }
 
+            const actor = opts.actor || null;
+            const failed = [];
+            let allowedConversationIds = conversationIds;
+            let permissionTargets = null;
+
+            if (actor) {
+                // Bulk status uses the same role + ownership gate as the single
+                // status endpoints. One shop-scoped read supplies ownership for
+                // every requested chat; chats the actor may not change are
+                // reported in `failed` and the remaining chats still proceed.
+                const loadRows = async () => {
+                    if (typeof Conversation.findAll === 'function') {
+                        return Conversation.findAll({
+                            where: {
+                                shop_id: shopId,
+                                id: { [Op.in]: conversationIds },
+                            },
+                            attributes: ['id', 'status', 'hitl', 'assignee_id'],
+                        });
+                    }
+                    if (typeof Conversation.findOne === 'function') {
+                        const rows = [];
+                        for (const id of conversationIds) {
+                            const row = await Conversation.findOne({
+                                where: { id, shop_id: shopId },
+                                attributes: ['id', 'status', 'hitl', 'assignee_id'],
+                            });
+                            if (row) rows.push(row);
+                        }
+                        return rows;
+                    }
+                    return [];
+                };
+                const rows = await loadRows();
+                permissionTargets = new Map(rows.map((row) => [String(row.id), row]));
+                allowedConversationIds = [];
+                for (const conversationId of conversationIds) {
+                    const row = permissionTargets.get(String(conversationId));
+                    if (!row) continue; // missing / other-shop ids stay skipped, no existence leak
+                    try {
+                        assertConversationStatusPermission(row, actor, { status }, {
+                            force: opts.force === true,
+                        });
+                        allowedConversationIds.push(conversationId);
+                    } catch (error) {
+                        failed.push({
+                            conversation_id: conversationId,
+                            code: error?.code || 'BULK_UPDATE_FAILED',
+                            message: error?.message || 'You may not change this conversation',
+                        });
+                    }
+                }
+            }
+
             if (status === 'closed') {
-                const targets = typeof Conversation.findAll === 'function'
-                    ? await Conversation.findAll({
-                        where: {
-                            shop_id: shopId,
-                            id: { [Op.in]: conversationIds },
-                        },
-                        attributes: ['id'],
-                    })
-                    : conversationIds.map((id) => ({ id }));
+                const targets = actor
+                    ? allowedConversationIds
+                        .map((id) => permissionTargets?.get(String(id)))
+                        .filter(Boolean)
+                    : (typeof Conversation.findAll === 'function'
+                        ? await Conversation.findAll({
+                            where: {
+                                shop_id: shopId,
+                                id: { [Op.in]: conversationIds },
+                            },
+                            attributes: ['id'],
+                        })
+                        : conversationIds.map((id) => ({ id })));
                 const updatedConversationIds = [];
 
                 for (const target of targets) {
@@ -2796,7 +2854,12 @@ class ConversationService {
                         // MW-V1 D4b: updateConversation is now the single
                         // ownership-event source (it emits hitl_changed with the
                         // assignee); the previous per-item emit here double-fired.
-                        await this.updateConversation(conversationId, shopId, { status: 'closed' });
+                        await this.updateConversation(
+                            conversationId,
+                            shopId,
+                            { status: 'closed' },
+                            actor ? { actor, force: opts.force === true } : undefined,
+                        );
                         updatedConversationIds.push(conversationId);
                         await Promise.resolve(cacheRedis.del(`ai:pause:${conversationId}`)).catch(() => {});
                     } finally {
@@ -2810,26 +2873,31 @@ class ConversationService {
                     skipped: Math.max(conversationIds.length - updatedConversationIds.length, 0),
                     status,
                     updated_conversation_ids: updatedConversationIds,
+                    failed,
                 };
             }
 
-            const [updatedCount] = await Conversation.update(
-                { status },
-                {
-                    where: {
-                        shop_id: shopId,
-                        id: {
-                            [Op.in]: conversationIds
+            const idsToUpdate = actor ? allowedConversationIds : conversationIds;
+            let updatedCount = 0;
+            if (idsToUpdate.length > 0) {
+                [updatedCount] = await Conversation.update(
+                    { status },
+                    {
+                        where: {
+                            shop_id: shopId,
+                            id: {
+                                [Op.in]: idsToUpdate
+                            }
                         }
                     }
-                }
-            );
+                );
+            }
 
-            if (status === 'active' && typeof Conversation.findAll === 'function') {
+            if (status === 'active' && typeof Conversation.findAll === 'function' && idsToUpdate.length > 0) {
                 const updatedConversationRows = await Conversation.findAll({
                     where: {
                         shop_id: shopId,
-                        id: { [Op.in]: conversationIds },
+                        id: { [Op.in]: idsToUpdate },
                     },
                     attributes: ['id'],
                 });
@@ -2842,7 +2910,8 @@ class ConversationService {
                 requested: conversationIds.length,
                 updated: updatedCount,
                 skipped: Math.max(conversationIds.length - updatedCount, 0),
-                status
+                status,
+                failed
             };
         } catch (error) {
             throw error;
