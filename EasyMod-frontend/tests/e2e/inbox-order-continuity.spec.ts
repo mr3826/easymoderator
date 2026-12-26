@@ -305,7 +305,8 @@ test('inbox → order deep link → FE-08 return link restores the same conversa
     await loginAndGo(page, '/inbox');
     await openThreadAndPanel(page, 'Rina');
     // Association is by verified customer id (J1 contract), never a name.
-    expect(state.orderListCalls).toContain('cust-1');
+    // (The panel's operations read starts once the pilot-status gate resolves.)
+    await expect.poll(() => state.orderListCalls, { timeout: 10000 }).toContain('cust-1');
 
     await page.getByTestId('context-order-row').first().click();
     // Match /orders with OR without the seed param: consumption happens on

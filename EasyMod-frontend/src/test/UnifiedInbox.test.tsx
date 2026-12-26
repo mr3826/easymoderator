@@ -107,6 +107,7 @@ const baseConversation = {
   status: 'active' as const,
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
+  last_inbound_at: new Date().toISOString(),
 }
 
 type InboxSSECallbacks = Parameters<typeof useInboxSSE>[0]
@@ -126,12 +127,6 @@ const setInboxData = (mode: string, messages: any[] = [], conversation: any = ba
 const latestSSECallbacks = (): InboxSSECallbacks => {
   const calls = vi.mocked(useInboxSSE).mock.calls
   return calls[calls.length - 1]?.[0] as InboxSSECallbacks
-}
-
-const expectInboxMode = async (text: string) => {
-  const badge = await screen.findByTestId('inbox-ai-reply-mode')
-  await waitFor(() => expect(badge).toHaveTextContent(text))
-  return badge
 }
 
 describe('UnifiedInbox 24h window behavior', () => {
@@ -216,10 +211,10 @@ describe('UnifiedInbox 24h window behavior', () => {
     })
   })
 
-  it('shows 24h warning banner for Facebook conversation around 23h', async () => {
+  it('shows the hours left in the composer for a Facebook conversation around 23h', async () => {
     const warningConversation = {
       ...baseConversation,
-      updated_at: new Date(Date.now() - 23.5 * 60 * 60 * 1000).toISOString(),
+      last_inbound_at: new Date(Date.now() - (23.5 * 60 * 60 * 1000 - 30_000)).toISOString(),
       channel: 'facebook' as const,
     }
 
@@ -231,14 +226,14 @@ describe('UnifiedInbox 24h window behavior', () => {
     render(<UnifiedInbox />)
 
     await waitFor(() => {
-      expect(screen.getByText(/Time to reply directly to this customer is almost up/i)).toBeInTheDocument()
+      expect(screen.getByTestId('inbox-hours-left')).toHaveTextContent('30m left')
     })
   })
 
-  it('disables send for expired Facebook window because legacy tags are unavailable', async () => {
+  it('replaces the composer with one closed-window panel for an expired Facebook window', async () => {
     const expiredConversation = {
       ...baseConversation,
-      updated_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+      last_inbound_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
       channel: 'facebook' as const,
     }
 
@@ -250,21 +245,19 @@ describe('UnifiedInbox 24h window behavior', () => {
     render(<UnifiedInbox />)
 
     await waitFor(() => {
-      expect(screen.getByText(/messaged over 24h ago/i)).toBeInTheDocument()
+      expect(screen.getByTestId('inbox-composer-closed')).toBeInTheDocument()
     })
-
-    const input = screen.getByPlaceholderText(/Wait for the customer to message again/i)
-    expect(input).toBeDisabled()
-
-    const sendButton = screen.getByRole('button', { name: /^Send$/i })
-    expect(sendButton).toBeDisabled()
+    expect(screen.getByText('24-hour window closed')).toBeInTheDocument()
+    expect(screen.getByText(/You can reply when the customer messages again/i)).toBeInTheDocument()
+    expect(screen.queryByTestId('message-input')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Send$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
   })
 
   it('does not send manual message with deprecated tag after expired Meta window', async () => {
     const expiredConversation = {
       ...baseConversation,
-      updated_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+      last_inbound_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
       channel: 'facebook' as const,
     }
 
@@ -276,21 +269,17 @@ describe('UnifiedInbox 24h window behavior', () => {
     render(<UnifiedInbox />)
 
     await waitFor(() => {
-      expect(screen.getByText(/messaged over 24h ago/i)).toBeInTheDocument()
+      expect(screen.getByTestId('inbox-composer-closed')).toBeInTheDocument()
     })
-
-    const input = screen.getByPlaceholderText(/Wait for the customer to message again/i)
-    expect(input).toBeDisabled()
-
-    fireEvent.click(screen.getByRole('button', { name: /^Send$/i }))
-
+    expect(screen.queryByTestId('message-input')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Send$/i })).not.toBeInTheDocument()
     expect(apiClient.createMessage).not.toHaveBeenCalled()
   })
 
   it('blocks AI suggestion send when expired window has no approved template path', async () => {
     const expiredConversation = {
       ...baseConversation,
-      updated_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+      last_inbound_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
       channel: 'facebook' as const,
     }
 
@@ -488,7 +477,6 @@ describe('UnifiedInbox 24h window behavior', () => {
 
     render(<UnifiedInbox />)
 
-    await expectInboxMode('AI reply mode: Automatic replies')
     expect(await screen.findByRole('status')).toHaveTextContent(/AI is replying/i)
     expect(screen.getByTestId('inbox-reply-status')).toHaveTextContent('AI is preparing a reply')
   })
@@ -559,7 +547,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     setInboxData('DRAFT')
     render(<UnifiedInbox />)
 
-    await expectInboxMode('Drafts for review')
+    expect(await screen.findByPlaceholderText(/Type your reply here/i)).toBeInTheDocument()
     expect(screen.queryByText('Draft ready for review')).not.toBeInTheDocument()
   })
 
@@ -590,7 +578,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     setInboxData('DRAFT', [customerMessage, heldMessage, agentMessage])
     render(<UnifiedInbox />)
 
-    await expectInboxMode('Drafts for review')
+    expect(await screen.findByPlaceholderText(/Type your reply here/i)).toBeInTheDocument()
     expect(screen.queryByText('Draft ready for review')).not.toBeInTheDocument()
   })
 
@@ -599,7 +587,6 @@ describe('UnifiedInbox 24h window behavior', () => {
 
     render(<UnifiedInbox />)
 
-    await expectInboxMode('AI reply mode: Manual replies only')
     expect(await screen.findByPlaceholderText(/Type your reply here/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Take over/i })).toBeInTheDocument()
     expect(screen.queryByText('AI is replying')).not.toBeInTheDocument()
@@ -631,7 +618,7 @@ describe('UnifiedInbox 24h window behavior', () => {
 
     render(<UnifiedInbox />)
 
-    const needsTab = await screen.findByRole('button', { name: /Needs your reply/i })
+    const needsTab = await screen.findByTestId('inbox-tab-needs_review')
     await waitFor(() => expect(needsTab).toHaveTextContent('1'))
     fireEvent.click(needsTab)
     // The tab switch re-filters asynchronously; assert after the flush so the
@@ -655,7 +642,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     expect(await screen.findByText('Draft ready for review')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Dismiss/i }))
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Needs your reply/i })).toHaveTextContent('1')
+      expect(screen.getByTestId('inbox-tab-needs_review')).toHaveTextContent('1')
     })
   })
 
@@ -704,7 +691,7 @@ describe('UnifiedInbox 24h window behavior', () => {
       })
     })
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /Needs your reply/i })).toHaveTextContent('1'))
+    await waitFor(() => expect(screen.getByTestId('inbox-tab-needs_review')).toHaveTextContent('1'))
   })
 
   it('clears the active claim after a mode change', async () => {
@@ -719,7 +706,7 @@ describe('UnifiedInbox 24h window behavior', () => {
       latestSSECallbacks().onAiReplyModeChanged?.({ mode: 'MANUAL' })
     })
     await waitFor(() => expect(screen.queryByText('AI is replying')).not.toBeInTheDocument())
-    expect(screen.getByTestId('inbox-ai-reply-mode')).toHaveTextContent('Manual replies only')
+    expect(screen.queryByTestId('inbox-reply-status')).not.toBeInTheDocument()
   })
 
   it('clears the active claim after a successful manual send', async () => {
@@ -749,7 +736,7 @@ describe('UnifiedInbox 24h window behavior', () => {
     })
 
     await waitFor(() => expect(screen.queryByText('AI is replying')).not.toBeInTheDocument())
-    expect(screen.getByText('Needs your reply')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('Needs reply').length).toBeGreaterThan(0))
   })
 
   it('clears the active claim after a failed manual send', async () => {
@@ -1083,7 +1070,7 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveConversations = resolve }))
 
     render(<UnifiedInbox />)
-    await waitFor(() => expect(screen.getByText('1 active')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Alice', { selector: 'h3' })).toBeInTheDocument())
 
     const callback = latestSSECallbacks()
     act(() => {
@@ -1114,8 +1101,8 @@ describe('UnifiedInbox AI suggestion visibility (deliver-aware)', () => {
     })
 
     await waitFor(() => {
-      expect(screen.getByText('1 active')).toBeInTheDocument()
-      expect(screen.getByText('Needs your reply')).toBeInTheDocument()
+      expect(screen.getAllByText('Needs reply').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('New inbound after resolve').length).toBeGreaterThan(0)
     })
   })
 
@@ -1570,7 +1557,7 @@ describe('UnifiedInbox integration contracts', () => {
 
     render(<UnifiedInbox />)
     const row = await screen.findByRole('button', { name: /Alice/i })
-    expect(screen.getByRole('button', { name: /Needs your reply/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('inbox-tab-needs_review')).toHaveAttribute('aria-pressed', 'true')
     fireEvent.keyDown(row, { key: 'Enter' })
 
     expect(routerState.navigate).toHaveBeenLastCalledWith(
@@ -1592,10 +1579,10 @@ describe('UnifiedInbox integration contracts', () => {
     await screen.findByText('Alice', { selector: 'h3' })
     fireEvent.click(await screen.findByRole('button', { name: /Next page/i }))
     await screen.findByText('Bob', { selector: 'h3' })
-    fireEvent.click(screen.getByRole('button', { name: /Needs your reply/i }))
+    fireEvent.click(screen.getByTestId('inbox-tab-needs_review'))
     await waitFor(() => expect(apiClient.getConversations).toHaveBeenCalledTimes(3))
-    fireEvent.change(screen.getByPlaceholderText(/search customers/i), { target: { value: 'alice' } })
-    fireEvent.click(screen.getByRole('button', { name: /^Done/i }))
+    fireEvent.change(screen.getByPlaceholderText(/search name, phone or message/i), { target: { value: 'alice' } })
+    fireEvent.click(screen.getByTestId('inbox-tab-closed'))
     expect(apiClient.getConversations).toHaveBeenCalledTimes(3)
 
     resolveFirstPage(pageResult([firstPage], 1))
@@ -1649,8 +1636,8 @@ describe('UnifiedInbox integration contracts', () => {
 
     render(<UnifiedInbox />)
     await screen.findByText('Alice', { selector: 'h3' })
-    fireEvent.change(screen.getByPlaceholderText(/search customers/i), { target: { value: 'nobody' } })
-    fireEvent.click(screen.getByRole('button', { name: /Needs your reply/i }))
+    fireEvent.change(screen.getByPlaceholderText(/search name, phone or message/i), { target: { value: 'nobody' } })
+    fireEvent.click(screen.getByTestId('inbox-tab-needs_review'))
 
     expect(screen.getByRole('status')).toHaveTextContent(/search and filter/i)
     expect(screen.getByText(/apply only to this page/i)).toBeInTheDocument()
@@ -1733,10 +1720,25 @@ describe('UnifiedInbox integration contracts', () => {
     act(() => latestSSECallbacks().onSSEOnline?.())
     await waitFor(() => expect(apiClient.getConversations).toHaveBeenCalledTimes(2))
     act(() => latestSSECallbacks().onAiReplyModeChanged?.({ mode: 'AUTO' }))
-    expect(await screen.findByText(/AUTO/i)).toBeInTheDocument()
 
-    resolveOlderRefresh({ ...pageResult([current], 1, 1), ai_reply_mode: 'MANUAL' })
-    await waitFor(() => expect(screen.getByText(/AUTO/i)).toBeInTheDocument())
+    await act(async () => {
+      resolveOlderRefresh({ ...pageResult([current], 1, 1), ai_reply_mode: 'MANUAL' })
+    })
+    // The newer AUTO mode must survive the stale MANUAL refresh, so a new
+    // customer message still produces the active "AI is replying" state.
+    act(() => latestSSECallbacks().onNewMessage({
+      conversation_id: 'conv-1',
+      message: {
+        id: 'after-mode-race',
+        conversation_id: 'conv-1',
+        content: 'Need price',
+        sender: 'customer',
+        message_type: 'text',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+    }))
+    expect(await screen.findByRole('status')).toHaveTextContent(/AI is replying/i)
   })
 
   it('keeps tablet Inbox in one-pane mode until a conversation is opened', async () => {
@@ -1753,9 +1755,9 @@ describe('UnifiedInbox integration contracts', () => {
       const workbench = container.querySelector('.mw-inbox-workbench')
       const conversationList = workbench?.children[0]
       const conversationDetail = workbench?.children[1]
-      expect(conversationList?.className).toContain('lg:w-80')
-      expect(conversationList?.className).toContain('lg:flex')
-      expect(conversationDetail?.className).toContain('lg:flex')
+      expect(conversationList?.className).toContain('min-[900px]:w-[304px]')
+      expect(conversationList?.className).toContain('min-[900px]:flex')
+      expect(conversationDetail?.className).toContain('min-[900px]:flex')
       expect(apiClient.markConversationRead).not.toHaveBeenCalled()
 
       fireEvent.click(screen.getByRole('button', { name: /Alice/i }))
@@ -1898,11 +1900,13 @@ describe('ADR-0013 inbox contract (reasons, owner, effective mode, stop, takeove
     })
     render(<UnifiedInbox />)
 
+    fireEvent.click(await screen.findByRole('button', { name: /Alice/i }))
+    fireEvent.click(await screen.findByTestId('context-toggle'))
     expect(await screen.findByText('Human takeover required')).toBeInTheDocument()
     expect(screen.queryByText(/inbox\.replyReason\.HITL_REQUIRED/)).not.toBeInTheDocument()
   })
 
-  it('shows the owner/assignee chip in the thread list and detail header', async () => {
+  it('shows the owner/assignee chip in the thread list row', async () => {
     setInboxData('AUTO', [], {
       ...baseConversation,
       assignee_id: 'agent-1',
@@ -1917,31 +1921,47 @@ describe('ADR-0013 inbox contract (reasons, owner, effective mode, stop, takeove
     })
   })
 
-  it('uses effective_ai_reply_mode for the inbox badge, falling back to the business mode', async () => {
-    setInboxData('AUTO', [], {
+  it('uses effective_ai_reply_mode over the business mode for the thread workflow', async () => {
+    const nowMs = Date.now()
+    const customerMessage = {
+      id: 'msg-customer-adr', conversation_id: 'conv-1', content: 'Can you help?', sender: 'customer' as const, message_type: 'text' as const,
+      created_at: new Date(nowMs - 60000).toISOString(), updated_at: new Date(nowMs - 60000).toISOString(),
+    }
+    const heldMessage = {
+      id: 'msg-ai-adr', conversation_id: 'conv-1', content: 'Here is a draft reply.', ai_suggestion: 'Here is a draft reply.',
+      sender: 'ai' as const, message_type: 'text' as const, metadata: { delivered: false, held_reason: 'draft_mode' },
+      created_at: new Date(nowMs - 30000).toISOString(), updated_at: new Date(nowMs - 30000).toISOString(),
+    }
+    setInboxData('AUTO', [customerMessage, heldMessage], {
       ...baseConversation,
       effective_ai_reply_mode: 'DRAFT',
       mode_source: 'channel_override',
     })
     render(<UnifiedInbox />)
 
-    await waitFor(() =>
-      expect(screen.getByTestId('inbox-ai-reply-mode')).toHaveTextContent('Drafts for review'),
-    )
+    expect(await screen.findByText('Draft ready for review')).toBeInTheDocument()
   })
 
-  it('shows the PAUSED-billing badge when the conversation payload is billing-inactive', async () => {
-    setInboxData('AUTO', [], {
+  it('treats a PAUSED-billing conversation as manual mode for the thread workflow', async () => {
+    const nowMs = Date.now()
+    const customerMessage = {
+      id: 'msg-customer-adr', conversation_id: 'conv-1', content: 'Can you help?', sender: 'customer' as const, message_type: 'text' as const,
+      created_at: new Date(nowMs - 60000).toISOString(), updated_at: new Date(nowMs - 60000).toISOString(),
+    }
+    const heldMessage = {
+      id: 'msg-ai-adr', conversation_id: 'conv-1', content: 'Here is a draft reply.', ai_suggestion: 'Here is a draft reply.',
+      sender: 'ai' as const, message_type: 'text' as const, metadata: { delivered: false, held_reason: 'draft_mode' },
+      created_at: new Date(nowMs - 30000).toISOString(), updated_at: new Date(nowMs - 30000).toISOString(),
+    }
+    setInboxData('AUTO', [customerMessage, heldMessage], {
       ...baseConversation,
       effective_ai_reply_mode: 'AUTO',
       billing_ai_active: false,
     })
     render(<UnifiedInbox />)
 
-    await waitFor(() =>
-      expect(screen.getByTestId('inbox-ai-reply-mode')).toHaveTextContent('Replies paused'),
-    )
-    expect(screen.getByTestId('inbox-ai-reply-mode')).not.toHaveTextContent('Automatic replies')
+    expect(await screen.findByText('Draft ready for review')).toBeInTheDocument()
+    expect(screen.queryByText('AI is replying')).not.toBeInTheDocument()
   })
 
   it('shows the emergency-stop banner from the conversation payload', async () => {
@@ -1959,7 +1979,7 @@ describe('ADR-0013 inbox contract (reasons, owner, effective mode, stop, takeove
   it('reacts to the emergency_stop_changed SSE event', async () => {
     setInboxData('AUTO', [], baseConversation)
     render(<UnifiedInbox />)
-    await screen.findByTestId('inbox-ai-reply-mode')
+    await screen.findByText('Alice', { selector: 'h3' })
 
     act(() => {
       latestSSECallbacks().onEmergencyStopChanged?.({ active: true })

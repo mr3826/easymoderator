@@ -251,9 +251,8 @@ function findPiiViolations(entries: Capture[]): string[] {
 async function driveInboxFlows() {
   render(<MemoryRouter><UnifiedInbox /></MemoryRouter>);
   await screen.findByRole("heading", { name: "Shared Inbox", level: 1 });
-  // Header-removal C6: the signal band is gone; the contextual mode pill is
-  // the mount/readiness anchor now.
-  await waitFor(() => expect(screen.getByTestId("inbox-ai-reply-mode")).toBeInTheDocument());
+  // Mount/readiness anchor: the queue rows render once the list has loaded.
+  await waitFor(() => expect(screen.getAllByTestId("inbox-row").length).toBeGreaterThan(0));
   expect(screen.queryByTestId("inbox-signal")).toBeNull();
 
   // Select the thread carrying PII-shaped fixtures; messages render through

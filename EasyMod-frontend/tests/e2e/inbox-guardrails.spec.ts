@@ -248,29 +248,37 @@ test.beforeEach(async ({ page }) => {
     });
 });
 
-test('no permanent header band: compact title + contextual pills, work area owns the fold', async ({ page }) => {
+test('no permanent header band: hidden title, search-first queue, work area owns the fold', async ({ page }) => {
     const state = await setupRoutes(page);
     await loginAndGo(page);
-    // C1 amendment (unified title rule): "Shared Inbox" ≠ the AppBar name
-    // ("Inbox"), so the h1 renders VISIBLE as a compact one-line title — the
-    // heading pin passes directly, not via an sr-only landmark. Geometry pins
-    // below stay honest: the compact title is one text-lg line (~28px) and the
-    // meta pill row lost its own px inset (moved to the header wrapper), so
-    // header < 80px and workbench y < 220px still hold without moving either
-    // threshold.
-    await expect(page.getByRole('heading', { name: 'Shared Inbox', level: 1 })).toBeVisible();
-    // C6: the page-level signal badge must NOT exist any more.
+    // The visible page name lives in the app top bar; the h1 remains as a
+    // visually hidden landmark and the old header band/chips are gone.
+    const heading = page.getByRole('heading', { name: 'Shared Inbox', level: 1 });
+    await expect(heading).toHaveCount(1);
+    await expect(heading).toHaveClass(/sr-only/);
+    const hiddenByClip = await heading.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return style.position === 'absolute'
+            && style.overflow === 'hidden'
+            && style.width === '1px'
+            && style.height === '1px';
+    });
+    expect(hiddenByClip).toBe(true);
     await expect(page.getByTestId('inbox-signal')).toHaveCount(0);
     await expect(page.getByTestId('inbox-primary-action')).toHaveCount(0);
     await expect(page.getByText('Customers are waiting for a reply on this page.')).toHaveCount(0);
-    // Contextual status survives (C4) — the pill row is the only header chrome.
-    await expect(page.getByTestId('inbox-ai-reply-mode')).toBeVisible();
-    // C7: reclaimed vertical space — no band left above the work surface.
-    const headerBox = await page.locator('.em-inbox header').boundingBox();
-    expect(headerBox).not.toBeNull();
-    expect(headerBox!.height).toBeLessThan(80);
+    await expect(page.getByTestId('inbox-ai-reply-mode')).toHaveCount(0);
+    await expect(page.getByTestId('inbox-unread-total')).toHaveCount(0);
+    await expect(page.getByTestId('inbox-active')).toHaveCount(0);
+    // The queue starts directly with the search box under the top bar.
+    const searchInput = page.locator('.mw-inbox-workbench input[type="search"]');
+    await expect(searchInput).toBeVisible();
     const workbench = await page.locator('.mw-inbox-workbench').boundingBox();
-    expect(workbench!.y).toBeLessThan(220);
+    expect(workbench).not.toBeNull();
+    expect(workbench!.y).toBeLessThan(160);
+    const searchBox = await searchInput.boundingBox();
+    expect(searchBox).not.toBeNull();
+    expect(searchBox!.y - workbench!.y).toBeLessThan(20);
     expect(state.unexpected).toEqual([]);
 });
 
@@ -292,9 +300,12 @@ test('merchant opens a reply task from the row without refetching the list', asy
 test('no header CTA: zero violet primaries on the base screen', async ({ page }) => {
     await setupRoutes(page);
     await loginAndGo(page);
-    await expect(page.getByTestId('inbox-ai-reply-mode')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Alice/ }).first()).toBeVisible();
+    // The selected filter pill is filled violet by design; no other violet
+    // primary CTA exists on the base screen (Send stays muted while empty).
     const count = await page.evaluate(
-        () => document.querySelectorAll('.em-inbox button.bg-em-violet-600').length,
+        () => [...document.querySelectorAll('.em-inbox button.bg-em-violet-600')]
+            .filter((el) => !el.getAttribute('data-testid')?.startsWith('inbox-tab-')).length,
     );
     expect(count).toBe(0);
 });
@@ -307,7 +318,8 @@ test('held draft approval is sunlight, never a violet primary', async ({ page })
     await page.getByRole('button', { name: /Alice/ }).first().click();
     await expect(page.getByRole('button', { name: 'Send this', exact: true })).toBeVisible();
     const count = await page.evaluate(
-        () => document.querySelectorAll('.em-inbox button.bg-em-violet-600').length,
+        () => [...document.querySelectorAll('.em-inbox button.bg-em-violet-600')]
+            .filter((el) => !el.getAttribute('data-testid')?.startsWith('inbox-tab-')).length,
     );
     expect(count).toBe(0);
     expect(state.unexpected).toEqual([]);
@@ -355,7 +367,7 @@ test('axe: no critical or serious violations inside .em-inbox', async ({ page })
     await setupRoutes(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await loginAndGo(page);
-    await expect(page.getByTestId('inbox-ai-reply-mode')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Alice/ }).first()).toBeVisible();
     await page.waitForTimeout(800);
     const results = await new AxeBuilder({ page }).include('.em-inbox').analyze();
     const bad = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
@@ -388,6 +400,8 @@ test('partial queue is labeled, never fabricated', async ({ page }) => {
 test('SSE offline is announced honestly', async ({ page }) => {
     await setupRoutes(page, { sseOffline: true });
     await loginAndGo(page);
+    // Evidence & sync is now the collapsed last card of the context column.
+    await page.getByTestId('context-toggle').click();
     const rail = page.getByTestId('inbox-evidence-rail');
     await expect(rail).toBeVisible();
     await rail.locator('summary').click();
@@ -424,7 +438,7 @@ test('200% zoom-equivalent (1280×1024 content at 640 CSS px): no page overflow,
     await page.setViewportSize({ width: 640, height: 512 });
     await setupRoutes(page);
     await loginAndGo(page);
-    await expect(page.getByTestId('inbox-ai-reply-mode')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Alice/ }).first()).toBeVisible();
     const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );

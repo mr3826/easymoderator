@@ -1,0 +1,128 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import i18n from "@/i18n";
+import type { Conversation } from "@/api/types/conversation";
+import { InboxThreadList } from "../InboxThreadList";
+
+const NOW = Date.UTC(2026, 11, 25, 12, 0, 0);
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+
+const conversation = (over: Partial<Conversation> = {}): Conversation => ({
+  id: "conv-1",
+  customer_id: "cust-1",
+  customer: { id: "cust-1", name: "Farzana Rahman" },
+  channel: "messenger",
+  metaChannel: { id: "mc-1", displayName: "Rahim Fashion BD", platform: "facebook" },
+  status: "active",
+  created_at: ago(48 * 60),
+  updated_at: ago(2),
+  last_inbound_at: ago(32),
+  lastMessage: "হিজাব সেটের দাম কত?",
+  ...over,
+} as Conversation);
+
+const renderList = (conversations: Conversation[]) => render(
+  <InboxThreadList
+    conversations={conversations}
+    selectedConversationId={null}
+    filteredConversations={conversations}
+    loading={false}
+    searchQuery=""
+    filterTab="all"
+    channelFilter=""
+    availableChannels={[]}
+    needsReviewCount={0}
+    closedCount={0}
+    loadError={null}
+    currentPage={1}
+    pageSize={50}
+    totalConversations={conversations.length}
+    totalPages={1}
+    mobilePanelOpen={false}
+    onSearchChange={vi.fn()}
+    onFilterChange={vi.fn()}
+    onChannelFilterChange={vi.fn()}
+    onPageChange={vi.fn()}
+    onRetry={vi.fn()}
+    onSelectConversation={vi.fn()}
+  />,
+);
+
+describe("InboxThreadList rows", () => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    await i18n.changeLanguage("en");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("row time follows last_inbound_at (latest message), never updated_at", () => {
+    renderList([conversation()]);
+    const row = screen.getByTestId("inbox-row");
+    const time = row.querySelector("time");
+    expect(time?.getAttribute("dateTime")).toBe(ago(32));
+    expect(time).toHaveTextContent("32 minutes ago");
+  });
+
+  it("plain open conversation with no proven last-sender shows no status badge (no Waiting guess)", () => {
+    renderList([conversation({ needs_merchant_reply: false })]);
+    const row = screen.getByTestId("inbox-row");
+    expect(within(row).queryByText("Waiting")).not.toBeInTheDocument();
+    expect(within(row).queryByText("Needs reply")).not.toBeInTheDocument();
+    expect(row.textContent).not.toContain("Waiting");
+  });
+
+  it("shows Waiting only when the data proves we sent the last message", () => {
+    renderList([conversation({
+      needs_merchant_reply: false,
+      last_message_sender: "agent",
+      last_message_at: ago(5),
+    })]);
+    const row = screen.getByTestId("inbox-row");
+    expect(within(row).getByText("Waiting")).toBeInTheDocument();
+    expect(row.querySelector("time")?.getAttribute("dateTime")).toBe(ago(5));
+  });
+
+  it("shows the latest-message preview, not the customer name", () => {
+    renderList([conversation()]);
+    const row = screen.getByTestId("inbox-row");
+    expect(within(row).getByText("হিজাব সেটের দাম কত?")).toBeInTheDocument();
+    // Name appears once (the heading), not as a second preview line.
+    expect(within(row).getAllByText("Farzana Rahman")).toHaveLength(1);
+  });
+
+  it("assigned rows hide the page name instead of cutting it to 'R…'", () => {
+    renderList([conversation({
+      needs_merchant_reply: true,
+      assignee_id: "agent-1",
+      assignee: { id: "agent-1", name: "Nowrin Sultana" },
+    })]);
+    const row = screen.getByTestId("inbox-row");
+    expect(within(row).getByText("Nowrin Sultana")).toBeInTheDocument();
+    expect(within(row).queryByText("Rahim Fashion BD")).not.toBeInTheDocument();
+  });
+
+  it("unassigned rows still show the page name", () => {
+    renderList([conversation({ needs_merchant_reply: true })]);
+    expect(within(screen.getByTestId("inbox-row")).getByText("Rahim Fashion BD")).toBeInTheDocument();
+  });
+
+  it("renders the server unnamed fallback as 'Facebook · …8455' with the suffix separated", () => {
+    renderList([conversation({
+      customer: { id: "cust-1", name: "Facebook customer · …8455" },
+      title: "Facebook customer · …8455",
+    } as never)]);
+    const row = screen.getByTestId("inbox-row");
+    expect(within(row).getByText("Facebook")).toBeInTheDocument();
+    expect(within(row).getByText("· …8455")).toBeInTheDocument();
+  });
+
+  it("uses the global count props for the All / Needs reply tabs", () => {
+    renderList([conversation({ needs_merchant_reply: true })]);
+    // Default page fallbacks: 1 all, 0 server needs count in this direct render.
+    expect(screen.getByTestId("inbox-tab-all")).toHaveTextContent("1");
+  });
+});
