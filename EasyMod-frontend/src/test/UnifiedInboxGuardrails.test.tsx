@@ -233,8 +233,14 @@ describe('inbox execution-page header (header-removal C1/C6)', () => {
     expect(labels).toEqual([
       'Evidence found — not a fact check',
       'Knowledge base unavailable — check this reply',
-      'Evidence not recorded',
     ])
+    // "Evidence not recorded" moved out of the bubble into the delivery tick details.
+    expect(screen.queryByText('Evidence not recorded')).not.toBeInTheDocument()
+    const ticks = screen.getAllByTestId('inbox-delivery-tick')
+    const tickWithEvidence = ticks.find((tick) => tick.getAttribute('aria-label')?.includes('Evidence not recorded'))
+    expect(tickWithEvidence).toBeTruthy()
+    expect(tickWithEvidence!.getAttribute('aria-label')).toBe('Provider confirmed · Evidence not recorded')
+    expect(tickWithEvidence!.getAttribute('title')).toBe('Provider confirmed · Evidence not recorded')
   })
 
   it('resolve dialog is a labelled modal and keeps the note as the last textarea', async () => {

@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import type { Conversation, Message } from "@/api/types/conversation";
 import { buildMessageGroups, MESSAGE_GROUP_WINDOW_MS } from "../inboxGroups";
 import {
+  conversationDisplayName,
   conversationPreview,
   conversationRowName,
   isWaitingOnCustomer,
@@ -116,7 +117,7 @@ describe("row helpers", () => {
     ...over,
   } as Conversation);
 
-  it("shows unnamed customers as Facebook plus a non-truncating PSID suffix", () => {
+  it("shows unnamed customers with the same name as the header plus a non-truncating PSID suffix", () => {
     const unnamed = baseConversation({
       customer: { id: "cust-1", name: "FACEBOOK_USER", channel_user_id: "12345678908455" } as never,
       title: null as never,
@@ -124,6 +125,7 @@ describe("row helpers", () => {
     const name = conversationRowName(unnamed, t);
     expect(name.primary).toBe("inbox.unnamedCustomer");
     expect(name.suffix).toBe("…8455");
+    expect(conversationDisplayName(unnamed, t)).toBe("inbox.unnamedCustomer · …8455");
   });
 
   it("parses the server fallback name 'Facebook customer · …8455' into the same row name", () => {

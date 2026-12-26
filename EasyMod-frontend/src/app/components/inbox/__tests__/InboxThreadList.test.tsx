@@ -110,7 +110,7 @@ describe("InboxThreadList rows", () => {
     expect(within(screen.getByTestId("inbox-row")).getByText("Rahim Fashion BD")).toBeInTheDocument();
   });
 
-  it("renders the server unnamed fallback as 'Facebook · …8455' with the suffix separated", () => {
+  it("renders the unnamed fallback with the same name as the header and the suffix separated", () => {
     renderList([conversation({
       customer: { id: "cust-1", name: "Facebook customer · …8455" },
       title: "Facebook customer · …8455",

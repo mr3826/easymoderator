@@ -143,8 +143,9 @@ export interface RowName {
 }
 
 /**
- * Row name. Unnamed customers keep the digits that identify them in a
- * non-truncating suffix: "Facebook · …8455".
+ * Name parts shared by the queue row, thread header and context column.
+ * Unnamed customers use one short name everywhere so the name and the
+ * identifying digits fit together: "Facebook · …8455".
  */
 export function conversationRowName(conversation: Conversation, t: TFunction): RowName {
   const title = conversation.title?.trim();
@@ -158,13 +159,8 @@ export function conversationRowName(conversation: Conversation, t: TFunction): R
 
 /** Full display name for the thread header and context column. */
 export function conversationDisplayName(conversation: Conversation, t: TFunction): string {
-  const title = conversation.title?.trim();
-  const customerName = conversation.customer?.name?.trim();
-  if (!isPlaceholderName(customerName)) return customerName as string;
-  if (!isPlaceholderName(title)) return title as string;
-  const suffix = unnamedSuffix(conversation);
-  if (suffix) return `${t("inbox.defaultFacebookCustomer")} · …${suffix}`;
-  return t("inbox.unknownCustomer");
+  const name = conversationRowName(conversation, t);
+  return name.suffix ? `${name.primary} · ${name.suffix}` : name.primary;
 }
 
 const CHANNEL_BRAND: Record<string, string> = {

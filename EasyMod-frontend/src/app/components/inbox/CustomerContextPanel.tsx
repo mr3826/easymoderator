@@ -69,7 +69,11 @@ const ORDER_TONES: Record<string, keyof typeof ROW_TONE_CLASS> = {
   completed: "resolved",
   delivered: "resolved",
   cancelled: "blocked",
+  returned: "blocked",
 };
+
+/** "চলমান অর্ডার" is only truthful while an order is still in progress. */
+const ACTIVE_ORDER_STATUSES = new Set(["draft", "pending", "confirmed", "processing"]);
 
 const FOCUS =
   "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-em-focus-light focus-visible:transition-none";
@@ -328,7 +332,13 @@ export default function CustomerContextPanel({
   const lastActiveAt = lastCustomerActivityAt || conversation.last_inbound_at || conversation.updated_at;
 
   const orderRows = orders.data ?? [];
-  const currentOrder = orderRows.find((o) => o.status !== "cancelled") ?? orderRows[0] ?? null;
+  const activeOrder = orderRows.find((o) => ACTIVE_ORDER_STATUSES.has(String(o.status))) ?? null;
+  // Prefer an in-progress order; otherwise the latest order is shown honestly
+  // as "সর্বশেষ অর্ডার" (never as a current/ongoing order).
+  const currentOrder = activeOrder ?? orderRows[0] ?? null;
+  const orderCardTitle = activeOrder || orderRows.length === 0
+    ? t("inbox.context.currentOrder")
+    : t("inbox.context.lastOrder");
 
   const openCreateOrder = () => {
     const params = new URLSearchParams({ create: "1" });
@@ -519,8 +529,8 @@ export default function CustomerContextPanel({
           )}
         </Card>
 
-        {/* 2 · Current order */}
-        <Card title={t("inbox.context.currentOrder")}>
+        {/* 2 · Current / latest order */}
+        <Card title={orderCardTitle} testid="context-order-card">
           {!customerId ? (
             <p className="text-xs text-em-text-secondary">{t("inbox.context.noOrders")}</p>
           ) : orders.status === "loading" || orders.status === "idle" ? (

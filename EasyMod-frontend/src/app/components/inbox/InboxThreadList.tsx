@@ -458,20 +458,22 @@ export function InboxThreadList({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2 leading-[21px]">
-                      <h3
-                        className={cn(
-                          "min-w-0 flex-1 truncate text-sm",
-                          unread ? "font-bold" : "font-medium",
-                          closed ? "text-em-text-secondary" : "text-em-text-primary",
+                      <span className="flex min-w-0 flex-1 items-baseline gap-1">
+                        <h3
+                          className={cn(
+                            "min-w-0 truncate text-sm",
+                            unread ? "font-bold" : "font-medium",
+                            closed ? "text-em-text-secondary" : "text-em-text-primary",
+                          )}
+                        >
+                          {rowName.primary}
+                        </h3>
+                        {rowName.suffix && (
+                          <span className="flex-none whitespace-nowrap text-sm font-medium text-em-text-primary">
+                            · {rowName.suffix}
+                          </span>
                         )}
-                      >
-                        {rowName.primary}
-                      </h3>
-                      {rowName.suffix && (
-                        <span className="flex-none text-sm font-medium text-em-text-primary">
-                          · {rowName.suffix}
-                        </span>
-                      )}
+                      </span>
                       {rowTimeAt && (
                         <time
                           className="em-tabular flex-none text-xs text-em-text-secondary"

@@ -118,6 +118,41 @@ describe('CustomerContextPanel', () => {
     expect(navigate).toHaveBeenCalledWith('/orders?orderId=o9');
   });
 
+  it('titles an active order card as Current order', async () => {
+    render(<CustomerContextPanel conversation={conversation()} />);
+    const card = await screen.findByTestId('context-order-card');
+    await waitFor(() => expect(card).toHaveTextContent('ORD-1001'));
+    expect(card).toHaveAttribute('aria-label', 'Current order');
+    expect(card).toHaveTextContent('Current order');
+  });
+
+  it.each(['cancelled', 'delivered', 'returned'])(
+    'titles the latest order as Latest order when its status is %s',
+    async (status) => {
+      orderApi.getOrders.mockResolvedValue([
+        { id: 'o-last', orderNumber: 'ORD-2002', status, total: 1510, customerName: 'Rina Akter', customerId: 'cust-1' },
+      ]);
+      render(<CustomerContextPanel conversation={conversation()} />);
+      const card = await screen.findByTestId('context-order-card');
+      await waitFor(() => expect(card).toHaveTextContent('ORD-2002'));
+      expect(card).toHaveAttribute('aria-label', 'Latest order');
+      expect(card).toHaveTextContent('Latest order');
+      expect(card).not.toHaveTextContent('Current order');
+    },
+  );
+
+  it('still prefers an active order over a newer cancelled one', async () => {
+    orderApi.getOrders.mockResolvedValue([
+      { id: 'o-new', orderNumber: 'ORD-3003', status: 'cancelled', total: 500, customerName: 'Rina Akter', customerId: 'cust-1' },
+      { id: 'o-pending', orderNumber: 'ORD-3001', status: 'pending', total: 1490, customerName: 'Rina Akter', customerId: 'cust-1' },
+    ]);
+    render(<CustomerContextPanel conversation={conversation()} />);
+    const card = await screen.findByTestId('context-order-card');
+    await waitFor(() => expect(card).toHaveTextContent('ORD-3001'));
+    expect(card).toHaveAttribute('aria-label', 'Current order');
+    expect(card).not.toHaveTextContent('ORD-3003');
+  });
+
   it('360 failure degrades the relationship section only — operations stay usable', async () => {
     ciApi.getPilotStatus.mockResolvedValue({ customer_intelligence: true, order_confidence_mode: 'off' });
     ciApi.getCustomer360.mockRejectedValue(new Error('boom'));
